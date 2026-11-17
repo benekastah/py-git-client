@@ -6,6 +6,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.0.3 (unreleased)
 
+### Added
+
+- `RefSnapshot`: what a function reads about refs (e.g. `refs(git, "refs/heads/")`), kept
+  until a command that may change a ref or a branch's upstream runs through any `Git` (or
+  `FakeGit`) in the process. git-stack's own snapshot of refs, and its list of the commands
+  that change them, can go.
+
 ## 0.0.2 (2026-11-17)
 
 ### What a tool may need to change
