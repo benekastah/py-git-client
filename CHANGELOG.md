@@ -6,6 +6,19 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.0.3 (unreleased)
 
+### What a tool may need to change
+
+- A name of the wrong type (e.g. a tree where git wants a commit) raises `WrongTypeError`
+  where it raised a plain `GitError`, from `run` and the like, and from `CatFile.verify` and
+  `CatFile.read`: `except GitError` still catches it, but a test of `type(error) is
+  GitError` no longer holds, and a tool that told it apart by git's message can catch
+  `WrongTypeError` instead.
+
+### Added
+
+- `WrongTypeError`, a `GitError` whose `expected` and `found` say which type git wanted and
+  which it found.
+
 ## 0.0.2 (2026-11-17)
 
 ### What a tool may need to change
