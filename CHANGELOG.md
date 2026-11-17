@@ -6,6 +6,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.0.3 (unreleased)
 
+### Added
+
+- `hash_blob_at(..., paths_from_top=True)`, for a tool whose client runs in a subdirectory
+  but holds paths from the top of the worktree, as git reports them, as `patch_ids` has.
+
 ## 0.0.2 (2026-11-17)
 
 ### What a tool may need to change
