@@ -18,7 +18,7 @@ what git-stack, git-recommit and move-forward share for that:
   (`hash_blobs`), and ref updates in one transaction (`update_refs`; `ref_transaction` to
   prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
-  (`remote_refs`), and the URLs git fetches it from and pushes it to (`remote_urls`).
+  (`remote_refs`), and the URLs git fetches each from and pushes it to (`remotes`).
 - **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
   through its filters (`hash_blob_at`), a three-way merge of contents (`merge_file`), and
   branches created, renamed, deleted (many in one process) and given upstreams.
@@ -571,20 +571,24 @@ remote_refs(git, "origin", ["refs/heads/main", "refs/heads/gone"], heads=True).r
 `env` (e.g. a `GIT_CONFIG_COUNT` config change) is added to git's environment. A `FakeGit`
 test responds to `["ls-remote"]`.
 
-`remote_urls` gives the URLs git fetches a remote from, or pushes it to, as git rewrites them
-(`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from one `git remote get-url
---all`:
+`remotes` gives the URLs git fetches each remote from and pushes it to, as git rewrites them
+(`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from `git remote get-url --all`
+and `get-url --push --all`: two processes a remote, as git asks one at a time (`git remote -v`
+lists them all at once, but only each remote's first fetch URL).
 
 ```python
 git = Git("path/to/repo")  # or a ReadOnlyGit
-remote_urls(git, "origin")  # e.g. ["git@github.com:me/repo.git"]
-remote_urls(git, "origin", push=True)  # each push URL: its pushurls, else its URLs
+# By name, in order: RemoteUrls(fetch=("git@github.com:me/repo.git",), push=(...)), each push
+# URL its pushurls, else its URLs.
+remotes(git, "origin")["origin"].push
+remotes(git)  # every remote of the repository, as `git remote` lists them (one more process)
 ```
 
-git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote the
-repository's own config doesn't name raises GitError: git ignores one set only in the global or
-system config, by `-c` or by the environment (which `fetch` and `remote_refs` take). A
-`FakeGit` test responds to `["remote", "get-url"]`.
+git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote named
+that the repository's own config doesn't name raises GitError: git ignores one set only in the
+global or system config, by `-c` or by the environment (which `fetch` and `remote_refs` take);
+with no names, such a remote, which `git remote` lists, is left out. A `FakeGit` test responds
+to `["remote"]` (for the names) and `["remote", "get-url"]`.
 
 ### Branches
 

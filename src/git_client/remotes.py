@@ -16,8 +16,11 @@ from git_client.client import (
     Timeout,
     decode,
     read_output,
+    read_process,
+    stdout_of,
 )
 from git_client.errors import GitError
+from git_client.performance import record_read
 
 # fetch's machine-readable output (git 2.41). A variable, so a test can have git refuse it,
 # as an older git does.
@@ -237,21 +240,52 @@ def remote_refs(
     return found
 
 
-def remote_urls(
-    git: ReadOnlyGit, remote: str, *, push: bool = False, timeout: Timeout = CLIENT_TIMEOUT
-) -> list[str]:
-    """The URLs git fetches `remote` (a remote's name) from, or with `push`, pushes it to, as
-    git rewrites them (url.<base>.insteadOf, and for a push, url.<base>.pushInsteadOf), from
-    one `git remote get-url --all [--push]`. git prints them a line each, as they are, so a
-    URL with a newline in it reads as two. A remote with no URL gives its name, as git takes
-    it for one (a path).
+@dataclass(frozen=True)
+class RemoteUrls:
+    """The URLs git fetches a remote from (`fetch`) and pushes it to (`push`: its pushurls,
+    else its URLs), each as git rewrites it (url.<base>.insteadOf, and for a push URL that
+    isn't a pushurl, url.<base>.pushInsteadOf first), in the order its config gives them."""
 
-    Raises GitError if git fails, e.g. for a remote the repository's own config doesn't name:
-    git ignores one set only in the global or system config, by `-c` or by the environment
-    (which `fetch` and `remote_refs` take). A `FakeGit` test responds to `["remote",
-    "get-url"]`."""
-    args = ("remote", "get-url", "--all", *(["--push"] if push else []), "--", remote)
-    return _lines(decode(read_output(git, *args, timeout=timeout)))
+    fetch: tuple[str, ...]
+    push: tuple[str, ...]
+
+
+# What `git remote get-url` says of a remote the repository's own config doesn't name.
+_NO_SUCH_REMOTE = re.compile(r"^error: No such remote '", re.MULTILINE)
+
+
+@record_read("git")
+def remotes(
+    git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[str, RemoteUrls]:
+    """The URLs of each remote named, by name, in order; with no names, of each remote of the
+    repository (as `git remote` lists them), in git's order. For each, `git remote get-url
+    --all` and `git remote get-url --push --all`, two processes a remote, as git asks one at a
+    time (`git remote -v` lists all of them in one, but only each remote's first fetch URL);
+    with no names, one `git remote` before them. git prints a URL a line, as it is, so one
+    with a newline in it reads as two. A remote with no URL has its name, as git takes it for
+    one (a path).
+
+    Raises GitError if git fails, e.g. for a remote named that the repository's own config
+    doesn't name: get-url ignores one set only in the global or system config, by `-c` or by
+    the environment (which `fetch` and `remote_refs` take), so with no names, such a remote,
+    which `git remote` lists, is left out. A `FakeGit` test responds to `["remote"]` (for the
+    names) and `["remote", "get-url"]`."""
+    listed = not names
+    if listed:
+        names = tuple(_lines(decode(read_output(git, "remote", timeout=timeout))))
+    found: dict[str, RemoteUrls] = {}
+    for name in dict.fromkeys(names):
+        urls: list[tuple[str, ...]] = []
+        for push in (False, True):
+            args = ("remote", "get-url", "--all", *(["--push"] if push else []), "--", name)
+            result = read_process(git, *args, capture_output=True, timeout=timeout)
+            if listed and result.returncode != 0 and _NO_SUCH_REMOTE.search(decode(result.stderr)):
+                break
+            urls.append(tuple(_lines(decode(stdout_of(args, result)))))
+        else:
+            found[name] = RemoteUrls(*urls)
+    return found
 
 
 def _lines(output: str) -> list[str]:

@@ -113,9 +113,10 @@ from git_client.remotes import (
     FetchResult,
     FetchStatus,
     RemoteRefs,
+    RemoteUrls,
     fetch,
     remote_refs,
-    remote_urls,
+    remotes,
 )
 from git_client.transaction import RefTransaction, ref_transaction
 from git_client.worktree import (
@@ -191,6 +192,7 @@ __all__ = [
     "ReflogEntry",
     "RemoteError",
     "RemoteRefs",
+    "RemoteUrls",
     "Renamed",
     "Revisions",
     "Signature",
@@ -248,7 +250,7 @@ __all__ = [
     "reflogs",
     "refs",
     "remote_refs",
-    "remote_urls",
+    "remotes",
     "remove_worktree",
     "rename_branch",
     "reset",

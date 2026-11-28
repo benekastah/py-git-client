@@ -1,3 +1,4 @@
+import importlib
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -5,7 +6,6 @@ from typing import Any
 
 import pytest
 
-import git_client.remotes
 from git_client import (
     Arg,
     FetchRef,
@@ -14,10 +14,11 @@ from git_client import (
     Git,
     GitError,
     RemoteRefs,
+    RemoteUrls,
     fetch,
     refs,
     remote_refs,
-    remote_urls,
+    remotes,
     resolve,
 )
 from git_client.testing import FakeGit, GitCall
@@ -25,6 +26,9 @@ from git_client.testing import FakeGit, GitCall
 Changes = Callable[[Git], None]
 
 NEEDS_PORCELAIN = pytest.mark.needs_git(2, 41, reason="for fetch --porcelain")
+
+# The module, which `git_client.remotes`, the function the package exports, hides.
+REMOTES_MODULE = importlib.import_module("git_client.remotes")
 
 
 def make_remote(git: Git) -> None:
@@ -159,7 +163,7 @@ def test_before_git_2_41_it_fetches_and_reports_no_refs(
     git, ids = remote
     if git_version >= (2, 41):
         # As git 2.40 does --porcelain, which its fetch doesn't know.
-        monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
     git_calls.clear()
 
     result = fetch(git, "origin", [FetchRefspec("refs/heads/new", "refs/remotes/origin/new")])
@@ -270,7 +274,7 @@ def test_fetch_runs_git_with_the_env_and_timeout_given(
 ) -> None:
     git, ids = remote
     if not porcelain and git_version >= (2, 41):
-        monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
     recording = Recording(git.directory)
     recording.seen = []
     # A remote named only by this env.
@@ -318,7 +322,7 @@ def test_fetch_fetches_no_submodules_on_any_git(
     new = sub.run("rev-parse", "refs/ids/new")
     clone = Path(sub.directory).parent / "clone"
     if not porcelain and git_version >= (2, 41):
-        monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
 
     result = fetch(Git(clone), "origin")
 
@@ -417,27 +421,20 @@ REWRITES = """
 """
 
 
-@pytest.mark.parametrize(
-    ("remote", "push", "urls"),
-    [
-        ("a", False, ["ssh://fetch/host/a"]),
-        ("a", True, ["ssh://push/a"]),
-        ("b", False, ["ssh://fetch/host/b"]),
-        ("b", True, ["ssh://fetch/other/b"]),
-    ],
-)
-def test_remote_urls_are_what_git_fetches_from_or_pushes_to(
-    repo: Git, git_calls: list[GitCall], remote: str, push: bool, urls: list[str]
+def test_remotes_are_the_urls_git_fetches_from_and_pushes_to(
+    repo: Git, git_calls: list[GitCall]
 ) -> None:
     git = configured(repo, REWRITES)
     git_calls.clear()
 
-    assert remote_urls(git, remote, push=push) == urls
-    assert len(git_calls) == 1
+    assert remotes(git.read_only(), "b", "a") == {
+        "b": RemoteUrls(fetch=("ssh://fetch/host/b",), push=("ssh://fetch/other/b",)),
+        "a": RemoteUrls(fetch=("ssh://fetch/host/a",), push=("ssh://push/a",)),
+    }
+    assert len(git_calls) == 4  # two for each: git asks one remote at a time
 
 
-@pytest.mark.parametrize(("push", "urls"), [(False, ["a 1", "a2"]), (True, ["p1", "p2", "p3"])])
-def test_remote_urls_lists_every_url(repo: Git, push: bool, urls: list[str]) -> None:
+def test_remotes_lists_every_url(repo: Git) -> None:
     git = configured(repo, """
 [remote "r"]
     url = a 1
@@ -447,22 +444,45 @@ def test_remote_urls_lists_every_url(repo: Git, push: bool, urls: list[str]) -> 
     pushurl = p3
 """)  # fmt: skip
 
-    assert remote_urls(git.read_only(), "r", push=push) == urls
+    assert remotes(git, "r") == {"r": RemoteUrls(fetch=("a 1", "a2"), push=("p1", "p2", "p3"))}
 
 
-def test_remote_urls_of_no_remote_raises(repo: Git) -> None:
-    with pytest.raises(GitError, match="No such remote '-r'"):
-        remote_urls(repo, "-r")
-
-
-def test_remote_urls_takes_no_remote_of_the_global_config(repo: Git, tmp_path: Path) -> None:
-    # fetch and ls-remote take it, but git remote doesn't.
+def test_remotes_of_no_names_are_every_remote_of_the_repository(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    # One only the global config names, which git remote lists but get-url refuses, is left
+    # out; one with no URL has its name, which git takes for a path.
     config = tmp_path / "global"
     config.write_text('[remote "g"]\n    url = https://host/g\n', encoding="utf-8")
-    git = Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(config)})
+    git = configured(repo, REWRITES + '[remote "n o"]\n    fetch = +refs/*:refs/*\n')
+    git = Git(git.directory, env={"GIT_CONFIG_GLOBAL": str(config)})
+    git_calls.clear()
 
+    found = remotes(git)
+
+    assert list(found) == ["a", "b", "n o"]
+    assert found["n o"] == RemoteUrls(fetch=("n o",), push=("n o",))
+    assert len(git_calls) == 1 + 2 * 3 + 1  # the names, each remote's, and g's refusal
     with pytest.raises(GitError, match="No such remote 'g'"):
-        remote_urls(git, "g")
+        remotes(git, "g")  # named: git's error
+
+
+def test_remotes_of_no_names_raises_for_another_failure_of_get_url() -> None:
+    git = FakeGit()
+    git.respond(["remote", "get-url"], stderr="fatal: bad config line 1\n", returncode=128)
+    git.respond(["remote"], "r\n")
+
+    with pytest.raises(GitError, match="bad config"):
+        remotes(git)
+
+
+def test_remotes_of_a_repository_with_none_is_empty(repo: Git) -> None:
+    assert remotes(repo) == {}
+
+
+def test_remotes_of_no_remote_raises(repo: Git) -> None:
+    with pytest.raises(GitError, match="No such remote '-r'"):
+        remotes(repo, "-r")
 
 
 # Names git takes that str.splitlines() would split: line and paragraph separators, and NEL.
@@ -501,7 +521,7 @@ def test_remote_refs_lists_refs_whose_names_splitlines_would_split(
     assert found.refs[f"refs/heads/{ODD[0]}"] == ids["next"]
 
 
-def test_remote_urls_keeps_a_url_that_splitlines_would_split(repo: Git) -> None:
+def test_remotes_keeps_a_url_that_splitlines_would_split(repo: Git) -> None:
     git = configured(repo, '[remote "r"]\n    url = https://host/a b\u0085c\n')
 
-    assert remote_urls(git, "r") == ["https://host/a b\u0085c"]
+    assert remotes(git, "r")["r"].fetch == ("https://host/a b\u0085c",)
