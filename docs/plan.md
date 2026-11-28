@@ -206,9 +206,26 @@ family adds a scenario at least; a change that lowers a threshold says why.
 - **No concurrent writers.** The caller holds a lock (git-stack does) and retries promptly,
   so nobody else writes during `execute()` or between a failure and its retry: hoisted
   reads, a known answer, and a retry that skips what its run reported done all presume it.
+  Between two runs, the caller may change anything: a push added after a run is never taken
+  for a repeat of one done before it (`Plan.ran_before`).
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 - **Credential prompts.** Processes that run at once (pushes to two remotes) may prompt on
   the terminal at once: give the plan a credential helper, or `GIT_TERMINAL_PROMPT=0`.
+
+## Before export
+
+`git_client.plan` isn't exported from `git_client` yet. Before it is:
+
+- **The public API:** which of `git_client.plan`'s names `git_client` exports, and whether
+  node classes outside the library are supported (they give results through `Plan.set_result`,
+  `fail` and `copy_outcome`, and read outcomes with `Node.done` and `error`).
+- **A README section** with a runnable example (`tests/test_readme.py` runs it).
+- **A CHANGELOG entry** under the version `main` carries.
+- **`PROJECT_AGENTS.md`:** "Shape of the code" entries for `plan/` (`running`, `nodes`,
+  `config`, `pushing`, `resources`, `cost`), and a rule for plans (program order, hoisting
+  only, typed resources, every process started through `plan.start`).
+- **`docs/issues.md`** entries for the assumptions above (no concurrent writers, well-behaved
+  hooks, the fetch-refspec assumption) and for anything still wrong then.
 
 ## Planned rules (not implemented yet)
 
