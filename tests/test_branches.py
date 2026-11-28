@@ -1,16 +1,23 @@
 from collections.abc import Callable
 
 import pytest
+from conftest import config_value
 
 from git_client import (
+    ConfigSet,
     Git,
     GitError,
+    RefUpdate,
+    config_values,
     create_branch,
     delete_branches,
     rename_branch,
     resolve,
     set_upstream,
+    switch,
+    update_refs,
     valid_branch_name,
+    write_commit,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -22,14 +29,14 @@ def make_branches(git: Git) -> None:
     """On make_repo's main: `merged` at main, with config of its own, `ahead` a commit past
     it, and `previous`, checked out before main (so `@{-1}` names it); a remote, `origin`
     (never fetched), with `topic`, at main's commit."""
-    ahead = git.run("commit-tree", "-p", "main", "-m", "ahead", "main^{tree}")
-    git.run("branch", "merged")
-    git.run("config", "branch.merged.note", "kept until deleted")
-    git.run("branch", "ahead", ahead)
-    git.run("switch", "--quiet", "--create", "previous")
-    git.run("switch", "--quiet", "main")
+    ahead = write_commit(git, "main^{tree}", ["main"], "ahead\n")
+    create_branch(git, "merged")
+    git.write_configs(ConfigSet("branch.merged.note", "kept until deleted"))
+    create_branch(git, "ahead", ahead)
+    switch(git, "previous", quiet=True, create=True)
+    switch(git, "main", quiet=True)
     git.run("remote", "add", "origin", "../nowhere")
-    git.run("update-ref", "refs/remotes/origin/topic", "main")
+    update_refs(git, [RefUpdate("refs/remotes/origin/topic", "main")])
 
 
 @pytest.fixture
@@ -44,7 +51,8 @@ def tip(git: Git, branch: str) -> str | None:
 def upstream(git: Git, branch: str) -> list[str]:
     """branch's remote and merge config, as set."""
     keys = (f"branch.{branch}.remote", f"branch.{branch}.merge")
-    return [git.run("config", "--default", "", key) for key in keys]
+    values = config_values(git, *keys)
+    return [values[key] or "" for key in keys]
 
 
 def test_delete_branches_deletes_all_with_one_process(
@@ -59,7 +67,8 @@ def test_delete_branches_deletes_all_with_one_process(
     calls = [call[:4] for call in git_calls if call[0] != "cat-file"]  # but tip()'s
     assert calls == [["-c", "core.abbrev=no", "branch", "-D"]]
     assert tip(branches, "ahead") is None and tip(branches, "merged") is None
-    assert not branches.ok("config", "branch.merged.note")  # git drops its config too
+    # git drops its config too
+    assert config_values(branches, "branch.merged.note")["branch.merged.note"] is None
 
 
 def test_delete_branches_deletes_what_git_can_and_says_why_not(branches: Git) -> None:
@@ -127,7 +136,7 @@ def test_create_branch_refuses_an_existing_branch_unless_forced(branches: Git) -
 
 
 def test_create_branch_tracks_as_asked(branches: Git) -> None:
-    branches.run("config", "branch.autoSetupMerge", "always")
+    branches.write_configs(ConfigSet("branch.autoSetupMerge", "always"))
     create_branch(branches, "tracking", "origin/topic", track=True)
     create_branch(branches, "inheriting", "tracking", track="inherit")
     create_branch(branches, "untracked", "origin/topic", track=False)
@@ -149,7 +158,7 @@ def test_rename_branch_moves_its_config(branches: Git) -> None:
     rename_branch(branches, "merged", "renamed")
 
     assert tip(branches, "renamed") == merged and tip(branches, "merged") is None
-    assert branches.run("config", "branch.renamed.note") == "kept until deleted"
+    assert config_value(branches, "branch.renamed.note") == "kept until deleted"
 
 
 def test_rename_branch_refuses_an_existing_name_unless_forced(branches: Git) -> None:
@@ -162,7 +171,7 @@ def test_rename_branch_refuses_an_existing_name_unless_forced(branches: Git) -> 
 
 def test_rename_branch_and_set_upstream_read_names_as_names(branches: Git) -> None:
     # A ref no branch command would make, which read as an option is an unknown one.
-    branches.run("update-ref", "refs/heads/-x", "main")
+    update_refs(branches, [RefUpdate("refs/heads/-x", "main")])
 
     set_upstream(branches, "-x", "origin/topic")
     assert upstream(branches, "-x") == ["origin", "refs/heads/topic"]

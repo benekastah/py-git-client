@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from git_client import Git, GitError, HookResult, decode, encode, run_hook, stripspace
+from git_client import ConfigSet, Git, GitError, HookResult, decode, encode, run_hook, stripspace
 from git_client.testing import FakeGit, GitCall
 
 
@@ -42,7 +42,7 @@ def test_run_hook_follows_git_config_to_the_hook(repo: Git, tmp_path: Path) -> N
     hooks.mkdir()
     (hooks / "pre-commit").write_text("#!/bin/sh\nexit 5\n", encoding="utf-8")
     (hooks / "pre-commit").chmod(0o755)
-    repo.run("config", "core.hooksPath", hooks.as_posix())
+    repo.write_configs(ConfigSet("core.hooksPath", hooks.as_posix()))
 
     assert run_hook(repo, "pre-commit").returncode == 5
 
@@ -118,7 +118,7 @@ def test_stripspace_cleans_text_as_git_does(
 
 
 def test_stripspace_takes_the_comment_character_from_config(repo: Git) -> None:
-    repo.run("config", "core.commentChar", "%")
+    repo.write_configs(ConfigSet("core.commentChar", "%"))
     assert stripspace(repo, "a\n% c\n# d\n", strip_comments=True) == "a\n# d\n"
 
 

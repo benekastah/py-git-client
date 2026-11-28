@@ -5,10 +5,21 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import object_type, read_blob, rev
 
 import dev_project
 from dev_project import ReleaseError
-from git_client import Git
+from git_client import (
+    ConfigSet,
+    Git,
+    Revisions,
+    commit,
+    commits,
+    create_branch,
+    decode,
+    resolve,
+    switch,
+)
 from git_client.testing import RepoTemplates
 
 PYPROJECT = """\
@@ -144,7 +155,7 @@ def make_origin_and_clone(directory: Path) -> None:
     (directory / "clone" / "uv.lock").write_bytes(b'version = "0.0.1"\n')
     (directory / "clone" / "CHANGELOG.md").write_bytes(CHANGELOG.encode())
     clone.run("add", "pyproject.toml", "uv.lock", "CHANGELOG.md")
-    clone.run("commit", "--quiet", "-m", "first")
+    commit(clone, "first", quiet=True)
     clone.run("push", "--quiet", "origin", "main")
 
 
@@ -350,7 +361,7 @@ def repos(repo_templates: RepoTemplates, tmp_path: Path) -> Path:
     clone = Git(directory / "clone")
     (directory / "clone" / "local").write_bytes(b"local\n")
     clone.run("add", "local")
-    clone.run("commit", "--quiet", "-m", "not pushed")
+    commit(clone, "not pushed", quiet=True)
     return directory
 
 
@@ -358,7 +369,7 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     repos: Path, github: FakeGitHub
 ) -> None:
     origin = Git(repos / "origin.git")
-    main = origin.run("rev-parse", "main")
+    main = rev(origin, "main")
 
     tag, release, url = dev_project.publish(repos / "clone", "0.0.1")
 
@@ -369,15 +380,18 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     )
     assert github.asked == [main]
     assert github.releases == [("v0.0.1", NOTES)]
-    assert origin.run("cat-file", "-t", "v0.0.1") == "tag"
-    assert origin.run("rev-parse", "v0.0.1^{commit}") == main
-    start = origin.run("rev-parse", "start-0.0.2")
-    assert origin.run("rev-parse", f"{start}^") == main
-    assert origin.run("show", f"{start}:pyproject.toml") == PYPROJECT.replace(
-        'version = "0.0.1"', 'version = "0.0.2"'
-    ).rstrip("\n")
-    assert origin.run("show", f"{start}:uv.lock") == 'version = "0.0.2"'
-    assert origin.run("log", "-1", "--format=%s", start) == (
+    assert object_type(origin, "v0.0.1") == "tag"
+    assert rev(origin, "v0.0.1^{commit}") == main
+    start = rev(origin, "start-0.0.2")
+    assert rev(origin, f"{start}^") == main
+    assert decode(read_blob(origin, rev(origin, f"{start}:pyproject.toml"))).strip(
+        " \t\r\n"
+    ) == PYPROJECT.replace('version = "0.0.1"', 'version = "0.0.2"').rstrip("\n")
+    assert (
+        decode(read_blob(origin, rev(origin, f"{start}:uv.lock"))).strip(" \t\r\n")
+        == 'version = "0.0.2"'
+    )
+    assert commits(origin, Revisions(start), max_count=1)[0].subject == (
         "Start version 0.0.2, after releasing 0.0.1"
     )
     [(branch, title, body)] = github.prs
@@ -386,7 +400,7 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     clone = Git(repos / "clone")
     assert not github.locked[0].exists()
     assert len(clone.run("worktree", "list").splitlines()) == 1
-    assert not clone.ok("rev-parse", "--verify", "--quiet", "refs/heads/start-0.0.2")
+    assert resolve(clone, "refs/heads/start-0.0.2") == [None]
 
 
 def test_release_refuses_another_version(repos: Path, github: FakeGitHub) -> None:
@@ -424,17 +438,17 @@ def test_release_refuses_until_ci_passed(
     with pytest.raises(ReleaseError, match=message):
         dev_project.publish(repos / "clone", "0.0.1")
     assert Git(repos / "origin.git").run("tag") == ""
-    assert not Git(repos / "clone").ok("rev-parse", "--verify", "--quiet", "refs/tags/v0.0.1")
+    assert resolve(Git(repos / "clone"), "refs/tags/v0.0.1") == [None]
 
 
 def test_release_refuses_an_undated_changelog_before_tagging(
     repos: Path, github: FakeGitHub
 ) -> None:
     clone = Git(repos / "clone")
-    clone.run("switch", "--quiet", "-c", "undated", "origin/main")
+    switch(clone, "undated", quiet=True, create=True, start_point="origin/main")
     changelog = repos / "clone" / "CHANGELOG.md"
     changelog.write_bytes(CHANGELOG.replace("0.0.1 (2026-01-02)", "0.0.1 (unreleased)").encode())
-    clone.run("commit", "--quiet", "-am", "undate")
+    commit(clone, "undate", quiet=True, all=True)
     clone.run("push", "--quiet", "origin", "undated:main")
     with pytest.raises(ReleaseError, match="unreleased"):
         dev_project.publish(repos / "clone", "0.0.1")
@@ -509,16 +523,16 @@ def test_release_refuses_and_keeps_a_local_next_version_branch(
     repos: Path, github: FakeGitHub
 ) -> None:
     clone = Git(repos / "clone")
-    clone.run("branch", "start-0.0.2")
-    mine = clone.run("rev-parse", "start-0.0.2")
+    create_branch(clone, "start-0.0.2")
+    mine = rev(clone, "start-0.0.2")
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert clone.run("rev-parse", "start-0.0.2") == mine
+    assert rev(clone, "start-0.0.2") == mine
     assert Git(repos / "origin.git").run("tag") == ""
 
 
 def test_release_refuses_a_next_version_branch_on_origin(repos: Path, github: FakeGitHub) -> None:
-    Git(repos / "origin.git").run("branch", "start-0.0.2", "main")
+    create_branch(Git(repos / "origin.git"), "start-0.0.2", "main")
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists on origin"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert Git(repos / "origin.git").run("tag") == ""
@@ -550,7 +564,7 @@ def test_release_says_how_to_finish_when_interrupted_after_the_tag(
 
 def test_release_drops_the_tag_it_couldnt_push(repos: Path, github: FakeGitHub) -> None:
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.pushurl", (repos / "missing.git").as_posix())
+    clone.write_configs(ConfigSet("remote.origin.pushurl", (repos / "missing.git").as_posix()))
     with pytest.raises(ReleaseError, match="push"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert clone.run("tag") == ""
@@ -568,9 +582,9 @@ def test_origin_github_repo_follows_insteadof(
     repos: Path, url: str, rewrite: dict[str, str]
 ) -> None:
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.url", url)
+    clone.write_configs(ConfigSet("remote.origin.url", url))
     for base, alias in rewrite.items():
-        clone.run("config", f"url.{base}.insteadOf", alias)
+        clone.write_configs(ConfigSet(f"url.{base}.insteadOf", alias))
     assert dev_project.origin_github_repo(repos / "clone") == "example/repo"
 
 
@@ -582,25 +596,25 @@ def test_origin_github_repo_refuses_a_local_origin(repos: Path) -> None:
 def test_origin_github_repo_refuses_github_rewritten_elsewhere(repos: Path) -> None:
     # CI would be checked on GitHub, but the tag pushed to the mirror.
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.url", GITHUB_ORIGIN)
-    clone.run("config", "url.https://mirror.example/.insteadOf", "https://github.com/")
+    clone.write_configs(ConfigSet("remote.origin.url", GITHUB_ORIGIN))
+    clone.write_configs(ConfigSet("url.https://mirror.example/.insteadOf", "https://github.com/"))
     with pytest.raises(ReleaseError, match="only github.com is supported"):
         dev_project.origin_github_repo(repos / "clone")
 
 
 def test_origin_github_repo_refuses_pushing_elsewhere(repos: Path) -> None:
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.url", GITHUB_ORIGIN)
-    clone.run("config", "remote.origin.pushurl", "git@github.com:other/repo.git")
+    clone.write_configs(ConfigSet("remote.origin.url", GITHUB_ORIGIN))
+    clone.write_configs(ConfigSet("remote.origin.pushurl", "git@github.com:other/repo.git"))
     with pytest.raises(ReleaseError, match="more than one repository.*other/repo"):
         dev_project.origin_github_repo(repos / "clone")
 
 
 def test_origin_github_repo_follows_pushinsteadof(repos: Path) -> None:
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.url", "gh:example/repo")
-    clone.run("config", "url.https://github.com/.insteadOf", "gh:")
-    clone.run("config", "url.git@github.com:other/.pushInsteadOf", "gh:example/")
+    clone.write_configs(ConfigSet("remote.origin.url", "gh:example/repo"))
+    clone.write_configs(ConfigSet("url.https://github.com/.insteadOf", "gh:"))
+    clone.write_configs(ConfigSet("url.git@github.com:other/.pushInsteadOf", "gh:example/"))
     with pytest.raises(ReleaseError, match="more than one repository.*other/repo"):
         dev_project.origin_github_repo(repos / "clone")
 
@@ -620,16 +634,16 @@ def test_release_keeps_a_next_version_branch_it_didnt_create(
     monkeypatch.setattr(dev_project, "_git", git)
     with pytest.raises(ReleaseError, match="already exists"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert Git(repos / "clone").ok("rev-parse", "--verify", "--quiet", "refs/heads/start-0.0.2")
+    assert resolve(Git(repos / "clone"), "refs/heads/start-0.0.2") != [None]
 
 
 @pytest.mark.parametrize("key", ["remote.origin.url", "remote.origin.pushurl"])
 def test_origin_github_repo_refuses_a_second_url_elsewhere(repos: Path, key: str) -> None:
     # git fetches from the first URL but pushes to every one.
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.url", GITHUB_ORIGIN)
+    clone.write_configs(ConfigSet("remote.origin.url", GITHUB_ORIGIN))
     if key == "remote.origin.pushurl":
-        clone.run("config", key, GITHUB_ORIGIN)
+        clone.write_configs(ConfigSet(key, GITHUB_ORIGIN))
     clone.run("config", "--add", key, "git@github.com:other/repo.git")
     with pytest.raises(ReleaseError, match="more than one repository.*other/repo"):
         dev_project.origin_github_repo(repos / "clone")
@@ -637,6 +651,6 @@ def test_origin_github_repo_refuses_a_second_url_elsewhere(repos: Path, key: str
 
 def test_origin_github_repo_ignores_case(repos: Path) -> None:
     clone = Git(repos / "clone")
-    clone.run("config", "remote.origin.url", "https://github.com/Example/Repo")
-    clone.run("config", "remote.origin.pushurl", "git@github.com:example/repo.git")
+    clone.write_configs(ConfigSet("remote.origin.url", "https://github.com/Example/Repo"))
+    clone.write_configs(ConfigSet("remote.origin.pushurl", "git@github.com:example/repo.git"))
     assert dev_project.origin_github_repo(repos / "clone") == "Example/Repo"

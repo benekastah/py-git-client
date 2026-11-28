@@ -2,8 +2,20 @@ from pathlib import Path
 from unittest.mock import ANY
 
 import pytest
+from conftest import config_value, rev
 
-from git_client import Git, PushStatus, PushUpdate, push
+from git_client import (
+    ConfigSet,
+    Git,
+    PushStatus,
+    PushUpdate,
+    RefUpdate,
+    commit,
+    create_branch,
+    push,
+    update_refs,
+    write_commit,
+)
 from git_client.pushing import _destinations  # pyright: ignore[reportPrivateUsage]
 from git_client.testing import FakeGit, GitCall
 
@@ -11,16 +23,16 @@ from git_client.testing import FakeGit, GitCall
 def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
     first = tmp_path / "first git"
     second = tmp_path / "second git"
-    earlier = repo.run("rev-parse", "HEAD")
-    repo.run("commit", "--allow-empty", "-qm", "old")
-    old = repo.run("rev-parse", "HEAD")
+    earlier = rev(repo, "HEAD")
+    commit(repo, "old", allow_empty=True, quiet=True)
+    old = rev(repo, "HEAD")
     repo.run("remote", "add", "mirrors", str(first))
     for destination in (first, second):
         repo.run("clone", "--quiet", "--bare", ".", str(destination))
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
-    Git(second).run("update-ref", "refs/heads/main", earlier, old)
-    repo.run("commit", "--allow-empty", "-qm", "publish")
-    published = repo.run("rev-parse", "HEAD")
+    update_refs(Git(second), [RefUpdate("refs/heads/main", earlier, old)])
+    commit(repo, "publish", allow_empty=True, quiet=True)
+    published = rev(repo, "HEAD")
 
     result = push(
         repo,
@@ -52,8 +64,8 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
             ],
         ),
     ]
-    assert Git(first).run("rev-parse", "refs/heads/main") == published
-    assert Git(second).run("rev-parse", "refs/heads/main") == earlier
+    assert rev(Git(first), "refs/heads/main") == published
+    assert rev(Git(second), "refs/heads/main") == earlier
     assert result.destinations[0].refs[0].old_oid == old
     assert result.destinations[0].refs[0].new_oid == published
     assert "stale info" in result.stdout
@@ -61,7 +73,7 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
 
 def test_push_reports_noop_and_deletion(repo: Git, tmp_path: Path) -> None:
     destination = tmp_path / "remote"
-    repo.run("branch", "obsolete")
+    create_branch(repo, "obsolete")
     repo.run("clone", "--quiet", "--bare", ".", str(destination))
 
     result = push(
@@ -86,8 +98,8 @@ def test_push_reports_a_destination_that_failed_outright(repo: Git, tmp_path: Pa
     for destination in (first, small, last):
         repo.run("clone", "--quiet", "--bare", ".", str(destination))
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
-    Git(small).run("config", "receive.maxInputSize", "1")
-    repo.run("commit", "--allow-empty", "-qm", "publish")
+    Git(small).write_configs(ConfigSet("receive.maxInputSize", "1"))
+    commit(repo, "publish", allow_empty=True, quiet=True)
 
     result = push(repo, "mirrors", [PushUpdate("refs/heads/main", "refs/heads/main")])
 
@@ -115,7 +127,7 @@ def test_push_leaves_out_a_destination_refused_before_any_ref(repo: Git, tmp_pat
     hook = Path(repo.directory) / ".git" / "hooks" / "pre-push"
     hook.write_text('#!/bin/sh\ncase "$2" in *middle) exit 1;; esac\n', encoding="utf-8")
     hook.chmod(0o755)
-    repo.run("commit", "--allow-empty", "-qm", "publish")
+    commit(repo, "publish", allow_empty=True, quiet=True)
 
     result = push(repo, "mirrors", [PushUpdate("refs/heads/main", "refs/heads/main")])
 
@@ -136,7 +148,7 @@ def test_push_stops_at_a_destination_it_cannot_reach(repo: Git, tmp_path: Path) 
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
     for destination in (first, last):
         repo.run("clone", "--quiet", "--bare", ".", str(destination))
-    repo.run("commit", "--allow-empty", "-qm", "publish")
+    commit(repo, "publish", allow_empty=True, quiet=True)
 
     result = push(repo, "mirrors", [PushUpdate("refs/heads/main", "refs/heads/main")])
 
@@ -144,7 +156,7 @@ def test_push_stops_at_a_destination_it_cannot_reach(repo: Git, tmp_path: Path) 
     assert [(d.url, d.done) for d in result.destinations] == [(str(first), True)]
     assert result.stderr is not None
     assert "does not appear to be a git repository" in result.stderr
-    assert Git(last).run("rev-parse", "main") != repo.run("rev-parse", "main")
+    assert rev(Git(last), "main") != rev(repo, "main")
 
 
 def test_push_reports_unreachable_destination(repo: Git, tmp_path: Path) -> None:
@@ -161,14 +173,14 @@ def test_push_reports_full_ids_for_a_forced_update(tmp_path: Path, object_format
     local = tmp_path / "work"
     Git(tmp_path).run("init", "--quiet", f"--object-format={object_format}", str(local))
     repo = Git(local)
-    repo.run("commit", "--allow-empty", "-qm", "old")
+    commit(repo, "old", allow_empty=True, quiet=True)
     destination = tmp_path / "remote"
-    repo.run("branch", "work")
+    create_branch(repo, "work")
     repo.run("clone", "--quiet", "--bare", ".", str(destination))
     repo.run("remote", "add", "origin", str(destination))
-    repo.run("commit", "--allow-empty", "-qm", "advance")
-    old = repo.run("rev-parse", "HEAD")
-    new = repo.run("rev-parse", "work")
+    commit(repo, "advance", allow_empty=True, quiet=True)
+    old = rev(repo, "HEAD")
+    new = rev(repo, "work")
     Git(destination).run("fetch", str(repo.directory), "main:work")
 
     result = push(
@@ -183,7 +195,7 @@ def test_push_reports_full_ids_for_a_forced_update(tmp_path: Path, object_format
     (ref,) = reported.refs
     assert ref.status is PushStatus.FORCED
     assert (ref.old_oid, ref.new_oid) == (old, new)
-    assert repo.run("config", "branch.work.remote") == "origin"
+    assert config_value(repo, "branch.work.remote") == "origin"
 
 
 def test_push_reports_source_expressions_with_colons(repo: Git, tmp_path: Path) -> None:
@@ -236,10 +248,10 @@ def test_destination_with_an_unrecognized_row_is_left_out(row: str) -> None:
 def test_push_reports_a_rejected_deletion_with_an_empty_source(repo: Git, tmp_path: Path) -> None:
     # Git names the source of a deletion it rejects itself "(delete)".
     destination = tmp_path / "remote"
-    repo.run("branch", "obsolete")
+    create_branch(repo, "obsolete")
     repo.run("clone", "--quiet", "--bare", ".", str(destination))
-    stale = repo.run("rev-parse", "HEAD")
-    repo.run("commit", "--allow-empty", "-qm", "moved")
+    stale = rev(repo, "HEAD")
+    commit(repo, "moved", allow_empty=True, quiet=True)
     Git(destination).run("fetch", str(repo.directory), "+main:obsolete")
 
     result = push(repo, str(destination), [PushUpdate("refs/heads/obsolete", None, lease=stale)])
@@ -269,24 +281,24 @@ def test_fake_git_answers_push_by_its_documented_command() -> None:
 def diverge(repo: Git, destination: Path, *branches: str) -> None:
     """Give each branch a commit locally, and the destination's branch another."""
     for branch in branches:
-        repo.run("branch", branch)
+        create_branch(repo, branch)
     repo.run("clone", "--quiet", "--bare", ".", str(destination))
     other = Git(destination)
-    tree = other.run("rev-parse", "main^{tree}")
+    tree = rev(other, "main^{tree}")
     for branch in branches:
-        commit = other.run("commit-tree", "-p", branch, "-m", "theirs", tree)
-        other.run("update-ref", f"refs/heads/{branch}", commit)
-        ours = repo.run("commit-tree", "-p", branch, "-m", "ours", tree)
-        repo.run("update-ref", f"refs/heads/{branch}", ours)
+        commit = write_commit(other, tree, [branch], "theirs\n")
+        update_refs(other, [RefUpdate(f"refs/heads/{branch}", commit)])
+        ours = write_commit(repo, tree, [branch], "ours\n")
+        update_refs(repo, [RefUpdate(f"refs/heads/{branch}", ours)])
 
 
 def test_push_updates_many_refs_in_one_process(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
     destination = tmp_path / "remote"
-    repo.run("branch", "obsolete")
+    create_branch(repo, "obsolete")
     repo.run("clone", "--quiet", "--bare", ".", str(destination))
-    head = repo.run("rev-parse", "HEAD")
+    head = rev(repo, "HEAD")
     git_calls.clear()
 
     result = push(
@@ -325,7 +337,7 @@ def test_push_updates_many_refs_in_one_process(
 def test_push_keeps_the_updates_git_accepts_unless_atomic(repo: Git, tmp_path: Path) -> None:
     destination = tmp_path / "remote"
     diverge(repo, destination, "forced", "kept")
-    theirs = Git(destination).run("rev-parse", "kept")
+    theirs = rev(Git(destination), "kept")
 
     result = push(
         repo,
@@ -342,8 +354,8 @@ def test_push_keeps_the_updates_git_accepts_unless_atomic(repo: Git, tmp_path: P
         ("refs/heads/forced", PushStatus.FORCED),
         ("refs/heads/kept", PushStatus.REJECTED),
     ]
-    assert Git(destination).run("rev-parse", "forced") == repo.run("rev-parse", "forced")
-    assert Git(destination).run("rev-parse", "kept") == theirs
+    assert rev(Git(destination), "forced") == rev(repo, "forced")
+    assert rev(Git(destination), "kept") == theirs
 
 
 def test_atomic_push_updates_nothing_when_git_rejects_one(
@@ -382,7 +394,7 @@ def test_push_skips_the_pre_push_hook_only_if_asked(repo: Git, tmp_path: Path) -
 
     assert push(repo, str(destination), [update]).returncode == 1
     assert push(repo, str(destination), [update], no_verify=True).returncode == 0
-    assert Git(destination).run("rev-parse", "new") == repo.run("rev-parse", "main")
+    assert rev(Git(destination), "new") == rev(repo, "main")
 
 
 def test_an_inherited_push_reports_and_leaves_stderr_to_the_tool(

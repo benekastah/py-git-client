@@ -13,8 +13,11 @@ from git_client import (
     GitTimeoutError,
     NotARepositoryError,
     NotStartedError,
+    RefUpdate,
+    create_branch,
     ref_transaction,
     resolve,
+    update_refs,
 )
 from git_client.client import Arg
 from git_client.testing import GitCall
@@ -26,8 +29,8 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
-    git.run("branch", "a")
-    git.run("branch", "b", git.run("commit-tree", "-p", "main", "-m", "b", "main^{tree}"))
+    create_branch(git, "a")
+    create_branch(git, "b", git.run("commit-tree", "-p", "main", "-m", "b", "main^{tree}"))
     git.run("symbolic-ref", "refs/heads/sym", "refs/heads/a")
 
 
@@ -67,7 +70,8 @@ def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
         transaction.update("refs/heads/a", b)
         transaction.prepare()
         # Prepared, the ref is locked: nothing else can change it.
-        assert not refs.succeeds("update-ref", "refs/heads/a", b)
+        with pytest.raises(GitError):
+            update_refs(refs, [RefUpdate("refs/heads/a", b)])
         transaction.abort()
     with ref_transaction(refs) as transaction:
         transaction.update("refs/heads/a", b)
@@ -77,7 +81,7 @@ def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
         raise KeyError
 
     assert tip(refs, "a") == a
-    assert refs.succeeds("update-ref", "refs/heads/a", b)  # no lock left
+    update_refs(refs, [RefUpdate("refs/heads/a", b)])  # no lock left
 
 
 def test_prepare_raises_when_a_ref_isnt_where_its_said_to_be(refs: Git) -> None:

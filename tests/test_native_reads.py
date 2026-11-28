@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pygit2
 import pytest
+from conftest import rev
 from pygit2.enums import ConfigLevel
 
 from git_client import (
@@ -13,7 +14,9 @@ from git_client import (
     NotARepositoryError,
     PerformanceRecorder,
     ReadOnlyGit,
+    RefUpdate,
     resolve,
+    update_refs,
 )
 from git_client.testing import GitCall
 
@@ -45,7 +48,7 @@ def native_config_paths(
 def test_native_reader_reads_full_object_ids_without_processes(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    commit, tree = repo.run("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    commit, tree = rev(repo, "HEAD"), rev(repo, "HEAD^{tree}")
     with CatFile(repo) as objects:
         expected_info = objects.info(commit)
         expected_tree = objects.read(tree)
@@ -148,7 +151,7 @@ def test_native_read_respects_alternate_global_config(
 
 
 def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
-    commit, tree = repo.run("rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    commit, tree = rev(repo, "HEAD"), rev(repo, "HEAD^{tree}")
     empty = repo.run("mktree", input="")
     repo.run("replace", tree, empty)
     repo.run("pack-refs", "--all")
@@ -161,7 +164,7 @@ def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list
 def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
     original = repo.run("hash-object", "-w", "--stdin", input="original")
     replacement = repo.run("hash-object", "-w", "--stdin", input="replacement")
-    repo.run("update-ref", f"refs/replace/{original.upper()}", replacement)
+    update_refs(repo, [RefUpdate(f"refs/replace/{original.upper()}", replacement)])
     repo.run("pack-refs", "--all")
     with CatFile(repo.read_only(native=True)) as objects:
         assert objects.read(original) == ("blob", b"replacement")

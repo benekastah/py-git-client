@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from git_client import (
+    CatFile,
+    ConfigSet,
     Git,
     GitError,
     Revisions,
@@ -93,7 +95,7 @@ def test_write_trees_raises_what_git_refuses(repo: Git) -> None:
 
 def test_write_trees_takes_missing_objects_when_asked(repo: Git) -> None:
     [tree] = write_trees(repo, [[TreeEntry("100644", "blob", MISSING, "a")]], missing=True)
-    assert repo.run("cat-file", "-p", tree) == f"100644 blob {MISSING}\ta"
+    assert tree_entries(repo, tree) == [TreeEntry("100644", "blob", MISSING, "a")]
 
 
 @pytest.mark.parametrize("stdout", [b"", f"{EMPTY_TREE}\n{EMPTY_TREE}\n".encode(), b"not an id\n"])
@@ -118,7 +120,8 @@ COMMITTER = Signature(
 
 def headers(git: Git, commit: str) -> tuple[list[str], bytes]:
     """The commit's header lines and its message, as git stores them."""
-    raw = git.run_bytes("cat-file", "commit", commit)
+    with CatFile(git) as cat_file:
+        raw = cat_file.read(commit, "commit")[1]
     head, _, message = raw.partition(b"\n\n")
     return head.decode().split("\n"), message
 
@@ -167,7 +170,7 @@ def test_write_commit_takes_identities_from_one_call_alone(
 
 def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Git) -> None:
     # Which would otherwise label the UTF-8 bytes as Latin-1.
-    repo.run("config", "i18n.commitEncoding", "ISO-8859-1")
+    repo.write_configs(ConfigSet("i18n.commitEncoding", "ISO-8859-1"))
 
     commit = write_commit(repo, EMPTY_TREE, [], "café ✓\n")
 
@@ -177,14 +180,14 @@ def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Gi
 
 
 def test_write_commit_labels_bytes_by_the_config(repo: Git) -> None:
-    repo.run("config", "i18n.commitEncoding", "ISO-8859-1")
+    repo.write_configs(ConfigSet("i18n.commitEncoding", "ISO-8859-1"))
 
     commit = write_commit(repo, EMPTY_TREE, [], b"caf\xe9\n")
 
     lines, stored = headers(repo, commit)
     assert stored == b"caf\xe9\n"
     assert "encoding ISO-8859-1" in lines
-    assert repo.run("log", "-1", "--encoding=UTF-8", "--format=%s", commit) == "café"
+    assert commits(repo, Revisions(commit), max_count=1)[0].subject == "café"
 
 
 def raw_commit(git: Git, date: str) -> str:
@@ -269,7 +272,7 @@ def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) 
         encoding="utf-8",
     )
     gpg.chmod(0o755)
-    repo.run("config", "gpg.program", gpg.as_posix())
+    repo.write_configs(ConfigSet("gpg.program", gpg.as_posix()))
 
     commit = write_commit(repo, EMPTY_TREE, [], "signed\n", sign="KEY1")
 
@@ -279,8 +282,8 @@ def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) 
 
 def test_write_commit_leaves_signing_to_the_caller_whatever_the_config(repo: Git) -> None:
     # commit-tree doesn't read commit.gpgSign; were it to, this gpg would fail the commit.
-    repo.run("config", "commit.gpgSign", "true")
-    repo.run("config", "gpg.program", "no-such-gpg")
+    repo.write_configs(ConfigSet("commit.gpgSign", "true"))
+    repo.write_configs(ConfigSet("gpg.program", "no-such-gpg"))
     commit = write_commit(repo, EMPTY_TREE, [], "m")
     assert not any(line.startswith("gpgsig") for line in headers(repo, commit)[0])
 

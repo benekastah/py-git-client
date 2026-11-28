@@ -7,19 +7,24 @@ from pathlib import Path
 from typing import IO, Any
 
 import pytest
+from conftest import config_value, rev
 
 import git_client.testing
 from git_client import (
     CLIENT_TIMEOUT,
     Arg,
     CatFile,
+    ConfigSet,
     EnvValue,
     Git,
     GitCache,
     GitError,
     NotStartedError,
     ReadOnlyGit,
+    Revisions,
     Timeout,
+    commit,
+    commits,
     config,
     find_git,
     resolve,
@@ -37,7 +42,7 @@ def test_git_sees_the_tests_config_not_the_users(repo: Git, git_config: Path) ->
 def test_git_starts_no_background_maintenance(repo: Git, tmp_path: Path) -> None:
     traced = Git(repo.directory, env={"GIT_TRACE": str(tmp_path / "trace")})
 
-    traced.run("commit", "--quiet", "--allow-empty", "-m", "second")
+    commit(traced, "second", quiet=True, allow_empty=True)
 
     assert "maintenance" not in (tmp_path / "trace").read_text(encoding="utf-8")
 
@@ -288,13 +293,13 @@ def test_templates_build_under_the_sessions_config(
 ) -> None:
     def make(directory: Path) -> None:
         Git(directory).run("init", "--quiet", "repo")
-        Git(directory / "repo").run("commit", "--quiet", "--allow-empty", "-m", "first")
+        commit(Git(directory / "repo"), "first", quiet=True, allow_empty=True)
 
     Git(tmp_path).run("config", "--global", "user.name", "Only This Test")
     repo_templates.build("under-session-config", make)
 
     copy = repo_templates.copy("under-session-config", tmp_path / "copy") / "repo"
-    assert Git(copy).run("log", "-1", "--format=%an") == "Test"
+    assert commits(Git(copy), Revisions("HEAD"), max_count=1)[0].author.name == "Test"
 
 
 def test_git_calls_records_each_git_process_and_lets_it_run(
@@ -408,9 +413,9 @@ def make_origin_and_clone(directory: Path) -> None:
     Git(directory).run("init", "--quiet", "--bare", str(directory / "origin.git"))
     Git(directory).run("clone", "--quiet", str(directory / "origin.git"), str(directory / "clone"))
     clone = Git(directory / "clone")
-    clone.run("commit", "--quiet", "--allow-empty", "-m", "first")
+    commit(clone, "first", quiet=True, allow_empty=True)
     clone.run("push", "--quiet", "origin", "HEAD:main")
-    clone.run("config", "remote.origin.pushurl", str(directory / "origin.git"))
+    clone.write_configs(ConfigSet("remote.origin.pushurl", str(directory / "origin.git")))
 
 
 def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
@@ -420,13 +425,20 @@ def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
     first = repo_templates.copy("origin-and-clone", tmp_path / "first")
     second = repo_templates.copy("origin-and-clone", tmp_path / "second")
 
-    Git(first / "clone").run("commit", "--quiet", "--allow-empty", "-m", "only in first")
+    commit(Git(first / "clone"), "only in first", quiet=True, allow_empty=True)
     Git(first / "clone").run("push", "--quiet", "origin", "HEAD:main")
 
-    assert Git(first / "origin.git").run("log", "-1", "--format=%s", "main") == "only in first"
-    assert Git(second / "origin.git").run("log", "-1", "--format=%s", "main") == "first"
     assert (
-        Git(repo_templates.root / "origin-and-clone" / "origin.git").run("log", "-1", "--format=%s")
+        commits(Git(first / "origin.git"), Revisions("main"), max_count=1)[0].subject
+        == "only in first"
+    )
+    assert commits(Git(second / "origin.git"), Revisions("main"), max_count=1)[0].subject == "first"
+    assert (
+        commits(
+            Git(repo_templates.root / "origin-and-clone" / "origin.git"),
+            Revisions("HEAD"),
+            max_count=1,
+        )[0].subject
         == "first"
     )
 
@@ -458,7 +470,7 @@ def test_a_copy_takes_one_git_per_url_it_repoints(
         "remote.origin.pushurl",
     ]
     for key in ("remote.origin.url", "remote.origin.pushurl"):
-        assert Path(Git(copy / "clone").run("config", key)) == copy / "origin.git"
+        assert Path(config_value(Git(copy / "clone"), key)) == copy / "origin.git"
 
 
 @pytest.mark.usefixtures("fresh_find_git")
@@ -477,7 +489,7 @@ def test_a_copy_runs_the_real_git_whatever_git_is_on_path(
 
     copy = repo_templates.copy("origin-and-clone", tmp_path / "copy")
 
-    url = Git(copy / "clone", program=real_git()).run("config", "remote.origin.url")
+    url = config_value(Git(copy / "clone", program=real_git()), "remote.origin.url")
     assert Path(url) == copy / "origin.git"
 
 
@@ -507,8 +519,8 @@ def test_repoints_every_url_of_a_repository_however_deep(
     urls = work.run("config", "--get-all", "remote.origin.url").splitlines()
 
     assert [Path(url) for url in urls] == [copy / "up #1.git", copy / "up #1.git"]
-    assert work.run("config", "remote.elsewhere.url") == "https://example.org/x.git"
-    assert Path(work.run("config", "remote.byhand.url")) == copy / "up #1.git"
+    assert config_value(work, "remote.elsewhere.url") == "https://example.org/x.git"
+    assert Path(config_value(work, "remote.byhand.url")) == copy / "up #1.git"
 
 
 def make_hand_written_urls(directory: Path) -> None:
@@ -530,8 +542,8 @@ def test_repoints_each_url_as_git_reads_it(repo_templates: RepoTemplates, tmp_pa
 
     keys = ("remote.header.url", "remote.continued.url", "remote.continued.pushurl")
     for key in keys:
-        url = Git(source / "work").run("config", key)
-        assert Path(Git(copy / "work").run("config", key)) == copy / Path(url).relative_to(source)
+        url = config_value(Git(source / "work"), key)
+        assert Path(config_value(Git(copy / "work"), key)) == copy / Path(url).relative_to(source)
 
 
 def make_unreadable_repositories(directory: Path) -> None:
@@ -580,9 +592,9 @@ def test_repoints_a_file_url_into_the_template(
     copy = repo_templates.copy("file-urls", tmp_path / "copy")
 
     work = Git(copy / "work")
-    assert work.run("config", "remote.origin.url") == (copy / "origin.git").as_uri()
+    assert config_value(work, "remote.origin.url") == (copy / "origin.git").as_uri()
     outside = (repo_templates.root / "elsewhere.git").as_uri()
-    assert work.run("config", "remote.outside.url") == outside
+    assert config_value(work, "remote.outside.url") == outside
 
 
 def test_a_template_keeps_no_sample_hooks(repo_templates: RepoTemplates, tmp_path: Path) -> None:
@@ -614,7 +626,7 @@ def make_symlink(directory: Path) -> None:
     (directory / "repo" / "link").symlink_to("a")
     (directory / "repo" / "dangling").symlink_to("no-such-file")
     Git(directory / "repo").run("add", ".")
-    Git(directory / "repo").run("commit", "--quiet", "-m", "links")
+    commit(Git(directory / "repo"), "links", quiet=True)
 
 
 def test_a_copy_keeps_symlinks_as_they_are(repo_templates: RepoTemplates, tmp_path: Path) -> None:
@@ -643,7 +655,7 @@ def test_a_build_that_fails_leaves_nothing_behind(repo_templates: RepoTemplates)
     def fails(directory: Path) -> None:
         # A commit, so there are read-only objects to delete, which on Windows takes more.
         Git(directory).run("init", "--quiet", "repo")
-        Git(directory / "repo").run("commit", "--quiet", "--allow-empty", "-m", "first")
+        commit(Git(directory / "repo"), "first", quiet=True, allow_empty=True)
         raise RuntimeError("couldn't make it")
 
     for _ in range(2):
@@ -737,7 +749,7 @@ def test_fake_git_records_what_each_command_added_to_the_environment() -> None:
     git.env["GIT_AUTHOR_NAME"] = "Client"
     git.respond(["commit"])
 
-    git.run("commit", "-m", "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
+    commit(git, "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
 
     assert git.calls[-1].env == {
         "GIT_AUTHOR_NAME": "Client",
@@ -758,7 +770,7 @@ def test_fake_git_starts_nothing_once_stopping() -> None:
     stop.set()
 
     with pytest.raises(NotStartedError):
-        git.run("rev-parse", "HEAD")
+        rev(git, "HEAD")
     with CatFile(git) as cat_file, pytest.raises(NotStartedError):
         cat_file.resolve("HEAD")
     assert git.commands == [["rev-parse", "HEAD"]]

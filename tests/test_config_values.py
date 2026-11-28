@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from git_client import ConfigType, Git, GitError, color_enabled, config_values
+from git_client import ConfigSet, ConfigType, Git, GitError, color_enabled, config_values
 from git_client.testing import GitCall
 
 
@@ -29,14 +29,14 @@ def _set(git: Git, text: str) -> None:
 def test_config_values_reads_each_value_as_git_reads_its_type(
     repo: Git, type: ConfigType | None, written: str, read: object
 ) -> None:
-    repo.run("config", "tool.key", written)
+    repo.write_configs(ConfigSet("tool.key", written))
 
     assert config_values(repo.read_only(), "tool.key", type=type) == {"tool.key": read}
 
 
 def test_config_values_reads_a_path_as_git_expands_it(repo: Git, tmp_path: Path) -> None:
     git = Git(repo.directory, env={"HOME": str(tmp_path)})
-    git.run("config", "tool.log", "~/logs")
+    git.write_configs(ConfigSet("tool.log", "~/logs"))
 
     assert config_values(git, "tool.log", type="path") == {"tool.log": tmp_path / "logs"}
 
@@ -60,8 +60,8 @@ def test_config_values_reads_a_key_with_no_value_as_git_does(repo: Git) -> None:
 
 
 def test_config_values_finds_keys_only_as_git_prints_them(repo: Git) -> None:
-    repo.run("config", "Commit.gpgSign", "true")
-    repo.run("config", "branch.Topic.remote", "origin")
+    repo.write_configs(ConfigSet("Commit.gpgSign", "true"))
+    repo.write_configs(ConfigSet("branch.Topic.remote", "origin"))
 
     # Alone, first, in the middle or last: not one finds a key git prints otherwise.
     for keys in [("commit.gpgSign",), ("commit.gpgSign", "a.b", "Commit.GPGSIGN")]:
@@ -75,9 +75,9 @@ def test_config_values_finds_keys_only_as_git_prints_them(repo: Git) -> None:
 def test_config_values_takes_a_key_as_it_is_not_as_a_pattern(repo: Git) -> None:
     # Every character a pattern takes as special, and "]" and "}", which it doesn't.
     special = "branch.a b.c(d)[e]{f}|g^$*?+\\é.remote"
-    repo.run("config", special, "special")
-    repo.run("config", "branch.x+y.remote", "plus")
-    repo.run("config", "branch.xxy.remote", "letters")
+    repo.write_configs(ConfigSet(special, "special"))
+    repo.write_configs(ConfigSet("branch.x+y.remote", "plus"))
+    repo.write_configs(ConfigSet("branch.xxy.remote", "letters"))
 
     assert config_values(repo, special, "branch.x+y.remote", "branch.x.y.remote") == {
         special: "special",
@@ -87,7 +87,7 @@ def test_config_values_takes_a_key_as_it_is_not_as_a_pattern(repo: Git) -> None:
 
 
 def test_config_values_raises_for_a_value_git_cant_read_as_the_type(repo: Git) -> None:
-    repo.run("config", "tool.flag", "maybe")
+    repo.write_configs(ConfigSet("tool.flag", "maybe"))
 
     with pytest.raises(GitError, match="bad boolean config value 'maybe' for 'tool.flag'"):
         config_values(repo, "tool.flag", type="bool")
@@ -129,7 +129,7 @@ def test_color_enabled_is_off_on_a_dumb_terminal_as_git_decides(repo: Git) -> No
 
 
 def test_color_enabled_raises_for_a_value_git_cant_read(repo: Git) -> None:
-    repo.run("config", "color.stack", "maybe")
+    repo.write_configs(ConfigSet("color.stack", "maybe"))
 
     with pytest.raises(GitError, match="bad boolean config value 'maybe' for 'color.stack'"):
         color_enabled(repo, "color.stack", stdout_is_tty=True)

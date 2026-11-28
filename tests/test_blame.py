@@ -2,15 +2,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import rev
 
 from git_client import (
     BlameLine,
     BlameRequest,
+    ConfigSet,
     Git,
     GitError,
     UnknownRevisionError,
     blame,
     hash_blobs,
+    write_commit,
 )
 from git_client.client import CLIENT_TIMEOUT, Timeout
 from git_client.testing import FakeGit, GitCall
@@ -31,9 +34,7 @@ def make_history(git: Git) -> None:
     def commit(name: str, *entries: tuple[bytes, bytes], parent: str = "") -> None:
         listing = b"".join(b"100644 blob %s\t%s\0" % (id, path) for path, id in entries)
         tree = git.run_bytes("mktree", "-z", input=listing).decode().strip()
-        git.run(
-            "tag", name, git.run("commit-tree", tree, "-m", name, *(["-p", parent] * bool(parent)))
-        )
+        git.run("tag", name, write_commit(git, tree, [parent] if parent else [], f"{name}\n"))
 
     commit("c1", (b"f", f1), (b"bin", binary))
     commit("c2", (b"f", f2), (b"bin", binary), parent="c1")
@@ -46,7 +47,7 @@ def history(repo_from: RepoFrom) -> Git:
 
 
 def ids(git: Git) -> tuple[str, str, str]:
-    c1, c2, c3 = git.run("rev-parse", "c1", "c2", "c3").split()
+    c1, c2, c3 = (rev(git, name) for name in ("c1", "c2", "c3"))
     return c1, c2, c3
 
 
@@ -95,7 +96,7 @@ def test_blame_ignores_only_the_revisions_asked_for(history: Git, tmp_path: Path
     c1, c2, _ = ids(history)
     ignored = tmp_path / "ignored"
     ignored.write_text(c2 + "\n", encoding="utf-8")
-    history.run("config", "blame.ignoreRevsFile", str(ignored))
+    history.write_configs(ConfigSet("blame.ignoreRevsFile", str(ignored)))
 
     [lines] = blame(history, [BlameRequest("f", "c2")])
     [past] = blame(history, [BlameRequest("f", "c2", ignore_revs_file=ignored)])

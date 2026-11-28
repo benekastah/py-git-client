@@ -2,17 +2,23 @@ from collections.abc import Callable
 from functools import partial
 
 import pytest
+from conftest import rev
 
 from git_client import (
     Git,
     GitError,
     ReadOnlyGit,
+    RefUpdate,
+    Revisions,
     UnknownRevisionError,
     WrongTypeError,
+    commits,
     fork_point,
     independent,
     is_ancestor,
     merge_bases,
+    update_refs,
+    write_commit,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -36,12 +42,12 @@ def make_graph(git: Git) -> None:
         ("t1", ["u1"]),
         ("u2", ["main"]),
     ]:
-        flags = [arg for parent in parents for arg in ("-p", commits.get(parent, parent))]
-        commits[name] = git.run("commit-tree", *flags, "-m", name, "main^{tree}")
+        ids = [commits.get(parent, parent) for parent in parents]
+        commits[name] = write_commit(git, "main^{tree}", ids, f"{name}\n")
     refs = {"a": "a2", "b": "b1", "p": "p", "q": "q", "o": "o", "up": "u1", "topic": "t1"}
     for ref, commit in refs.items():
-        git.run("update-ref", f"refs/heads/{ref}", commits[commit])
-    git.run("update-ref", "refs/heads/up", commits["u2"])
+        update_refs(git, [RefUpdate(f"refs/heads/{ref}", commits[commit])])
+    update_refs(git, [RefUpdate("refs/heads/up", commits["u2"])])
 
 
 @pytest.fixture
@@ -51,7 +57,7 @@ def graph(repo_from: RepoFrom) -> Git:
 
 def message(git: Git, name: str) -> str:
     """The subject of the commit `name` names."""
-    return git.run("log", "-1", "--format=%s", name)
+    return commits(git, Revisions(name), max_count=1)[0].subject
 
 
 def test_is_ancestor_asks_one_merge_base_per_pair(graph: Git, git_calls: list[GitCall]) -> None:
@@ -162,12 +168,12 @@ def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git
 
 
 def test_a_name_starting_with_a_dash_is_a_revision(graph: Git) -> None:
-    graph.run("update-ref", "refs/heads/-x", "a")
+    update_refs(graph, [RefUpdate("refs/heads/-x", "a")])
 
     assert is_ancestor(graph, "main", "-x")
     assert messages(graph, merge_bases(graph, "-x", "b")) == ["first"]
     assert len(independent(graph, "-x", "main")) == 1
-    assert fork_point(graph, "-x", "a") == graph.run("rev-parse", "a")
+    assert fork_point(graph, "-x", "a") == rev(graph, "a")
 
 
 @pytest.mark.parametrize("ask", ASKS)

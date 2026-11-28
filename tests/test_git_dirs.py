@@ -10,6 +10,7 @@ from git_client import (
     GitCache,
     NotARepositoryError,
     ReadOnlyGit,
+    commit,
     git_common_dir,
     git_dir,
     git_paths,
@@ -86,7 +87,7 @@ def add_submodule(repo: Git) -> None:
     module = Path(repo.directory).parent / "module"
     repo.run("clone", "--quiet", repo.directory, str(module))
     repo.run("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(module), "mod")
-    repo.run("commit", "--quiet", "-m", "add mod")
+    commit(repo, "add mod", quiet=True)
 
 
 def test_a_submodule(repo_from: RepoFrom) -> None:

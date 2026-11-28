@@ -5,10 +5,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import rev
 
 from git_client import (
     Arg,
     CatFile,
+    ConfigSet,
     Git,
     GitCache,
     ReadOnlyGit,
@@ -54,7 +56,7 @@ def client(request: pytest.FixtureRequest, repo: Git) -> ReadOnlyGit:
 
 def typed_reads(git: ReadOnlyGit, repo: Git) -> None:
     """Every read a ReadOnlyGit offers, through `git`, each as `repo`'s git answers it."""
-    head = repo.run("rev-parse", "HEAD")
+    head = rev(repo, "HEAD")
     assert resolve(git, "HEAD")[0] == head
     ident = repo.run("var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
     assert (git.var("GIT_AUTHOR_IDENT") or "").rsplit(" ", 2)[0] == ident
@@ -182,7 +184,7 @@ def fsmonitor(repo: Git, tmp_path: Path) -> Path:
         "import sys\nopen(sys.argv[1], 'w').close()\nsys.stdout.write('\\0/\\0')\n",
         encoding="utf-8",
     )
-    repo.run("config", "core.fsmonitor", python_command(script, ran))
+    repo.write_configs(ConfigSet("core.fsmonitor", python_command(script, ran)))
     return ran
 
 
@@ -190,7 +192,7 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
     repo: Git, fsmonitor: Path
 ) -> None:
     reader = ReadOnlyGit(repo.directory)
-    blob = repo.run("rev-parse", ":a")
+    blob = rev(repo, ":a")
     fsmonitor.unlink()
 
     assert resolve(reader, ":a")[0] == blob
@@ -206,8 +208,8 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
 @pytest.mark.needs_git(2, 45, reason="for GIT_NO_LAZY_FETCH")
 def test_in_a_partial_clone_a_read_only_client_fetches_no_missing_object(repo: Git) -> None:
     origin = Path(repo.directory)
-    repo.run("config", "uploadpack.allowFilter", "true")
-    blob = repo.run("rev-parse", "HEAD:a")
+    repo.write_configs(ConfigSet("uploadpack.allowFilter", "true"))
+    blob = rev(repo, "HEAD:a")
     clone = origin.parent / "clone"
     url = origin.as_uri()
     Git(origin.parent).run("clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone")
