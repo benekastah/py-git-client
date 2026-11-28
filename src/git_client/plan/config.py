@@ -3,14 +3,21 @@
 # The plan and its nodes share their outcomes (_done, _error, _set...), private to the package.
 # pyright: reportPrivateUsage=false
 
-import re
-from collections.abc import Callable, Generator, Hashable, Iterable, Sequence
+from collections.abc import Generator, Hashable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Self, cast, override
+from typing import TYPE_CHECKING, Self, override
 
-from git_client.batch import CONFIG_LIST, config_entries
-from git_client.client import Started, decode, error_from, stdout_of
+from git_client.batch import (
+    CONFIG_LIST,
+    ConfigType,
+    config_entries,
+    config_values_arguments,
+    config_values_from,
+)
+from git_client.batch import ConfigValue as TypedValue
+from git_client.client import Started, stdout_of
 from git_client.config_file import ConfigChange, ConfigResult
+from git_client.errors import GitError
 from git_client.plan.nodes import Effect, Map, Node, lift
 from git_client.plan.resources import CONFIG, Resource
 
@@ -66,6 +73,11 @@ class ConfigValue(Node[str | None]):
         `default`. It reads nothing until the plan runs."""
         return TypedConfig(self.key, "int", default)
 
+    def as_type(self, type: ConfigType) -> TypedConfig[TypedValue | None]:
+        """A node of the value as git reads `type` (any of `config_values`'s), or None if
+        it's not set. It reads nothing until the plan runs."""
+        return TypedConfig[TypedValue | None](self.key, type, None)
+
     def or_default(self, default: str) -> Node[str]:
         """A node of the value, or `default` if it's not set."""
 
@@ -75,24 +87,17 @@ class ConfigValue(Node[str | None]):
         return Map(value_or_default, self)
 
 
-# What git prints for each of TypedConfig's types, to the value.
-_PARSERS: dict[str, Callable[[str], object]] = {"bool": lambda text: text == "true", "int": int}
-
-# The characters special in a POSIX extended regular expression.
-_ERE_SPECIAL = re.compile(r"[.\[\\()*+?{|^$]")
-
-
 @dataclass(frozen=True, eq=False)
 class TypedConfig[T](Node[T]):
-    """A config key's value as git reads a `git_type` ("bool" or "int": `git config --type`),
-    or `default` if it's not set: made by `ConfigValue.as_bool` and `as_int`. The
-    TypedConfigs of one type that run at once are read by one `git config --type=<type>
-    --get-regexp`, whose pattern matches their keys alone (in the form git prints, as
-    ConfigValue's): git, not Python, reads the config syntax. A value of a key's that isn't
-    one (a bool "maybe") fails the whole group."""
+    """A config key's value as git reads a `git_type` (`git config --type`, as
+    `config_values` reads it), or `default` if it's not set: made by `ConfigValue.as_bool`,
+    `as_int` and `as_type`. The TypedConfigs of one type that run at once are read by one
+    `config_values` process: git, not Python, reads the config syntax. A value git can't
+    read as the type fails that process for all of them: then each is read alone (a process
+    each, only then), so only its own read fails, as in program order."""
 
     key: Node[str]
-    git_type: str
+    git_type: ConfigType
     default: T
 
     @override
@@ -114,22 +119,33 @@ class TypedConfig[T](Node[T]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
-        keys = dict.fromkeys(node.key.get() for node in nodes)
-        pattern = "|".join(_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)
-        git_type = nodes[0].git_type
-        args = ["config", "-z", f"--type={git_type}", "--get-regexp", f"^({pattern})$"]
+        keys = list(dict.fromkeys(node.key.get() for node in nodes))
+        args = config_values_arguments(keys, nodes[0].git_type)
         with Started(plan.git, *args) as started:
             yield
             result = started.result()
-        if result.returncode not in (0, 1):  # 1: none of them is set
-            raise error_from(args, result)
-        typed: dict[str, str] = {}
-        for entry in decode(result.stdout).split("\0"):
-            key, _, value = entry.partition("\n")
-            typed[key] = value  # the last one wins, as in `git config --get`
+        try:
+            values = config_values_from(args, result, keys, nodes[0].git_type)
+        except GitError:
+            if len(nodes) == 1:
+                raise
+            for node in nodes:
+                try:
+                    node._give(node._read_alone(plan))
+                except GitError as error:
+                    node._fail(error)
+            return
         for node in nodes:
-            key = node.key.get()
-            node._set(cast(T, _PARSERS[git_type](typed[key])) if key in typed else node.default)
+            node._give(values[node.key.get()])
+
+    def _read_alone(self, plan: Plan) -> TypedValue | None:
+        keys = [self.key.get()]
+        args = config_values_arguments(keys, self.git_type)
+        with Started(plan.git, *args) as started:
+            return config_values_from(args, started.result(), keys, self.git_type)[keys[0]]
+
+    def _give(self, value: TypedValue | None) -> None:
+        self._set(self.default if value is None else value)
 
 
 class WriteConfig(Effect[ConfigResult]):

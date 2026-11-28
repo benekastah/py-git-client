@@ -2,6 +2,7 @@
 
 import os
 import re
+import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -163,12 +164,26 @@ def config_values(
     one (e.g. "nosection")."""
     if not keys:
         return {}
+    args = config_values_arguments(keys, type)
+    return config_values_from(args, read_process(git, *args, capture_output=True), keys, type)
+
+
+def config_values_arguments(keys: Sequence[str], type: ConfigType | None) -> tuple[str, ...]:
+    """git's arguments for `config_values` (see there), for one or more keys."""
     # git lowercases the pattern up to its first "." and after its last, to find a key given
     # in any case: `.{0}`, matching nothing, takes those, so every key is matched as it is.
     escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)
     pattern = "^.{0}(" + "|".join(escaped) + ").{0}$"
-    args = ("config", "-z", *([f"--type={type}"] if type else []), "--get-regexp", pattern)
-    result = read_process(git, *args, capture_output=True)
+    return ("config", "-z", *([f"--type={type}"] if type else []), "--get-regexp", pattern)
+
+
+def config_values_from(
+    args: Sequence[str],
+    result: subprocess.CompletedProcess[bytes],
+    keys: Sequence[str],
+    type: ConfigType | None,
+) -> dict[str, ConfigValue | None]:
+    """`config_values`'s answer, from the finished process of its `args`."""
     found: dict[str, ConfigValue | None] = dict.fromkeys(keys)
     if result.returncode == 1 and not result.stdout and not result.stderr:
         return found  # git found none of them

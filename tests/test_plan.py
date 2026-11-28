@@ -298,18 +298,39 @@ def test_git_reads_typed_config_with_one_process_per_type(
     bools, ints = sorted(git_calls, key=lambda call: call[2])
     assert bools[:4] == ["config", "-z", "--type=bool", "--get-regexp"]
     assert bools[4].count(r"example\.yes") == 1
-    assert ints == ["config", "-z", "--type=int", "--get-regexp", r"^(example\.size)$"]
+    assert ints == ["config", "-z", "--type=int", "--get-regexp", r"^.{0}(example\.size).{0}$"]
 
 
-def test_a_value_git_cant_type_fails_its_group(repo: Git) -> None:
-    repo.run("config", "example.flag", "maybe")
-    plan = Plan(repo)
-    flag = plan.add(ConfigValue("example.flag").as_bool())
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_value_git_cant_type_fails_its_read_alone(repo: Git, reorder: bool) -> None:
+    repo.run("config", "example.bad", "maybe")
+    repo.run("config", "example.good", "yes")
+    plan = Plan(repo, reorder=reorder)
+    bad = plan.add(ConfigValue("example.bad").as_bool())
+    good = plan.add(ConfigValue("example.good").as_bool())
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
-    assert raised.value.node is flag
+
+    assert set(raised.value.failures) == {bad}
     assert isinstance(raised.value.__cause__, GitError)
+    assert good.get() is True
+
+
+def test_config_reads_as_every_type_git_reads(repo: Git) -> None:
+    for key, value in [("size", "1k"), ("when", "never"), ("both", "7"), ("dir", "~/x")]:
+        repo.run("config", f"example.{key}", value)
+    plan = Plan(repo)
+    size = plan.add(ConfigValue("example.size").as_type("int"))
+    when = plan.add(ConfigValue("example.when").as_type("expiry-date"))
+    both = plan.add(ConfigValue("example.both").as_type("bool-or-int"))
+    path = plan.add(ConfigValue("example.dir").as_type("path"))
+    unset = plan.add(ConfigValue("example.unset").as_type("bool-or-str"))
+
+    plan.execute()
+
+    assert (size.get(), when.get(), both.get(), unset.get()) == (1024, 0, 7, None)
+    assert path.get() == Path(repo.run("config", "--type=path", "example.dir"))
 
 
 def test_pushes_to_a_remote_are_one_push_each_branch_alone_and_forced_as_asked(
