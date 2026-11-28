@@ -6,7 +6,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 
-from git_client.client import CLIENT_TIMEOUT, ReadOnlyGit, Timeout, decode, encode, read_output
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    EnvValue,
+    ReadOnlyGit,
+    Timeout,
+    decode,
+    encode,
+    read_output,
+)
 from git_client.errors import GitError
 from git_client.performance import record_read
 
@@ -213,9 +221,19 @@ def raw_datetime(date: str) -> datetime | None:
 
 def _rev_list(git: ReadOnlyGit, revisions: Revisions, *options: str, timeout: Timeout) -> bytes:
     """What `git rev-list` printed for `revisions`, with `options`."""
+    walk, input, env = walk_arguments(revisions)
+    return read_output(git, "rev-list", *options, *walk, input=input, env=env, timeout=timeout)
+
+
+def walk_arguments(
+    revisions: Revisions,
+) -> tuple[tuple[str, ...], bytes, dict[str, EnvValue] | None]:
+    """The options, ending with `--` and the paths, the stdin and the environment with which
+    a command that walks revisions as `git rev-list` does (rev-list, log) walks `revisions`."""
+    options: tuple[str, ...] = ("--stdin",)
     if revisions.cherry_pick:
         lines = [f"{revisions.exclude[0]}...{revisions.include[0]}"]
-        options = ("--cherry-pick", "--right-only", *options)
+        options += ("--cherry-pick", "--right-only")
     else:
         lines = [*revisions.include, *(f"^{name}" for name in revisions.exclude)]
     switches = {
@@ -235,18 +253,11 @@ def _rev_list(git: ReadOnlyGit, revisions: Revisions, *options: str, timeout: Ti
     # Paths after "--", each marked to be taken from the top and literally, with what would
     # otherwise take the marks as part of the name, or match other cases, turned off.
     paths = [f":(top,literal){path}" for path in revisions.paths]
-    env = {"GIT_LITERAL_PATHSPECS": "0", "GIT_ICASE_PATHSPECS": "0"} if paths else None
-    return read_output(
-        git,
-        "rev-list",
-        "--stdin",
-        *options,
-        "--",
-        *paths,
-        input=b"".join(encode(line) + b"\n" for line in lines),
-        env=env,
-        timeout=timeout,
+    env: dict[str, EnvValue] | None = (
+        {"GIT_LITERAL_PATHSPECS": "0", "GIT_ICASE_PATHSPECS": "0"} if paths else None
     )
+    input = b"".join(encode(line) + b"\n" for line in lines)
+    return (*options, "--", *paths), input, env
 
 
 @record_read("git")

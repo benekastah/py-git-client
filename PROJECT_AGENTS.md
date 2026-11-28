@@ -25,7 +25,9 @@ the shape of the code or a rule here changes.
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: reads and writes that each take one git process, but `resolve`,
-  which takes one more after each name cat-file exits on.
+  which takes one more after each name cat-file exits on, and `patch_ids`, which takes one `git
+  patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
+  diff-tree -p --stdin` for the diffs).
 - `src/git_client/history.py`: `commits`, `count` and `any_commit`, a `git rev-list` each for
   the commits a `Revisions` describes, parsed into `Commit`s; and `reflogs`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s.
@@ -33,7 +35,8 @@ the shape of the code or a rule here changes.
   `fork_point`, each one `git merge-base`.
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
   --stdin` for many diffs, after a CatFile resolves their names; and `tree_entries`, a `git
-  ls-tree -z`.
+  ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
+  splitting at headers) are `patch_ids`' too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
 - `src/git_client/merging.py`: `merge_trees`, many `git merge-tree --write-tree` in one
   process.
