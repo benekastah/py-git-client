@@ -23,6 +23,7 @@ from git_client.batch import (
     patch_ids,
     refs,
     resolve,
+    toplevel,
     update_refs,
 )
 from git_client.branches import (
@@ -262,6 +263,7 @@ __all__ = [
     "status",
     "stripspace",
     "switch",
+    "toplevel",
     "tree_entries",
     "update_refs",
     "valid_branch_name",

@@ -29,6 +29,7 @@ from git_client import (
     patch_ids,
     printable,
     refs,
+    toplevel,
     update_refs,
 )
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
@@ -1176,3 +1177,42 @@ def test_git_paths_and_head_raises_for_a_failure_that_is_not_an_unborn_head(
 
     with pytest.raises(GitError):
         git_paths_and_head(git, "HEAD")
+
+
+def resolved_toplevel(git: ReadOnlyGit) -> Path | None:
+    """toplevel(git), resolved (Windows' temporary directory can have short names)."""
+    found = toplevel(git)
+    return None if found is None else found.resolve()
+
+
+def test_toplevel_is_the_worktrees_top_wherever_git_knows_one(tmp_path: Path) -> None:
+    git = Git(tmp_path)
+    git.run("init", "--quiet", "--bare", "bare")
+    git.run("init", "--quiet", "checkout")
+    top = (tmp_path / "checkout").resolve()
+    (top / "sub").mkdir()
+    outside = {"GIT_DIR": str(top / ".git"), "GIT_WORK_TREE": str(top)}
+
+    assert resolved_toplevel(Git(top)) == top
+    assert resolved_toplevel(Git(top / "sub").read_only()) == top
+    assert resolved_toplevel(Git(tmp_path / "bare", env=outside)) == top  # outside it
+    # None where git knows no worktree: a bare repository, or a git directory.
+    assert toplevel(Git(tmp_path / "bare")) is None
+    assert toplevel(Git(top / ".git")) is None
+
+
+def test_toplevel_raises_where_git_fails(tmp_path: Path) -> None:
+    (tmp_path / "plain").mkdir()
+    with pytest.raises(NotARepositoryError):
+        toplevel(Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)}))
+    git = FakeGit()
+    git.respond(["rev-parse"], stderr="fatal: bad config line 1\n", returncode=128)
+    with pytest.raises(GitError, match="bad config"):
+        toplevel(git)
+
+
+def test_toplevel_is_kept_in_a_cache(repo: Git, git_calls: list[GitCall]) -> None:
+    git = Git(repo.directory, cache=GitCache())
+
+    assert toplevel(git) == toplevel(git.read_only()) == toplevel(Git(repo.directory))
+    assert len(git_calls) == 2  # the cached client's once, and the other's

@@ -808,7 +808,7 @@ class ReadOnlyGit:
     library's reads alone, each a command the library fixes: `var`, `prefix`, `cdup` and
     `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `refs`, `config`,
     `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`,
-    `git_common_dir`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`,
+    `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`,
     `merge_bases`, `independent`, `fork_point`, `changed_paths`, `line_changes`, `tree_entries`,
     `status`, `worktrees`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),

@@ -60,6 +60,7 @@ from git_client import (
     merge_file,
     refs,
     resolve,
+    toplevel,
     update_refs,
 )
 
@@ -143,6 +144,9 @@ head_file, hooks = git_paths(git, "HEAD", "hooks")
 # and the common one, with the refs, objects and config. Both can be cached (see "Caching").
 # NotARepositoryError if there's no repository.
 own, common = git_dir(git), git_common_dir(git)
+# The worktree's top, as git names it (absolute, symlinks resolved); None in a bare repository
+# or a git directory. A process of its own (cached).
+top = toplevel(git)
 
 # Blobs: as they are (no filters or line-ending conversion), written, with one process...
 [raw] = hash_blobs(git, [b"one\r\n"])
@@ -812,9 +816,9 @@ operations' `--continue`.
 ### Caching
 
 By default, a client asks Git for repository metadata on each call. Pass `cache=GitCache()`
-to reuse `prefix()`, `cdup()`, `object_id_length()`, `git_paths`, `git_dir` and
-`git_common_dir`. A cache miss can fill in other metadata in the same `git rev-parse`.
-`git_paths_and_head` can fill the cache and always reads HEAD afresh.
+to reuse `prefix()`, `cdup()`, `object_id_length()`, `git_paths`, `git_dir`,
+`git_common_dir` and `toplevel`. A cache miss can fill in other metadata in the same `git
+rev-parse`. `git_paths_and_head` can fill the cache and always reads HEAD afresh.
 
 ```python
 from git_client import Git, GitCache
@@ -842,9 +846,10 @@ A tool that only reads can show that it does with a `ReadOnlyGit`, which takes t
 arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
 and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `config`,
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
-`git_common_dir`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`, `line_changes`,
-`tree_entries`, `status`, `worktrees` and `CatFile`. It has no public way to run a command of
-the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process` or `popen`,
+`git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`,
+`line_changes`, `tree_entries`, `status`, `worktrees` and `CatFile`. It has no public way to
+run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
+`process` or `popen`,
 which are `Git`'s. So it can't be asked to write: the library doesn't try to tell from a command
 line whether git would write (that's git's to decide, and it has no read-only mode to ask), it
 just doesn't take one. `Git` extends it, so a function that only reads takes a `ReadOnlyGit` and

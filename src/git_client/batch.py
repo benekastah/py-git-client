@@ -634,6 +634,36 @@ def git_common_dir(git: ReadOnlyGit) -> Path:
     return _git_dirs(git)[1]
 
 
+# What `rev-parse --show-toplevel` says where git knows no worktree (a bare repository, or a
+# git directory).
+_NO_WORK_TREE = re.compile(r"^fatal: this operation must be run in a work tree$", re.MULTILINE)
+
+
+@record_read("git")
+def toplevel(git: ReadOnlyGit) -> Path | None:
+    """The top of the client's worktree, as `git rev-parse --show-toplevel` prints it: an
+    absolute path, with symlinks resolved, also where the directory is outside the worktree
+    git knows (e.g. GIT_WORK_TREE names it); None where git knows none (a bare repository, or
+    a git directory). Raises GitError if git fails otherwise (e.g. NotARepositoryError).
+
+    One process of its own, as git fails `--show-toplevel` where it knows no worktree, which
+    would fail the other questions asked with it (see `cdup()`); with a cache, kept for the
+    client's location."""
+    where = location(git)
+    if (known := recall_where(git, where, "--show-toplevel")) is not None:
+        found = known["--show-toplevel"]
+    else:
+        asked = asking(git)
+        args = ("rev-parse", "--show-toplevel")
+        result = read_process(git, *args, capture_output=True)
+        if result.returncode != 0 and _NO_WORK_TREE.search(decode(result.stderr)):
+            found = b""
+        else:
+            found = stdout_of(args, result).removesuffix(b"\n")
+        remember_where(git, where, {"--show-toplevel": found}, asked)
+    return Path(os.fsdecode(found)) if found else None
+
+
 def _git_dirs(git: ReadOnlyGit) -> tuple[Path, Path]:
     """The client's own and common git directories (see git_dir)."""
     found = ask_where(git, location(git), DIR_QUESTIONS, CLIENT_TIMEOUT)

@@ -137,6 +137,12 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
+  it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
+  process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`
+  (`git_stack/git.py:1069`, and the pygit2 guess before it, `1060-1067`); move-forward, its
+  `quiet_git(cwd, "rev-parse", "--show-toplevel")` (`src/move_forward/asking.py:218`),
+  catching `NotARepositoryError` outside any repository.
 - `write_trees(git, trees, *, missing=False)` writes many trees, each a list of `TreeEntry`s
   (one name each, in any order), with one `git mktree -z --batch`, and `write_commit(git, tree,
   parents, message, *, author=None, committer=None, sign=False)` a commit with one `git
