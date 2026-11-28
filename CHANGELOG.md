@@ -176,14 +176,20 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `f"{commit.short_id} {commit.subject}"`. For ids without a walk, `Revisions(ids,
   no_walk=True)`: `rev-parse --short` takes one id per process.
 - `refs(..., short_names=True)` gives each `Ref` a `short_name` and an `upstream_short_name`
-  ("" with no upstream), as git shortens them for showing (`%(refname:short)`,
-  `%(upstream:short)`: "heads/v1" where a tag is named v1 too), in the same process.
-  git-stack's `rev-parse --abbrev-ref <branch>@{upstream}` (`git_stack/core.py:991`, `1153`,
-  `1275`, `git_stack/stack.py:931`) becomes `refs(git, f"refs/heads/{branch}",
-  short_names=True)[f"refs/heads/{branch}"].upstream_short_name` (`""` where `check=False`
-  gave ""). Its `symbolic-ref --short refs/remotes/<remote>/HEAD` (`git_stack/stack.py:1036`)
-  needs nothing new: `Ref.symref` gives the full name it then strips. Keep full names for
-  anything but showing: git's short name of a ref can change when another ref is made.
+  ("" only where no upstream is configured), as git shortens them for showing
+  (`%(refname:short)`, `%(upstream:short)`: "heads/v1" where a tag is named v1 too), in the
+  same process. git-stack's `rev-parse --abbrev-ref <branch>@{upstream}`
+  (`git_stack/core.py:991`, `1153`, `1275`, `git_stack/stack.py:931`) becomes `refs(git,
+  f"refs/heads/{branch}", short_names=True)[f"refs/heads/{branch}"].upstream_short_name`.
+  Unlike `rev-parse`, which fails (128) for an upstream whose ref is gone, it names a gone
+  upstream too ("origin/gone"): a tool that wants the old result also passes `track=True` and
+  takes `ref.track.gone` as "". `core.py:991` and `1275` run only once the upstream resolves
+  (`rev`, `remote_branch`), so they don't depend on it; `stack.py:931` (whether a renamed
+  branch keeps its upstream) and `1153` (no trunk upstream) read "" from `check=False` for a
+  gone one, so they do. Its `symbolic-ref --short refs/remotes/<remote>/HEAD`
+  (`git_stack/stack.py:1036`) needs nothing new: `Ref.symref` gives the full name it then
+  strips. Keep full names for anything but showing: git's short name of a ref can change when
+  another ref is made.
 - `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
   it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
   process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`
