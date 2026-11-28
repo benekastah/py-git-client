@@ -7,13 +7,14 @@ the shape of the code or a rule here changes.
 ## Shape of the code
 
 - `src/git_client/client.py`: `ReadOnlyGit`, which offers only the library's reads (commands
-  it fixes), `Git`, which extends it with the commands of the caller's (`run`, `process`,
-  ...), and `find_git`; `start_process` and `start_popen`, where every git process starts,
+  it fixes), `Git`, which extends it with runners for a caller's command line (`run`, `run_bytes`,
+  `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `start_process` and
+  `start_popen`, where every git process starts,
   and `read_process`, `read_popen` and `read_output`, which the reads run through; and
   `GitCache`, the opt-in repository metadata store shared across clients. When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
-  (`where_questions`, `read_where`, `ask_where`). `Git.run` and `Git.run_bytes`, the
-  raw runners, are still public until every operation is typed.
+  (`where_questions`, `read_where`, `ask_where`). Those raw runners are still
+  public until every operation is typed.
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
 - `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids (the only
@@ -71,9 +72,10 @@ the shape of the code or a rule here changes.
   default install needs only the standard library.
 - **pygit2 where it behaves as git does; a git subprocess where it doesn't.** Use pygit2
   (libgit2) only where its behavior is the same as git's, proven by differential tests
-  against real git: for reads, and for writes only where no difference is expected. Use a git
+  against real git: for reads, and for writes only where no difference is expected. pygit2
+  is an opt-in extra, so every operation keeps a git-process path. Use a git
   subprocess wherever it would differ: the network (push, fetch), hooks (libgit2 runs none,
-  and ours are never skipped; checking in Python that none is installed would itself
+  and hooks are never skipped; checking in Python that none is installed would itself
   reimplement git), signing, filters, merge strategy (libgit2's merge isn't merge-ort), and
   anything that depends on git config semantics (`--fork-point`, `status`). So a write that
   can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge, rebase,
@@ -90,7 +92,8 @@ the shape of the code or a rule here changes.
   around (`push` takes `PushUpdate`s and `atomic=...`, not refspecs and `--atomic`). They
   return parsed results, from plumbing or documented machine-readable formats, covering the
   fields consumers need and extended as they need more. The raw runners (`Git.run`,
-  `Git.run_bytes`) become private once every operation is typed.
+  `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`) become private once
+  every operation is typed.
 - **Every typed function that git can batch batches.** Its signature always accepts one or
   more of the thing that can be batched (a sequence parameter; results keyed by or ordered
   like the input), never one function for the single case and another for the batch case.
@@ -99,10 +102,10 @@ the shape of the code or a rule here changes.
   `merge-tree --stdin`, `update-ref --stdin`, `cat-file --batch`, `mktree --batch`,
   `branch -d` with many names, `fetch --multiple` for many remotes or groups, not
   refspecs), use it; where git has no batch form, the function takes one item and callers
-  run more processes, which is fine.
+  run more processes, which is fine. Existing single-case functions are merged as they are
+  touched (a shape-audit PR is planned).
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
-  especially the fewest git subprocesses. (The plan, `src/git_client/plan`, isn't on `main`
-  yet.)
+  especially the fewest git subprocesses.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
@@ -120,12 +123,13 @@ the shape of the code or a rule here changes.
   saying what a tool must change for it (e.g. an override's new signature). Before
   `dev.py release`, a PR puts the date in place of "unreleased"; the release's PR to the next
   version adds that version's section.
-- **A ReadOnlyGit offers no public way to run a command of the caller's**: it can't be asked
+- **A ReadOnlyGit offers no public way to run a command of the caller's** (and, once the
+  raw runners are private, neither does a Git): it can't be asked
   to write because it takes no command line, not because the library judges one. A function that
   takes a ReadOnlyGit uses fixed libgit2 reads or runs only commands the library fixes,
   through `read_process`, `read_popen` or `read_output` (a ReadOnlyGit's private `_process`
   and `_popen`, which on a Git call its public `process` and `popen`, so a subclass's
-  override sees every process). A function that runs a command it's given takes a Git.
+  override sees every process). Until then, a function that runs a command it's given takes a Git.
 - **Every git process starts in `start_process`** (or `start_popen` for one that answers
   requests), which `Git.process`, `Git.popen` and a ReadOnlyGit's reads call, so the way git
   is started stays the quickest each system allows, a client whose `stopping` says so starts
