@@ -138,7 +138,7 @@ class WriteConfig(Effect[ConfigResult]):
 
     def __init__(self, change: ConfigChange, *, after: Iterable[Node[object]] = ()) -> None:
         self.change = change
-        self.after = list(after)
+        super().__init__(after)
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:

@@ -63,21 +63,27 @@ class Plan:
         self.atomic_pushes = atomic_pushes
         self.reorder = reorder
         self._started: list[Started] = []
-        self.ops: list[Node[object]] = []
+        self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
         self._key: dict[Node[object], Hashable] = {}
         self._order: list[Node[object]] = []
         self._position: dict[Node[object], int] = {}
 
+    @property
+    def ops(self) -> tuple[Node[object], ...]:
+        """The ops added, in order."""
+        return tuple(self._ops)
+
     def add[N: Node[object]](self, op: N) -> N:
         """Add `op` (and so what it reads) to the plan, after what's there, and give it
         back."""
-        self.ops.append(op)
+        self._ops.append(op)
         return op
 
     def sequence[N: Effect[object]](self, *ops: N) -> tuple[N, ...]:
-        """Add `ops`, each to run after the one before it: never in the same group, nor at
-        the same time."""
+        """Add `ops`, each to run after the one before it (added to its `after`, so to the
+        node's own: in any other plan it's in too): never in the same group, nor at the same
+        time."""
         for before, op in itertools.pairwise(ops):
             op.after.append(before)
         for op in ops:
@@ -90,7 +96,7 @@ class Plan:
         before it already. Raises graphlib.CycleError if nodes read each other."""
         order: list[Node[object]] = []
         placed: set[Node[object]] = set()
-        for op in self.ops:
+        for op in self._ops:
             if op in placed:
                 continue
             stack = [(op, iter(op.inputs()))]

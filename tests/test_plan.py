@@ -120,6 +120,7 @@ def test_graph_crawls_a_diamond_once_and_runs_it_in_order(repo: Git) -> None:
     plan = Plan(repo)
     plan.add(top)
 
+    assert plan.ops == (top,)  # a tuple: add() is the way to change it
     assert plan.order() == [base, left, right, top]
     plan.execute()
     assert sorted(ran[:2]) == ["left", "right"]
@@ -403,7 +404,8 @@ class SetConfig(Effect[None]):
         after: Iterable[Node[object]] = (),
         events: list[str] | None = None,
     ) -> None:
-        self.key, self.value, self.after = key, value, list(after)
+        super().__init__(after)
+        self.key, self.value = key, value
         self.events = [] if events is None else events
 
     @override
@@ -621,7 +623,8 @@ class MoveRef(Effect[None]):
     """Points a ref of the repository at `to`: declares that it writes it."""
 
     def __init__(self, ref: str, to: str, after: Iterable[Node[object]] = ()) -> None:
-        self.ref, self.to, self.after = ref, to, list(after)
+        super().__init__(after)
+        self.ref, self.to = ref, to
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
@@ -672,7 +675,8 @@ class Put(Effect[int]):
     def __init__(
         self, cells: dict[str, int], name: Node[str], source: Node[int], after: list[Node[object]]
     ) -> None:
-        self.cells, self.name, self.source, self.after = cells, name, source, after
+        super().__init__(after)
+        self.cells, self.name, self.source = cells, name, source
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
@@ -702,7 +706,8 @@ class Take(Effect[int]):
     """A cell's value; takes run as one group."""
 
     def __init__(self, cells: dict[str, int], name: str, after: list[Node[object]]) -> None:
-        self.cells, self.name, self.after = cells, name, after
+        super().__init__(after)
+        self.cells, self.name = cells, name
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
@@ -731,7 +736,8 @@ class Stamp(Effect[int]):
     def __init__(
         self, cells: dict[str, int], name: str, value: int, after: list[Node[object]]
     ) -> None:
-        self.cells, self.name, self.value, self.after = cells, name, value, after
+        super().__init__(after)
+        self.cells, self.name, self.value = cells, name, value
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
@@ -767,7 +773,7 @@ class Barrier(Effect[int]):
     """Declares nothing, so it may conflict with everything: 0."""
 
     def __init__(self, after: list[Node[object]]) -> None:
-        self.after = after
+        super().__init__(after)
 
     @override
     @classmethod
@@ -1408,7 +1414,8 @@ class SwitchHead(Effect[None]):
     declares that it writes HEAD."""
 
     def __init__(self, branch: str) -> None:
-        self.branch, self.after = branch, []
+        super().__init__()
+        self.branch = branch
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:

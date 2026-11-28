@@ -84,7 +84,7 @@ class Push(Effect[tuple[PushRef, ...]]):
         self.force = lift(force)
         self.lease = lift(lease)
         self.atomic = atomic
-        self.after = list(after)
+        super().__init__(after)
 
     @override
     def _reads(self) -> Iterable[Node[object]]:

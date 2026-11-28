@@ -210,9 +210,11 @@ class Map[T](Node[T]):
 
 class Effect[T](Node[T]):
     """A node that changes something, which can be ordered after other nodes with `after`,
-    on top of what it reads (see Plan.sequence)."""
+    on top of what it reads (see Plan.sequence). A subclass's constructor calls
+    `super().__init__(after)`."""
 
-    after: list[Node[object]]
+    def __init__(self, after: Iterable[Node[object]] = ()) -> None:
+        self.after = list(after)
 
     def _reads(self) -> Iterable[Node[object]]:
         return ()
