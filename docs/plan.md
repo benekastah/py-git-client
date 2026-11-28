@@ -166,16 +166,20 @@ than the read, which depends only on a process start dominating.
 
 For a plan of n nodes, each declaring r resources (few):
 
-- **A round is O(n² · r):** each node left is checked against every earlier node still
-  waiting (`Plan.conflicts`), comparing their resources.
-- **Rounds are usually few**, about one per write barrier, since most nodes batch; but a
-  fully conflicting chain takes one round per node, so the worst case is O(n³ · r): about
-  n³/6 checks against n processes.
+- **A round is O(n² · r) at worst:** each node left is checked against the earlier nodes
+  still waiting (`Plan.conflicts`, comparing their resources), up to the first that
+  conflicts.
+- **Rounds are usually few**, about one per write barrier, since most nodes batch. A chain
+  of nodes that each conflict with every other takes a round per node, but each node stops
+  at its first check: about n²/2 checks in all. The worst case is a chain where each node
+  conflicts only with the one before it (A writes x, B reads x and writes y, C reads y and
+  writes z...): a round per node, each node checking every one before it, about n³/6
+  checks against n processes, O(n³ · r).
 - `order()` is O(n + e) (e the inputs and `after=` edges); `state()` and `report()` are
   O(n); running a round adds O(n) Python work.
 
-At about 1 µs per check (an estimate, not measured), the checks of a fully conflicting
-serial chain cost more than its process starts on Linux (about 1 ms each) from n ≈ 80, and
+At about 1 µs per check (an estimate, not measured), the checks of that worst-case chain
+cost more than its process starts on Linux (about 1 ms each) from n ≈ 80, and
 more than the starts plus git's own run time (2 ms or more each) from n ≈ 110. On macOS and
 Windows, where a start costs 5 to 24 times more, that break-even is far higher. Typical plans
 (tens of nodes, most of them batching, so few rounds) are far below it. See the roadmap for

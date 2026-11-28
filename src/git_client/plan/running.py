@@ -92,9 +92,11 @@ class Plan:
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
     wins (reads hoisted into one batch, a remote's pushes in one), not the minimum. Each
-    round checks each node left against every one left before it, so a round costs O(n²)
-    for n nodes, and a plan O(n³) at worst over its rounds: fine for the hundreds of nodes
-    a tool's plan has, not for millions.
+    round checks each node left against the ones left before it, up to the first conflict,
+    so a round costs O(n²) for n nodes, and a plan O(n³) at worst over its rounds (a chain
+    of nodes each conflicting only with the one before it): fine for the tens of nodes a
+    tool's plan has; past about 80 nodes in that shape, the checks may cost more than the
+    processes (see docs/plan.md, Complexity).
 
     With `safe_hooks` (the default), hooks are taken to be well behaved: a node declares
     what git itself touches, and a hook its operation runs may change the worktree or index

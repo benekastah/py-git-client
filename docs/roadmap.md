@@ -17,9 +17,10 @@ is done, remove it in the same change. What's wrong with what's built is in
   compared only with earlier waiting nodes sharing a resource, keeping undeclared nodes
   (which conflict with everything) in a list of their own; hooks (`commute_class`) and
   tracking refs keep today's semantics. The randomized soundness tests are the oracle,
-  comparing the indexed rounds with today's. First, benchmark the per-check cost (fully
-  conflicting chains of 50, 100, 200 and 400 in-process fake nodes) to replace the 1 µs
-  estimate.
+  comparing the indexed rounds with today's. First, benchmark the per-check cost, with
+  in-process fake nodes in chains of 50, 100, 200 and 400 of both shapes: each node
+  conflicting with every other (about n²/2 checks), and each conflicting only with the one
+  before it (about n³/6), to replace the 1 µs estimate.
 - **Whether a plan should use threads.** Decide by the costs ([plan.md](plan.md), Planned:
   threads): a thread pays only where the blocking in-process work it overlaps (pygit2 calls
   that release the GIL, large disk reads: measure them first) weighs more than starting it;
