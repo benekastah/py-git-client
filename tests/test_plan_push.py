@@ -32,6 +32,7 @@ from git_client.testing import GitCall
 from tests.plan_helpers import (
     PUSH,
     MoveRef,
+    ReadRef,
     SetConfig,
     StartingGit,
     Undeclared,
@@ -449,3 +450,18 @@ def test_whether_a_push_repeats_doesnt_depend_on_what_the_plan_read(
     plan.execute()
 
     assert again.get() == first.get()  # a repeat in both modes
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_after_its_tracking_ref_moved_sets_it_again(remotes: Git, reorder: bool) -> None:
+    # git updates a push's remote-tracking ref even when the remote is up to date: so the
+    # second push isn't a repeat of the first, once its tracking ref has moved between them.
+    plan = Plan(remotes, reorder=reorder)
+    plan.add(Push("origin", "a"))
+    plan.add(MoveRef("refs/remotes/origin/a", "HEAD~1"))
+    plan.add(Push("origin", "a"))
+    read = plan.add(ReadRef("refs/remotes/origin/a"))
+
+    plan.execute()
+
+    assert read.get() == remotes.run("rev-parse", "a")

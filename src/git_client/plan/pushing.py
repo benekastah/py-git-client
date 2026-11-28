@@ -126,10 +126,15 @@ class Push(Effect[tuple[PushRef, ...]]):
 
     def _repeats(self, plan: Plan, before: Sequence[Node[object]]) -> tuple[Push] | None:
         """The nearest earlier Push of this ref of this remote in this run, if nothing
-        between them may have changed what they push, or where: no node that may conflict
-        with this one but through remote-tracking refs (Plan.conflicts: one that writes the
-        branch, the remote's ref, or config such as the remote's URL, or whose resources
-        aren't known), nor one done before this run."""
+        between them may have changed what they push, where, or what git leaves in this
+        push's remote-tracking ref (it sets it even when the remote is up to date): no node
+        that may conflict with this one (Plan.conflicts: one that writes the branch, the
+        remote's ref, a ref the tracking ref may be, or config such as the remote's URL, or
+        whose resources aren't known), nor one done before this run. It judges as if no
+        remote's tracking refs were known, so its answer doesn't depend on whether the plan
+        read them; and leaves out another push's tracking-ref write: one it shares with
+        this push's is set to the same branch's commit (a refspec maps a branch to a
+        tracking ref by name), which nothing between them changed."""
         here = (self.remote.get(), self._ref())
         for earlier in reversed(before):
             if plan.ran_before(earlier):
@@ -140,7 +145,6 @@ class Push(Effect[tuple[PushRef, ...]]):
                 and (earlier.remote.get(), earlier._ref()) == here
             ):
                 return (earlier,)
-            # Not its remote-tracking refs, which change neither what it pushes nor where.
             if plan.conflicts(earlier, self, tracking=False):
                 return None
         return None

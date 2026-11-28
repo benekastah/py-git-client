@@ -77,9 +77,12 @@ inputs haven't run (its resources aren't known yet).
   nothing.
 - **Repeated and differing pushes.** A push that repeats the nearest earlier push of its ref
   of its remote in the same run (same force, lease and atomic), with no node between that
-  may write anything a push reads or writes (but remote-tracking refs, which change neither
-  what a push pushes nor where), is that push: it reports the first push's report (CREATED,
-  say, where git, asked again, would say UP_TO_DATE), failure included. Two that differ, with
+  may write anything a push reads or writes, its own remote-tracking ref included (git sets
+  it even when the remote is up to date), is that push. It judges tracking refs as if their
+  prefixes weren't known, so its answer doesn't depend on whether the plan read them, and
+  leaves out other pushes' tracking-ref writes (one this push's shares is set to the same
+  branch's commit). Such a push reports the first push's report (CREATED, say, where git,
+  asked again, would say UP_TO_DATE), failure included. Two that differ, with
   nothing between, are the author's mistake: `ConflictingPushes`, naming both, raised before
   anything runs if both are known then, else failing the second.
 - **Failures.** A batched group fails as a whole: a push git refuses whole (a missing branch,

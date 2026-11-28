@@ -5,7 +5,7 @@ import itertools
 import logging
 import warnings
 from collections.abc import Generator, Hashable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from git_client.client import Arg, Git, Started, stop_together
 from git_client.plan import cost as plan_cost
@@ -409,13 +409,16 @@ class Plan:
         """Whether the order of two nodes may matter: as they declared (see `access`), a
         node that declared nothing, or whose inputs haven't run, conflicting with every
         other. Without `safe_hooks`, so does a node that runs hooks (Node.runs_hooks), but
-        with one of its own commute class (pushes), as declared. Without `tracking`, leaving
-        out the TrackingRefs they write."""
+        with one of its own commute class (pushes), as declared. Without `tracking`, as if
+        no TrackingRef's prefixes were known (so the answer doesn't depend on whether the
+        plan read them), and leaving out those `first` writes if it's of `then`'s class (see
+        Push._repeats)."""
         a, b = self.access(first), self.access(then)
         if a is None or b is None:
             return True
         if not tracking:
-            a, b = _without_tracking(a), _without_tracking(b)
+            a = _as_unknown_tracking(a, drop=type(first) is type(then))
+            b = _as_unknown_tracking(b, drop=False)
         kinds = type(first), type(then)
         hooked = not self.safe_hooks and any(kind.runs_hooks for kind in kinds)
         commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
@@ -549,8 +552,11 @@ def _fail_group(group: list[Node[object]], error: Exception) -> None:
             set_outcome(node, done=False, error=error)
 
 
-def _without_tracking(access: Access) -> Access:
-    """`access` without the TrackingRefs it writes."""
-    return Access(
-        access.reads, frozenset(r for r in access.writes if not isinstance(r, TrackingRef))
+def _as_unknown_tracking(access: Access, *, drop: bool) -> Access:
+    """`access` with the TrackingRefs it writes as if their prefixes weren't known, or
+    without them if `drop`."""
+    writes = (
+        r if not isinstance(r, TrackingRef) else None if drop else replace(r, prefixes=None)
+        for r in access.writes
     )
+    return Access(access.reads, frozenset(r for r in writes if r is not None))

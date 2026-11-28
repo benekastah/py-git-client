@@ -381,7 +381,8 @@ def outcome(node: Node[object], nodes: Sequence[Node[object]]) -> str:
 def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
     """A random push (by name, by URL, or to a remote read from config; after an earlier
     node, at times), change of the remote's URL or of the config's remote, move of a
-    branch, or config write or read (typed, which a "maybe" fails)."""
+    branch or of origin's tracking ref, read of that ref, or config write or read (typed,
+    which a "maybe" fails)."""
     after: list[Node[object]] = [n for n in nodes if isinstance(n, Effect) and rng.random() < 0.15]
     kind = rng.random()
     if kind < 0.35:
@@ -401,8 +402,12 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
         return WriteConfig(ConfigSet("x.k", value), after=after)
     if kind < 0.8:
         return WriteConfig(ConfigUnset("x.k"), after=after)
-    if kind < 0.85:
+    if kind < 0.83:
         return ConfigValue("x.k")
+    if kind < 0.87:  # a push sets it again, even one with nothing to push
+        return MoveRef("refs/remotes/origin/c", rng.choice(["HEAD", "HEAD~1"]), after=after)
+    if kind < 0.91:
+        return ReadRef("refs/remotes/origin/c", after=after)
     return ConfigValue("x.k").as_bool()
 
 
