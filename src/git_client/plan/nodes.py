@@ -155,6 +155,14 @@ class Value[T](Node[T]):
     def __post_init__(self) -> None:
         self._set(self.value)
 
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
 
 def lift[T](value: T | Node[T]) -> Node[T]:
     """`value` if it's a node already, else a Value of it."""

@@ -1238,3 +1238,54 @@ def test_a_ref_pushed_by_a_remotes_name_and_by_its_url_is_pushed_in_turn(
 
     assert events == ["start origin", "collect", f"start {url}", "collect"]
     assert [ref.status for ref in by_name.get() + by_url.get()] == [PushStatus.UP_TO_DATE] * 2
+
+
+def refusing_pushes(git: Git) -> Path:
+    """Make each push of `git` fail, in its pre-push hook: the hook, to remove."""
+    hook = Path(git.directory) / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    return hook
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_a_push_added_after_a_run_that_moved_its_remote_is_pushed_there(
+    remotes: Git, force: bool
+) -> None:
+    remotes.run("branch", "c")
+    plan = Plan(remotes)
+    plan.add(Push("origin", "c"))
+    plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
+    plan.execute()
+    again = plan.add(Push("origin", "c", force=force))  # no ConflictingPushes: elsewhere
+
+    plan.execute()
+
+    assert [ref.status for ref in again.get()] == [PushStatus.CREATED]
+    assert remote_tip(remotes, "mirror", "c") == remotes.run("rev-parse", "c")
+
+
+def test_a_retry_runs_what_failed_after_what_the_earlier_run_did(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    # Both pushes fail, the URL write between them doesn't: retried, both run after it, so
+    # both go to mirror, a push each (the write between them stops the repeat rule).
+    remotes.run("branch", "c")
+    hook = refusing_pushes(remotes)
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", "c"))
+    plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
+    again = plan.add(Push("origin", "c"))
+    with pytest.raises(ExecutionException):
+        plan.execute()
+    hook.unlink()
+    git_calls.clear()
+
+    plan.execute()
+
+    assert len(pushes(git_calls)) == 2
+    assert [ref.status for ref in first.get() + again.get()] == [
+        PushStatus.CREATED,
+        PushStatus.UP_TO_DATE,
+    ]
+    assert remote_tip(remotes, "mirror", "c") == remotes.run("rev-parse", "c")

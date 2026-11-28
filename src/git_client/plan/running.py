@@ -99,17 +99,25 @@ class Plan:
         return order
 
     def execute(self) -> None:
-        """Run every node not done yet, so again those that failed or were skipped, after a
-        failure. Raises graphlib.CycleError, running nothing, if nodes read each other;
-        ExecutionException once the nodes that could run did, if one failed."""
+        """Run every node not done yet, in program order among themselves (see Plan), and
+        so, after a failure, those that failed or were skipped, and nodes added since.
+        Raises graphlib.CycleError, running nothing, if nodes read each other;
+        ExecutionException once the nodes that could run did, if one failed.
+
+        A retry isn't program order: it runs what's left after everything the earlier run
+        did, so a failed node runs after nodes that followed it and ran. A push that failed
+        before a later change of its remote's URL, which succeeded, is retried to the new
+        URL. A node done earlier still counts where it is in program order for what it
+        wrote (see `access`)."""
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
         left = [node for node in order if not node._done]
         for node in left:
             object.__setattr__(node, "_error", None)
-        self._access.clear()
-        self._key.clear()
+        for node in left:  # asked again, once their inputs are done: they may change
+            self._access.pop(node, None)
+            self._key.pop(node, None)
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
         while left:
@@ -179,12 +187,13 @@ class Plan:
         return True
 
     def access(self, node: Node[object]) -> Access | None:
-        """What a node of this run declared it reads and writes, once asked (when its
-        inputs were done); nothing for a node done before this run, which changes nothing
-        now; None if it declared nothing or wasn't asked."""
-        if node in self._access:
-            return self._access[node]
-        return Access(frozenset(), frozenset()) if node._done else None
+        """What a node declared it reads and writes, as it declared it when its inputs were
+        done (in this run or an earlier one); None if it declared nothing, or its inputs
+        haven't run. A node done in an earlier run is in program order where it is: what
+        it wrote may matter to a node after it (see Push's repeat rule)."""
+        if node not in self._access and all(input._done for input in node.inputs()):
+            self._ask(node)
+        return self._access.get(node)
 
     def _check(self, left: list[Node[object]]) -> None:
         """Ask each node whose inputs are done whether the plan is wrong (Node.check),
