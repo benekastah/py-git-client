@@ -20,6 +20,7 @@ from git_client import (
     patches,
     tree_entries,
 )
+from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -218,7 +219,7 @@ def fake_diff(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes], FakeGit]:
 
     def fake(output: bytes) -> FakeGit:
         git = FakeGit()
-        git.respond(["-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true"], output)
+        git.respond(list(PATCH_CONFIG), output)
         return git
 
     return fake

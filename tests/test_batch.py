@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
+import git_client.diffs
 from git_client import (
+    CommitPatches,
+    DiffPatch,
     Git,
     GitCache,
     GitError,
@@ -15,6 +18,7 @@ from git_client import (
     ReadOnlyGit,
     Ref,
     RefUpdate,
+    Revisions,
     Track,
     UnknownRevisionError,
     config,
@@ -33,7 +37,10 @@ from git_client import (
     update_refs,
 )
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
+from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, GitCall, RepoTemplates
+
+ZEROS = "0" * 40
 
 
 def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
@@ -86,7 +93,7 @@ def test_patch_ids_in_a_sha256_repository(tmp_path: Path) -> None:
     git.run("add", "a")
     git.run("commit", "--quiet", "-m", "first")
 
-    [patches] = patch_ids(git, ["log", "-p", "HEAD"])
+    [patches] = patch_ids(git, [CommitPatches(Revisions("HEAD"))])
 
     assert [commit for _, commit in patches] == [git.run("rev-parse", "HEAD")]
 
@@ -286,7 +293,16 @@ def test_refs_refuses_a_count_below_one(repo: Git, count: int) -> None:
         refs(repo, count=count)
 
 
-def test_patch_ids_reads_each_commands_patches_with_one_patch_id(repo: Git) -> None:
+def command_name(call: list[str]) -> str:
+    """The command a call of git ran, after any `-c <setting>`."""
+    while call[0] == "-c":
+        call = call[2:]
+    return call[0]
+
+
+def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
+    repo: Git, git_calls: list[list[str]]
+) -> None:
     repo.run("switch", "--quiet", "-c", "topic")
     for name in ("b", "c"):
         (Path(repo.directory) / name).write_bytes(f"{name}\n".encode())
@@ -296,34 +312,137 @@ def test_patch_ids_reads_each_commands_patches_with_one_patch_id(repo: Git) -> N
     # A commit of main's own first, so the cherry-pick has another parent, and so another id.
     repo.run("commit", "--quiet", "--allow-empty", "-m", "on main")
     repo.run("cherry-pick", "topic~1")
+    git_calls.clear()
 
-    on_topic, on_main, a_diff, nothing = patch_ids(
+    on_topic, on_main, a_diff, nothing, an_empty_commit, a_commit = patch_ids(
         repo,
-        ["log", "-p", "main..topic"],
-        ["log", "-p", "topic..main"],
-        ["diff", "topic~2", "topic~1"],
-        ["log", "-p", "main..main"],
+        [
+            CommitPatches(Revisions("topic", "main")),
+            CommitPatches(Revisions("main", "topic")),
+            DiffPatch(("topic~2", "topic~1")),
+            CommitPatches(Revisions("main", "main")),
+            DiffPatch("main~1"),
+            DiffPatch("topic~1"),
+        ],
     )
 
     assert [commit for _, commit in on_topic] == [
         repo.run("rev-parse", "topic"),
         repo.run("rev-parse", "topic~1"),
     ]
-    # The cherry-pick is the same change as topic's first commit, and so is the diff. (The
+    # The cherry-pick is the same change as topic's first commit, and so are the diffs. (The
     # empty commit has no patch.)
     assert on_main == [(on_topic[1][0], repo.run("rev-parse", "main"))]
     assert a_diff == [(on_topic[1][0], "0" * 40)]
     assert nothing == []
+    assert a_commit == [on_topic[1]]
+    assert an_empty_commit == []
+    # A log for each walk, but one diff-tree (and the cat-file resolving its names) for the
+    # diffs, and one patch-id for all.
+    assert sorted(command_name(call) for call in git_calls if call[0] != "rev-parse") == [
+        "cat-file",
+        "diff-tree",
+        "log",
+        "log",
+        "log",
+        "patch-id",
+    ]
+
+
+def test_patch_ids_takes_a_read_only_client(repo: Git) -> None:
+    assert patch_ids(repo.read_only(), [CommitPatches(Revisions("HEAD"))]) == patch_ids(
+        repo, [CommitPatches(Revisions("HEAD"))]
+    )
+
+
+def reverting(repo: Git) -> None:
+    """Changes for repo_from: on main, a file of five lines, a commit changing its second
+    ("change"), one changing its fourth ("later"), and a revert of "change"."""
+    path = Path(repo.directory) / "f"
+    lines = [b"1\n", b"2\n", b"3\n", b"4\n", b"5\n"]
+    for line, message in ((None, "add f"), (1, "change"), (3, "later")):
+        if line is not None:
+            lines[line] = b"x" + lines[line]
+        path.write_bytes(b"".join(lines))
+        repo.run("add", "f")
+        repo.run("commit", "--quiet", "-m", message)
+    repo.run("revert", "--no-edit", "HEAD~1")
+
+
+def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFrom) -> None:
+    repo = repo_from("reverting", reverting)
+    change = repo.run("rev-parse", "HEAD~2")
+
+    undone, revert, swapped, reversed_diff = (
+        patch_id
+        for [(patch_id, _)] in patch_ids(
+            repo,
+            [
+                CommitPatches(Revisions(change, f"{change}~1"), reverse=True, context=0),
+                CommitPatches(Revisions("HEAD", "HEAD~1"), context=0),
+                DiffPatch((change, f"{change}~1"), context=0),
+                DiffPatch(change, reverse=True, context=0),
+            ],
+        )
+    )
+
+    assert undone == revert == swapped == reversed_diff
+
+
+def test_patch_ids_takes_context_lines_into_the_id(repo_from: RepoFrom) -> None:
+    # The revert was made after "later" changed a line near the one "change" changed, so with
+    # context, undoing "change" isn't the same patch.
+    repo = repo_from("reverting", reverting)
+
+    [undone], [revert] = patch_ids(
+        repo,
+        [
+            CommitPatches(Revisions("HEAD~2", "HEAD~3"), reverse=True),
+            CommitPatches(Revisions("HEAD", "HEAD~1")),
+        ],
+    )
+
+    assert undone[0] != revert[0]
+
+
+def test_patch_ids_gives_a_commits_whole_patch_with_full_diff(repo_from: RepoFrom) -> None:
+    def change_two(repo: Git) -> None:
+        for name in ("b", "c"):
+            (Path(repo.directory) / name).write_bytes(b"x\n")
+        repo.run("add", "b", "c")
+        repo.run("commit", "--quiet", "-m", "two")
+
+    repo = repo_from("changing-two", change_two)
+    walk = Revisions("HEAD", "HEAD~1", paths=["b"])
+
+    [whole], [full], [limited] = patch_ids(
+        repo,
+        [
+            CommitPatches(Revisions("HEAD", "HEAD~1")),
+            CommitPatches(walk, full_diff=True),
+            CommitPatches(walk),
+        ],
+    )
+
+    assert full == whole
+    assert limited != whole
+
+
+def test_patch_ids_refuses_negative_context() -> None:
+    with pytest.raises(ValueError, match="context"):
+        CommitPatches(Revisions("HEAD"), context=-1)
+    with pytest.raises(ValueError, match="context"):
+        DiffPatch("HEAD", context=-1)
 
 
 # The repo_from fixture's type (see conftest.py).
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 
-# patch_ids' commands for topic_changing's topic: its log, and a diff.
-TOPIC = [["log", "-p", "main..topic"], ["diff", "main", "topic"]]
+# patch_ids' specs for topic_changing's topic: its log, and a diff.
+TOPIC = [CommitPatches(Revisions("topic", "main")), DiffPatch(("main", "topic"))]
 
 
-def topic_changing(repo_from: RepoFrom, path: str) -> Git:
+def topic_changing(repo_from: RepoFrom, path: str, after: bytes = b"after\n") -> Git:
     """A repository with a commit of `path` on main, and a change to it on a new branch,
     topic (see TOPIC)."""
 
@@ -334,10 +453,10 @@ def topic_changing(repo_from: RepoFrom, path: str) -> Git:
         repo.run("add", path)
         repo.run("commit", "--quiet", "-m", f"add {path}")
         repo.run("switch", "--quiet", "-c", "topic")
-        file.write_bytes(b"after\n")
+        file.write_bytes(after)
         repo.run("commit", "--quiet", "-am", f"change {path}")
 
-    return repo_from(f"topic-changing-{path}", change)
+    return repo_from(f"topic-changing-{path}-{after.hex()}", change)
 
 
 def test_patch_ids_sees_the_whole_worktree_whatever_diff_relative_says(
@@ -345,10 +464,10 @@ def test_patch_ids_sees_the_whole_worktree_whatever_diff_relative_says(
 ) -> None:
     repo = topic_changing(repo_from, "top")
     (Path(repo.directory) / "sub").mkdir()
-    expected = patch_ids(repo, *TOPIC)
+    expected = patch_ids(repo, TOPIC)
     repo.run("config", "diff.relative", "true")
 
-    assert patch_ids(Git(Path(repo.directory) / "sub"), *TOPIC) == expected
+    assert patch_ids(Git(Path(repo.directory) / "sub"), TOPIC) == expected
     assert all(expected)
 
 
@@ -362,11 +481,10 @@ def test_patch_ids_sees_a_submodule_the_config_ignores(repo: Git) -> None:
     repo.run("switch", "--quiet", "-c", "topic")
     repo.run("update-index", "--cacheinfo", f"160000,{'2' * 40},mod")
     repo.run("commit", "--quiet", "-m", "move mod")
-    commands = [["log", "-p", "main..topic"], ["diff", "main", "topic"]]
-    expected = patch_ids(repo, *commands)
+    expected = patch_ids(repo, TOPIC)
     repo.run("config", "submodule.mod.ignore", "all")
 
-    assert patch_ids(repo, *commands) == expected
+    assert patch_ids(repo, TOPIC) == expected
     assert all(expected)
 
 
@@ -383,8 +501,13 @@ def moving_a_submodule(repo: Git) -> None:
     repo.run("commit", "--quiet", "-m", "move mod")
 
 
-# patch_ids' commands for moving_a_submodule's main: every commit, the root's too, and a diff.
-MAIN = [["log", "-p", "main"], ["diff", "main~2", "main"]]
+# patch_ids' specs for moving_a_submodule's main: every commit, the root's too, a diff, and the
+# root commit's own patch.
+MAIN = [
+    CommitPatches(Revisions("main")),
+    DiffPatch(("main~2", "main")),
+    DiffPatch("main~2"),
+]
 
 
 @pytest.mark.parametrize(
@@ -392,7 +515,6 @@ MAIN = [["log", "-p", "main"], ["diff", "main~2", "main"]]
     [
         ("diff.noprefix", "true"),
         ("color.ui", "always"),
-        ("diff.external", "no-such-external-diff"),
         ("log.abbrevCommit", "true"),
         ("format.pretty", "format:%s"),
         ("diff.submodule", "log"),
@@ -404,25 +526,13 @@ def test_patch_ids_gives_the_same_ids_whatever_the_config_says(
     repo_from: RepoFrom, key: str, value: str
 ) -> None:
     repo = repo_from("moving-a-submodule", moving_a_submodule)
-    expected = patch_ids(repo, *MAIN)
+    expected = patch_ids(repo, MAIN)
     repo.run("config", key, value)
 
-    assert patch_ids(repo, *MAIN) == expected
-    # Each commit's patch: the root's, adding mod, and moving it; and the diff's.
-    assert [len(patches) for patches in expected] == [3, 1]
-
-
-@pytest.mark.parametrize(
-    "command", [["diff", "main", "topic"], ["diff", "-S", "b", "main"], ["diff", "main"]]
-)
-def test_patch_ids_runs_a_diff_as_diff(
-    repo_from: RepoFrom, git_calls: list[GitCall], command: list[str]
-) -> None:
-    repo = topic_changing(repo_from, "b")
-
-    patch_ids(repo, command)
-
-    assert git_calls[-2][0] == "diff"
+    assert patch_ids(repo, MAIN) == expected
+    # Each commit's patch: the root's, adding mod, and moving it; the diff's; and the root's.
+    assert [len(patches) for patches in expected] == [3, 1, 1]
+    assert expected[2] == expected[0][-1:]
 
 
 def renaming_topic(repo_from: RepoFrom) -> Git:
@@ -456,55 +566,107 @@ def test_patch_ids_gives_a_diff_and_a_log_the_same_ids_whatever_the_config_says(
     repo_from: RepoFrom, key: str, value: str
 ) -> None:
     repo = renaming_topic(repo_from)
-    expected = patch_ids(repo, *TOPIC)
+    expected = patch_ids(repo, TOPIC)
     repo.run("config", key, value)
 
-    [log], [diff] = patch_ids(repo, *TOPIC)
+    [log], [diff] = patch_ids(repo, TOPIC)
 
     assert [log, diff] == [patch for [patch] in expected]
     assert diff == (log[0], "0" * 40)
 
 
-def test_patch_ids_runs_diff_tree_as_given(repo_from: RepoFrom) -> None:
-    repo = topic_changing(repo_from, "b")
+def test_patch_ids_follows_no_rename_whatever_log_follow_says(repo_from: RepoFrom) -> None:
+    repo = renaming_topic(repo_from)
+    repo.run("config", "log.follow", "true")
 
-    [diff_tree, diff] = [
-        patches[0] for patches in patch_ids(repo, ["diff-tree", "-p", "main", "topic"], *TOPIC[1:])
-    ]
+    [patches] = patch_ids(repo, [CommitPatches(Revisions("topic", paths=["new"]))])
 
-    assert diff_tree == diff
-    assert diff_tree[1] == "0" * 40
-
-
-def test_patch_ids_runs_a_diff_of_two_blobs_as_diff(repo_from: RepoFrom) -> None:
-    # Blobs' ids, which `git diff` takes, but `git diff-tree -p` doesn't. (The patch names
-    # each file by its id, so its id isn't the commit's.)
-    repo = topic_changing(repo_from, "b")
-    blobs = ["diff", repo.run("rev-parse", "main:b"), repo.run("rev-parse", "topic:b")]
-
-    [[(_, commit)]] = patch_ids(repo, blobs)
-
-    assert commit == "0" * 40
-
-
-def test_patch_ids_takes_no_read_only_client(repo: Git, git_calls: list[GitCall]) -> None:
-    # It runs whatever command it's given, which a function taking a read-only client mustn't.
-    for reader in (ReadOnlyGit(repo.directory), repo.read_only()):
-        with pytest.raises(TypeError, match="patch_ids takes a Git, not a ReadOnlyGit"):
-            patch_ids(reader, ["log", "-p", "HEAD"])  # pyright: ignore[reportArgumentType]
-
-    assert git_calls == []
-
-
-def test_patch_ids_takes_pathspec_magic(repo_from: RepoFrom) -> None:
-    # A path as git reports it, from the top of the worktree, given from a subdirectory.
-    repo = topic_changing(repo_from, "top")
-    (Path(repo.directory) / "sub").mkdir()
-    sub = Git(Path(repo.directory) / "sub")
-
-    [patches] = patch_ids(sub, [*TOPIC[0], "--", ":(top,literal)top"])
-
+    # Only the rename: "add old" changed no "new".
     assert [commit for _, commit in patches] == [repo.run("rev-parse", "topic")]
+
+
+def test_patch_ids_maps_no_author_whatever_the_mailmap_says(repo: Git) -> None:
+    # As commits' Revisions(author=...) does: the author as the commit records it.
+    (Path(repo.directory) / ".mailmap").write_text(
+        "Other <other@example.com> <test@example.com>\n", encoding="utf-8"
+    )
+    author = repo.run("log", "-1", "--format=%ae")
+
+    mapped, recorded = patch_ids(
+        repo,
+        [
+            CommitPatches(Revisions("HEAD", author="Other")),
+            CommitPatches(Revisions("HEAD", author=author)),
+        ],
+    )
+
+    assert mapped == []
+    assert len(recorded) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "after", "key", "value"),
+    [
+        ("bin", b"\0after\n", "core.abbrev", "20"),  # a binary file's ids
+        ("café", b"after\n", "core.quotePath", "false"),  # how a path is quoted
+    ],
+)
+def test_patch_ids_gives_a_file_the_same_id_whatever_the_config_says(
+    repo_from: RepoFrom, path: str, after: bytes, key: str, value: str
+) -> None:
+    repo = topic_changing(repo_from, path, after)
+    expected = patch_ids(repo, TOPIC)
+    repo.run("config", key, value)
+
+    assert patch_ids(repo, TOPIC) == expected
+    assert all(expected)
+
+
+def merging(repo: Git) -> None:
+    """Changes for repo_from: on main, a commit, then a merge of topic, which adds a file."""
+    repo.run("switch", "--quiet", "-c", "topic")
+    (Path(repo.directory) / "t").write_bytes(b"t\n")
+    repo.run("add", "t")
+    repo.run("commit", "--quiet", "-m", "t")
+    repo.run("switch", "--quiet", "main")
+    repo.run("commit", "--quiet", "--allow-empty", "-m", "m")
+    repo.run("merge", "--quiet", "--no-edit", "topic")
+
+
+def test_patch_ids_gives_a_merge_no_patch_even_walking_first_parents(
+    repo_from: RepoFrom,
+) -> None:
+    # git 2.31 and newer show each merge's diff against its first parent with --first-parent.
+    repo = repo_from("merging", merging)
+
+    walk, merge = patch_ids(
+        repo, [CommitPatches(Revisions("main", "topic", first_parent=True)), DiffPatch("main")]
+    )
+
+    assert walk == []  # the merge, and "m", which changes nothing
+    assert merge == []
+
+
+def changing_two_with_blank_lines(repo: Git) -> None:
+    """Changes for repo_from: a commit changing two files, the first next to a blank line."""
+    for contents in ((b"1\n2\n\n4\n", b"x\n"), (b"1\nTWO\n\n4\n", b"y\n")):
+        for name, content in zip(("a", "b"), contents, strict=True):
+            (Path(repo.directory) / name).write_bytes(content)
+        repo.run("add", "a", "b")
+        repo.run("commit", "--quiet", "-m", "change")
+
+
+def test_patch_ids_gives_the_same_ids_whatever_diff_suppress_blank_empty_says(
+    repo_from: RepoFrom,
+) -> None:
+    # Which prints a blank line of context as an empty line, which patch-id doesn't count.
+    repo = repo_from("changing-two-with-blank-lines", changing_two_with_blank_lines)
+    specs = [CommitPatches(Revisions("HEAD", "HEAD~1")), DiffPatch("HEAD")]
+    expected = patch_ids(repo, specs)
+    repo.run("config", "diff.suppressBlankEmpty", "true")
+
+    assert patch_ids(repo, specs) == expected
+    assert all(expected)
 
 
 def test_patch_ids_takes_paths_from_the_top_as_they_are(repo_from: RepoFrom) -> None:
@@ -513,19 +675,17 @@ def test_patch_ids_takes_paths_from_the_top_as_they_are(repo_from: RepoFrom) -> 
     # Which would have git take ":(top,literal)top" as a name, were it not overridden.
     sub = Git(Path(repo.directory) / "sub", env={"GIT_LITERAL_PATHSPECS": "1"})
 
-    from_top, as_pattern, no_paths = patch_ids(
+    from_top, as_pattern = patch_ids(
         sub,
-        [*TOPIC[0], "--", "no-such-path", "top"],
-        [*TOPIC[0], "--", "to*"],
-        TOPIC[0],
-        paths_from_top=True,
+        [
+            CommitPatches(Revisions("topic", "main", paths=["no-such-path", "top"])),
+            CommitPatches(Revisions("topic", "main", paths=["to*"])),
+        ],
     )
 
-    topic = [repo.run("rev-parse", "topic")]
-    assert [commit for _, commit in from_top] == topic
+    assert [commit for _, commit in from_top] == [repo.run("rev-parse", "topic")]
     # "to*" names no path: it's taken as a name, not a pattern.
     assert as_pattern == []
-    assert [commit for _, commit in no_paths] == topic
 
 
 def test_patch_ids_takes_paths_from_the_top_case_sensitively(repo_from: RepoFrom) -> None:
@@ -533,20 +693,20 @@ def test_patch_ids_takes_paths_from_the_top_case_sensitively(repo_from: RepoFrom
     # Which would have "ab" name "Ab" too, were it not overridden.
     git = Git(repo.directory, env={"GIT_ICASE_PATHSPECS": "1"})
 
-    [lower] = patch_ids(git, [*TOPIC[0], "--", "ab"], paths_from_top=True)
+    [lower] = patch_ids(git, [CommitPatches(Revisions("topic", "main", paths=["ab"]))])
 
     assert lower == []
 
 
 def test_patch_ids_runs_no_textconv(repo_from: RepoFrom) -> None:
     repo = topic_changing(repo_from, "b.txt")
-    expected = patch_ids(repo, *TOPIC)
+    expected = patch_ids(repo, TOPIC)
     (Path(repo.directory) / ".git" / "info" / "attributes").write_text(
         "*.txt diff=mine\n", encoding="utf-8"
     )
     repo.run("config", "diff.mine.textconv", "no-such-textconv")
 
-    assert patch_ids(repo, *TOPIC) == expected
+    assert patch_ids(repo, TOPIC) == expected
 
 
 def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
@@ -571,8 +731,7 @@ def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
     trace = tmp_path / "trace"
     traced = Git(repo.directory, env={"GIT_TRACE": str(trace)})
 
-    [[(_, commit)]] = patch_ids(traced, ["log", "-p", "-1", signed])
-    patch_ids(traced, ["show", signed])
+    [[(_, commit)]] = patch_ids(traced, [CommitPatches(Revisions(signed))])
 
     assert commit == signed
     assert "no-such-gpg" not in trace.read_text(encoding="utf-8")
@@ -582,16 +741,56 @@ def test_patch_ids_reads_the_object_format_once_per_client(
     repo: Git, git_calls: list[list[str]]
 ) -> None:
     git = Git(repo.directory, cache=GitCache())
-    patch_ids(git, ["log", "-p", "HEAD"])
-    patch_ids(git, ["log", "-p", "HEAD"])
+    patch_ids(git, [CommitPatches(Revisions("HEAD"))])
+    patch_ids(git, [CommitPatches(Revisions("HEAD"))])
 
-    assert [call[0] for call in git_calls] == [
+    assert [command_name(call) for call in git_calls] == [
         "rev-parse",
         "log",
         "patch-id",
         "log",
         "patch-id",
     ]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        b"",  # no header
+        b"1 2\n",  # another
+        ZEROS.encode() + b" " + ZEROS.encode() + b"\n",  # one, but not the second's
+    ],
+)
+def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
+    monkeypatch: pytest.MonkeyPatch, output: bytes
+) -> None:
+    # Every name naming ZEROS, in place of the CatFile, which a FakeGit can't start.
+    def resolve(git: ReadOnlyGit, names: list[tuple[str, str]]) -> list[bytes]:
+        return [ZEROS.encode()] * len(names)
+
+    monkeypatch.setattr(git_client.diffs, "_resolve", resolve)
+    git = FakeGit(object_id_length=40)
+    git.respond([*PATCH_CONFIG, "diff-tree"], output)
+
+    with pytest.raises(GitError, match="diff-tree printed"):
+        patch_ids(git, [DiffPatch(("a", "b")), DiffPatch("c")])
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        b"",  # no end marker
+        b"x\n",  # a line of one field
+        f"x {1:040x}\nx {2:040x}\n".encode(),  # an end marker too many
+    ],
+)
+def test_patch_ids_raises_for_patch_id_output_git_doesnt_document(output: bytes) -> None:
+    git = FakeGit(object_id_length=40)
+    git.respond([*PATCH_CONFIG, "log"], b"")
+    git.respond(["patch-id"], output)
+
+    with pytest.raises(GitError, match="patch-id"):
+        patch_ids(git, [CommitPatches(Revisions("HEAD"))])
 
 
 def test_hash_blobs_writes_each_as_it_is(repo: Git) -> None:
@@ -813,7 +1012,7 @@ def test_merge_file_raises_if_git_cant_merge(repo: Git) -> None:
 def test_nothing_to_do_starts_no_git(repo: Git, git_calls: list[list[str]]) -> None:
     assert git_paths(repo) == []
     assert hash_blobs(repo, []) == []
-    assert patch_ids(repo) == []
+    assert patch_ids(repo, []) == []
     update_refs(repo, [])
 
     assert git_calls == []
