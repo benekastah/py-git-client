@@ -18,7 +18,7 @@ what git-stack, git-recommit and move-forward share for that:
   `git_common_dir`), blobs as they are (`hash_blobs`), and ref updates in one transaction
   (`update_refs`; `ref_transaction` to prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
-  (`remote_refs`), and the URLs git fetches it from and pushes it to (`remote_urls`).
+  (`remote_refs`), and the URLs git fetches each from and pushes it to (`remotes`).
 - **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
   through its filters (`hash_blob_at`), a three-way merge of contents (`merge_file`), and
   branches created, renamed, deleted (many in one process) and given upstreams.
@@ -59,6 +59,8 @@ from git_client import (
     hash_blobs,
     merge_file,
     refs,
+    resolve,
+    toplevel,
     update_refs,
 )
 
@@ -75,7 +77,9 @@ git.run("status", "--porcelain", strip=False)  # " M file\n": as git wrote it, n
 git.ok("merge-base", "--is-ancestor", "a", "b")  # True for exit 0, False for 1 (git's no)
 git.succeeds("merge-base", "--is-ancestor", "a", "b")  # the same, but False also if a or b
 # names nothing: True for exit 0, False for any other
-git.resolve("main@{upstream}")  # an object id, or None if it names nothing
+# An object id for each name, in order, or None for one that names nothing, from one git
+# (one more after each name git exits on, e.g. a branch's @{upstream} when it has none).
+head, upstream = resolve(git, "HEAD", "main@{upstream}")
 git.var("GIT_AUTHOR_IDENT")  # git's value, or None if no identity is set
 git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at the top;
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
@@ -140,6 +144,9 @@ head_file, hooks = git_paths(git, "HEAD", "hooks")
 # and the common one, with the refs, objects and config. Both can be cached (see "Caching").
 # NotARepositoryError if there's no repository.
 own, common = git_dir(git), git_common_dir(git)
+# The worktree's top, as git names it (absolute, symlinks resolved); None in a bare repository
+# or a git directory. A process of its own (cached).
+top = toplevel(git)
 
 # Blobs: as they are (no filters or line-ending conversion), written, with one process...
 [raw] = hash_blobs(git, [b"one\r\n"])
@@ -335,12 +342,15 @@ email and message, each ended by a NUL.
 How commits are related, as `git merge-base` answers, each a typed function:
 
 ```python
-from git_client import Git, fork_point, independent, is_ancestor, merge_base, merge_bases
+from git_client import Git, fork_point, independent, is_ancestor, merge_bases
 
 git = Git("path/to/repo")
 is_ancestor(git, "main", "a")  # whether main is in a's history (or is a)
-merge_base(git, "main", "a")  # a best common ancestor's id, or None with no history in common
-merge_bases(git, "main", "a")  # all of them (more than one after criss-cross merges), or []
+merge_bases(git, "main", "a")  # [a best common ancestor's id], or [] with no history in common
+merge_bases(git, "main", "a", all=True)  # all of them (several after criss-cross merges)
+# One answer for more commits: main's against a merge of a and b, as git merge-base takes
+# them, or with octopus=True, what all three have in common.
+merge_bases(git, "main", "a", "b", octopus=True)
 independent(git, "main", "a", "b")  # the ids of those none of the others reaches
 # Where a forked from main, looking in main's reflog too, for a commit main was rewritten
 # from; None if git finds none. main must be a ref: a name that names none raises.
@@ -353,9 +363,9 @@ many pairs (to test many refs against one commit, `refs(git, merged=...)` asks o
 raises `UnknownRevisionError`, and one that names no commit (e.g. a tree) `WrongTypeError`.
 `fork_point` gives None for a full id the repository lacks, as git says nothing of it, as when
 it finds no fork point.
-In a `FakeGit` test, respond to `["merge-base", "--is-ancestor"]` (or `--all`,
-`--independent`, `--fork-point`; `["merge-base", "--end-of-options"]` for `merge_base`) with
-exit status 0 and the ids, one a line, or 1 for git's no.
+In a `FakeGit` test, respond to `["merge-base", "--is-ancestor"]` (or `--all`, `--octopus`,
+`--independent`, `--fork-point`; `["merge-base", "--end-of-options"]` for `merge_bases`
+without `all` or `octopus`) with exit status 0 and the ids, one a line, or 1 for git's no.
 
 ### Diffs and trees
 
@@ -516,7 +526,7 @@ commits), without an index:
 ```python
 from datetime import UTC, datetime
 
-from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, update_refs
+from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, resolve, update_refs
 from git_client import write_commit, write_trees
 
 git = Git("path/to/repo")
@@ -525,7 +535,7 @@ git = Git("path/to/repo")
 # id: one call for each depth, each writing that depth's trees for any number of commits.
 [src] = write_trees(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
 [top, empty] = write_trees(git, [[TreeEntry("040000", "tree", src, "src")], []])
-head = git.resolve("HEAD")
+[head] = resolve(git, "HEAD")
 assert head is not None
 commit = write_commit(
     git,
@@ -694,20 +704,28 @@ remote_refs(git, "origin", ["refs/heads/main", "refs/heads/gone"], heads=True).r
 `env` (e.g. a `GIT_CONFIG_COUNT` config change) is added to git's environment. A `FakeGit`
 test responds to `["ls-remote"]`.
 
-`remote_urls` gives the URLs git fetches a remote from, or pushes it to, as git rewrites them
-(`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from one `git remote get-url
---all`:
+`remotes` gives the URLs git fetches each remote from and pushes it to, as git rewrites them
+(`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from `git remote get-url --all`
+and `get-url --push --all`: a process for each remote and kind of URL asked for, as git asks
+one remote at a time (`git remote -v` lists them all at once, but only each remote's first
+fetch URL).
 
 ```python
 git = Git("path/to/repo")  # or a ReadOnlyGit
-remote_urls(git, "origin")  # e.g. ["git@github.com:me/repo.git"]
-remote_urls(git, "origin", push=True)  # each push URL: its pushurls, else its URLs
+# By name, in order: RemoteUrls(fetch=("git@github.com:me/repo.git",), push=(...)), each push
+# URL its pushurls, else its URLs. Two processes; [] gives {}, with none.
+remotes(git, ["origin"])["origin"].push
+remotes(git, push_urls=False)  # every remote's fetch URLs (push=()): 1 + 1 a remote
+# Every remote's name, as `git remote` lists them, from that one process (URLs all ()).
+names = list(remotes(git, fetch_urls=False, push_urls=False))
 ```
 
-git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote the
-repository's own config doesn't name raises GitError: git ignores one set only in the global or
-system config, by `-c` or by the environment (which `fetch` and `remote_refs` take). A
-`FakeGit` test responds to `["remote", "get-url"]`.
+git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote named
+that the repository's own config doesn't name raises GitError: git ignores one set only in the
+global or system config, by `-c` or by the environment (which `fetch` and `remote_refs` take);
+with no names and URLs to ask, such a remote, which `git remote` lists, is left out (asking
+names alone keeps it). A `FakeGit` test responds to `["remote"]` (for the names) and
+`["remote", "get-url"]`.
 
 ### Branches
 
@@ -969,9 +987,9 @@ operations' `--continue`.
 ### Caching
 
 By default, a client asks Git for repository metadata on each call. Pass `cache=GitCache()`
-to reuse `prefix()`, `cdup()`, `object_id_length()`, `git_paths`, `git_dir` and
-`git_common_dir`. A cache miss can fill in other metadata in the same `git rev-parse`.
-`git_paths_and_head` can fill the cache and always reads HEAD afresh.
+to reuse `prefix()`, `cdup()`, `object_id_length()`, `git_paths`, `git_dir`,
+`git_common_dir` and `toplevel`. A cache miss can fill in other metadata in the same `git
+rev-parse`. `git_paths_and_head` can fill the cache and always reads HEAD afresh.
 
 ```python
 from git_client import Git, GitCache
@@ -996,21 +1014,22 @@ takes precedence over cached data.
 ### Reading only
 
 A tool that only reads can show that it does with a `ReadOnlyGit`, which takes the same
-arguments as `Git` and offers the library's fixed read operations: `resolve`, `var`, `prefix()`,
-`cdup()` and `object_id_length()`, and the functions that take one: `refs`, `config`,
+arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
+and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `config`,
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
-`git_common_dir`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`, `line_changes`,
-`patch_ids`, `tree_entries`, `status`, `worktrees` and `CatFile`. It has no public way to run a
-command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process` or
-`popen`, which are `Git`'s. So it can't be asked to write: the library doesn't try to tell from a
-command line whether git would write (that's git's to decide, and it has no read-only mode to
-ask), it just doesn't take one. `Git` extends it, so a function that only reads takes a
-`ReadOnlyGit` and is given either; a type checker flags a call of `run` on one. A tool that
-reads with other commands (`log`, `diff`, ...) runs them with a `Git`.
+`git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`,
+`line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees` and `CatFile`. It has no
+public way to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`,
+`passthrough`, `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
+library doesn't try to tell from a command line whether git would write (that's git's to
+decide, and it has no read-only mode to ask), it just doesn't take one. `Git` extends it, so a
+function that only reads takes a `ReadOnlyGit` and is given either; a type checker flags a call
+of `run` on one. A tool that reads with other commands (`log`, `diff`, ...) runs them with a
+`Git`.
 
 ```python
 reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
-reader.resolve("HEAD")
+resolve(reader, "HEAD")
 refs(reader, "refs/heads/")
 with CatFile(reader) as cat_file:
     cat_file.resolve("main@{upstream}")
@@ -1068,7 +1087,7 @@ from git_client import Git, PerformanceRecorder
 recording = PerformanceRecorder()
 git = Git("path/to/repo", performance=recording)
 reader = git.read_only()
-reader.resolve("HEAD")
+resolve(reader, "HEAD")
 git.run("status", "--short")
 
 for event in recording.events:

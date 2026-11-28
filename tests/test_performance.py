@@ -15,6 +15,7 @@ from git_client import (
     ReadOnlyGit,
     config,
     git_paths,
+    resolve,
 )
 from git_client.testing import FakeGit
 
@@ -95,11 +96,11 @@ def test_records_process_failures_and_observes_exit_only_once(repo: Git, tmp_pat
 def test_shared_recorder_records_each_thread(repo: Git) -> None:
     recorder = PerformanceRecorder()
 
-    def resolve(_: int) -> str | None:
-        return Git(repo.directory, performance=recorder).resolve("HEAD")
+    def head(_: int) -> str | None:
+        return resolve(Git(repo.directory, performance=recorder), "HEAD")[0]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        answers = list(pool.map(resolve, range(8)))
+        answers = list(pool.map(head, range(8)))
     assert answers[0] is not None and len(set(answers)) == 1
     assert sum(event.kind == "read" for event in recorder.events) == 8
     assert sum(event.kind == "process" for event in recorder.events) == 8
@@ -117,7 +118,7 @@ def test_read_stopped_before_launch_records_no_events(repo: Git) -> None:
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, stopping=lambda: True, performance=recorder)
     with pytest.raises(NotStartedError):
-        reader.resolve("HEAD")
+        resolve(reader, "HEAD")
     with CatFile(reader) as objects, pytest.raises(NotStartedError):
         objects.resolve("HEAD")
     assert recorder.events == ()
@@ -126,7 +127,7 @@ def test_read_stopped_before_launch_records_no_events(repo: Git) -> None:
 def test_copy_keeps_recorder_but_unpickling_starts_a_new_one(repo: Git) -> None:
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder)
-    copy.deepcopy(reader).resolve("HEAD")
+    resolve(copy.deepcopy(reader), "HEAD")
     assert [event.kind for event in recorder.events] == ["read", "process"]
     restored = pickle.loads(pickle.dumps(reader))
     assert isinstance(restored, ReadOnlyGit)
