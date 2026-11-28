@@ -454,3 +454,33 @@ def skip(
         timeout=timeout,
         can_conflict=True,
     )
+
+
+def bisect_start(
+    git: Git,
+    bad: str | None = None,
+    good: Sequence[str] = (),
+    *,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> CommandOutput:
+    """Start a bisect, with one `git bisect start`: given `bad` (a commit with the bug) and any
+    `good` ones (without), git checks out the commit halfway; given neither, it waits to be
+    told. Raises GitError if git fails (e.g. a bisect already in progress, or a revision that
+    names nothing)."""
+    if good and bad is None:
+        raise ValueError("bisect_start takes good commits only after a bad one")
+    args = ("bisect", "start", *([] if bad is None else [bad]), *good)
+    return _write(git, args, inherit_output=False, stdout=None, env=None, timeout=timeout)
+
+
+def am(git: Git, mailbox: bytes, *, timeout: Timeout = CLIENT_TIMEOUT) -> CommandOutput:
+    """Apply each patch in `mailbox` (as `git format-patch` writes them, e.g. `format_patch`'s)
+    as a commit on HEAD, with one `git am`, which reads it from stdin. The applypatch-msg,
+    pre-applypatch and post-applypatch hooks run. A patch that doesn't apply stops it, raising
+    GitError, with the am in progress (see `operations_in_progress`) for the user to resolve,
+    or to abort with `git am --abort`."""
+    args = ("am",)
+    result = git.process(*args, capture_output=True, input=mailbox, timeout=timeout)
+    if result.returncode:
+        raise error_from(args, result)
+    return CommandOutput(decode(result.stdout), decode(result.stderr))

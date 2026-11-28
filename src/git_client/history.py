@@ -364,3 +364,16 @@ def reflogs(
             raise GitError(args, 0, f"log printed a selector it wasn't asked for: {selector!r}")
         found[parsed[1]].append(ReflogEntry(int(parsed[2]), commit_id, name, email, message))
     return found
+
+
+def format_patch(
+    git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> bytes:
+    """The commits `revisions` walks, oldest first, as patches in one mailbox, as `git
+    format-patch --stdout` writes them (for `am`), from one git: each with the commit's author,
+    date and message, and its diff. A single revision walks its history as `git rev-list`
+    does, from the root (`--root`), not since that commit as `git format-patch <commit>`
+    alone would. Merges are left out, as git leaves them. Raises GitError if git fails."""
+    walk, input, env = walk_arguments(revisions)
+    args = ("format-patch", "--stdout", "--root", *walk)
+    return read_output(git, *args, input=input, env=env, timeout=timeout)

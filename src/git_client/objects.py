@@ -161,3 +161,30 @@ def write_commit(
     if not output.endswith("\n") or not OBJECT_ID.fullmatch(output[:-1]):
         raise GitError(args, 0, f"commit-tree printed what it doesn't document: {output!r}")
     return output[:-1]
+
+
+def replace(
+    git: Git,
+    original: str,
+    replacement: str,
+    *,
+    force: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> None:
+    """Have git read `replacement` wherever it reads `original` (`refs/replace/<original>`),
+    with one `git replace`; with `force`, even if `original` is replaced already (`-f`).
+    Raises GitError if git refuses: e.g. one replaced already ("already exists"), or objects of
+    different types."""
+    args = ["replace", *(["-f"] if force else []), "--", original, replacement]
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+
+
+def replace_delete(
+    git: Git, originals: Sequence[str], *, timeout: Timeout = CLIENT_TIMEOUT
+) -> None:
+    """Stop replacing each of `originals`, with one `git replace -d` for them all; none starts
+    no process. Raises GitError if git refuses: e.g. one that isn't replaced."""
+    if not originals:
+        return
+    args = ["replace", "-d", "--", *originals]
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))

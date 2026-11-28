@@ -455,3 +455,19 @@ def prune_worktrees(git: Git, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     locked: see `Worktree.prunable`), with one `git worktree prune`."""
     args = ("worktree", "prune")
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+
+
+def worktree_lock(
+    git: Git,
+    path: str | os.PathLike[str],
+    *,
+    reason: str | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> None:
+    """Lock the linked worktree at `path`, so that `prune_worktrees` keeps it even if its
+    directory is gone and `remove_worktree` refuses it, with one `git worktree lock`, giving
+    `reason` (`--reason`, kept as it is). Raises GitError if git refuses: e.g. one locked
+    already ("already locked"), or the main worktree."""
+    args = ["worktree", "lock", *(["--reason", reason] if reason is not None else [])]
+    args += ["--", os.fspath(path)]
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
