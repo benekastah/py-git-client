@@ -7,6 +7,7 @@ from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Se
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
+from git_client.plan import cost as plan_cost
 from git_client.plan.resources import Resource
 
 if TYPE_CHECKING:
@@ -27,11 +28,13 @@ class PlanState:
     """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
     error) and those that didn't run (`not_run`), each in program order (but Values);
-    `irreversible` are the nodes that ran that can't be undone (e.g. a push)."""
+    `irreversible` are the nodes that ran that can't be undone (e.g. a push); `cost` what
+    the groups that ran cost (see Plan.cost)."""
 
     ran: tuple[Node[object], ...]
     failed: Mapping[Node[object], Exception]
     not_run: tuple[Node[object], ...]
+    cost: float = 0.0
 
     @property
     def irreversible(self) -> tuple[Node[object], ...]:
@@ -66,6 +69,10 @@ class Node[T]:
     different classes never share a group), and how a group runs (`execute_group`). Nodes
     compare by identity, frozen ones too.
     """
+
+    cost: float = plan_cost.PROCESS
+    """What running the node alone costs, in process equivalents (see plan.cost): a git
+    process by default. A class (or a node) that runs none says less."""
 
     reported: ClassVar[bool] = True
     """Whether PlanState lists the node (not a Value, done from the start)."""
@@ -125,6 +132,14 @@ class Node[T]:
         del plan, before
         return False
 
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]]) -> float:
+        """What running `nodes` as one group costs: one process and a little for each node,
+        for a class whose nodes run one; else each node's own."""
+        if all(node.cost >= plan_cost.PROCESS for node in nodes):
+            return plan_cost.PROCESS + plan_cost.BATCH_MEMBER * len(nodes)
+        return sum(node.cost for node in nodes)
+
     # Its nodes are Any so that a subclass can take Sequence[Self]: basedpyright refuses a
     # Self parameter's override.
     @classmethod
@@ -165,6 +180,7 @@ class Value[T](Node[T]):
     """A value known already: done from the start."""
 
     reported = False
+    cost = plan_cost.MEMORY
     value: T
 
     def __post_init__(self) -> None:
@@ -193,6 +209,8 @@ class Map[T](Node[T]):
     an exception it raises fails it like any other failure. `fn`'s parameters aren't typed
     against `inputs`: Python can't map each input's type to `Node[...]`. `fn` must be pure:
     it reads and writes nothing but its arguments and result, as Map declares."""
+
+    cost = plan_cost.MEMORY
 
     def __init__(self, fn: Callable[..., T], *inputs: Node[object]) -> None:
         self.fn = fn

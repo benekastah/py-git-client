@@ -8,6 +8,7 @@ import itertools
 from collections.abc import Generator, Hashable, Mapping
 
 from git_client.client import Arg, Git, Started, stop_together
+from git_client.plan import cost as plan_cost
 from git_client.plan.config import ConfigValue, TrackingRefs
 from git_client.plan.nodes import Effect, ExecutionException, Node, PlanError, PlanState
 from git_client.plan.resources import (
@@ -82,6 +83,7 @@ class Plan:
         self.safe_hooks = safe_hooks
         self._tracking: dict[str, frozenset[str]] | None = None
         self._wants_tracking = False
+        self._cost = 0.0
         self._started: list[Started] = []
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -198,6 +200,7 @@ class Plan:
             ran=tuple(node for node in order if node._done),
             failed={node: node._error for node in order if node._error is not None},
             not_run=tuple(node for node in order if not node._done and node._error is None),
+            cost=self._cost,
         )
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
@@ -212,6 +215,7 @@ class Plan:
                     continue
                 if not any(self._conflict(earlier, node) for earlier in before):
                     if node.settle(self, self._order[: self._position[node]]):
+                        self._cost += plan_cost.MEMORY
                         continue  # given its outcome: finished
                     may_run.append(node)
             before.append(node)
@@ -221,13 +225,40 @@ class Plan:
         groups: dict[Hashable, list[Node[object]]] = {}
         for node in reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
-        if self._wants_tracking and self.reorder:
+        if self._wants_tracking and self.reorder and self._tracking_pays(left):
             # Their remotes' tracking refs may decide whether pushes run together: read
             # first, with this round's reads (a ConfigValue's read tells it, or the plan's).
             groups = {key: group for key, group in groups.items() if group[0] in reads}
             if not any(type(group[0]) is ConfigValue for group in groups.values()):
                 groups[TrackingRefs] = [TrackingRefs()]
         return list(groups.values())
+
+    def _tracking_pays(self, left: list[Node[object]]) -> bool:
+        """Whether reading the remotes' fetch refspecs pays for itself: whether the groups
+        of the nodes left that write TrackingRefs not known yet would cost more in program
+        order (a group each run of one batch key) than known apart (a group each key), by
+        more than the read. It counts processes: only their order of magnitude matters."""
+        keys = [
+            self._key[node]
+            for node in left
+            if node in self._key
+            and (access := self._access.get(node)) is not None
+            and any(isinstance(r, TrackingRef) and r.unknown for r in access.writes)
+        ]
+        runs = sum(1 for i, key in enumerate(keys) if i == 0 or key != keys[i - 1])
+        saving = (runs - len(set(keys))) * plan_cost.PROCESS
+        return saving > TrackingRefs.group_cost([TrackingRefs()])
+
+    @property
+    def cost(self) -> float:
+        """What the groups the plan ran cost, in process equivalents (see plan.cost)."""
+        return self._cost
+
+    def estimate(self) -> float:
+        """What the nodes not done yet would cost each alone, in program order: an upper
+        bound, which batching lowers (a group's batch key may depend on what its nodes
+        read, known only once that has run)."""
+        return sum(type(node).group_cost([node]) for node in self.order() if not node._done)
 
     def _ask(self, node: Node[object]) -> bool:
         """Ask the node what the plan needs (once its inputs are done), or fail it with what
@@ -330,6 +361,7 @@ class Plan:
     def _run(self, groups: list[list[Node[object]]]) -> None:
         """Run the groups: start each one's processes, then collect each (see
         Node.execute_group). On an interrupt, stop every process started."""
+        self._cost += sum(type(group[0]).group_cost(group) for group in groups)
         running: list[tuple[list[Node[object]], Generator[None]]] = []
         self._started = []
         try:
