@@ -1494,3 +1494,25 @@ def test_which_nodes_run_hooks() -> None:
     assert Push.runs_hooks
     assert not (WriteConfig.runs_hooks or ConfigValue.runs_hooks or TypedConfig.runs_hooks)
     assert not (Map.runs_hooks or Value.runs_hooks)
+
+
+def test_a_retry_pushes_only_the_branches_a_failed_push_didnt(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.run("branch", "c")
+    remotes.run("branch", "-f", "b", "HEAD~1")  # behind origin's: rejected
+    plan = Plan(remotes)
+    created = plan.add(Push("origin", "c"))
+    rejected = plan.add(Push("origin", "b"))
+    with pytest.raises(ExecutionException):
+        plan.execute()
+    remotes.run("branch", "-f", "b", "HEAD")
+    git_calls.clear()
+
+    plan.execute()
+
+    assert pushes(git_calls) == [[*PUSH, "--", "origin", "refs/heads/b:refs/heads/b"]]
+    assert [ref.status for ref in created.get() + rejected.get()] == [
+        PushStatus.CREATED,
+        PushStatus.UP_TO_DATE,
+    ]
