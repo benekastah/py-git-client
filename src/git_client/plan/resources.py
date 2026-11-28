@@ -51,7 +51,9 @@ class TrackingRef(Resource):
     """The remote-tracking ref git updates as it pushes `ref` to `remote`, which the remote's
     fetch refspecs say: somewhere under `prefixes`, the literal starts of their
     destinations (`refs/remotes/origin/` for `+refs/heads/*:refs/remotes/origin/*`), once
-    the plan has read them (Plan.tracking_prefixes), or None till then.
+    the plan has read them and while no node before the push that hasn't run may write
+    config (Plan.tracking_prefixes), or None. A push by a URL that is literally a remote's
+    url or pushurl updates that remote's, as git does.
 
     Pushes to one remote don't conflict through it (git refuses to fetch two refs into one
     remote-tracking ref). Those to two remotes do while their prefixes aren't known, or if

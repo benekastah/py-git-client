@@ -45,11 +45,14 @@ inputs haven't run (its resources aren't known yet).
   may be one repository.
 - `TrackingRef(remote, ref, prefixes)` is where a push updates the remote's tracking ref,
   under the literal starts of the remote's fetch destinations (`refs/remotes/origin/` for
-  `+refs/heads/*:refs/remotes/origin/*`), once read. Pushes to one remote never overlap
-  through it (git refuses to fetch two refs into one tracking ref). Pushes to two remotes do
-  while their prefixes aren't known, or if they're prefix-related: a conservative bound, not
-  git's refspec matching, whose false positives cost only reordering. While unknown, it may
-  be any local ref under `refs/` but a branch or tag.
+  `+refs/heads/*:refs/remotes/origin/*`), once read, and while no node before the push
+  that hasn't run may write config. A push by a URL that is literally a remote's `url` or
+  `pushurl` updates that remote's tracking refs, as git does. Pushes to one remote never
+  overlap through it (git refuses to fetch two refs into one tracking ref). Pushes to two
+  remotes do while their prefixes aren't known, or if they're prefix-related: a conservative
+  bound, not git's refspec matching, whose false positives cost only reordering. While
+  unknown, it may be any local ref under `refs/` but a branch or tag. A failed read of the
+  refspecs leaves them unknown for the rest of the run.
 
 ## The rules, as implemented
 
@@ -73,8 +76,9 @@ inputs haven't run (its resources aren't known yet).
   Costs). A config write forgets them. Pushes to one remote, or pushes in turn anyway, read
   nothing.
 - **Repeated and differing pushes.** A push that repeats the nearest earlier push of its ref
-  of its remote (same force, lease and atomic), with no node between that may write
-  anything a push reads or writes, is that push: it reports the first push's report (CREATED,
+  of its remote in the same run (same force, lease and atomic), with no node between that
+  may write anything a push reads or writes (but remote-tracking refs, which change neither
+  what a push pushes nor where), is that push: it reports the first push's report (CREATED,
   say, where git, asked again, would say UP_TO_DATE), failure included. Two that differ, with
   nothing between, are the author's mistake: `ConflictingPushes`, naming both, raised before
   anything runs if both are known then, else failing the second.
@@ -173,7 +177,7 @@ indexing the waiting nodes by resource, and measuring the per-check cost.
 ## Testing
 
 The randomized tests compare `reorder=True` with `reorder=False` on plans that succeed, and
-check `optimized <= initial` for each, on every cost profile. `tests/test_plan.py` names the
+check `optimized <= initial` for each, on every cost profile. `tests/plan_helpers.py` names the
 profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
 a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
 and the representative scenarios with the least share of their initial cost the optimizer
