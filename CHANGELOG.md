@@ -151,6 +151,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `process(capture_output=True)`) reads nothing from stdin unless given `input`, where it read
   the tool's: a tool that had git read its own stdin (e.g. `hash-object --stdin`) passes
   `input=sys.stdin.buffer.read()`, or runs git with `passthrough` (#52).
+- `merge_file` no longer takes `options` (merge-file's raw switches): `style` ("merge",
+  "diff3" or "zdiff3", whatever merge.conflictStyle says; None: as it says), `favor`
+  ("ours", "theirs" or "union") and `marker_size` say the same. No tool passes `options`
+  (git-recommit's `GitClient.merge_file`, `git_recommit/git.py:181`, passes only `labels`), so
+  none changes; one that did passes `style="diff3"` for `["--diff3"]`, and so on.
 
 ### Added
 

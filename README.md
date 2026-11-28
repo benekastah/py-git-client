@@ -160,8 +160,10 @@ cleaned = hash_blob_at(git, "notes.txt", b"one\r\n", write=True)
 
 # A three-way merge of contents, writing nothing to the repository: the result, with conflict
 # markers, and how many conflicts it has (at most 127). GitError if git can't merge them.
+# style: "merge", "diff3" or "zdiff3" (None: as merge.conflictStyle says); favor: "ours",
+# "theirs" or "union" resolves every conflict; marker_size: 7 by default.
 merged, conflicts = merge_file(
-    git, ours=b"ours\n", base=b"base\n", theirs=b"theirs\n", options=["--diff3"]
+    git, ours=b"ours\n", base=b"base\n", theirs=b"theirs\n", style="zdiff3", marker_size=10
 )
 ```
 

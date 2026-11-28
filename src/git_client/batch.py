@@ -908,18 +908,33 @@ def merge_file(
     base: bytes,
     theirs: bytes,
     labels: tuple[str, str, str] = ("ours", "base", "theirs"),
-    options: Sequence[str] = (),
+    style: Literal["merge", "diff3", "zdiff3"] | None = None,
+    favor: Literal["ours", "theirs", "union"] | None = None,
+    marker_size: int | None = None,
 ) -> tuple[bytes, int]:
     """Merge the changes from base to ours and from base to theirs, as `git merge-file`
     does, and return the result and how many conflicts it has (at most 127, as git counts
     them), each between conflict markers that name it by `labels` (ours, base, theirs).
-    `options` are merge-file's own, e.g. "--diff3" or "--zdiff3" (otherwise, in a repository,
-    its config's merge.conflictStyle says how conflicts look; outside one, git's default),
-    "--union", "--marker-size=10". The three contents are keyword-only, as orders differ
-    (git's is ours, base, theirs), and a swap would merge silently wrong. Nothing is
-    written to the repository: the three are put in temporary files for git, which merge-file
-    needs. Raises GitError if git can't merge them (e.g. binary content). It takes a Git, as
-    a ReadOnlyGit doesn't run merge-file."""
+
+    `style` says how a conflict looks: "merge" (both sides), "diff3" (the base's lines too)
+    or "zdiff3" (diff3, with the lines both sides change alike moved out of the conflict);
+    None, as the repository's merge.conflictStyle says (outside one, git's default, "merge").
+    `favor` resolves each conflict, so that none is left: with ours, theirs, or both
+    ("union", ours first). `marker_size` is how many characters a marker has (git's default:
+    7); ValueError below 1, which git would take for the default.
+
+    The three contents are keyword-only, as orders differ (git's is ours, base, theirs), and
+    a swap would merge silently wrong. Nothing is written to the repository: the three are put
+    in temporary files for git, which merge-file needs, one merge per process, as git takes
+    one. Raises GitError if git can't merge them (e.g. binary content). It takes a Git, as a
+    ReadOnlyGit doesn't run merge-file."""
+    if marker_size is not None and marker_size < 1:
+        raise ValueError(f"merge_file can't mark conflicts with fewer than 1: {marker_size=}")
+    # --no-diff3 for "merge", whatever merge.conflictStyle says.
+    styles = {"merge": "--no-diff3", "diff3": "--diff3", "zdiff3": "--zdiff3"}
+    options = [styles[style]] if style is not None else []
+    options += [f"--{favor}"] if favor is not None else []
+    options += [f"--marker-size={marker_size}"] if marker_size is not None else []
     import tempfile  # here: at the top, it slows every tool's start
 
     with tempfile.TemporaryDirectory() as scratch:
