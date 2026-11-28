@@ -10,10 +10,13 @@ from git_client import (
     ConfigSet,
     Git,
     GitError,
+    TreeEntry,
     UnknownRevisionError,
     blame,
+    decode,
     hash_blobs,
     write_commit,
+    write_trees,
 )
 from git_client.client import CLIENT_TIMEOUT, Timeout
 from git_client.testing import FakeGit, GitCall
@@ -32,8 +35,10 @@ def make_history(git: Git) -> None:
     f1, binary, f2, f3 = (blob.encode() for blob in blobs)
 
     def commit(name: str, *entries: tuple[bytes, bytes], parent: str = "") -> None:
-        listing = b"".join(b"100644 blob %s\t%s\0" % (id, path) for path, id in entries)
-        tree = git.run_bytes("mktree", "-z", input=listing).decode().strip()
+        [tree] = write_trees(
+            git,
+            [[TreeEntry("100644", "blob", id.decode(), decode(path)) for path, id in entries]],
+        )
         git.run("tag", name, write_commit(git, tree, [parent] if parent else [], f"{name}\n"))
 
     commit("c1", (b"f", f1), (b"bin", binary))

@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from conftest import rev
@@ -17,11 +18,13 @@ from git_client import (
     UnknownRevisionError,
     WrongTypeError,
     changed_paths,
+    decode,
     hash_blobs,
     line_changes,
     patches,
     tree_entries,
     write_commit,
+    write_trees,
 )
 from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, GitCall
@@ -48,12 +51,17 @@ def make_diffs(git: Git) -> None:
     )  # fmt: skip
 
     def tree(*entries: tuple[str, str, bytes]) -> str:
-        listing = b"".join(
-            b"%s %s %s\t%s\0" % (mode.encode(), kind.encode(), id.encode(), path)
-            for mode, id, path in entries
-            for kind in ["tree" if mode == "040000" else "commit" if mode == "160000" else "blob"]
+        kinds: dict[str, Literal["tree", "commit"]] = {"040000": "tree", "160000": "commit"}
+        [written] = write_trees(
+            git,
+            [
+                [
+                    TreeEntry(mode, kinds.get(mode, "blob"), id, decode(path))
+                    for mode, id, path in entries
+                ]
+            ],
         )
-        return git.run_bytes("mktree", "-z", input=listing).decode().strip()
+        return written
 
     def commit(tree: str, *parents: str, message: str = "x") -> str:
         return write_commit(git, tree, parents, f"{message}\n")
@@ -329,10 +337,7 @@ def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     # A blank line of context, and one that would start a file's part if it started a line.
     old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
     trees = [
-        diffs.run_bytes("mktree", "-z", input=b"100644 blob %s\tcaf\xc3\xa9\0" % blob.encode())
-        .decode()
-        .strip()
-        for blob in (old, new)
+        write_trees(diffs, [[TreeEntry("100644", "blob", blob, "café")]])[0] for blob in (old, new)
     ]
     diffs.write_configs(
         # " " before a blank line: none

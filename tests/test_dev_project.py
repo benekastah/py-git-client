@@ -12,10 +12,12 @@ from dev_project import ReleaseError
 from git_client import (
     ConfigSet,
     Git,
+    PushUpdate,
     Revisions,
     commit,
     commits,
     create_branch,
+    push,
     resolve,
     switch,
 )
@@ -155,7 +157,7 @@ def make_origin_and_clone(directory: Path) -> None:
     (directory / "clone" / "CHANGELOG.md").write_bytes(CHANGELOG.encode())
     clone.run("add", "pyproject.toml", "uv.lock", "CHANGELOG.md")
     commit(clone, "first", quiet=True)
-    clone.run("push", "--quiet", "origin", "main")
+    push(clone, "origin", [PushUpdate("refs/heads/main", "main")])
 
 
 GITHUB_ORIGIN = "https://github.com/example/repo.git"
@@ -446,7 +448,7 @@ def test_release_refuses_an_undated_changelog_before_tagging(
     changelog = repos / "clone" / "CHANGELOG.md"
     changelog.write_bytes(CHANGELOG.replace("0.0.1 (2026-01-02)", "0.0.1 (unreleased)").encode())
     commit(clone, "undate", quiet=True, all=True)
-    clone.run("push", "--quiet", "origin", "undated:main")
+    push(clone, "origin", [PushUpdate("refs/heads/main", "undated")])
     with pytest.raises(ReleaseError, match="unreleased"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert Git(repos / "origin.git").run("tag") == ""

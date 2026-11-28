@@ -6,13 +6,16 @@ from conftest import config_value, rev
 
 from git_client import (
     ConfigSet,
+    FetchRefspec,
     Git,
     PushStatus,
     PushUpdate,
     RefUpdate,
     commit,
     create_branch,
+    fetch,
     push,
+    refs,
     update_refs,
     write_commit,
 )
@@ -181,7 +184,7 @@ def test_push_reports_full_ids_for_a_forced_update(tmp_path: Path, object_format
     commit(repo, "advance", allow_empty=True, quiet=True)
     old = rev(repo, "HEAD")
     new = rev(repo, "work")
-    Git(destination).run("fetch", str(repo.directory), "main:work")
+    fetch(Git(destination), [str(repo.directory)], [FetchRefspec("main", "refs/heads/work")])
 
     result = push(
         repo,
@@ -252,7 +255,11 @@ def test_push_reports_a_rejected_deletion_with_an_empty_source(repo: Git, tmp_pa
     repo.run("clone", "--quiet", "--bare", ".", str(destination))
     stale = rev(repo, "HEAD")
     commit(repo, "moved", allow_empty=True, quiet=True)
-    Git(destination).run("fetch", str(repo.directory), "+main:obsolete")
+    fetch(
+        Git(destination),
+        [str(repo.directory)],
+        [FetchRefspec("main", "refs/heads/obsolete", force=True)],
+    )
 
     result = push(repo, str(destination), [PushUpdate("refs/heads/obsolete", None, lease=stale)])
 
@@ -363,7 +370,7 @@ def test_atomic_push_updates_nothing_when_git_rejects_one(
 ) -> None:
     destination = tmp_path / "remote"
     diverge(repo, destination, "forced", "kept")
-    before = Git(destination).run("for-each-ref")
+    before = refs(Git(destination))
     git_calls.clear()
 
     result = push(
@@ -380,7 +387,7 @@ def test_atomic_push_updates_nothing_when_git_rejects_one(
     assert result.returncode == 1
     (reported,) = result.destinations
     assert {ref.status for ref in reported.refs} == {PushStatus.REJECTED}
-    assert Git(destination).run("for-each-ref") == before
+    assert refs(Git(destination)) == before
 
 
 def test_push_skips_the_pre_push_hook_only_if_asked(repo: Git, tmp_path: Path) -> None:

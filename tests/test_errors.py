@@ -22,12 +22,17 @@ from git_client import (
     MissingObjectError,
     NotARepositoryError,
     PushRejectedError,
+    PushUpdate,
     RemoteError,
     UnknownRevisionError,
     WrongTypeError,
     commit,
     create_branch,
+    fetch,
+    push,
+    remote_refs,
     resolve,
+    status,
     switch,
     tree_entries,
 )
@@ -43,7 +48,7 @@ def test_a_directory_with_no_repository(tmp_path: Path) -> None:
 
 def test_a_directory_that_isnt_there(tmp_path: Path) -> None:
     with pytest.raises(NotARepositoryError):
-        Git(tmp_path / "missing").run("status")
+        status(Git(tmp_path / "missing"))
 
 
 # A full object id, of an object the repository doesn't have.
@@ -286,7 +291,7 @@ def test_a_local_file_git_cant_read_is_no_remote(repo: Git, tmp_path: Path) -> N
     (tmp_path / "a-directory").mkdir()
 
     with pytest.raises(GitError) as raised:
-        repo.run("status", env={"GIT_CONFIG_GLOBAL": str(tmp_path / "a-directory")})
+        status(Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(tmp_path / "a-directory")}))
 
     assert type(raised.value) is GitError
 
@@ -295,7 +300,7 @@ def test_a_remote_that_isnt_a_repository(repo: Git, tmp_path: Path) -> None:
     (tmp_path / "plain").mkdir()
 
     with pytest.raises(RemoteError):
-        repo.run("ls-remote", str(tmp_path / "plain"))
+        remote_refs(repo, str(tmp_path / "plain"))
 
 
 def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
@@ -303,8 +308,8 @@ def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
     ssh = f'"{Path(sys.executable).as_posix()}" -c "import sys; sys.exit(255)"'
 
     with pytest.raises(RemoteError):
-        repo.run(
-            "ls-remote",
+        remote_refs(
+            repo,
             "ssh://example.invalid/repo.git",
             env={"GIT_SSH_COMMAND": ssh, "GIT_ALLOW_PROTOCOL": "ssh"},
         )
@@ -339,7 +344,7 @@ LOCAL_HTTP = {"GIT_ALLOW_PROTOCOL": "http", "no_proxy": "*", "NO_PROXY": "*"}
 
 def test_a_remote_with_no_such_repository(repo: Git, not_found: str) -> None:
     with pytest.raises(RemoteError):
-        repo.run("ls-remote", not_found, env=LOCAL_HTTP)
+        remote_refs(repo, not_found, env=LOCAL_HTTP)
 
 
 def test_a_remote_that_cant_be_reached(repo: Git) -> None:
@@ -348,7 +353,7 @@ def test_a_remote_that_cant_be_reached(repo: Git) -> None:
         port = closed.getsockname()[1]
 
     with pytest.raises(RemoteError):
-        repo.run("ls-remote", f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
+        remote_refs(repo, f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
 
 
 # The repo_from fixture's type (see conftest.py).
@@ -365,7 +370,7 @@ def fall_behind(repo: Git) -> None:
     repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
     repo.run("clone", "--quiet", str(origin), str(other))
     commit(Git(other), "theirs", quiet=True, allow_empty=True)
-    Git(other).run("push", "--quiet", "origin", "main")
+    push(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
     repo.run("remote", "add", "origin", str(origin))
     commit(repo, "ours", quiet=True, allow_empty=True)
 
@@ -382,7 +387,7 @@ def test_a_push_that_needs_a_fetch_first(behind: Git) -> None:
 
 
 def test_a_push_that_isnt_a_fast_forward(behind: Git) -> None:
-    behind.run("fetch", "--quiet", "origin")
+    fetch(behind, ["origin"])
 
     with pytest.raises(PushRejectedError):
         behind.run("push", "--quiet", "origin", "main")

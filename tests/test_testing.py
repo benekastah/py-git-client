@@ -20,6 +20,7 @@ from git_client import (
     GitCache,
     GitError,
     NotStartedError,
+    PushUpdate,
     ReadOnlyGit,
     Revisions,
     Timeout,
@@ -27,7 +28,9 @@ from git_client import (
     commits,
     config,
     find_git,
+    push,
     resolve,
+    status,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates, UnexpectedCommand, real_git
 
@@ -415,7 +418,7 @@ def make_origin_and_clone(directory: Path) -> None:
     Git(directory).run("clone", "--quiet", str(directory / "origin.git"), str(directory / "clone"))
     clone = Git(directory / "clone")
     commit(clone, "first", quiet=True, allow_empty=True)
-    clone.run("push", "--quiet", "origin", "HEAD:main")
+    push(clone, "origin", [PushUpdate("refs/heads/main", "HEAD")])
     clone.write_configs(ConfigSet("remote.origin.pushurl", str(directory / "origin.git")))
 
 
@@ -427,7 +430,7 @@ def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
     second = repo_templates.copy("origin-and-clone", tmp_path / "second")
 
     commit(Git(first / "clone"), "only in first", quiet=True, allow_empty=True)
-    Git(first / "clone").run("push", "--quiet", "origin", "HEAD:main")
+    push(Git(first / "clone"), "origin", [PushUpdate("refs/heads/main", "HEAD")])
 
     assert (
         commits(Git(first / "origin.git"), Revisions("main"), max_count=1)[0].subject
@@ -639,7 +642,7 @@ def test_a_copy_keeps_symlinks_as_they_are(repo_templates: RepoTemplates, tmp_pa
 
     copy = repo_templates.copy("symlink", tmp_path / "copy") / "repo"
 
-    assert Git(copy).run("status", "--porcelain") == ""
+    assert status(Git(copy)).entries == ()
     assert (copy / "link").readlink() == Path("a")
 
 

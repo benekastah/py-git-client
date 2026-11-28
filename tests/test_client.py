@@ -802,7 +802,7 @@ def test_each_command_gets_the_environment_as_it_is_then(
 ) -> None:
     # The library keeps the environment it built for git till ours, or the client's, changes.
     def author() -> str:
-        return repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0]
+        return (repo.var("GIT_AUTHOR_IDENT") or "").split(" <")[0]
 
     names = [author()]
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Ours")
@@ -823,9 +823,9 @@ def test_each_command_gets_the_environment_of_an_os_environ_put_in_its_place(
     # As mock.patch("os.environ", {...}) does.
     environ = {**os.environ, "GIT_AUTHOR_NAME": "First"}
     monkeypatch.setattr(os, "environ", environ)
-    names = [repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0]]
+    names = [(repo.var("GIT_AUTHOR_IDENT") or "").split(" <")[0]]
     environ["GIT_AUTHOR_NAME"] = "Second"
-    names.append(repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0])
+    names.append((repo.var("GIT_AUTHOR_IDENT") or "").split(" <")[0])
 
     assert names == ["First", "Second"]
 

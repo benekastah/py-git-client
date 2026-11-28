@@ -16,12 +16,14 @@ from git_client import (
     FetchStatus,
     Git,
     GitError,
+    PushUpdate,
     RefUpdate,
     RemoteRefs,
     RemoteUrls,
     commit,
     create_branch,
     fetch,
+    push,
     refs,
     remote_refs,
     remotes,
@@ -55,9 +57,10 @@ def make_remote(git: Git) -> None:
     # Relative, so a copy of the template fetches from its own copy of origin.
     git.run("remote", "add", "origin", "../origin.git")
     branches = ("moved", "forced", "gone", "kept")
-    heads = (f"{first}:refs/heads/{name}" for name in branches)
-    git.run("push", "--quiet", "origin", "refs/ids/*:refs/ids/*", *heads)
-    git.run("fetch", "--quiet", "--no-write-fetch-head", "origin")
+    pushed = [PushUpdate(f"refs/ids/{name}", f"refs/ids/{name}") for name in ids]
+    pushed += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
+    push(git, "origin", pushed)
+    fetch(git, ["origin"], write_fetch_head=False)
     create_branch(git, "local", first)
     create_branch(git, "local-forced", first)
     changes = {"heads/moved": ids["next"], "heads/forced": ids["loose"], "heads/gone": None,

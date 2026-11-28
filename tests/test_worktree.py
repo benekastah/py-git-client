@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 from conftest import rev
+from real_git import git_output
 
 from git_client import (
     Changed,
+    ConflictError,
     Git,
     GitError,
     Ignored,
@@ -23,6 +25,7 @@ from git_client import (
     commit,
     create_branch,
     delete_branches,
+    merge,
     prune_worktrees,
     remove_worktree,
     set_upstream,
@@ -145,7 +148,8 @@ def test_status_reports_a_conflict(repo: Git) -> None:
     switch(repo, "main", quiet=True)
     (top / "a").write_bytes(b"main\n")
     commit(repo, "main", quiet=True, all=True)
-    repo.process("merge", "other", capture_output=True)
+    with pytest.raises(ConflictError):
+        merge(repo, "other")
 
     assert status(repo).entries == (Unmerged("a", "U", "U", None),)
 
@@ -179,7 +183,7 @@ def test_status_doesnt_refresh_the_index(repo: Git) -> None:
     assert status(repo.read_only()).entries == ()
     assert index.read_bytes() == before
 
-    repo.run("status")  # as a plain `git status` does
+    git_output(repo.directory, "status")  # as a plain `git status` does
 
     assert index.read_bytes() != before
 

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from conftest import rev
+from real_git import git_output
 
 from git_client import (
     Arg,
@@ -58,7 +59,7 @@ def typed_reads(git: ReadOnlyGit, repo: Git) -> None:
     """Every read a ReadOnlyGit offers, through `git`, each as `repo`'s git answers it."""
     head = rev(repo, "HEAD")
     assert resolve(git, "HEAD")[0] == head
-    ident = repo.run("var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
+    ident = git_output(repo.directory, "var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
     assert (git.var("GIT_AUTHOR_IDENT") or "").rsplit(" ", 2)[0] == ident
     assert (git.prefix(), git.cdup(), git.object_id_length()) == ("", "", 40)
     assert (git_dir(git), git_common_dir(git)) == (git_dir(repo), git_common_dir(repo))

@@ -30,12 +30,14 @@ from git_client import (
     config,
     create_branch,
     decode,
+    fetch,
     git_common_dir,
     git_dir,
     git_paths,
     git_paths_and_head,
     hash_blob_at,
     hash_blobs,
+    merge,
     merge_file,
     patch_ids,
     printable,
@@ -114,7 +116,7 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
     origin = tmp_path / "origin.git"
     repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
     repo.run("remote", "add", "origin", str(origin))
-    repo.run("fetch", "--quiet", "origin")
+    fetch(repo, ["origin"])
     set_upstream(repo, "main", "origin/main")
     create_branch(repo, "topic")
     repo.run("remote", "set-head", "origin", "main")
@@ -668,7 +670,7 @@ def merging(repo: Git) -> None:
     commit(repo, "t", quiet=True)
     switch(repo, "main", quiet=True)
     commit(repo, "m", quiet=True, allow_empty=True)
-    repo.run("merge", "--quiet", "--no-edit", "topic")
+    merge(repo, "topic", quiet=True)
 
 
 def test_patch_ids_gives_a_merge_no_patch_even_walking_first_parents(
