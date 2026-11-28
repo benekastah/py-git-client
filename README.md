@@ -579,6 +579,35 @@ raises ValueError. A `FakeGit` test responds to `["mktree"]` with an id on a lin
 tree, and to `["commit-tree"]` (for a str message, `["-c", "i18n.commitEncoding=UTF-8",
 "commit-tree"]`) with the commit's id and a newline.
 
+### Snapshots and intent to add
+
+`snapshot_tree` writes a tree of the working tree as it is on disk, as `git stash` records it,
+and `add_intent_to_add` tells git of untracked files, as `git add --intent-to-add` does:
+
+```python
+from pathlib import Path
+
+from git_client import Git, add_intent_to_add, snapshot_tree
+
+git = Git("path/to/repo")
+Path(git.directory, "src").mkdir(exist_ok=True)
+Path(git.directory, "src", "new.py").write_text("print('hi')\n", encoding="utf-8")
+Path(git.directory, "a[1].txt").write_text("x\n", encoding="utf-8")
+tree = snapshot_tree(git)  # tracked files (and what's staged), as on disk; HEAD's tree if clean
+with_new = snapshot_tree(git, include_untracked=True)  # `git stash -u`: not ignored files
+add_intent_to_add(git, ["src/new.py", "a[1].txt"])  # from the top, exact (not patterns)
+```
+
+`snapshot_tree` works in a temporary index, a plain copy of the real one (so `git add` reads
+only the files that changed), then `git add --update` (or `--all`) and `git write-tree`: a
+`git rev-parse --git-path index` and two more processes, and nothing is committed. The real
+index and the working tree are left as they were. A path unmerged in the index takes the
+working tree's file. `add_intent_to_add` is one `git add` for all its paths, given on stdin,
+and none for none: the real index gets an empty entry for each, so `git diff` and `git
+status` show it as new (` A`) and not as untracked. Neither runs a hook. A `FakeGit` test
+responds to `["rev-parse", "--path-format=absolute", "--git-path", "index"]` with a path,
+`["add"]` and `["write-tree"]` with an id.
+
 ### Push results
 
 `push` makes many changes to a remote's refs with one `git push`, and reads what git says

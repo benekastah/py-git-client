@@ -164,6 +164,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `snapshot_tree(git, include_untracked=False)` writes a tree of the working tree as `git
+  stash` records it (in a temporary index copied from the real one) and returns its id, and
+  `add_intent_to_add(git, paths)` is `git add --intent-to-add` for many paths in one process.
+  They replace what git-recommit does with `GIT_INDEX_FILE` and `git add` in
+  `worktree_commit` (`git_recommit/revisions.py:148`) and `git add --intent-to-add` after
+  `update-ref` (`git_recommit/session.py:532`). Its session's index (`read-tree`,
+  `update-index --index-info`, `write-tree` for each new commit) isn't covered:
+  `write_trees` builds those trees without an index.
 - Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
   README's "Operations in progress" has a table of what each says of each stopped state).
   `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,
