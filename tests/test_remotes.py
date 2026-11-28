@@ -2,6 +2,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 
@@ -10,6 +11,7 @@ from git_client import (
     Arg,
     FetchRef,
     FetchRefspec,
+    FetchResult,
     FetchStatus,
     Git,
     GitError,
@@ -262,6 +264,7 @@ def test_a_fetch_that_fails_says_so(repo: Git, git_version: tuple[int, int, int]
     result = fetch(repo, ["no-such-remote"], tags=False)
 
     assert result.returncode == 128
+    assert result.stderr is not None
     assert "'no-such-remote' does not appear to be a git repository" in result.stderr
     assert result.refs == (() if git_version >= (2, 41) else None)
 
@@ -331,6 +334,7 @@ def test_gits_warning_among_the_porcelain_lines_is_skipped(
 
     result = fetch(git, ["origin"], tags=False)
 
+    assert result.stdout is not None
     assert "'HEAD' at 'origin' is 'kept', but we have 'moved' locally." in result.stdout
     assert result.returncode == 0
     assert result.refs is not None
@@ -376,6 +380,54 @@ def test_fetch_runs_git_with_the_env_and_timeout_given(
     assert recording.seen == [(env, 30.0)] * (1 if porcelain else 2)
 
 
+def test_an_inherited_fetch_leaves_its_output_to_the_tool(
+    remote: tuple[Git, dict[str, str]],
+    git_calls: list[GitCall],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    git, ids = remote
+    git_calls.clear()
+
+    result = fetch(git, ["origin"], prune=True, tags=False, inherit_output=True)
+
+    assert result == FetchResult(0, None, None, None)
+    # One git, without --porcelain, which an older git would refuse on the tool's stderr.
+    assert git_calls == [["fetch", "--no-recurse-submodules", "--prune", "--no-tags", "--",
+                          "origin"]]  # fmt: skip
+    assert "origin/new" in capfd.readouterr().err  # git's summary, for the user
+    assert tracking(git)["refs/remotes/origin/new"] == ids["next"]
+
+
+def test_an_inherited_fetch_that_fails_says_so_by_its_exit_status(
+    repo: Git, capfd: pytest.CaptureFixture[str]
+) -> None:
+    result = fetch(repo, ["no-such-remote"], inherit_output=True)
+
+    assert result == FetchResult(128, None, None, None)
+    assert "'no-such-remote' does not appear to be a git repository" in capfd.readouterr().err
+
+
+def test_an_inherited_fetchs_stdout_goes_where_its_told() -> None:
+    git = FakeGit()
+    git.respond(["fetch"])
+    seen: list[dict[str, Any]] = []
+
+    class Recording(FakeGit):
+        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            seen.append(kwargs)
+            return git.process(*args, **kwargs)
+
+    fetch(Recording(), ["origin"], inherit_output=True, stdout=subprocess.DEVNULL)
+
+    # Not captured: git's stdin and stderr are the tool's.
+    assert seen == [{"stdout": subprocess.DEVNULL, "env": None, "timeout": ANY}]
+
+
+def test_stdout_needs_inherit_output() -> None:
+    with pytest.raises(ValueError, match="inherit_output"):
+        fetch(FakeGit(), ["origin"], stdout=subprocess.DEVNULL)
+
+
 def make_superproject(git: Git) -> None:
     """make_repo's repository as a submodule, `sub`, of `super`, cloned with it as `clone`
     (which may fetch submodules from a path); then a commit of sub's, refs/ids/new, that
@@ -395,22 +447,26 @@ def make_superproject(git: Git) -> None:
 
 
 @pytest.mark.parametrize(
-    "porcelain",
-    [pytest.param(True, marks=NEEDS_PORCELAIN, id="porcelain"), pytest.param(False, id="without")],
+    "how",
+    [
+        pytest.param("porcelain", marks=NEEDS_PORCELAIN),
+        pytest.param("without"),
+        pytest.param("inherited"),
+    ],
 )
 def test_fetch_fetches_no_submodules_on_any_git(
     repo_from: Callable[[str, Changes], Git],
     monkeypatch: pytest.MonkeyPatch,
     git_version: tuple[int, int, int],
-    porcelain: bool,
+    how: str,
 ) -> None:
     sub = repo_from("superproject", make_superproject)
     new = sub.run("rev-parse", "refs/ids/new")
     clone = Path(sub.directory).parent / "clone"
-    if not porcelain and git_version >= (2, 41):
+    if how == "without" and git_version >= (2, 41):
         monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
 
-    result = fetch(Git(clone), ["origin"])
+    result = fetch(Git(clone), ["origin"], inherit_output=how == "inherited")
 
     assert result.returncode == 0
     # `git fetch` would have fetched it, by fetch.recurseSubmodules' on-demand.

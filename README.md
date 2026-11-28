@@ -508,6 +508,12 @@ and the push URLs after it have no report. Git's push config still applies (e.g.
 <remote> <refspecs>`, so a `FakeGit` test responds to `["-c", "core.abbrev=no", "push",
 "--porcelain"]` with porcelain output.
 
+`push(..., inherit_output=True)` leaves git's stdin and stderr to the tool, as
+`Git.passthrough` does, so the user sees its progress, hints and the remote's messages, and can
+answer a prompt (e.g. for a password); its stdout is still captured, for the report, and
+`stderr` is None. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
+the report, for the tool to print.
+
 ### Remotes
 
 `fetch` fetches from one remote or several with one `git fetch`, and reads what it did to
@@ -555,6 +561,20 @@ skipped. Git before 2.41 has no `--porcelain`: fetch runs again without it, and 
 A ref already up to date isn't in `refs` (git lists those only with `--verbose`). Its output
 is captured, so nothing shows while git fetches; with `--porcelain` git prints no summary
 (`From ...`, `[new branch]`), and older git's goes to `stderr`.
+
+`fetch(..., inherit_output=True)` leaves git's input and output to the tool (its stdout to
+`stdout=`, if given, e.g. `sys.stderr` when the tool's stdout is for JSON), as
+`Git.passthrough` does, so the user sees its progress and summary, and can answer a prompt:
+
+```python
+git = Git("path/to/repo")
+result = fetch(git, ["origin", "upstream"], prune=True, inherit_output=True)
+result.returncode  # all it says: stdout, stderr and refs are None, git printed them
+```
+
+It runs once, without `--porcelain`, whose refusal by a git older than 2.41 would reach the
+user, so a `FakeGit` test responds to `["fetch", "--no-recurse-submodules"]`. Neither `fetch`
+nor `push` raises when git fails, with `inherit_output` or without: `returncode` says.
 
 `fetch` fetches no submodules, on any git: git takes no `--recurse-submodules` with
 `--porcelain`, so it ignores `fetch.recurseSubmodules` (whose default fetches the submodule

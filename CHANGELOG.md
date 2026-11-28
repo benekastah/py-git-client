@@ -135,10 +135,24 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   Refspecs go with one remote only (`ValueError` with several), and `--multiple` takes remote
   names and groups, not URLs. git-stack's fetch of each remote in turn
   (`git_stack/stack.py:2155-2156`, `2170-2171`, through `fetch` at `git_stack/git.py:1222`)
-  becomes one `fetch(git, sorted_remotes, prune=True)`: one process for all where it ran one
-  per remote. `refs` then holds every remote's together (git names the local ref, not the
-  remote), and a remote that can't be fetched makes it exit 1, the others fetched, with
-  `stderr` saying which.
+  becomes one `fetch(git, sorted_remotes, prune=True, inherit_output=True)`: one process for
+  all where it ran one per remote. `refs` holds every remote's together (git names the local
+  ref, not the remote), and a remote that can't be fetched makes it exit 1, the others
+  fetched, with `stderr` (or the user's terminal) saying which.
+- `fetch` and `push` take `inherit_output`, which leaves git's progress, messages and prompts
+  to the tool's terminal, as `passthrough` does: `fetch` takes `stdout` too, as the porcelain
+  writes do, runs without `--porcelain` and returns only `returncode` (`stdout`, `stderr` and
+  `refs` None); `push` still reads its report from git's stdout, captured, with `stderr`
+  None. So `FetchResult.stdout` and `stderr` and `PushResult.stderr` are `str | None`: a tool
+  that reads them where a type checker can't tell they're set (without `inherit_output`)
+  checks for None. Neither raises for git's failure, with or without it: `returncode` says.
+  git-stack replaces `passthrough("push", ..., f"--force-with-lease={ref}:{tip}", remote,
+  f":{ref}")` (`git_stack/git.py:1218`) with `push(git, remote, [PushUpdate(ref, None,
+  lease=tip)], no_verify=no_verify, inherit_output=True)`, `passthrough("fetch", "--prune",
+  remote)` (`git_stack/git.py:1223`) with `fetch(git, [remote], prune=True,
+  inherit_output=True)` (or the one fetch above), and `passthrough("push", "--atomic", ...)`
+  (`git_stack/stack.py:3144`) with `push(git, remote, updates, atomic=True, ...,
+  inherit_output=True)`, which also gives it each destination's report.
 
 ### Added
 
@@ -283,9 +297,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   passes `--no-recurse-submodules`), where `git fetch` by default fetches the commits a fetched
   superproject commit needs: a tool that wants them runs `git submodule update`. Its output is
   captured, so it shows no progress, and with `--porcelain` git prints no summary (older git's
-  goes to `stderr`): git-stack's `passthrough("fetch", "--prune", remote)`
-  (`git_stack/git.py:1223`) stays a passthrough, unless git-stack accepts losing them (it can
-  print `refs` itself). git-stack replaces `fetch --quiet --no-write-fetch-head <remote>
+  goes to `stderr`), unless given `inherit_output` (see "What a tool may need to change").
+  git-stack replaces `fetch --quiet --no-write-fetch-head <remote>
   <refspecs>` (`git_stack/stack.py:3039`, `git_stack/adapters/github.py:580`); move-forward,
   `fetch --quiet <remote>` and `fetch --quiet . <commit>:refs/heads/<branch>`
   (`src/move_forward/plugins/git/actions.py:260`, `283`).

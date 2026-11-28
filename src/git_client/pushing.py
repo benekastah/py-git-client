@@ -2,6 +2,7 @@
 
 import enum
 import re
+import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass
 
@@ -88,12 +89,13 @@ class PushResult:
     """What one push did: its exit status, captured output and each destination's report.
 
     `destinations` holds each destination Git began a report for, in order, finished or not
-    (see `PushDestination.done`).
+    (see `PushDestination.done`). `stderr` is None with `inherit_output`: git printed it for
+    the user.
     """
 
     returncode: int
     stdout: str
-    stderr: str
+    stderr: str | None
     destinations: tuple[PushDestination, ...]
 
 
@@ -167,6 +169,7 @@ def push(
     atomic: bool = False,
     set_upstream: bool = False,
     no_verify: bool = False,
+    inherit_output: bool = False,
     env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> PushResult:
@@ -193,12 +196,19 @@ def push(
     report, and Git goes on too: a nonzero `returncode` while every destination listed is
     done and accepted means an unlisted one failed, as `stderr` says. One Git can't reach
     (e.g. not a repository) stops the push: it and the push URLs after it have no report.
+
+    With `inherit_output`, git's input and stderr are the tool's, as `Git.passthrough` gives
+    them, so the user sees its progress, its hints and the remote's messages, and can answer a
+    prompt (e.g. for a password); `stderr` is then None. Its stdout is still captured, for the
+    report: there is no `stdout` to send it elsewhere, as the porcelain writes have. A pre-push
+    hook's stdout is git's, so what it prints is in `stdout` too (before the report), for the
+    tool to print.
     """
     updates = list(updates)
     if not updates:
         raise ValueError("push was given no updates")
     switches = {"--atomic": atomic, "--set-upstream": set_upstream, "--no-verify": no_verify}
-    result = git.process(
+    args = (
         "-c",
         "core.abbrev=no",
         "push",
@@ -211,9 +221,12 @@ def push(
             f"{'+' if u.force else ''}{'' if u.source is None else u.source}:{u.target}"
             for u in updates
         ),
-        capture_output=True,
-        env=env,
-        timeout=timeout,
     )
+    if inherit_output:
+        result = git.process(*args, stdout=subprocess.PIPE, env=env, timeout=timeout)
+        stderr = None
+    else:
+        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+        stderr = decode(result.stderr)
     stdout = decode(result.stdout)
-    return PushResult(result.returncode, stdout, decode(result.stderr), _destinations(stdout))
+    return PushResult(result.returncode, stdout, stderr, _destinations(stdout))

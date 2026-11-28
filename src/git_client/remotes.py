@@ -18,6 +18,7 @@ from git_client.client import (
     read_output,
 )
 from git_client.errors import GitError
+from git_client.porcelain import Stdout
 
 # fetch's machine-readable output (git 2.41). A variable, so a test can have git refuse it,
 # as an older git does.
@@ -88,11 +89,12 @@ class FetchRef:
 class FetchResult:
     """What one fetch did: its exit status, captured output, and each ref git reported (each
     it changed or rejected: not one already up to date), or None on git older than 2.41, which
-    can't report them for a program."""
+    can't report them for a program. With `inherit_output`, its output and refs are None: git
+    printed them for the user."""
 
     returncode: int
-    stdout: str
-    stderr: str
+    stdout: str | None
+    stderr: str | None
     refs: tuple[FetchRef, ...] | None
 
 
@@ -104,6 +106,8 @@ def fetch(
     prune: bool = False,
     tags: bool | None = None,
     write_fetch_head: bool = True,
+    inherit_output: bool = False,
+    stdout: Stdout = None,
     env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> FetchResult:
@@ -136,17 +140,26 @@ def fetch(
 
     It runs `git fetch --porcelain [options] -- <remote> <refspecs>`, or `git fetch --porcelain
     --multiple [options] -- <remotes>`, so a `FakeGit` test responds to `["fetch",
-    "--porcelain"]` with porcelain output. Its output is captured, so
-    nothing shows while git fetches; with `--porcelain` git prints no summary (`From ...`,
-    `[new branch]`), and older git's goes to `stderr`. `--porcelain` is git 2.41's: an older
-    git refuses it, and fetch runs again without it (but with `--no-recurse-submodules`, so it
-    fetches the same), with `refs` None.
-    Raises GitError for a porcelain line git doesn't document, and skips lines of other shapes
-    (git prints some messages to stdout); launch errors and timeouts are raised as usual."""
+    "--porcelain"]` with porcelain output. Its output is captured, so nothing shows while git
+    fetches; with `--porcelain` git prints no summary (`From ...`, `[new branch]`), and older
+    git's goes to `stderr`. `--porcelain` is git 2.41's: an older git refuses it, and fetch
+    runs again without it (but with `--no-recurse-submodules`, so it fetches the same), with
+    `refs` None. Raises GitError for a porcelain line git doesn't document, and skips lines of
+    other shapes (git prints some messages to stdout); launch errors and timeouts are raised as
+    usual.
+
+    With `inherit_output`, git's input and output are the tool's (its stdout going to `stdout`
+    if given), as `Git.passthrough` gives them, so the user sees its progress and summary, and
+    can answer a prompt (e.g. for a password): it runs once, without `--porcelain` (whose
+    refusal by an older git would reach the user), so its `stdout`, `stderr` and `refs` are
+    None, and only `returncode` says how it went. Without it, giving `stdout` raises
+    ValueError. A `FakeGit` test then responds to `["fetch", "--no-recurse-submodules"]`."""
     if isinstance(remotes, str):  # a Sequence[str] too, but of one-letter names
         raise TypeError(f"remotes is a sequence of remotes, not one: [{remotes!r}]")
     if not remotes:
         raise ValueError("fetch was given no remote")
+    if stdout is not None and not inherit_output:
+        raise ValueError("stdout is where an inherited output goes: give inherit_output")
     specs = [
         f"{'+' if r.force else ''}{r.source}{'' if r.destination is None else ':'}"
         f"{r.destination or ''}"
@@ -162,13 +175,16 @@ def fetch(
         "--no-write-fetch-head": not write_fetch_head,
     }
     options = [switch for switch, on in switches.items() if on]
+    # As --porcelain does: so whatever the git, fetch fetches no submodules.
+    plain: tuple[Arg, ...] = ("fetch", "--no-recurse-submodules", *options, "--", *remotes, *specs)
+    if inherit_output:
+        inherited = git.process(*plain, stdout=stdout, env=env, timeout=timeout)
+        return FetchResult(inherited.returncode, None, None, None)
     args: tuple[Arg, ...] = ("fetch", _PORCELAIN, *options, "--", *remotes, *specs)
     result = git.process(*args, capture_output=True, env=env, timeout=timeout)
     reported: tuple[FetchRef, ...] | None
     if result.returncode == _USAGE:
-        # As --porcelain does: so whatever the git, fetch fetches no submodules.
-        args = ("fetch", "--no-recurse-submodules", *options, "--", *remotes, *specs)
-        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+        result = git.process(*plain, capture_output=True, env=env, timeout=timeout)
         reported = None
     else:
         reported = _fetched(args, result)
