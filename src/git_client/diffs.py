@@ -176,26 +176,13 @@ def _diff_tree(
         raise TypeError(f"diffs is a sequence of diffs, not one: [{diffs!r}]")
     if not diffs:
         return _Output(b"", [], (), "")
-    names: list[tuple[str, str]] = []
-    for diff in diffs:
-        for name in [diff] if isinstance(diff, str) else diff:
-            # Lines for cat-file, which would read these as another name.
-            if not name or any(c in name for c in "\n\r\0"):
-                raise ValueError(f"not a revision: {name!r}")
-            names.append((name, "commit" if isinstance(diff, str) else "tree"))
-    ids = iter(_resolve(git, names))
-    lines: list[bytes] = []
-    headers: list[bytes] = []
-    for diff in diffs:
-        if isinstance(diff, str):
-            # A commit's line; its header is the commit, with --always even if it changes
-            # nothing, ended by a NUL, as -z ends each field.
-            lines.append(next(ids))
-            headers.append(lines[-1] + b"\0")
-        else:
-            # Two trees' line; git prints it back as their header, ended by a newline.
-            lines.append(next(ids) + b" " + next(ids))
-            headers.append(lines[-1] + b"\n")
+    lines = diff_tree_lines(git, diffs)
+    # A commit's header is the commit, with --always even if it changes nothing, ended by a
+    # NUL, as -z ends each field; two trees' header is their line, ended by a newline.
+    headers = [
+        line + (b"\0" if isinstance(diff, str) else b"\n")
+        for diff, line in zip(diffs, lines, strict=True)
+    ]
     args = (
         "diff-tree",
         "--stdin",
@@ -216,6 +203,21 @@ def _diff_tree(
     input = b"".join(line + b"\n" for line in lines)
     result = read_process(git, *args, capture_output=True, input=input, env=env, timeout=timeout)
     return _Output(stdout_of(args, result), headers, args, decode(result.stderr))
+
+
+def diff_tree_lines(git: ReadOnlyGit, diffs: Sequence[Diff]) -> list[bytes]:
+    """The line `git diff-tree --stdin` reads for each of `diffs`, a commit's id or two
+    trees', from one CatFile (see _resolve), which git prints back as the diff's header (a
+    commit's, with `--always`, even if it changes nothing). Raises as `changed_paths` says."""
+    names: list[tuple[str, str]] = []
+    for diff in diffs:
+        for name in [diff] if isinstance(diff, str) else diff:
+            # Lines for cat-file, which would read these as another name.
+            if not name or any(c in name for c in "\n\r\0"):
+                raise ValueError(f"not a revision: {name!r}")
+            names.append((name, "commit" if isinstance(diff, str) else "tree"))
+    ids = iter(_resolve(git, names))
+    return [next(ids) if isinstance(diff, str) else next(ids) + b" " + next(ids) for diff in diffs]
 
 
 def _resolve(git: ReadOnlyGit, names: list[tuple[str, str]]) -> list[bytes]:
