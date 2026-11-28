@@ -49,7 +49,9 @@ PUSH = ["-c", "core.abbrev=no", "push", "--porcelain"]
 COST_REDUCTIONS = {
     "pushes to one remote": 0.7,  # 5 pushes: 1 process, against 5
     "config reads": 0.7,  # 5 reads: 1 process, against 5
-    "reads hoisted over pushes": 0.4,  # 2 reads and 2 pushes: 2 processes, against 4
+    # 3 pushes, the last forced as a read says: the read first, then 1 push, against 4
+    # (without hoisting reads first, the read and 2 pushes, then 1: 3)
+    "a read hoisted over pushes": 0.4,
     "nothing to batch": 0.0,  # a push, a read it needs: 2 processes either way
 }
 
@@ -589,10 +591,10 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "config reads":
         for key in "abcde":
             plan.add(ConfigValue(f"x.{key}"))
-    elif name == "reads hoisted over pushes":
-        for branch in "cd":
-            plan.add(Push("origin", branch))
-            plan.add(ConfigValue(f"x.{branch}"))
+    elif name == "a read hoisted over pushes":
+        plan.add(Push("origin", "c"))
+        plan.add(Push("origin", "d"))
+        plan.add(Push("origin", "e", force=ConfigValue("x.force").as_bool()))
     else:
         plan.add(Push(ConfigValue("x.remote").or_default("origin"), "c"))
     return plan
