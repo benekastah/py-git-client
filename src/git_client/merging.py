@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from git_client.client import OBJECT_ID, Arg, Git, decode, error_from
+from git_client.client import OBJECT_ID, Arg, Git, decode, error_from, git_process
 from git_client.errors import (
     CorruptObjectError,
     GitError,
@@ -131,7 +131,7 @@ def merge_trees(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[Merg
         rest = merges[len(results) :]
         args = ("merge-tree", _WRITE_TREE, _STDIN, *_OUTPUT)
         lines = "".join(map(_line, rest)).encode()
-        result = git.process(*args, capture_output=True, input=lines)
+        result = git_process(git, *args, capture_output=True, input=lines)
         if result.returncode == _USAGE:
             return _one_at_a_time(git, merges)
         merged = _merges(args, result, result.stdout)
@@ -163,7 +163,7 @@ def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeResult]:
         base = () if merge.base is None else (f"{_MERGE_BASE}={merge.base}",)
         args = ("merge-tree", _WRITE_TREE, "-z", *_OUTPUT, *base, "--end-of-options")
         args += (merge.ours, merge.theirs)
-        result = git.process(*args, capture_output=True)
+        result = git_process(git, *args, capture_output=True)
         if result.returncode == _USAGE:
             needs = (
                 "merge_trees needs git 2.38 or newer, whose merge-tree has --write-tree"

@@ -16,6 +16,7 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     decode,
+    git_process,
     read_output,
     refuse_if_stopping,
     stdout_of,
@@ -432,7 +433,7 @@ def add_worktree(
     GitError (with the hook's exit status) though git has added the worktree, which stays:
     the caller removes it if it doesn't want it (`remove_worktree(..., force=True)`)."""
     args = ("worktree", "add", *(["--detach"] if detach else []), "--", os.fsencode(path), commit)
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def remove_worktree(
@@ -447,11 +448,11 @@ def remove_worktree(
     files unless `force`, and a locked one, or the main one, either way: it then raises
     GitError."""
     args = ("worktree", "remove", *(["--force"] if force else []), "--", os.fsencode(path))
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def prune_worktrees(git: Git, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """Forget the worktrees git would prune (e.g. one whose directory is gone, unless it's
     locked: see `Worktree.prunable`), with one `git worktree prune`."""
     args = ("worktree", "prune")
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))

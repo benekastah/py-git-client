@@ -7,7 +7,7 @@ what git-stack, git-recommit and move-forward share for that:
 
 - **One way to start git** (`Git`), the quickest each system allows: by its full path, with
   `-C` rather than a working directory. Text and paths go to git as git expects them
-  (see `Git.command`).
+  (see `encode` and `decode`).
 - **One long-lived `git cat-file --batch-command`** (`CatFile`) for resolving names and
   reading objects, which keeps answering after git exits on a name (e.g. `@{u}` without an
   upstream).
@@ -72,11 +72,8 @@ from git_client import (
 # names a batch file (.bat, .cmd), which cmd.exe runs, reading &, | and % in arguments.
 git = Git("path/to/repo", env_var="MY_TOOL_GIT", timeout=120)  # seconds; None (the default): none
 
-git.run("rev-parse", "--abbrev-ref", "HEAD")  # "main"; raises GitError on failure
-git.run("status", "--porcelain", strip=False)  # " M file\n": as git wrote it, not stripped
-git.ok("merge-base", "--is-ancestor", "a", "b")  # True for exit 0, False for 1 (git's no)
-git.succeeds("merge-base", "--is-ancestor", "a", "b")  # the same, but False also if a or b
-# names nothing: True for exit 0, False for any other
+# There's no way to run a command of your own: each operation is a typed function, below, and
+# raises GitError on failure.
 # An object id for each name, in order, or None for one that names nothing, from one git
 # (one more after each name git exits on, e.g. a branch's @{upstream} when it has none).
 head, upstream = resolve(git, "HEAD", "main@{upstream}")
@@ -85,13 +82,12 @@ git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at 
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
 # git config, tried again while locked, for each change; what each did: an unset that removes
 # nothing is NOT_FOUND, or SEVERAL_VALUES (for a key with several values: give the one to
-# remove), not an error. Other config writes (--add, ...): git.run("config", ...).
+# remove), not an error. Other config writes (--add, ...) have no typed function yet.
 # ConfigUnset(key, value) removes only that value, or a key with no value whatever value
 # says (as git from 2.46.1; older git crashes on it).
 git.write_configs(ConfigSet("branch.a.base", "main"), ConfigUnset("branch.a.old"))
-git.passthrough("rebase", "-i", "main", timeout=None)  # a command's own timeout; past one,
-# git is stopped (see below) and GitTimeoutError raised; only passthrough gives git the
-# tool's stdin: the others give it their `input`, or nothing
+# Each typed function takes a `timeout=` of its own (None: none); past it, git is stopped (see
+# below) and GitTimeoutError raised. `inherit_output=True` gives git the tool's terminal.
 
 with CatFile(git) as cat_file:  # one process for every lookup in the block
     head = cat_file.resolve("HEAD")  # an object id, or None if it names nothing
@@ -212,7 +208,7 @@ filesystem's encoding; text, as str, which reaches git as UTF-8 whatever the loc
 encoding. Both go for arguments and for values in `env`. Output is decoded as UTF-8 with
 surrogateescape, so bytes that aren't UTF-8 survive a round trip through `encode`. Those
 surrogates can't be written as UTF-8 (to a file, a web page, JSON), so for a tool that stores
-or shows text, `printable(text)`, for what `run`, `config` or `refs` gave, replaces each with
+or shows text, `printable(text)`, for what `config` or `refs` gave, replaces each with
 U+FFFD. Commands whose output the library reads run with `GIT_TEXTDOMAINDIR` naming no
 directory, so git finds no translation and its messages are in English whatever the user's
 language, which is how the library tells its failures apart. The user's locale (`LC_ALL`,
@@ -221,8 +217,8 @@ helpers, gpg, ssh) runs in it; only a git that those start themselves (e.g. a ho
 speaks English too, as git takes its language from its environment alone, which they inherit.
 git's own pattern matching (`log --grep`, `--author`, `-G`, `-i`, `git grep`) follows the
 user's `LC_CTYPE` from git 2.39, and C's before; `-P` patterns are UTF-8 on every version.
-`passthrough`, whose output is the user's, keeps the user's language for git's messages as
-well.
+A command with `inherit_output=True`, whose output is the user's, keeps the user's language for
+git's messages as well.
 
 Past its timeout, or when the tool is interrupted (`KeyboardInterrupt`) while it runs, git is
 first asked to stop (on Linux and macOS with SIGINT, as Ctrl-C asks it), so it can remove its
@@ -269,7 +265,7 @@ stop = threading.Event()
 git = Git("path/to/repo", stopping=stop.is_set)
 stop.set()  # e.g. on Ctrl-C, from any thread
 try:
-    git.run("fetch")
+    fetch(git, ["origin"])
 except NotStartedError:  # each command from now on, which starts no git
     pass
 ```
@@ -622,7 +618,7 @@ result = push(
         PushUpdate("refs/heads/a", "a"),  # origin's a to our a, if that's a fast-forward
         PushUpdate("refs/heads/b", "b", force=True),  # even if it isn't
         # Only if origin's main is still at that object ("": only if it has no main).
-        PushUpdate("refs/heads/main", "main", lease=git.run("rev-parse", "origin/main")),
+        PushUpdate("refs/heads/main", "main", lease=resolve(git, "origin/main")[0]),
         # PushUpdate("refs/heads/old", None) would delete origin's old.
     ],
     atomic=True,  # all or none, at each destination; also set_upstream=True, no_verify=True
@@ -651,12 +647,12 @@ and the push URLs after it have no report. Git's push config still applies (e.g.
 <remote> <refspecs>`, so a `FakeGit` test responds to `["-c", "core.abbrev=no", "push",
 "--porcelain"]` with porcelain output.
 
-`push(..., inherit_output=True)` leaves git's stdin and stderr to the tool, as
-`Git.passthrough` does, so the user sees its progress, hints and the remote's messages, and can
+`push(..., inherit_output=True)` leaves git's stdin and stderr to the tool, as a
+terminal command does, so the user sees its progress, hints and the remote's messages, and can
 answer a prompt (e.g. for a password); its stdout is still captured, for the report, and
 `stderr` is None. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
-the report, for the tool to print once git is done: unlike with `Git.passthrough`, it doesn't
-show as the hook runs (its stderr does).
+the report, for the tool to print once git is done: unlike with a command run on the
+terminal, it doesn't show as the hook runs (its stderr does).
 
 ### Remotes
 
@@ -709,8 +705,8 @@ while git fetches; with `--porcelain` git prints no summary (`From ...`, `[new b
 older git's goes to `stderr`.
 
 `fetch(..., inherit_output=True)` leaves git's input and output to the tool (its stdout to
-`stdout=`, if given, e.g. `sys.stderr` when the tool's stdout is for JSON), as
-`Git.passthrough` does, so the user sees its progress and summary, and can answer a prompt:
+`stdout=`, if given, e.g. `sys.stderr` when the tool's stdout is for JSON), as a
+terminal command does, so the user sees its progress and summary, and can answer a prompt:
 
 ```python
 git = Git("path/to/repo")
@@ -817,7 +813,7 @@ between git checking them and git making them, over one `git update-ref --stdin`
 from git_client import Git, ref_transaction
 
 git = Git("path/to/repo")
-main, a = git.run("rev-parse", "main"), git.run("rev-parse", "a")
+main, a = resolve(git, "main", "a")
 with ref_transaction(git, message="publish") as transaction:  # message: for the reflogs
     transaction.update("refs/heads/a", main, a)  # to main, only if a is still at a
     transaction.verify("refs/heads/b", main)  # changes nothing, but only if b is at main
@@ -949,12 +945,13 @@ merge(git, "topic", inherit_output=True, stdout=sys.stderr)
 rebase(git, "main", "topic", onto="main~1", update_refs=False)
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's
 # sequence editor marking it "edit". None for upstream: from the root (--root).
-rebase(git, None, stop_at=[git.run("rev-list", "--max-parents=0", "HEAD")])
+root = commits(git, Revisions("HEAD"))[-1].id  # the oldest
+rebase(git, None, stop_at=[root])
 try:
     switch(git, "topic")  # which git refuses: the rebase hasn't finished
 except OperationInProgressError as error:
     assert error.operation == "rebase"  # or "merge", "cherry-pick", "revert" or "am"
-git.run("rebase", "--abort")
+abort(git, "rebase")  # or "am", "merge", "cherry-pick", "revert"; skip(git, ...) goes on
 ```
 
 Hooks run as they would from a shell (pre-commit, commit-msg, post-checkout, ...): only
@@ -969,7 +966,7 @@ that names no branch but a remote's (`origin/feat` for `"feat"`) makes git creat
 tracking it (`checkout.guess`), `track` without `create` creates a branch from the remote
 branch named, and `start_point` without `create`, or `detach` with it, are usage errors.
 
-A failure raises `GitError`, as `run` does, a hook's refusal too, and a conflict that stops a
+A failure raises `GitError`, a hook's refusal too, and a conflict that stops a
 merge, cherry-pick, revert or rebase (git's exit status 1) raises `ConflictError`, the stopped
 operation left for the user or for `abort` and `skip`. With captured output, that's from what
 git says (a `CONFLICT (` line); with `inherit_output`, whose output the library doesn't see,
@@ -1127,14 +1124,14 @@ and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `c
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`,
 `line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees`, `repository_state`,
-`operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
-to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
-`process` or `popen`, which are `Git`'s. So it can't be asked to write: the
+`operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no way
+to run a command of the caller's, and neither has a `Git` (the library's typed functions are the
+only way to run git). So it can't be asked to write: the
 library doesn't try to tell from a command line whether git would write (that's git's to
 decide, and it has no read-only mode to ask), it just doesn't take one. `Git` extends it, so a
-function that only reads takes a `ReadOnlyGit` and is given either; a type checker flags a call
-of `run` on one. A tool that reads with other commands (`log`, `diff`, ...) runs them with a
-`Git`.
+function that only reads takes a `ReadOnlyGit` and is given either; a type checker flags a write
+function given one. A tool that needs another command (`log`, `diff`, ...) asks for a typed
+function for it.
 
 ```python
 reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
@@ -1147,10 +1144,8 @@ with CatFile(reader) as cat_file:
 A tool with a `Git` for the commands that write gives the paths that only read its
 `read_only()`: a `ReadOnlyGit` (not a `Git`) with the client's settings as they are then,
 which shares what git told the client about where things are (`prefix()`, `cdup()`,
-`object_id_length()`, `git_paths`, `git_dir` and `git_common_dir`; see "Caching"). A `Git` subclass that overrides `process` and
-`popen` (e.g. to time each) sees every process the client starts, the library's reads' too; but `read_only()` gives a plain
-`ReadOnlyGit`, not of the client's class, whose processes it doesn't see: a tool that times
-every process gives its reads the `Git` itself.
+`object_id_length()`, `git_paths`, `git_dir` and `git_common_dir`; see "Caching"). To time every process, give the client a
+`PerformanceRecorder` (see "Performance recording"): a `Git` and its `read_only()` share it.
 
 ```python
 git = Git("path/to/repo")
@@ -1194,7 +1189,7 @@ recording = PerformanceRecorder()
 git = Git("path/to/repo", performance=recording)
 reader = git.read_only()
 resolve(reader, "HEAD")
-git.run("status", "--short")
+status(git)
 
 for event in recording.events:
     if event.end is not None:
@@ -1207,7 +1202,7 @@ clock as `time.monotonic()`. Events cover three kinds of work:
 - `read` records a public typed read that consults Git or pygit2. Cache hits and
   other answers computed entirely in memory produce no events. A read that invokes Git also
   produces separate subprocess or CatFile work events.
-- `process` records a Git launch with its command arguments and PID. A failed launch has
+- `process` records a git launch with its command arguments and PID. A failed launch has
   no PID. The end time and return code are filled in when the client observes its exit,
   such as by waiting or polling. Subprocess input, output and environment data are excluded.
 - `process_work` records CatFile's request, content transfer and shutdown intervals. Use
@@ -1221,7 +1216,7 @@ with an empty recorder.
 
 ### Errors
 
-`run` and `run_bytes` raise a `GitError` when git fails, with its `command`, `returncode`,
+Every typed function raises a `GitError` when git fails, with its `command`, `returncode`,
 `stderr` and `stdout`. For the failures a tool may want to handle, the library reads what git
 said and raises a subclass:
 
@@ -1240,13 +1235,10 @@ said and raises a subclass:
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
 | `UnmergedPathsError` | git refused to start because the index has unmerged paths, which a stopped operation leaves, or something that's no operation (e.g. `git stash pop`). |
 
-Any other failure is a plain `GitError`. `ok` raises them too, for any exit status but 0
-(True) and 1 (False, git's no for `merge-base --is-ancestor`, `diff --quiet` and the like).
-`succeeds` and `passthrough` say whether git succeeded instead (exit status 0, not any
-other). They still raise when git gives no answer: `GitTimeoutError` past a timeout,
-`NotStartedError` once `stopping` says so, and an `OSError` if git can't be started. Use
-`succeeds` where any failure of git's means no, and `ok` where a failure other than git's no
-should be reported.
+Any other failure is a plain `GitError`. A function whose answer is git's yes or no (e.g.
+`is_ancestor`) returns it for exit status 0 and 1 and raises for any other. When git gives no
+answer they raise `GitTimeoutError` past a timeout, `NotStartedError` once `stopping` says so,
+and an `OSError` if git can't be started.
 
 When git gives no answer, every call raises a `NoAnswerError`, which isn't a `GitError`, so
 `except GitError` never takes "git didn't answer" for "git said no" (catch
@@ -1376,19 +1368,17 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
   For code that only reads, give it the fake's `read_only()`: a `ReadOnlyGit` that answers
   from the fake's responses and records in its `calls`, and offers no public way to run a
-  command of the caller's. As with a real `Git`, your subclass's own `process` (below) doesn't
-  see its reads.
+  command of the caller's. As with a real `Git`, your subclass's own methods don't see its reads.
 
   If your code takes your own subclass of `Git`, fake it with a class that puts yours first,
-  so `FakeGit` stands where `Git` was beneath it: your methods, and your own `process` (which
-  calls `super().process`), run over its fake processes. Your constructor's arguments reach
+  so `FakeGit` stands where `Git` was beneath it: your methods run over its fake processes. Your constructor's arguments reach
   `FakeGit`'s, which are `Git`'s, but it runs `program`, or `"git"` if that's `None`,
   without looking for one (it ignores `env_var`):
 
   ```python
   class MyGit(Git):  # your tool's
-      def output(self, *args: str) -> str:
-          return self.run(*args)
+      def author(self) -> str | None:
+          return self.var("GIT_AUTHOR_IDENT")
 
 
   class FakeMyGit(MyGit, FakeGit):
@@ -1396,8 +1386,8 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
 
   git = FakeMyGit()
-  git.respond(["rev-parse"], stdout="main\n")
-  assert git.output("rev-parse", "--abbrev-ref", "HEAD") == "main"
+  git.respond(["var"], stdout="Ann <ann@example.com> 1767323045 +0000\n")
+  assert git.author() == "Ann <ann@example.com> 1767323045 +0000"
   ```
 
 ## Development

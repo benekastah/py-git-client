@@ -22,6 +22,7 @@ from git_client import (
     remotes,
     resolve,
 )
+from git_client.client import git_process, git_run
 from git_client.testing import FakeGit, GitCall
 
 Changes = Callable[[Git], None]
@@ -35,29 +36,29 @@ def make_remote(git: Git) -> None:
     `loose`, `gone` deleted, `new` (at `next`) and the tag `late` (at `other`) added.
     refs/ids/ names the commits: `first` (main), `next` and `other` on it, and `loose`, a root
     commit. Local branches `local` and `local-forced` are at first."""
-    first = git.run("rev-parse", "HEAD")
-    tree = git.run("rev-parse", "HEAD^{tree}")
+    first = git_run(git, "rev-parse", "HEAD")
+    tree = git_run(git, "rev-parse", "HEAD^{tree}")
     ids = {
         "first": first,
-        "next": git.run("commit-tree", "-p", first, "-m", "next", tree),
-        "other": git.run("commit-tree", "-p", first, "-m", "other", tree),
-        "loose": git.run("commit-tree", "-m", "loose", tree),
+        "next": git_run(git, "commit-tree", "-p", first, "-m", "next", tree),
+        "other": git_run(git, "commit-tree", "-p", first, "-m", "other", tree),
+        "loose": git_run(git, "commit-tree", "-m", "loose", tree),
     }
-    git.run("update-ref", "--stdin", input="".join(
+    git_run(git, "update-ref", "--stdin", input="".join(
         f"update refs/ids/{name} {object_id}\n" for name, object_id in ids.items()
     ))  # fmt: skip
-    git.run("init", "--quiet", "--bare", "../origin.git")
+    git_run(git, "init", "--quiet", "--bare", "../origin.git")
     # Relative, so a copy of the template fetches from its own copy of origin.
-    git.run("remote", "add", "origin", "../origin.git")
+    git_run(git, "remote", "add", "origin", "../origin.git")
     branches = ("moved", "forced", "gone", "kept")
     heads = (f"{first}:refs/heads/{name}" for name in branches)
-    git.run("push", "--quiet", "origin", "refs/ids/*:refs/ids/*", *heads)
-    git.run("fetch", "--quiet", "--no-write-fetch-head", "origin")
-    git.run("branch", "local", first)
-    git.run("branch", "local-forced", first)
+    git_run(git, "push", "--quiet", "origin", "refs/ids/*:refs/ids/*", *heads)
+    git_run(git, "fetch", "--quiet", "--no-write-fetch-head", "origin")
+    git_run(git, "branch", "local", first)
+    git_run(git, "branch", "local-forced", first)
     changes = {"heads/moved": ids["next"], "heads/forced": ids["loose"], "heads/gone": None,
                "heads/new": ids["next"], "tags/late": ids["other"]}  # fmt: skip
-    Git(Path(git.directory).parent / "origin.git").run("update-ref", "--stdin", input="".join(
+    git_run(Git(Path(git.directory).parent / "origin.git"), "update-ref", "--stdin", input="".join(
         f"delete refs/{ref}\n" if to is None else f"update refs/{ref} {to}\n"
         for ref, to in changes.items()
     ))  # fmt: skip
@@ -174,7 +175,7 @@ def test_before_git_2_41_it_fetches_and_reports_no_refs(
 
 def add_second(git: Git) -> None:
     """A second remote of make_remote's repository, `second`, at origin, not fetched yet."""
-    git.run("remote", "add", "second", "../origin.git")
+    git_run(git, "remote", "add", "second", "../origin.git")
 
 
 @NEEDS_PORCELAIN
@@ -211,7 +212,7 @@ def test_several_remotes_are_reported_whatever_fetch_parallel_says(
     git, ids = remote
     add_second(git)
     # In parallel, git would print each child fetch's porcelain lines on stderr.
-    git.run("config", "fetch.parallel", "0")
+    git_run(git, "config", "fetch.parallel", "0")
 
     result = fetch(git, ["origin", "second"], tags=False)
 
@@ -245,7 +246,7 @@ def test_a_remote_that_fails_among_several_leaves_the_others_fetched(
     remote: tuple[Git, dict[str, str]], git_version: tuple[int, int, int]
 ) -> None:
     git, ids = remote
-    git.run("remote", "add", "nowhere", "../no-such-repository")
+    git_run(git, "remote", "add", "nowhere", "../no-such-repository")
 
     result = fetch(git, ["nowhere", "origin"], tags=False)
 
@@ -347,9 +348,9 @@ def test_gits_warning_among_the_porcelain_lines_is_skipped(
     git, ids = remote
     # git prints its warning that origin's HEAD isn't what origin/HEAD says to stdout, among
     # the refs, even with --porcelain.
-    origin(git).run("symbolic-ref", "HEAD", "refs/heads/kept")
-    git.run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/moved")
-    git.run("config", "remote.origin.followRemoteHEAD", "warn")
+    git_run(origin(git), "symbolic-ref", "HEAD", "refs/heads/kept")
+    git_run(git, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/moved")
+    git_run(git, "config", "remote.origin.followRemoteHEAD", "warn")
 
     result = fetch(git, ["origin"], tags=False)
 
@@ -366,9 +367,9 @@ class Recording(Git):
 
     seen: list[tuple[object, object]]
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.seen.append((kwargs.get("env"), kwargs.get("timeout")))
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -448,9 +449,9 @@ def test_an_inherited_fetchs_stdout_goes_where_its_told() -> None:
     seen: list[dict[str, Any]] = []
 
     class Recording(FakeGit):
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             seen.append(kwargs)
-            return git.process(*args, **kwargs)
+            return git_process(git, *args, **kwargs)
 
     fetch(Recording(), ["origin"], inherit_output=True, stdout=subprocess.DEVNULL)
 
@@ -469,16 +470,16 @@ def make_superproject(git: Git) -> None:
     super's main points to and clone hasn't fetched."""
     allow = ("-c", "protocol.file.allow=always")
     top = Path(git.directory).parent
-    Git(top).run("init", "--quiet", "super")
+    git_run(Git(top), "init", "--quiet", "super")
     sup = Git(top / "super")
-    sup.run(*allow, "submodule", "--quiet", "add", "../repo", "sub")
-    sup.run("commit", "--quiet", "-m", "add sub")
-    Git(top).run(*allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
-    Git(top / "clone").run("config", "protocol.file.allow", "always")
-    git.run("commit", "--quiet", "--allow-empty", "-m", "new")
-    git.run("update-ref", "refs/ids/new", "HEAD")
-    Git(top / "super" / "sub").run("pull", "--quiet", "origin", "main")
-    sup.run("commit", "--quiet", "-am", "move sub")
+    git_run(sup, *allow, "submodule", "--quiet", "add", "../repo", "sub")
+    git_run(sup, "commit", "--quiet", "-m", "add sub")
+    git_run(Git(top), *allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
+    git_run(Git(top / "clone"), "config", "protocol.file.allow", "always")
+    git_run(git, "commit", "--quiet", "--allow-empty", "-m", "new")
+    git_run(git, "update-ref", "refs/ids/new", "HEAD")
+    git_run(Git(top / "super" / "sub"), "pull", "--quiet", "origin", "main")
+    git_run(sup, "commit", "--quiet", "-am", "move sub")
 
 
 @pytest.mark.parametrize(
@@ -496,7 +497,7 @@ def test_fetch_fetches_no_submodules_on_any_git(
     how: str,
 ) -> None:
     sub = repo_from("superproject", make_superproject)
-    new = sub.run("rev-parse", "refs/ids/new")
+    new = git_run(sub, "rev-parse", "refs/ids/new")
     clone = Path(sub.directory).parent / "clone"
     if how == "without" and git_version >= (2, 41):
         monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
@@ -517,7 +518,7 @@ def test_remote_refs_lists_every_ref_and_symref(
     remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
     git, ids = remote
-    origin(git).run("symbolic-ref", "HEAD", "refs/heads/kept")
+    git_run(origin(git), "symbolic-ref", "HEAD", "refs/heads/kept")
     git_calls.clear()
 
     found = remote_refs(git, "origin", symrefs=True)
@@ -719,7 +720,7 @@ ODD = ["a b", "c\u0085d", "e f"]
 def add_odd_branches(git: Git, target: str) -> None:
     """Add a branch of each ODD name to make_remote's origin, at target."""
     updates = "".join(f"update refs/heads/{name} {target}\n" for name in ODD)
-    origin(git).run("update-ref", "--stdin", input=updates)
+    git_run(origin(git), "update-ref", "--stdin", input=updates)
 
 
 @NEEDS_PORCELAIN

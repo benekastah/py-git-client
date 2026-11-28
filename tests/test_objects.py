@@ -19,6 +19,7 @@ from git_client import (
     write_commit,
     write_trees,
 )
+from git_client.client import git_run, git_run_bytes
 from git_client.testing import FakeGit, GitCall
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -93,7 +94,7 @@ def test_write_trees_raises_what_git_refuses(repo: Git) -> None:
 
 def test_write_trees_takes_missing_objects_when_asked(repo: Git) -> None:
     [tree] = write_trees(repo, [[TreeEntry("100644", "blob", MISSING, "a")]], missing=True)
-    assert repo.run("cat-file", "-p", tree) == f"100644 blob {MISSING}\ta"
+    assert git_run(repo, "cat-file", "-p", tree) == f"100644 blob {MISSING}\ta"
 
 
 @pytest.mark.parametrize("stdout", [b"", f"{EMPTY_TREE}\n{EMPTY_TREE}\n".encode(), b"not an id\n"])
@@ -118,7 +119,7 @@ COMMITTER = Signature(
 
 def headers(git: Git, commit: str) -> tuple[list[str], bytes]:
     """The commit's header lines and its message, as git stores them."""
-    raw = git.run_bytes("cat-file", "commit", commit)
+    raw = git_run_bytes(git, "cat-file", "commit", commit)
     head, _, message = raw.partition(b"\n\n")
     return head.decode().split("\n"), message
 
@@ -167,7 +168,7 @@ def test_write_commit_takes_identities_from_one_call_alone(
 
 def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Git) -> None:
     # Which would otherwise label the UTF-8 bytes as Latin-1.
-    repo.run("config", "i18n.commitEncoding", "ISO-8859-1")
+    git_run(repo, "config", "i18n.commitEncoding", "ISO-8859-1")
 
     commit = write_commit(repo, EMPTY_TREE, [], "café ✓\n")
 
@@ -177,14 +178,14 @@ def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Gi
 
 
 def test_write_commit_labels_bytes_by_the_config(repo: Git) -> None:
-    repo.run("config", "i18n.commitEncoding", "ISO-8859-1")
+    git_run(repo, "config", "i18n.commitEncoding", "ISO-8859-1")
 
     commit = write_commit(repo, EMPTY_TREE, [], b"caf\xe9\n")
 
     lines, stored = headers(repo, commit)
     assert stored == b"caf\xe9\n"
     assert "encoding ISO-8859-1" in lines
-    assert repo.run("log", "-1", "--encoding=UTF-8", "--format=%s", commit) == "café"
+    assert git_run(repo, "log", "-1", "--encoding=UTF-8", "--format=%s", commit) == "café"
 
 
 def raw_commit(git: Git, date: str) -> str:
@@ -194,7 +195,7 @@ def raw_commit(git: Git, date: str) -> str:
         f"tree {EMPTY_TREE}\n"
         f"author A <a@example.com> {date}\ncommitter C <c@example.com> {date}\n\nm\n"
     )
-    return git.run("hash-object", "--literally", "-t", "commit", "-w", "--stdin", input=text)
+    return git_run(git, "hash-object", "--literally", "-t", "commit", "-w", "--stdin", input=text)
 
 
 @pytest.mark.parametrize(
@@ -269,7 +270,7 @@ def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) 
         encoding="utf-8",
     )
     gpg.chmod(0o755)
-    repo.run("config", "gpg.program", gpg.as_posix())
+    git_run(repo, "config", "gpg.program", gpg.as_posix())
 
     commit = write_commit(repo, EMPTY_TREE, [], "signed\n", sign="KEY1")
 
@@ -279,8 +280,8 @@ def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) 
 
 def test_write_commit_leaves_signing_to_the_caller_whatever_the_config(repo: Git) -> None:
     # commit-tree doesn't read commit.gpgSign; were it to, this gpg would fail the commit.
-    repo.run("config", "commit.gpgSign", "true")
-    repo.run("config", "gpg.program", "no-such-gpg")
+    git_run(repo, "config", "commit.gpgSign", "true")
+    git_run(repo, "config", "gpg.program", "no-such-gpg")
     commit = write_commit(repo, EMPTY_TREE, [], "m")
     assert not any(line.startswith("gpgsig") for line in headers(repo, commit)[0])
 

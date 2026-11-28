@@ -15,6 +15,7 @@ import pytest
 import git_client
 import git_client.testing
 from git_client import Git, resolve
+from git_client.client import git_run
 from git_client.testing import RepoTemplates
 
 README = Path(__file__).parent.parent / "README.md"
@@ -33,21 +34,21 @@ def make_readme_repository(directory: Path) -> None:
     """What the README's examples name: path/to/repo, a clone of origin.git, on main with a
     README.md and an upstream, a second remote, upstream (origin.git too), and branches a, b
     and old."""
-    Git(directory).run("init", "--quiet", "--bare", "origin.git")
-    Git(directory).run("clone", "--quiet", "origin.git", str(Path("path", "to", "repo")))
+    git_run(Git(directory), "init", "--quiet", "--bare", "origin.git")
+    git_run(Git(directory), "clone", "--quiet", "origin.git", str(Path("path", "to", "repo")))
     repo = Git(directory / "path" / "to" / "repo")
     (directory / "path" / "to" / "repo" / "README.md").write_bytes(b"# A repository\n")
-    repo.run("add", "README.md")
-    repo.run("commit", "--quiet", "-m", "first")
-    repo.run("push", "--quiet", "--set-upstream", "origin", "main")
-    repo.run("remote", "add", "upstream", "../../../origin.git")
+    git_run(repo, "add", "README.md")
+    git_run(repo, "commit", "--quiet", "-m", "first")
+    git_run(repo, "push", "--quiet", "--set-upstream", "origin", "main")
+    git_run(repo, "remote", "add", "upstream", "../../../origin.git")
     for branch in ("a", "b", "old"):
-        repo.run("branch", branch)
+        git_run(repo, "branch", branch)
 
 
 def publish(git: Git) -> None:
     """The README's example of a tool's code, for FakeGit to run."""
-    git.run("push", "origin", "main")
+    git_run(git, "push", "origin", "main")
 
 
 # The oldest git py-git-client supports, as the README says: CatFile needs it.
@@ -95,10 +96,10 @@ def test_the_readmes_python_examples_run(
 @pytest.mark.parametrize(
     ("block", "version", "runs"),
     [
-        ("# Needs git 2.38.\ngit.run('merge-tree')\n", (2, 37), False),
-        ("# Needs git 2.38.\ngit.run('merge-tree')\n", (2, 38), True),
-        ("# Needs git 2.38.\ngit.run('merge-tree')\n", (3, 0), True),
-        ("git.run('status')\n", (2, 36), True),
+        ("# Needs git 2.38.\ngit._run('merge-tree')\n", (2, 37), False),
+        ("# Needs git 2.38.\ngit._run('merge-tree')\n", (2, 38), True),
+        ("# Needs git 2.38.\ngit._run('merge-tree')\n", (3, 0), True),
+        ("git._run('status')\n", (2, 36), True),
     ],
 )
 def test_a_block_marked_for_a_newer_git_is_skipped(

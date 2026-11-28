@@ -17,6 +17,7 @@ from git_client import (
     git_paths,
     resolve,
 )
+from git_client.client import git_popen, git_run
 from git_client.testing import FakeGit
 
 
@@ -24,7 +25,7 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
     recorder = PerformanceRecorder()
     git = Git(repo.directory, performance=recorder, cache=GitCache())
     reader = git.read_only()
-    git.run("config", "test.value", "value")
+    git_run(git, "config", "test.value", "value")
     assert reader.prefix() == ""
     assert reader.cdup() == ""
     assert config(git=reader)["test.value"] == ["value"]
@@ -80,13 +81,13 @@ def test_records_process_failures_and_observes_exit_only_once(repo: Git, tmp_pat
     recorder = PerformanceRecorder()
     git = Git(repo.directory, performance=recorder)
     with pytest.raises(GitError):
-        git.run("rev-parse", "--verify", "missing")
-    with git.popen("version") as process:
+        git_run(git, "rev-parse", "--verify", "missing")
+    with git_popen(git, "version") as process:
         process.communicate()
         assert process.poll() == process.wait() == 0
     broken = Git(repo.directory, program=str(tmp_path / "missing"), performance=recorder)
     with pytest.raises(FileNotFoundError):
-        broken.run("version")
+        git_run(broken, "version")
     failed, exited, unstarted = recorder.events
     assert failed.pid is not None and failed.returncode != 0
     assert exited.pid is not None and exited.returncode == 0
@@ -141,7 +142,7 @@ def test_fully_cached_paths_do_not_count_but_partial_cache_misses_do(repo: Git) 
     assert git_paths(reader) == []
     (head,) = git_paths(reader, "HEAD")
     assert git_paths(reader, "HEAD") == [head]
-    assert reader.object_id_length() == len(repo.run("rev-parse", "HEAD"))
+    assert reader.object_id_length() == len(git_run(repo, "rev-parse", "HEAD"))
     assert len(git_paths(reader, "HEAD", "index")) == 2
     reader.forget()
     assert git_paths(reader, "HEAD") == [head]

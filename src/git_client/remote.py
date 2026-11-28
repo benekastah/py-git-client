@@ -15,6 +15,7 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     decode,
+    git_process,
     read_output,
     read_process,
     stdout_of,
@@ -156,7 +157,7 @@ def fetch(
     usual.
 
     With `inherit_output`, git's input and output are the tool's (its stdout going to `stdout`
-    if given), as `Git.passthrough` gives them, so the user sees its progress and summary, and
+    if given), as a terminal command gives them, so the user sees its progress and summary, and
     can answer a prompt (e.g. for a password): it runs once, without `--porcelain` (whose
     refusal by an older git would reach the user), so its `stdout`, `stderr` and `refs` are
     None, and only `returncode` says how it went. Without it, giving `stdout` raises
@@ -187,14 +188,14 @@ def fetch(
     # As --porcelain does: so whatever the git, fetch fetches no submodules.
     plain: tuple[Arg, ...] = ("fetch", "--no-recurse-submodules", *options, "--", *remotes, *specs)
     if inherit_output:
-        inherited = git.process(*plain, stdout=stdout, env=env, timeout=timeout)
+        inherited = git_process(git, *plain, stdout=stdout, env=env, timeout=timeout)
         return FetchResult(inherited.returncode, None, None, None)
     # One child fetch at a time: in parallel (fetch.parallel), git prints theirs on stderr.
     args: tuple[Arg, ...] = ("fetch", _PORCELAIN, "--jobs=1", *options, "--", *remotes, *specs)
-    result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
     reported: tuple[FetchRef, ...] | None
     if result.returncode == _USAGE:
-        result = git.process(*plain, capture_output=True, env=env, timeout=timeout)
+        result = git_process(git, *plain, capture_output=True, env=env, timeout=timeout)
         reported = None
     else:
         reported = _fetched(args, result)

@@ -20,6 +20,7 @@ from git_client import (
     patches,
     tree_entries,
 )
+from git_client.client import git_run, git_run_bytes
 from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, GitCall
 
@@ -50,11 +51,11 @@ def make_diffs(git: Git) -> None:
             for mode, id, path in entries
             for kind in ["tree" if mode == "040000" else "commit" if mode == "160000" else "blob"]
         )
-        return git.run_bytes("mktree", "-z", input=listing).decode().strip()
+        return git_run_bytes(git, "mktree", "-z", input=listing).decode().strip()
 
     def commit(tree: str, *parents: str, message: str = "x") -> str:
         options = [arg for parent in parents for arg in ("-p", parent)]
-        return git.run("commit-tree", tree, *options, "-m", message)
+        return git_run(git, "commit-tree", tree, *options, "-m", message)
 
     p0 = commit(
         tree(
@@ -86,8 +87,8 @@ def make_diffs(git: Git) -> None:
     p1 = commit(t1, p0, message="add dir")
     m = commit(t1, p1, p0)
     for name, id in (("p0", p0), ("p1", p1), ("m", m)):
-        git.run("tag", name, id)
-    git.run("tag", "--annotate", "--message=x", "ann", p1)
+        git_run(git, "tag", name, id)
+    git_run(git, "tag", "--annotate", "--message=x", "ann", p1)
 
 
 @pytest.fixture
@@ -115,8 +116,8 @@ def test_changed_paths_lists_what_a_commit_changes_in_gits_order(diffs: Git) -> 
 
     assert [change.path for change in changes] == P1_PATHS
     by_path = {change.path: change for change in changes}
-    a0, a1, run, link, target = diffs.run(
-        "rev-parse", "p0:a", "p1:a", "p0:run", "p0:link", "p1:link"
+    a0, a1, run, link, target = git_run(
+        diffs, "rev-parse", "p0:a", "p1:a", "p0:run", "p0:link", "p1:link"
     ).split()
     assert by_path["a"] == TreeChange("M", "a", "100644", "100644", a0, a1)
     assert by_path["run"] == TreeChange("M", "run", "100644", "100755", run, run)
@@ -151,7 +152,7 @@ def test_changed_paths_answers_each_diff_in_order(diffs: Git, git_calls: list[Gi
     ]  # fmt: skip
     assert set(statuses(backwards)) >= {("R", "keep"), ("D", "sub"), ("T", "link")}
     [a] = [change for change in backwards if change.path == "a"]
-    assert (a.old_id, a.new_id) == tuple(diffs.run("rev-parse", "p1:a", "p0:a").split())
+    assert (a.old_id, a.new_id) == tuple(git_run(diffs, "rev-parse", "p1:a", "p0:a").split())
     assert same == []
     assert merge == []  # as git diffs a merge by default: not at all
     assert commands(git_calls[:2]) == ["cat-file", "diff-tree"]
@@ -289,7 +290,7 @@ def test_patches_gives_each_files_patch_with_its_change_and_counts(
     assert [file.change for file in found] == changes
     assert [(file.added, file.removed) for file in found] == [(c.added, c.removed) for c in counts]
     by_path = {file.change.path: file.patch for file in found}
-    a0, a1 = diffs.run("rev-parse", "p0:a", "p1:a").split()
+    a0, a1 = git_run(diffs, "rev-parse", "p0:a", "p1:a").split()
     assert by_path["a"] == (
         f"diff --git a/a b/a\nindex {a0}..{a1} 100644\n--- a/a\n+++ b/a\n".encode()
         + b"@@ -1 +1,3 @@\n-a\n+x\n+y\n+z\n"
@@ -309,7 +310,7 @@ def test_patches_answers_each_diff_in_order(diffs: Git) -> None:
 
     assert [file.change.path for file in first] == P1_PATHS
     assert same == []
-    a0 = diffs.run("rev-parse", "p0:a")
+    a0 = git_run(diffs, "rev-parse", "p0:a")
     assert root[0] == FilePatch(
         TreeChange("A", "a", "000000", "100644", ZEROS, a0),
         1,
@@ -327,13 +328,13 @@ def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     # A blank line of context, and one that would start a file's part if it started a line.
     old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
     trees = [
-        diffs.run_bytes("mktree", "-z", input=b"100644 blob %s\tcaf\xc3\xa9\0" % blob.encode())
+        git_run_bytes(diffs, "mktree", "-z", input=b"100644 blob %s\tcaf\xc3\xa9\0" % blob.encode())
         .decode()
         .strip()
         for blob in (old, new)
     ]
-    diffs.run("config", "diff.suppressBlankEmpty", "true")  # " " before a blank line: none
-    diffs.run("config", "core.quotePath", "false")  # "café" unquoted
+    git_run(diffs, "config", "diff.suppressBlankEmpty", "true")  # " " before a blank line: none
+    git_run(diffs, "config", "core.quotePath", "false")  # "café" unquoted
 
     [[found]] = patches(diffs, [(trees[0], trees[1])])
 
@@ -404,7 +405,7 @@ def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]
     ]  # fmt: skip
     assert [entry.path for entry in entries] == top
     by_path = {entry.path: entry for entry in entries}
-    assert by_path["a"] == TreeEntry("100644", "blob", diffs.run("rev-parse", "p1:a"), "a")
+    assert by_path["a"] == TreeEntry("100644", "blob", git_run(diffs, "rev-parse", "p1:a"), "a")
     assert (by_path["run"].mode, by_path["run"].type) == ("100755", "blob")
     assert (by_path["dir"].mode, by_path["dir"].type) == ("040000", "tree")
     assert (by_path["sub"].mode, by_path["sub"].type) == ("160000", "commit")

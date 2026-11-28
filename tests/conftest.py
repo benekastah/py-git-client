@@ -8,6 +8,7 @@ from typing import cast
 import pytest
 
 from git_client import Git, find_git
+from git_client.client import git_run
 from git_client.testing import RepoTemplates, real_git
 
 # These tests run git itself, rather than a wrapper on PATH, as a project's tests run its tool
@@ -50,7 +51,7 @@ def pytest_report_to_serializable(
 @functools.cache
 def _git_version() -> tuple[int, int, int]:
     """The tests' git's version, e.g. (2, 56, 0): "git version 2.56.0.windows.4" too."""
-    found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", Git(".").run("version"))
+    found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", git_run(Git("."), "version"))
     assert found, "git's version isn't one"
     return int(found[1]), int(found[2]), int(found[3])
 
@@ -77,10 +78,10 @@ Changes = Callable[[Git], None]
 def make_repo(directory: Path) -> None:
     """A repository, `repo`, on main with one commit (a file, `a`)."""
     path = directory / "repo"
-    Git(directory).run("init", "--quiet", str(path))
+    git_run(Git(directory), "init", "--quiet", str(path))
     (path / "a").write_bytes(b"a\n")
-    Git(path).run("add", "a")
-    Git(path).run("commit", "--quiet", "-m", "first")
+    git_run(Git(path), "add", "a")
+    git_run(Git(path), "commit", "--quiet", "-m", "first")
 
 
 @pytest.fixture
@@ -108,7 +109,7 @@ def repo_from(repo_templates: RepoTemplates, tmp_path: Path) -> Callable[[str, C
 
 def corrupt_loose_commit(git: Git) -> None:
     """Make the commit at HEAD, a loose object, garbage, as a disk's damage could."""
-    commit = git.run("rev-parse", "HEAD")
+    commit = git_run(git, "rev-parse", "HEAD")
     path = Path(git.directory) / ".git" / "objects" / commit[:2] / commit[2:]
     path.chmod(0o644)  # git makes it read-only
     path.write_bytes(b"garbage")
@@ -117,14 +118,14 @@ def corrupt_loose_commit(git: Git) -> None:
 def corrupt_packed_commit(git: Git) -> None:
     """Pack every object, then make the commit at HEAD's data in the pack garbage, past the
     header that says its type and size."""
-    commit = git.run("rev-parse", "HEAD")
-    git.run("repack", "-a", "-d", "-q")
+    commit = git_run(git, "rev-parse", "HEAD")
+    git_run(git, "repack", "-a", "-d", "-q")
     pack_dir = Path(git.directory) / ".git" / "objects" / "pack"
     (index,) = pack_dir.glob("*.idx")
     # "<id> <type> <size> <size in the pack> <offset>"
     (line,) = (
         line
-        for line in git.run("verify-pack", "-v", str(index)).splitlines()
+        for line in git_run(git, "verify-pack", "-v", str(index)).splitlines()
         if line.startswith(commit)
     )
     offset = int(line.split()[4])

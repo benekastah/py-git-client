@@ -16,7 +16,7 @@ from git_client import (
     ref_transaction,
     resolve,
 )
-from git_client.client import Arg
+from git_client.client import Arg, git_run, git_succeeds
 from git_client.testing import GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -26,9 +26,9 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
-    git.run("branch", "a")
-    git.run("branch", "b", git.run("commit-tree", "-p", "main", "-m", "b", "main^{tree}"))
-    git.run("symbolic-ref", "refs/heads/sym", "refs/heads/a")
+    git_run(git, "branch", "a")
+    git_run(git, "branch", "b", git_run(git, "commit-tree", "-p", "main", "-m", "b", "main^{tree}"))
+    git_run(git, "symbolic-ref", "refs/heads/sym", "refs/heads/a")
 
 
 @pytest.fixture
@@ -56,7 +56,7 @@ def test_commit_makes_every_change_with_one_process(refs: Git, git_calls: list[G
     assert [tip(refs, name) for name in ("a", "new", "b")] == [b, a, None]
     updates = [call for call in git_calls if call[0] == "update-ref"]
     assert updates == [["update-ref", "-m", "moved by a test", "--stdin", "-z"]]
-    assert refs.run("reflog", "-1", "--format=%gs", "refs/heads/a") == "moved by a test"
+    assert git_run(refs, "reflog", "-1", "--format=%gs", "refs/heads/a") == "moved by a test"
 
 
 def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
@@ -67,7 +67,7 @@ def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
         transaction.update("refs/heads/a", b)
         transaction.prepare()
         # Prepared, the ref is locked: nothing else can change it.
-        assert not refs.succeeds("update-ref", "refs/heads/a", b)
+        assert not git_succeeds(refs, "update-ref", "refs/heads/a", b)
         transaction.abort()
     with ref_transaction(refs) as transaction:
         transaction.update("refs/heads/a", b)
@@ -77,7 +77,7 @@ def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
         raise KeyError
 
     assert tip(refs, "a") == a
-    assert refs.succeeds("update-ref", "refs/heads/a", b)  # no lock left
+    assert git_succeeds(refs, "update-ref", "refs/heads/a", b)  # no lock left
 
 
 def test_prepare_raises_when_a_ref_isnt_where_its_said_to_be(refs: Git) -> None:
@@ -112,7 +112,7 @@ def test_deref_false_changes_a_symbolic_ref_itself(refs: Git) -> None:
         transaction.commit()
 
     assert tip(refs, "sym") == b and tip(refs, "a") == a
-    assert not refs.succeeds("symbolic-ref", "refs/heads/sym")
+    assert not git_succeeds(refs, "symbolic-ref", "refs/heads/sym")
 
 
 def test_deref_moves_where_a_symbolic_ref_points(refs: Git) -> None:
@@ -124,7 +124,7 @@ def test_deref_moves_where_a_symbolic_ref_points(refs: Git) -> None:
         transaction.commit()
 
     assert tip(refs, "a") == b
-    assert refs.run("symbolic-ref", "refs/heads/sym") == "refs/heads/a"
+    assert git_run(refs, "symbolic-ref", "refs/heads/sym") == "refs/heads/a"
 
 
 @pytest.mark.parametrize(
@@ -189,7 +189,7 @@ class ScriptedGit(Git):
     script: str
     started: list[subprocess.Popen[bytes]]
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,

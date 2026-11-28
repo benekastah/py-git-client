@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from git_client import Git, GitError, add_intent_to_add, snapshot_tree, tree_entries
+from git_client.client import git_process, git_run, git_run_bytes
 from git_client.testing import FakeGit, GitCall
 
 
@@ -23,7 +24,7 @@ def _write(git: Git, path: str, text: str | bytes) -> None:
 def _files(git: Git, tree: str) -> dict[str, str]:
     """Each file of `tree`, by path, with its content."""
     return {
-        entry.path: git.run("cat-file", "blob", entry.id)
+        entry.path: git_run(git, "cat-file", "blob", entry.id)
         for entry in tree_entries(git, tree, recursive=True)
         if entry.type == "blob"
     }
@@ -31,35 +32,35 @@ def _files(git: Git, tree: str) -> dict[str, str]:
 
 def _state(git: Git) -> tuple[bytes, bytes]:
     """The real index and what `git status` says: what a snapshot mustn't change."""
-    index = Path(git.run("rev-parse", "--absolute-git-dir")) / "index"
-    return index.read_bytes(), git.run_bytes("status", "--porcelain=v2", "-z")
+    index = Path(git_run(git, "rev-parse", "--absolute-git-dir")) / "index"
+    return index.read_bytes(), git_run_bytes(git, "status", "--porcelain=v2", "-z")
 
 
 def test_a_snapshot_is_what_git_stash_makes(repo: Git) -> None:
     _write(repo, "b", "b\n")
     _write(repo, "gone", "gone\n")
-    repo.run("add", "b", "gone")
-    repo.run("commit", "--quiet", "-m", "more")
+    git_run(repo, "add", "b", "gone")
+    git_run(repo, "commit", "--quiet", "-m", "more")
     _write(repo, "a", "changed\n")  # unstaged
     _write(repo, "b", "staged\n")
-    repo.run("add", "b")
+    git_run(repo, "add", "b")
     _write(repo, "b", "staged, then edited\n")
     (Path(repo.directory) / "gone").unlink()
     _write(repo, "new", "staged new\n")
-    repo.run("add", "new")
+    git_run(repo, "add", "new")
     _write(repo, "untracked", "untracked\n")
 
     tree = snapshot_tree(repo)
 
-    stash = repo.run("stash", "create")
-    assert tree == repo.run("rev-parse", f"{stash}^{{tree}}")
+    stash = git_run(repo, "stash", "create")
+    assert tree == git_run(repo, "rev-parse", f"{stash}^{{tree}}")
     assert _files(repo, tree) == {"a": "changed", "b": "staged, then edited", "new": "staged new"}
 
 
 def test_untracked_files_only_on_request_but_not_ignored_ones(repo: Git) -> None:
     _write(repo, ".gitignore", "ignored\n")
-    repo.run("add", ".gitignore")
-    repo.run("commit", "--quiet", "-m", "ignore")
+    git_run(repo, "add", ".gitignore")
+    git_run(repo, "commit", "--quiet", "-m", "ignore")
     _write(repo, "untracked", "u\n")
     _write(repo, "dir/nested", "n\n")
     _write(repo, "ignored", "i\n")
@@ -81,11 +82,11 @@ def test_it_changes_neither_the_index_nor_the_worktree(repo: Git) -> None:
     snapshot_tree(repo, include_untracked=True)
 
     assert _state(repo) == before
-    assert _files(repo, repo.run("write-tree")) == {"a": "a"}  # the index still has the old a
+    assert _files(repo, git_run(repo, "write-tree")) == {"a": "a"}  # the index still has the old a
 
 
 def test_nothing_changed_is_heads_tree(repo: Git) -> None:
-    assert snapshot_tree(repo) == repo.run("rev-parse", "HEAD^{tree}")
+    assert snapshot_tree(repo) == git_run(repo, "rev-parse", "HEAD^{tree}")
 
 
 def test_a_mode_change_and_a_deleted_file(repo: Git) -> None:
@@ -95,13 +96,13 @@ def test_a_mode_change_and_a_deleted_file(repo: Git) -> None:
 
 
 def test_an_unmerged_path_takes_the_worktrees_file(repo: Git) -> None:
-    repo.run("switch", "--quiet", "-c", "other")
+    git_run(repo, "switch", "--quiet", "-c", "other")
     _write(repo, "a", "other\n")
-    repo.run("commit", "--quiet", "-am", "other")
-    repo.run("switch", "--quiet", "main")
+    git_run(repo, "commit", "--quiet", "-am", "other")
+    git_run(repo, "switch", "--quiet", "main")
     _write(repo, "a", "main\n")
-    repo.run("commit", "--quiet", "-am", "main")
-    assert repo.process("merge", "other", capture_output=True).returncode != 0
+    git_run(repo, "commit", "--quiet", "-am", "main")
+    assert git_process(repo, "merge", "other", capture_output=True).returncode != 0
     _write(repo, "a", "resolved\n")
 
     assert _files(repo, snapshot_tree(repo)) == {"a": "resolved"}
@@ -109,7 +110,7 @@ def test_an_unmerged_path_takes_the_worktrees_file(repo: Git) -> None:
 
 def test_a_repository_with_no_commits_or_index(tmp_path: Path) -> None:
     git = Git(tmp_path)
-    git.run("init", "--quiet")
+    git_run(git, "init", "--quiet")
     _write(git, "u", "u\n")
 
     assert _files(git, snapshot_tree(git)) == {}
@@ -124,7 +125,7 @@ def test_a_name_that_is_not_utf8(repo: Git) -> None:
 
 
 def test_a_linked_worktree_and_a_subdirectory(repo: Git, tmp_path: Path) -> None:
-    repo.run("worktree", "add", "--quiet", "--detach", str(tmp_path / "linked"))
+    git_run(repo, "worktree", "add", "--quiet", "--detach", str(tmp_path / "linked"))
     linked = Git(tmp_path / "linked")
     _write(linked, "a", "linked\n")
     _write(linked, "sub/u", "u\n")
@@ -178,9 +179,9 @@ def test_intent_to_add_makes_an_untracked_file_a_new_one(repo: Git) -> None:
 
     add_intent_to_add(repo, ["new", "dir/other"])
 
-    status = repo.run_bytes("status", "--porcelain").decode().splitlines()
+    status = git_run_bytes(repo, "status", "--porcelain").decode().splitlines()
     assert sorted(status) == [" A dir/other", " A new"]
-    assert "+new" in repo.run("diff")
+    assert "+new" in git_run(repo, "diff")
 
 
 def test_intent_to_add_takes_paths_literally_from_the_top(repo: Git) -> None:
@@ -190,7 +191,7 @@ def test_intent_to_add_takes_paths_literally_from_the_top(repo: Git) -> None:
 
     add_intent_to_add(Git(Path(repo.directory) / "dir"), ["a[1].txt"])
 
-    status = repo.run_bytes("status", "--porcelain", "--untracked-files=all").decode()
+    status = git_run_bytes(repo, "status", "--porcelain", "--untracked-files=all").decode()
     assert status.splitlines() == [
         " A a[1].txt",
         "?? a1.txt",
@@ -214,7 +215,7 @@ def test_intent_to_add_is_one_process_for_many_and_none_for_none(
 def test_intent_to_add_takes_a_name_with_a_newline(repo: Git) -> None:
     _write(repo, "new\nline", "x\n")
     add_intent_to_add(repo, ["new\nline"])
-    assert repo.run("ls-files", "-z").split("\0")[:2] == ["a", "new\nline"]
+    assert git_run(repo, "ls-files", "-z").split("\0")[:2] == ["a", "new\nline"]
 
 
 def test_intent_to_add_of_a_missing_path_raises(repo: Git) -> None:

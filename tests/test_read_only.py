@@ -20,6 +20,7 @@ from git_client import (
     refs,
     resolve,
 )
+from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
 
 # What runs a command of the caller's, or writes: a Git's alone.
@@ -54,9 +55,9 @@ def client(request: pytest.FixtureRequest, repo: Git) -> ReadOnlyGit:
 
 def typed_reads(git: ReadOnlyGit, repo: Git) -> None:
     """Every read a ReadOnlyGit offers, through `git`, each as `repo`'s git answers it."""
-    head = repo.run("rev-parse", "HEAD")
+    head = git_run(repo, "rev-parse", "HEAD")
     assert resolve(git, "HEAD")[0] == head
-    ident = repo.run("var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
+    ident = git_run(repo, "var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
     assert (git.var("GIT_AUTHOR_IDENT") or "").rsplit(" ", 2)[0] == ident
     assert (git.prefix(), git.cdup(), git.object_id_length()) == ("", "", 40)
     assert (git_dir(git), git_common_dir(git)) == (git_dir(repo), git_common_dir(repo))
@@ -80,13 +81,13 @@ class CountingGit(Git):
         super().__init__(directory)
         self.started: list[list[str]] = []
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.started.append([os.fsdecode(arg) for arg in args])
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
-    def popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
+    def _popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
         self.started.append([os.fsdecode(arg) for arg in args])
-        return super().popen(*args, **kwargs)
+        return super()._popen(*args, **kwargs)
 
 
 def test_a_git_subclass_sees_every_process_its_typed_reads_start(
@@ -182,7 +183,7 @@ def fsmonitor(repo: Git, tmp_path: Path) -> Path:
         "import sys\nopen(sys.argv[1], 'w').close()\nsys.stdout.write('\\0/\\0')\n",
         encoding="utf-8",
     )
-    repo.run("config", "core.fsmonitor", python_command(script, ran))
+    git_run(repo, "config", "core.fsmonitor", python_command(script, ran))
     return ran
 
 
@@ -190,7 +191,7 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
     repo: Git, fsmonitor: Path
 ) -> None:
     reader = ReadOnlyGit(repo.directory)
-    blob = repo.run("rev-parse", ":a")
+    blob = git_run(repo, "rev-parse", ":a")
     fsmonitor.unlink()
 
     assert resolve(reader, ":a")[0] == blob
@@ -206,11 +207,13 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
 @pytest.mark.needs_git(2, 45, reason="for GIT_NO_LAZY_FETCH")
 def test_in_a_partial_clone_a_read_only_client_fetches_no_missing_object(repo: Git) -> None:
     origin = Path(repo.directory)
-    repo.run("config", "uploadpack.allowFilter", "true")
-    blob = repo.run("rev-parse", "HEAD:a")
+    git_run(repo, "config", "uploadpack.allowFilter", "true")
+    blob = git_run(repo, "rev-parse", "HEAD:a")
     clone = origin.parent / "clone"
     url = origin.as_uri()
-    Git(origin.parent).run("clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone")
+    git_run(
+        Git(origin.parent), "clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone"
+    )
     before = files(clone)
 
     assert resolve(ReadOnlyGit(clone), blob)[0] is None

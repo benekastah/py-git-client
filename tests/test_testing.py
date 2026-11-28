@@ -24,6 +24,7 @@ from git_client import (
     find_git,
     resolve,
 )
+from git_client.client import git_ok, git_run
 from git_client.testing import FakeGit, GitCall, RepoTemplates, UnexpectedCommand, real_git
 
 pytest_plugins = ["pytester"]
@@ -37,7 +38,7 @@ def test_git_sees_the_tests_config_not_the_users(repo: Git, git_config: Path) ->
 def test_git_starts_no_background_maintenance(repo: Git, tmp_path: Path) -> None:
     traced = Git(repo.directory, env={"GIT_TRACE": str(tmp_path / "trace")})
 
-    traced.run("commit", "--quiet", "--allow-empty", "-m", "second")
+    git_run(traced, "commit", "--quiet", "--allow-empty", "-m", "second")
 
     assert "maintenance" not in (tmp_path / "trace").read_text(encoding="utf-8")
 
@@ -64,25 +65,25 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
 
         def test_inside(tmp_path: Path) -> None:
             git = Git(tmp_path)
-            git.run("init", "--quiet")
+            git._run("init", "--quiet")
             (tmp_path / "ignored-by-user").write_text("x", encoding="utf-8")
-            assert git.run("status", "--porcelain") == "?? ignored-by-user"
-            assert git.run("check-attr", "diff", "--", "a") == "a: diff: unspecified"
-            git.run("add", "ignored-by-user")
+            assert git._run("status", "--porcelain") == "?? ignored-by-user"
+            assert git._run("check-attr", "diff", "--", "a") == "a: diff: unspecified"
+            git._run("add", "ignored-by-user")
             assert (tmp_path / ".git" / "index").is_file()
             assert not (tmp_path / ".git" / "from-the-users-template").exists()
-            assert git.run("rev-parse", "--show-object-format") == "sha1"
+            assert git._run("rev-parse", "--show-object-format") == "sha1"
             assert not (tmp_path / ".git" / "reftable").exists()
             # An editor that leaves the message as it is.
-            git.run("commit", "--quiet", "--allow-empty", "--edit", "-m", "first")
-            assert git.run("log", "-1", "--format=%an %cn") == "Test Test"
-            git.run("rebase", "--quiet", "--interactive", "HEAD")
+            git._run("commit", "--quiet", "--allow-empty", "--edit", "-m", "first")
+            assert git._run("log", "-1", "--format=%an %cn") == "Test Test"
+            git._run("rebase", "--quiet", "--interactive", "HEAD")
             # No network, and no asking for a password.
             with pytest.raises(GitError, match="transport 'https' not allowed"):
-                git.run("ls-remote", "https://example.invalid/repo.git")
+                git._run("ls-remote", "https://example.invalid/repo.git")
             assert os.environ["GIT_TERMINAL_PROMPT"] == "0"
             with pytest.raises(GitError, match="terminal prompts disabled"):
-                git.run("credential", "fill", input="protocol=https\\nhost=example.invalid\\n\\n")
+                git._run("credential", "fill", input="protocol=https\\nhost=example.invalid\\n\\n")
         """
     )
     # Which the tests' config doesn't set: commits would fail.
@@ -93,7 +94,7 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
     askpass = tmp_path / "askpass"
     askpass.write_text(f"#!{sys.executable}\nprint('secret')\n", encoding="utf-8")
     askpass.chmod(0o755)
-    Git(tmp_path).run("init", "--quiet", "hooks-repository")
+    git_run(Git(tmp_path), "init", "--quiet", "hooks-repository")
     for name, value in {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
@@ -153,7 +154,7 @@ def test_a_projects_own_git_config_fixture_keeps_the_isolation(
         def test_inside(tmp_path: Path, git_config: Path) -> None:
             assert "GIT_DIR" not in os.environ
             assert os.environ["GIT_CONFIG_GLOBAL"] == str(git_config)
-            Git(tmp_path).run("init", "--quiet")
+            Git(tmp_path)._run("init", "--quiet")
         """
     )
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
@@ -186,11 +187,11 @@ def test_each_test_has_a_config_of_its_own_with_the_projects_entries(
 
 
         def test_first(tmp_path: Path) -> None:
-            Git(tmp_path).run("config", "--global", "leak.x", "1")
+            Git(tmp_path)._run("config", "--global", "leak.x", "1")
 
 
         def test_second(tmp_path: Path) -> None:
-            Git(tmp_path).run("init", "--quiet")
+            Git(tmp_path)._run("init", "--quiet")
             entries = config(Git(tmp_path))
             assert "leak.x" not in entries
             assert entries["commit.gpgsign"] == ["false"]
@@ -219,11 +220,11 @@ def test_outside_any_repository_runs_a_test_where_git_finds_none(
         def test_inside() -> None:
             assert list(Path.cwd().iterdir()) == []
             with pytest.raises(NotARepositoryError):
-                Git().run("rev-parse", "--git-dir")
+                Git()._run("rev-parse", "--git-dir")
         """
     )
     # Its temporary directories in a repository, as they are with --basetemp in a project.
-    Git(pytester.path).run("init", "--quiet", "project")
+    git_run(Git(pytester.path), "init", "--quiet", "project")
 
     result = pytester.runpytest_subprocess(
         "-p",
@@ -251,21 +252,21 @@ def test_git_finds_no_repository_above_any_temporary_directory(
 
         def test_in_pytests_temporary_directory(tmp_path: Path) -> None:
             with pytest.raises(NotARepositoryError):
-                Git(tmp_path).run("rev-parse", "--git-dir")
+                Git(tmp_path)._run("rev-parse", "--git-dir")
 
 
         def test_in_pythons_temporary_directory() -> None:
             with pytest.raises(NotARepositoryError):
-                Git(tempfile.mkdtemp()).run("rev-parse", "--git-dir")
+                Git(tempfile.mkdtemp())._run("rev-parse", "--git-dir")
 
 
         def test_below_the_users_own_ceiling() -> None:
             with pytest.raises(NotARepositoryError):
-                Git(Path("project", "elsewhere", "sub")).run("rev-parse", "--git-dir")
+                Git(Path("project", "elsewhere", "sub"))._run("rev-parse", "--git-dir")
         """
     )
     # Both kinds of temporary directory in a repository, as a project's tooling may put them.
-    Git(pytester.path).run("init", "--quiet", "project")
+    git_run(Git(pytester.path), "init", "--quiet", "project")
     (pytester.path / "project" / "tmp").mkdir()
     monkeypatch.setenv("TMPDIR", str(pytester.path / "project" / "tmp"))
     # A ceiling of the user's own, outside both, which the tests' git keeps.
@@ -287,24 +288,24 @@ def test_templates_build_under_the_sessions_config(
     repo_templates: RepoTemplates, tmp_path: Path
 ) -> None:
     def make(directory: Path) -> None:
-        Git(directory).run("init", "--quiet", "repo")
-        Git(directory / "repo").run("commit", "--quiet", "--allow-empty", "-m", "first")
+        git_run(Git(directory), "init", "--quiet", "repo")
+        git_run(Git(directory / "repo"), "commit", "--quiet", "--allow-empty", "-m", "first")
 
-    Git(tmp_path).run("config", "--global", "user.name", "Only This Test")
+    git_run(Git(tmp_path), "config", "--global", "user.name", "Only This Test")
     repo_templates.build("under-session-config", make)
 
     copy = repo_templates.copy("under-session-config", tmp_path / "copy") / "repo"
-    assert Git(copy).run("log", "-1", "--format=%an") == "Test"
+    assert git_run(Git(copy), "log", "-1", "--format=%an") == "Test"
 
 
 def test_git_calls_records_each_git_process_and_lets_it_run(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "second")
+    git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "second")
     with CatFile(repo) as cat_file:
         cat_file.resolve("HEAD")
 
-    assert repo.run("log", "-1", "--format=%s") == "second"
+    assert git_run(repo, "log", "-1", "--format=%s") == "second"
     assert git_calls == [
         ["commit", "--quiet", "--allow-empty", "-m", "second"],
         ["cat-file", "--batch-command"],
@@ -328,7 +329,7 @@ def test_git_calls_records_no_process_a_stopping_client_doesnt_start(
 ) -> None:
     git = Git(repo.directory, stopping=lambda: True)
     with pytest.raises(NotStartedError):
-        git.run("log", "-1")
+        git_run(git, "log", "-1")
     with CatFile(git) as cat_file, pytest.raises(NotStartedError):
         cat_file.resolve("HEAD")
     with pytest.raises(NotStartedError):
@@ -345,7 +346,7 @@ def test_git_calls_records_the_git_each_process_ran(
     named = os.path.join(os.path.dirname(real_git()), ".", os.path.basename(real_git()))
     monkeypatch.setenv("MY_TOOL_GIT", named)
 
-    Git(repo.directory, env_var="MY_TOOL_GIT").run("log", "-1")
+    git_run(Git(repo.directory, env_var="MY_TOOL_GIT"), "log", "-1")
     with CatFile(Git(repo.directory, program=real_git())) as cat_file:
         cat_file.resolve("HEAD")
 
@@ -367,7 +368,7 @@ def new_clone(request: pytest.FixtureRequest, repo_templates: RepoTemplates, tmp
 def test_git_calls_leaves_out_a_template_set_up_after_it(
     git_calls: list[GitCall], new_clone: Git
 ) -> None:
-    new_clone.run("status", "--porcelain")
+    git_run(new_clone, "status", "--porcelain")
 
     assert git_calls == [["status", "--porcelain"]]
 
@@ -375,7 +376,7 @@ def test_git_calls_leaves_out_a_template_set_up_after_it(
 def test_git_calls_leaves_out_a_template_set_up_before_it(
     new_clone: Git, git_calls: list[GitCall]
 ) -> None:
-    new_clone.run("status", "--porcelain")
+    git_run(new_clone, "status", "--porcelain")
 
     assert git_calls == [["status", "--porcelain"]]
 
@@ -396,21 +397,23 @@ def test_real_git_is_the_git_on_path_if_gits_exec_path_has_none(
 
 
 def test_real_git_is_the_git_in_gits_exec_path() -> None:
-    exec_path = Path(Git(".", program=real_git()).run("--exec-path"))
+    exec_path = Path(git_run(Git(".", program=real_git()), "--exec-path"))
     beside = exec_path / ("git.exe" if sys.platform == "win32" else "git")
 
     if beside.exists():
         assert Path(real_git()) == beside
-    assert Git(".", program=real_git()).run("--version").startswith("git version")
+    assert git_run(Git(".", program=real_git()), "--version").startswith("git version")
 
 
 def make_origin_and_clone(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "origin.git"))
-    Git(directory).run("clone", "--quiet", str(directory / "origin.git"), str(directory / "clone"))
+    git_run(Git(directory), "init", "--quiet", "--bare", str(directory / "origin.git"))
+    git_run(
+        Git(directory), "clone", "--quiet", str(directory / "origin.git"), str(directory / "clone")
+    )
     clone = Git(directory / "clone")
-    clone.run("commit", "--quiet", "--allow-empty", "-m", "first")
-    clone.run("push", "--quiet", "origin", "HEAD:main")
-    clone.run("config", "remote.origin.pushurl", str(directory / "origin.git"))
+    git_run(clone, "commit", "--quiet", "--allow-empty", "-m", "first")
+    git_run(clone, "push", "--quiet", "origin", "HEAD:main")
+    git_run(clone, "config", "remote.origin.pushurl", str(directory / "origin.git"))
 
 
 def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
@@ -420,13 +423,15 @@ def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
     first = repo_templates.copy("origin-and-clone", tmp_path / "first")
     second = repo_templates.copy("origin-and-clone", tmp_path / "second")
 
-    Git(first / "clone").run("commit", "--quiet", "--allow-empty", "-m", "only in first")
-    Git(first / "clone").run("push", "--quiet", "origin", "HEAD:main")
+    git_run(Git(first / "clone"), "commit", "--quiet", "--allow-empty", "-m", "only in first")
+    git_run(Git(first / "clone"), "push", "--quiet", "origin", "HEAD:main")
 
-    assert Git(first / "origin.git").run("log", "-1", "--format=%s", "main") == "only in first"
-    assert Git(second / "origin.git").run("log", "-1", "--format=%s", "main") == "first"
+    assert git_run(Git(first / "origin.git"), "log", "-1", "--format=%s", "main") == "only in first"
+    assert git_run(Git(second / "origin.git"), "log", "-1", "--format=%s", "main") == "first"
     assert (
-        Git(repo_templates.root / "origin-and-clone" / "origin.git").run("log", "-1", "--format=%s")
+        git_run(
+            Git(repo_templates.root / "origin-and-clone" / "origin.git"), "log", "-1", "--format=%s"
+        )
         == "first"
     )
 
@@ -458,7 +463,7 @@ def test_a_copy_takes_one_git_per_url_it_repoints(
         "remote.origin.pushurl",
     ]
     for key in ("remote.origin.url", "remote.origin.pushurl"):
-        assert Path(Git(copy / "clone").run("config", key)) == copy / "origin.git"
+        assert Path(git_run(Git(copy / "clone"), "config", key)) == copy / "origin.git"
 
 
 @pytest.mark.usefixtures("fresh_find_git")
@@ -477,18 +482,18 @@ def test_a_copy_runs_the_real_git_whatever_git_is_on_path(
 
     copy = repo_templates.copy("origin-and-clone", tmp_path / "copy")
 
-    url = Git(copy / "clone", program=real_git()).run("config", "remote.origin.url")
+    url = git_run(Git(copy / "clone", program=real_git()), "config", "remote.origin.url")
     assert Path(url) == copy / "origin.git"
 
 
 def make_nested(directory: Path) -> None:
     # A name git quotes in its config file, for its "#".
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "up #1.git"))
-    Git(directory).run("init", "--quiet", str(directory / "deep" / "down" / "work"))
+    git_run(Git(directory), "init", "--quiet", "--bare", str(directory / "up #1.git"))
+    git_run(Git(directory), "init", "--quiet", str(directory / "deep" / "down" / "work"))
     work = Git(directory / "deep" / "down" / "work")
-    work.run("remote", "add", "origin", str(directory / "up #1.git"))
-    work.run("config", "--add", "remote.origin.url", str(directory / "up #1.git"))
-    work.run("remote", "add", "elsewhere", "https://example.org/x.git")
+    git_run(work, "remote", "add", "origin", str(directory / "up #1.git"))
+    git_run(work, "config", "--add", "remote.origin.url", str(directory / "up #1.git"))
+    git_run(work, "remote", "add", "elsewhere", "https://example.org/x.git")
     # As a person might write it: the old form of section, and a comment.
     upstream = (directory / "up #1.git").as_posix()
     with (directory / "deep" / "down" / "work" / ".git" / "config").open(
@@ -504,15 +509,15 @@ def test_repoints_every_url_of_a_repository_however_deep(
     copy = repo_templates.copy("nested", tmp_path / "copy")
 
     work = Git(copy / "deep" / "down" / "work")
-    urls = work.run("config", "--get-all", "remote.origin.url").splitlines()
+    urls = git_run(work, "config", "--get-all", "remote.origin.url").splitlines()
 
     assert [Path(url) for url in urls] == [copy / "up #1.git", copy / "up #1.git"]
-    assert work.run("config", "remote.elsewhere.url") == "https://example.org/x.git"
-    assert Path(work.run("config", "remote.byhand.url")) == copy / "up #1.git"
+    assert git_run(work, "config", "remote.elsewhere.url") == "https://example.org/x.git"
+    assert Path(git_run(work, "config", "remote.byhand.url")) == copy / "up #1.git"
 
 
 def make_hand_written_urls(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "work")
+    git_run(Git(directory), "init", "--quiet", "work")
     top = directory.as_posix()
     # What git reads, though it writes none of it so: an entry on its section's line, a value
     # continued on the next line, a backslash, quotes, "#" and spaces in a quoted value.
@@ -530,8 +535,10 @@ def test_repoints_each_url_as_git_reads_it(repo_templates: RepoTemplates, tmp_pa
 
     keys = ("remote.header.url", "remote.continued.url", "remote.continued.pushurl")
     for key in keys:
-        url = Git(source / "work").run("config", key)
-        assert Path(Git(copy / "work").run("config", key)) == copy / Path(url).relative_to(source)
+        url = git_run(Git(source / "work"), "config", key)
+        assert Path(git_run(Git(copy / "work"), "config", key)) == copy / Path(url).relative_to(
+            source
+        )
 
 
 def make_unreadable_repositories(directory: Path) -> None:
@@ -540,7 +547,7 @@ def make_unreadable_repositories(directory: Path) -> None:
     (directory / "fake.git" / "HEAD").write_bytes(b"garbage\n")
     (directory / "fake.git" / "config").write_bytes(b'[remote "o"]\n\turl = x\n')
     # A repository whose config git can't parse.
-    Git(directory).run("init", "--quiet", "broken")
+    git_run(Git(directory), "init", "--quiet", "broken")
     with (directory / "broken" / ".git" / "config").open("ab") as config:
         config.write(b'[remote "o"]\n\turl = ' + directory.as_posix().encode() + b"\n[bad\n")
 
@@ -566,11 +573,11 @@ def test_a_build_raises_where_git_fails_on_a_repository_it_reads(
 
 
 def make_file_url_remotes(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "origin.git"))
-    Git(directory).run("init", "--quiet", str(directory / "work"))
+    git_run(Git(directory), "init", "--quiet", "--bare", str(directory / "origin.git"))
+    git_run(Git(directory), "init", "--quiet", str(directory / "work"))
     work = Git(directory / "work")
-    work.run("remote", "add", "origin", (directory / "origin.git").as_uri())
-    work.run("remote", "add", "outside", (directory.parent / "elsewhere.git").as_uri())
+    git_run(work, "remote", "add", "origin", (directory / "origin.git").as_uri())
+    git_run(work, "remote", "add", "outside", (directory.parent / "elsewhere.git").as_uri())
 
 
 def test_repoints_a_file_url_into_the_template(
@@ -580,9 +587,9 @@ def test_repoints_a_file_url_into_the_template(
     copy = repo_templates.copy("file-urls", tmp_path / "copy")
 
     work = Git(copy / "work")
-    assert work.run("config", "remote.origin.url") == (copy / "origin.git").as_uri()
+    assert git_run(work, "config", "remote.origin.url") == (copy / "origin.git").as_uri()
     outside = (repo_templates.root / "elsewhere.git").as_uri()
-    assert work.run("config", "remote.outside.url") == outside
+    assert git_run(work, "config", "remote.outside.url") == outside
 
 
 def test_a_template_keeps_no_sample_hooks(repo_templates: RepoTemplates, tmp_path: Path) -> None:
@@ -599,7 +606,7 @@ def test_copying_a_repository_without_remotes_starts_no_git(
     repo_templates: RepoTemplates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def make_plain(directory: Path) -> None:
-        Git(directory).run("init", "--quiet", "repo")
+        git_run(Git(directory), "init", "--quiet", "repo")
 
     repo_templates.build("plain", make_plain)
     monkeypatch.setenv("GIT_TRACE", str(tmp_path / "trace"))
@@ -609,12 +616,12 @@ def test_copying_a_repository_without_remotes_starts_no_git(
 
 
 def make_symlink(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "repo")
+    git_run(Git(directory), "init", "--quiet", "repo")
     (directory / "repo" / "a").write_bytes(b"a\n")
     (directory / "repo" / "link").symlink_to("a")
     (directory / "repo" / "dangling").symlink_to("no-such-file")
-    Git(directory / "repo").run("add", ".")
-    Git(directory / "repo").run("commit", "--quiet", "-m", "links")
+    git_run(Git(directory / "repo"), "add", ".")
+    git_run(Git(directory / "repo"), "commit", "--quiet", "-m", "links")
 
 
 def test_a_copy_keeps_symlinks_as_they_are(repo_templates: RepoTemplates, tmp_path: Path) -> None:
@@ -626,7 +633,7 @@ def test_a_copy_keeps_symlinks_as_they_are(repo_templates: RepoTemplates, tmp_pa
 
     copy = repo_templates.copy("symlink", tmp_path / "copy") / "repo"
 
-    assert Git(copy).run("status", "--porcelain") == ""
+    assert git_run(Git(copy), "status", "--porcelain") == ""
     assert (copy / "link").readlink() == Path("a")
 
 
@@ -642,8 +649,8 @@ def test_a_template_is_built_once(repo_templates: RepoTemplates) -> None:
 def test_a_build_that_fails_leaves_nothing_behind(repo_templates: RepoTemplates) -> None:
     def fails(directory: Path) -> None:
         # A commit, so there are read-only objects to delete, which on Windows takes more.
-        Git(directory).run("init", "--quiet", "repo")
-        Git(directory / "repo").run("commit", "--quiet", "--allow-empty", "-m", "first")
+        git_run(Git(directory), "init", "--quiet", "repo")
+        git_run(Git(directory / "repo"), "commit", "--quiet", "--allow-empty", "-m", "first")
         raise RuntimeError("couldn't make it")
 
     for _ in range(2):
@@ -678,13 +685,13 @@ class FakeTimedGit(FakeGit):
         super().__init__()
         self.timed: list[str] = []
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.timed.append(os.fsdecode(args[0]))
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
-    def popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
+    def _popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
         self.timed.append(os.fsdecode(args[0]))
-        return super().popen(*args, **kwargs)
+        return super()._popen(*args, **kwargs)
 
 
 def test_a_faked_subclass_doesnt_see_its_read_only_ones_reads() -> None:
@@ -706,8 +713,8 @@ def test_fake_git_answers_from_its_responses_and_records_each_command() -> None:
     git.respond(["rev-parse", "--abbrev-ref"], stdout="main\n")
     git.respond(["merge-base", "--is-ancestor"], returncode=1)
 
-    assert git.run("rev-parse", "--abbrev-ref", "HEAD") == "main"
-    assert not git.ok("merge-base", "--is-ancestor", "a", "b")
+    assert git_run(git, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert not git_ok(git, "merge-base", "--is-ancestor", "a", "b")
     assert git.commands == [
         ["rev-parse", "--abbrev-ref", "HEAD"],
         ["merge-base", "--is-ancestor", "a", "b"],
@@ -719,15 +726,15 @@ def test_fake_git_answers_with_the_first_response_that_matches() -> None:
     git.respond(["rev-parse", "--verify"], stdout="first\n")
     git.respond(["rev-parse"], stdout="second\n")
 
-    assert git.run("rev-parse", "--verify", "HEAD") == "first"
-    assert git.run("rev-parse", "HEAD") == "second"
+    assert git_run(git, "rev-parse", "--verify", "HEAD") == "first"
+    assert git_run(git, "rev-parse", "HEAD") == "second"
 
 
 def test_fake_git_records_what_was_sent_on_stdin() -> None:
     git = FakeGit()
     git.respond(["update-ref"])
 
-    git.run("update-ref", "--stdin", input="delete refs/heads/old\n")
+    git_run(git, "update-ref", "--stdin", input="delete refs/heads/old\n")
 
     assert git.calls[-1].input == b"delete refs/heads/old\n"
 
@@ -737,7 +744,7 @@ def test_fake_git_records_what_each_command_added_to_the_environment() -> None:
     git.env["GIT_AUTHOR_NAME"] = "Client"
     git.respond(["commit"])
 
-    git.run("commit", "-m", "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
+    git_run(git, "commit", "-m", "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
 
     assert git.calls[-1].env == {
         "GIT_AUTHOR_NAME": "Client",
@@ -754,11 +761,11 @@ def test_fake_git_starts_nothing_once_stopping() -> None:
     stop = threading.Event()
     git = FakeGit(stopping=stop.is_set)
     git.respond(["rev-parse"], stdout="main\n")
-    git.run("rev-parse", "HEAD")
+    git_run(git, "rev-parse", "HEAD")
     stop.set()
 
     with pytest.raises(NotStartedError):
-        git.run("rev-parse", "HEAD")
+        git_run(git, "rev-parse", "HEAD")
     with CatFile(git) as cat_file, pytest.raises(NotStartedError):
         cat_file.resolve("HEAD")
     assert git.commands == [["rev-parse", "HEAD"]]
@@ -768,7 +775,7 @@ def test_fake_git_fails_on_a_command_it_has_no_response_for() -> None:
     git = FakeGit()
 
     with pytest.raises(UnexpectedCommand, match="git push origin main"):
-        git.run("push", "origin", "main")
+        git_run(git, "push", "origin", "main")
 
 
 class StoppingGit(Git):
@@ -784,9 +791,9 @@ class StoppingGit(Git):
         super().__init__(directory, program=program, env_var="NO_SUCH_TOOL_GIT", timeout=timeout)
 
     def output(self, *args: str) -> str:
-        return self.run(*args)
+        return git_run(self, *args)
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -797,7 +804,7 @@ class StoppingGit(Git):
     ) -> subprocess.CompletedProcess[bytes]:
         if self.stopped:
             raise RuntimeError("stopped")
-        return super().process(
+        return super()._process(
             *args,
             capture_output=capture_output,
             input=input,

@@ -39,6 +39,10 @@ from git_client.client import (
     encode,
     error_from,
     find_git,
+    git_process,
+    git_run,
+    git_run_bytes,
+    git_succeeds,
     refuse_if_stopping,
 )
 from git_client.performance import PerformanceRecorder
@@ -116,7 +120,7 @@ def real_git() -> str:
     Found once per process. The plugin runs it for its own git; a project points the tool it
     tests at it (see the README)."""
     found = find_git()
-    exec_path = Git(".", program=found).run_bytes("--exec-path")
+    exec_path = git_run_bytes(Git(".", program=found), "--exec-path")
     candidate = Path(os.fsdecode(exec_path.strip())) / (
         "git.exe" if sys.platform == "win32" else "git"
     )
@@ -302,11 +306,11 @@ def _remote_urls(root: Path) -> dict[Path, dict[str, list[str]]]:
     for git_dir in _repositories(root):
         args = (f"--git-dir={git_dir}", "config", "--local", "-z", "--get-regexp", _URL_KEYS)
         git = Git(root, program=real_git())
-        result = git.process(*args, capture_output=True)
+        result = git_process(git, *args, capture_output=True)
         if result.returncode == 1:
             continue  # no URL
         if result.returncode != 0:
-            if not git.succeeds(f"--git-dir={git_dir}", "rev-parse", "--git-dir"):
+            if not git_succeeds(git, f"--git-dir={git_dir}", "rev-parse", "--git-dir"):
                 # git can't read it (e.g. a bad config line, or no repository), so its copy
                 # can't run git either: it's left as it is, for git to say so there.
                 continue
@@ -339,11 +343,11 @@ def _repoint_remotes(urls: dict[Path, dict[str, list[str]]], source: Path, dest:
             if moved == values:
                 continue
             if len(moved) == 1:
-                git.run(*local, key, moved[0])
+                git_run(git, *local, key, moved[0])
             else:
-                git.run(*local, "--unset-all", key)
+                git_run(git, *local, "--unset-all", key)
                 for url in moved:
-                    git.run(*local, "--add", key, url)
+                    git_run(git, *local, "--add", key, url)
 
 
 def _moved(url: str, source: Path, dest: Path) -> str:
@@ -464,15 +468,15 @@ class FakeGit(Git):
 
     Assert the commands where they're the behavior (what's pushed, deleted or rewritten;
     `calls` also has what was sent on stdin, e.g. to `update-ref --stdin`); otherwise give
-    realistic output and assert the result. It can't start long-lived processes (`popen`),
+    realistic output and assert the result. It can't start long-lived processes (`_popen`),
     so CatFile needs a real Git. Like Git, it raises NotStartedError, recording nothing,
     once its `stopping` says so. Its `read_only()` is a ReadOnlyGit (not a FakeGit) that
     answers from the fake's responses and records in its `calls` (through FakeGit's own
-    `process`, not a faked subclass's, as with a real Git): give that to code that only reads,
+    `_process`, not a faked subclass's, as with a real Git): give that to code that only reads,
     so it has no public way to run a command of its own.
 
     To fake a project's own subclass of Git, put that class first, so FakeGit stands where
-    Git was beneath it: its methods, and its own `process` (which calls `super().process`),
+    Git was beneath it: its methods, and its own `_process` (which calls `super()._process`),
     run over FakeGit's. Its constructor's arguments reach FakeGit's, Git's own, but FakeGit
     runs `program`, or "git" if that's None, without looking for one (`env_var` is
     ignored).
@@ -532,7 +536,7 @@ class FakeGit(Git):
         )
         self._responses.append((list(args), completed))
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -549,7 +553,7 @@ class FakeGit(Git):
                 return completed
         raise UnexpectedCommand(f"no response for git {' '.join(command)}")
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -568,8 +572,8 @@ class FakeGit(Git):
 
 class _FakeReadOnlyGit(ReadOnlyGit):
     """A FakeGit's `read_only()`: a ReadOnlyGit with the fake's settings and memory (as
-    Git.read_only gives them) that answers each read through FakeGit's own `process` and
-    `popen`, recording it in the fake's `calls`, but not through a faked subclass's override
+    Git.read_only gives them) that answers each read through FakeGit's own `_process` and
+    `_popen`, recording it in the fake's `calls`, but not through a faked subclass's override
     of them, as a real Git's subclass doesn't see what its read_only() starts."""
 
     def __init__(self, fake: FakeGit) -> None:
@@ -597,7 +601,7 @@ class _FakeReadOnlyGit(ReadOnlyGit):
     ) -> subprocess.CompletedProcess[bytes]:
         # FakeGit's own, not a faked subclass's override, which a real Git's read_only() doesn't
         # reach either.
-        return FakeGit.process(
+        return FakeGit._process(  # pyright: ignore[reportPrivateUsage]
             self._fake,
             *args,
             capture_output=capture_output,
@@ -610,4 +614,4 @@ class _FakeReadOnlyGit(ReadOnlyGit):
     def _popen(
         self, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
     ) -> subprocess.Popen[bytes]:
-        return FakeGit.popen(self._fake, *args, stderr=stderr)
+        return FakeGit._popen(self._fake, *args, stderr=stderr)  # pyright: ignore[reportPrivateUsage]

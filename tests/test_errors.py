@@ -26,6 +26,7 @@ from git_client import (
     WrongTypeError,
     resolve,
 )
+from git_client.client import git_run
 
 
 def test_a_directory_with_no_repository(tmp_path: Path) -> None:
@@ -33,12 +34,12 @@ def test_a_directory_with_no_repository(tmp_path: Path) -> None:
     git = Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)})
 
     with pytest.raises(NotARepositoryError):
-        git.run("rev-parse", "HEAD")
+        git_run(git, "rev-parse", "HEAD")
 
 
 def test_a_directory_that_isnt_there(tmp_path: Path) -> None:
     with pytest.raises(NotARepositoryError):
-        Git(tmp_path / "missing").run("status")
+        git_run(Git(tmp_path / "missing"), "status")
 
 
 # A full object id, of an object the repository doesn't have.
@@ -79,17 +80,17 @@ MISSING = "0123" * 10
 )
 def test_a_revision_that_names_nothing(repo: Git, args: tuple[str, ...]) -> None:
     with pytest.raises(UnknownRevisionError) as raised:
-        repo.run(*args)
+        git_run(repo, *args)
 
     assert raised.value.reason == raised.value.stderr
 
 
 def test_a_name_that_is_a_revision_and_a_path_is_another_failure(repo: Git) -> None:
     # "ambiguous argument 'a': both revision and filename": it names something.
-    repo.run("branch", "a")
+    git_run(repo, "branch", "a")
 
     with pytest.raises(GitError) as raised:
-        repo.run("log", "a")
+        git_run(repo, "log", "a")
 
     assert type(raised.value) is GitError
 
@@ -111,7 +112,7 @@ def test_a_name_that_is_a_revision_and_a_path_is_another_failure(repo: Git) -> N
 def test_a_name_of_the_wrong_type(repo: Git, args: tuple[str, ...]) -> None:
     # "object <id> is a tree, not a commit", then what git says of a name that names nothing.
     with pytest.raises(WrongTypeError) as raised:
-        repo.run(*args)
+        git_run(repo, *args)
 
     assert (raised.value.expected, raised.value.found) == ("commit", "tree")
 
@@ -126,7 +127,7 @@ def test_a_wrong_type_git_doesnt_name_has_no_types() -> None:
 def test_a_corrupt_object(damaged_repo: Git) -> None:
     # "fatal: loose object <id> (stored in <path>) is corrupt", or "packed object".
     with pytest.raises(CorruptObjectError):
-        damaged_repo.run("rev-parse", "--verify", "main^{tree}")
+        git_run(damaged_repo, "rev-parse", "--verify", "main^{tree}")
 
 
 def test_a_locked_config_file(repo: Git) -> None:
@@ -134,7 +135,7 @@ def test_a_locked_config_file(repo: Git) -> None:
 
     with pytest.raises(ConfigLockedError):
         # Without git's retries for a second first.
-        repo.run("-c", "core.configLockTimeout=0", "config", "x.y", "z")
+        git_run(repo, "-c", "core.configLockTimeout=0", "config", "x.y", "z")
 
 
 _TRACE2_TARGETS = ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF")
@@ -146,7 +147,7 @@ _PERFORMANCE_SHAPED_LINE = "01:23:45.123456 trace.c:412 performance: 0.12345 s: 
 def test_write_configs_recognizes_busy_locks_with_bare_performance_traces(
     repo: Git, trace2: str
 ) -> None:
-    repo.run("config", "core.configLockTimeout", "0")
+    git_run(repo, "config", "core.configLockTimeout", "0")
     (Path(repo.directory) / ".git" / "config.lock").touch()
     repo.env.update(
         dict.fromkeys(_TRACE2_TARGETS, trace2)
@@ -165,7 +166,8 @@ def test_a_config_alias_reports_a_busy_lock_with_performance_traces(
     (Path(repo.directory) / ".git" / "config.lock").touch()
 
     with pytest.raises(ConfigLockedError):
-        repo.run(
+        git_run(
+            repo,
             "-c",
             "core.configLockTimeout=0",
             "-c",
@@ -204,7 +206,9 @@ def test_a_locked_config_file_with_a_newline_in_its_path(
     config_path.with_name(config_path.name + ".lock").write_bytes(b"")
 
     with pytest.raises(ConfigLockedError):
-        repo.run("config", "--file", str(config_path), "x.y", "z", env=_TRACING_OFF | trace_env)
+        git_run(
+            repo, "config", "--file", str(config_path), "x.y", "z", env=_TRACING_OFF | trace_env
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
@@ -216,7 +220,8 @@ def test_a_locked_config_path_can_contain_a_performance_summary(
     config_path.with_name(config_path.name + ".lock").write_bytes(b"")
 
     with pytest.raises(ConfigLockedError) as raised:
-        repo.run(
+        git_run(
+            repo,
             "config",
             "--file",
             str(config_path),
@@ -245,7 +250,8 @@ def test_a_config_path_that_contains_the_lock_error_is_not_a_busy_lock(
 ) -> None:
     config_path = tmp_path / directory / "config"
     with pytest.raises(GitError) as raised:
-        repo.run(
+        git_run(
+            repo,
             "config",
             "--file",
             str(config_path),
@@ -259,11 +265,13 @@ def test_a_config_path_that_contains_the_lock_error_is_not_a_busy_lock(
 
 def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: Git) -> None:
     # "could not lock config file .git/config", with no reason, as for a missing directory.
-    repo.run("config", "x.y", "z")
+    git_run(repo, "config", "x.y", "z")
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
-        repo.run("-c", "core.configLockTimeout=0", "config", "--rename-section", "x", "renamed")
+        git_run(
+            repo, "-c", "core.configLockTimeout=0", "config", "--rename-section", "x", "renamed"
+        )
 
     assert type(raised.value) is GitError
 
@@ -271,7 +279,7 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
 def test_a_config_file_git_cant_lock_for_another_reason_is_another_failure(repo: Git) -> None:
     # "could not lock config file no-such-directory/x: No such file or directory"
     with pytest.raises(GitError) as raised:
-        repo.run("config", "--file", "no-such-directory/x", "x.y", "z")
+        git_run(repo, "config", "--file", "no-such-directory/x", "x.y", "z")
 
     assert type(raised.value) is GitError
 
@@ -281,7 +289,7 @@ def test_a_local_file_git_cant_read_is_no_remote(repo: Git, tmp_path: Path) -> N
     (tmp_path / "a-directory").mkdir()
 
     with pytest.raises(GitError) as raised:
-        repo.run("status", env={"GIT_CONFIG_GLOBAL": str(tmp_path / "a-directory")})
+        git_run(repo, "status", env={"GIT_CONFIG_GLOBAL": str(tmp_path / "a-directory")})
 
     assert type(raised.value) is GitError
 
@@ -290,7 +298,7 @@ def test_a_remote_that_isnt_a_repository(repo: Git, tmp_path: Path) -> None:
     (tmp_path / "plain").mkdir()
 
     with pytest.raises(RemoteError):
-        repo.run("ls-remote", str(tmp_path / "plain"))
+        git_run(repo, "ls-remote", str(tmp_path / "plain"))
 
 
 def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
@@ -298,7 +306,8 @@ def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
     ssh = f'"{Path(sys.executable).as_posix()}" -c "import sys; sys.exit(255)"'
 
     with pytest.raises(RemoteError):
-        repo.run(
+        git_run(
+            repo,
             "ls-remote",
             "ssh://example.invalid/repo.git",
             env={"GIT_SSH_COMMAND": ssh, "GIT_ALLOW_PROTOCOL": "ssh"},
@@ -334,7 +343,7 @@ LOCAL_HTTP = {"GIT_ALLOW_PROTOCOL": "http", "no_proxy": "*", "NO_PROXY": "*"}
 
 def test_a_remote_with_no_such_repository(repo: Git, not_found: str) -> None:
     with pytest.raises(RemoteError):
-        repo.run("ls-remote", not_found, env=LOCAL_HTTP)
+        git_run(repo, "ls-remote", not_found, env=LOCAL_HTTP)
 
 
 def test_a_remote_that_cant_be_reached(repo: Git) -> None:
@@ -343,7 +352,7 @@ def test_a_remote_that_cant_be_reached(repo: Git) -> None:
         port = closed.getsockname()[1]
 
     with pytest.raises(RemoteError):
-        repo.run("ls-remote", f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
+        git_run(repo, "ls-remote", f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
 
 
 # The repo_from fixture's type (see conftest.py).
@@ -357,12 +366,12 @@ def fall_behind(repo: Git) -> None:
         Path(repo.directory).parent / "origin.git",
         Path(repo.directory).parent / "other",
     )
-    repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
-    repo.run("clone", "--quiet", str(origin), str(other))
-    Git(other).run("commit", "--quiet", "--allow-empty", "-m", "theirs")
-    Git(other).run("push", "--quiet", "origin", "main")
-    repo.run("remote", "add", "origin", str(origin))
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "ours")
+    git_run(repo, "clone", "--quiet", "--bare", repo.directory, str(origin))
+    git_run(repo, "clone", "--quiet", str(origin), str(other))
+    git_run(Git(other), "commit", "--quiet", "--allow-empty", "-m", "theirs")
+    git_run(Git(other), "push", "--quiet", "origin", "main")
+    git_run(repo, "remote", "add", "origin", str(origin))
+    git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "ours")
 
 
 @pytest.fixture
@@ -373,34 +382,34 @@ def behind(repo_from: RepoFrom) -> Git:
 
 def test_a_push_that_needs_a_fetch_first(behind: Git) -> None:
     with pytest.raises(PushRejectedError):
-        behind.run("push", "--dry-run", "--no-verify", "origin", "main")
+        git_run(behind, "push", "--dry-run", "--no-verify", "origin", "main")
 
 
 def test_a_push_that_isnt_a_fast_forward(behind: Git) -> None:
-    behind.run("fetch", "--quiet", "origin")
+    git_run(behind, "fetch", "--quiet", "origin")
 
     with pytest.raises(PushRejectedError):
-        behind.run("push", "--quiet", "origin", "main")
+        git_run(behind, "push", "--quiet", "origin", "main")
 
 
 def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
     # A push to the branch checked out in a repository with a worktree: " ! [remote rejected]".
     other = Git(tmp_path / "other")
-    repo.run("clone", "--quiet", repo.directory, other.directory)
-    other.run("commit", "--quiet", "--allow-empty", "-m", "theirs")
+    git_run(repo, "clone", "--quiet", repo.directory, other.directory)
+    git_run(other, "commit", "--quiet", "--allow-empty", "-m", "theirs")
 
     with pytest.raises(PushRejectedError):
-        other.run("push", "--quiet", "origin", "main")
+        git_run(other, "push", "--quiet", "origin", "main")
 
 
 def diverge(repo: Git) -> None:
     """Give repo a branch, topic, that changes `a` as main does too."""
-    repo.run("switch", "--quiet", "-c", "topic")
+    git_run(repo, "switch", "--quiet", "-c", "topic")
     (Path(repo.directory) / "a").write_bytes(b"topic\n")
-    repo.run("commit", "--quiet", "-am", "topic")
-    repo.run("switch", "--quiet", "main")
+    git_run(repo, "commit", "--quiet", "-am", "topic")
+    git_run(repo, "switch", "--quiet", "main")
     (Path(repo.directory) / "a").write_bytes(b"main\n")
-    repo.run("commit", "--quiet", "-am", "main")
+    git_run(repo, "commit", "--quiet", "-am", "main")
 
 
 @pytest.fixture
@@ -414,18 +423,24 @@ def diverged(repo_from: RepoFrom) -> Git:
 )
 def test_a_conflict(diverged: Git, args: tuple[str, ...]) -> None:
     with pytest.raises(ConflictError):
-        diverged.run(*args)
+        git_run(diverged, *args)
 
 
 def make_partial_clone(origin: Git) -> None:
     """Give make_repo's repository a second commit, changing `a`, and clone it beside it, as
     `clone`, without blobs: a partial clone, whose promisor remote is the repository."""
-    origin.run("config", "uploadpack.allowFilter", "true")
+    git_run(origin, "config", "uploadpack.allowFilter", "true")
     (Path(origin.directory) / "a").write_bytes(b"b\n")
-    origin.run("commit", "--quiet", "-am", "second")
+    git_run(origin, "commit", "--quiet", "-am", "second")
     url = Path(origin.directory).as_uri()
-    Git(Path(origin.directory).parent).run(
-        "clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone"
+    git_run(
+        Git(Path(origin.directory).parent),
+        "clone",
+        "--quiet",
+        "--no-checkout",
+        "--filter=blob:none",
+        url,
+        "clone",
     )
 
 
@@ -438,7 +453,9 @@ def partial_clone(repo_from: RepoFrom) -> Git:
 @pytest.fixture
 def unfetchable(partial_clone: Git) -> Git:
     """partial_clone, its promisor remote gone, so it can't fetch the blobs it lacks."""
-    partial_clone.run("config", "remote.origin.url", str(Path(partial_clone.directory) / "gone"))
+    git_run(
+        partial_clone, "config", "remote.origin.url", str(Path(partial_clone.directory) / "gone")
+    )
     return partial_clone
 
 
@@ -449,10 +466,10 @@ NEEDS_NO_LAZY_FETCH = pytest.mark.needs_git(2, 45, reason="for GIT_NO_LAZY_FETCH
 # Older git says only why the fetch failed, not which object it couldn't fetch.
 @pytest.mark.needs_git(2, 39, reason="for its 'could not fetch <id> from promisor remote'")
 def test_an_object_a_partial_clone_cant_fetch(unfetchable: Git) -> None:
-    blob = unfetchable.run("rev-parse", "HEAD:a")
+    blob = git_run(unfetchable, "rev-parse", "HEAD:a")
 
     with pytest.raises(MissingObjectError):
-        unfetchable.run("log", "-p", "-1")
+        git_run(unfetchable, "log", "-p", "-1")
     with pytest.raises(MissingObjectError):
         resolve(unfetchable, blob)
     with CatFile(unfetchable) as cat_file:
@@ -469,7 +486,7 @@ def test_a_read_only_client_takes_a_blob_a_partial_clone_lacks_as_naming_nothing
     # cat-file says only that it's missing, as of a name that names nothing: git doesn't say
     # why, so neither can the library, short of a process of its own per name.
     reader = partial_clone.read_only()
-    blob = partial_clone.run("rev-parse", "HEAD:a")  # which reads only the tree
+    blob = git_run(partial_clone, "rev-parse", "HEAD:a")  # which reads only the tree
 
     assert resolve(reader, blob)[0] is None
     with CatFile(reader) as cat_file:

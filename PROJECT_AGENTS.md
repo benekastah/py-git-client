@@ -7,14 +7,15 @@ the shape of the code or a rule here changes.
 ## Shape of the code
 
 - `src/git_client/client.py`: `ReadOnlyGit`, which offers only the library's reads (commands
-  it fixes), `Git`, which extends it with runners for a caller's command line (`run`, `run_bytes`,
-  `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `start_process` and
+  it fixes), `Git`, which extends it with the typed writes and the library's own private runners
+  (`git_run`, `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`, `git_process`,
+  `git_popen`: functions of a Git that call its `_run`, `_process` and the like, so an
+  override sees every process, and that no tool gets), and `find_git`; `start_process` and
   `start_popen`, where every git process starts,
   and `read_process`, `read_popen` and `read_output`, which the reads run through; and
   `GitCache`, the opt-in repository metadata store shared across clients. When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
-  (`where_questions`, `read_where`, `ask_where`). Those raw runners are still
-  public until every operation is typed.
+  (`where_questions`, `read_where`, `ask_where`).
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
 - `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids, and
@@ -106,9 +107,11 @@ the shape of the code or a rule here changes.
   Functions take typed arguments and keyword switches; callers never pass command-line syntax
   around (`push` takes `PushUpdate`s and `atomic=...`, not refspecs and `--atomic`). They
   return parsed results, from plumbing or documented machine-readable formats, covering the
-  fields consumers need and extended as they need more. The raw runners (`Git.run`,
-  `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`) become private once
-  every operation is typed.
+  fields consumers need and extended as they need more. The raw runners (`Git._run`,
+  `_run_bytes`, `_ok`, `_succeeds`, `_passthrough`, `_process`, `_popen`, `_command`,
+  `_environment`) are private: the library reaches them through `git_run` and the like in
+  `client.py` (not exported), and its tests too. A tool that needs a command asks for a typed
+  function, and variables it wants its hooks to see go in the process environment.
 - **Every typed function that git can batch batches.** Its signature always accepts one or
   more of the thing that can be batched (a sequence parameter; results keyed by or ordered
   like the input), never one function for the single case and another for the batch case.
@@ -138,18 +141,19 @@ the shape of the code or a rule here changes.
   saying what a tool must change for it (e.g. an override's new signature). Before
   `dev.py release`, a PR puts the date in place of "unreleased"; the release's PR to the next
   version adds that version's section.
-- **A ReadOnlyGit offers no public way to run a command of the caller's** (and, once the
-  raw runners are private, neither does a Git): it can't be asked
+- **Neither a ReadOnlyGit nor a Git offers a public way to run a command of the caller's**:
+  it can't be asked
   to write because it takes no command line, not because the library judges one. A function that
   takes a ReadOnlyGit uses fixed libgit2 reads or runs only commands the library fixes,
   through `read_process`, `read_popen` or `read_output` (a ReadOnlyGit's private `_process`
-  and `_popen`, which on a Git call its public `process` and `popen`, so a subclass's
-  override sees every process). Until then, a function that runs a command it's given takes a Git.
+  and `_popen`, which a Git overrides with its own unrestricted ones, so a subclass's or
+  `FakeGit`'s override sees every process). A function that writes takes a Git and runs its
+  commands through `git_process` and the like.
 - **Every git process starts in `start_process`** (or `start_popen` for one that answers
-  requests), which `Git.process`, `Git.popen` and a ReadOnlyGit's reads call, so the way git
+  requests), which `Git._process`, `Git._popen` and a ReadOnlyGit's reads call, so the way git
   is started stays the quickest each system allows, a client whose `stopping` says so starts
   nothing, and `git_calls` (which wraps both) sees every process (`FakeGit` replaces
-  `process` and `popen`, and asks `stopping` too). Launches close extra inheritable
+  `_process` and `_popen`, and asks `stopping` too). Launches close extra inheritable
   descriptors or handles. Never pass a working directory (`cwd=`): it keeps Python from
   using `posix_spawn`; use `-C`.
 - **Performance recording uses the launch boundary.** Count one Git process per successful

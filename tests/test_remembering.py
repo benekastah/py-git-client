@@ -13,6 +13,7 @@ import pytest
 
 import git_client.client
 from git_client import Arg, Git, GitCache, ReadOnlyGit, git_dir, git_paths
+from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
 
 
@@ -35,7 +36,7 @@ def test_discarding_a_cache_reads_a_replaced_repository_afresh(
 
     # Replace the checkout with a bare repository at the same pathname.
     directory.rename(tmp_path / "old")
-    Git(tmp_path).run("init", "--bare", "--quiet", str(directory))
+    git_run(Git(tmp_path), "init", "--bare", "--quiet", str(directory))
     git_calls.clear()
 
     assert git_dir(Git(directory, cache=cache)) == directory / ".git"
@@ -134,8 +135,8 @@ def test_an_answer_git_gave_before_forget_is_not_kept(repo: Git, git_calls: list
     class ForgettingGit(Git):
         """Forgets while git answers the first command, as another thread could."""
 
-        def process(self, *args: Arg, **kwargs: Any) -> Any:
-            result = super().process(*args, **kwargs)
+        def _process(self, *args: Arg, **kwargs: Any) -> Any:
+            result = super()._process(*args, **kwargs)
             if len(git_calls) == 1:
                 self.forget()
             return result
@@ -230,9 +231,9 @@ def test_threads_asking_object_id_length_at_once_take_one_gits_answer(
     class SlowGit(Git):
         """Takes long enough to answer that the threads all ask before it does."""
 
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             time.sleep(0.05)
-            return super().process(*args, **kwargs)
+            return super()._process(*args, **kwargs)
 
     git = SlowGit(repo.directory, cache=GitCache())
     asking = threading.Barrier(4)
@@ -273,8 +274,8 @@ def test_clearing_cache_does_not_block_new_reads_on_an_earlier_query(
     class SlowGit(Git):
         """Hold the first answer after Git has returned it."""
 
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-            output = super().process(*args, **kwargs)
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            output = super()._process(*args, **kwargs)
             old_query_answered.set()
             assert release_old_query.wait(10)
             return output

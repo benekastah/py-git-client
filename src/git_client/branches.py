@@ -14,13 +14,15 @@ from git_client.client import (
     Timeout,
     decode,
     error_from,
+    git_process,
+    git_run,
     read_process,
     stdout_of,
 )
 from git_client.errors import GitError
 from git_client.performance import record_read
 
-# What `git branch --delete` prints of each branch it deleted, in English (see Git.process),
+# What `git branch --delete` prints of each branch it deleted, in English (see Git._process),
 # with core.abbrev=no: what it pointed at is a full id (a symbolic ref's target, or "broken").
 _DELETED = re.compile(r"Deleted branch (.+) \(was (.+)\)\.")
 # git branch's exit status when it deleted some of the branches, but not all.
@@ -65,7 +67,7 @@ def delete_branches(
         raise ValueError(f"delete_branches can't take a name with a line ending: {names!r}")
     args = ("-c", "core.abbrev=no", "branch", "-D" if force else "--delete", "--end-of-options")
     args += tuple(names)
-    result = git.process(*args, capture_output=True, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, timeout=timeout)
     if result.returncode not in (0, _SOME_NOT_DELETED):
         raise error_from(args, result)
     deleted: dict[str, str] = {}
@@ -94,7 +96,8 @@ def create_branch(
     git's config `branch.autoSetupMerge` says (None). Raises GitError if git refuses, e.g.
     for a name git doesn't take as a branch's (see `valid_branch_name`)."""
     switches = {"--force": force, "--track": track is True, "--no-track": track is False}
-    git.run(
+    git_run(
+        git,
         "branch",
         "--quiet",
         *(switch for switch, on in switches.items() if on),
@@ -114,7 +117,7 @@ def rename_branch(
     named `new` is replaced; without, it raises GitError. Raises GitError if git refuses,
     e.g. for a name git doesn't take as a branch's (see `valid_branch_name`)."""
     move = "-M" if force else "--move"
-    git.run("branch", move, "--end-of-options", old, new, timeout=timeout)
+    git_run(git, "branch", move, "--end-of-options", old, new, timeout=timeout)
 
 
 def set_upstream(
@@ -128,7 +131,7 @@ def set_upstream(
         args = ["--unset-upstream"]
     else:
         args = ["--quiet", f"--set-upstream-to={upstream}"]
-    git.run("branch", *args, "--end-of-options", branch, timeout=timeout)
+    git_run(git, "branch", *args, "--end-of-options", branch, timeout=timeout)
 
 
 @record_read("git")

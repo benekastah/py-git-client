@@ -4,7 +4,16 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from git_client.client import CLIENT_TIMEOUT, OBJECT_ID, Git, Timeout, decode, encode, stdout_of
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    OBJECT_ID,
+    Git,
+    Timeout,
+    decode,
+    encode,
+    git_process,
+    stdout_of,
+)
 from git_client.diffs import TreeEntry
 from git_client.errors import GitError
 from git_client.history import Signature, raw_datetime
@@ -57,7 +66,9 @@ def write_trees(
         return []
     args = ("mktree", "-z", *(["--missing"] if missing else []), "--batch")
     stdin = b"".join(_tree_input(entries) for entries in trees)
-    output = stdout_of(args, git.process(*args, capture_output=True, input=stdin, timeout=timeout))
+    output = stdout_of(
+        args, git_process(git, *args, capture_output=True, input=stdin, timeout=timeout)
+    )
     ids = decode(output).split("\n")
     if len(ids) != len(trees) + 1 or ids[-1] or not all(map(OBJECT_ID.fullmatch, ids[:-1])):
         raise GitError(args, 0, f"mktree printed what it doesn't document: {output!r}")
@@ -156,7 +167,7 @@ def write_commit(
         args.append("-S" if sign is True else f"-S{sign}")
     args += ["-F", "-"]
     body = encode(message) if isinstance(message, str) else message
-    result = git.process(*args, capture_output=True, input=body, env=env, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, input=body, env=env, timeout=timeout)
     output = decode(stdout_of(args, result))
     if not output.endswith("\n") or not OBJECT_ID.fullmatch(output[:-1]):
         raise GitError(args, 0, f"commit-tree printed what it doesn't document: {output!r}")

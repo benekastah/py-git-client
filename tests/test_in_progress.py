@@ -24,6 +24,7 @@ from git_client import (
     rebase,
     repository_state,
 )
+from git_client.client import git_process, git_run, git_run_bytes
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 State = RepositoryState
@@ -31,13 +32,13 @@ State = RepositoryState
 
 def _commit(git: Git, path: str, text: str, message: str) -> None:
     (Path(git.directory) / path).write_text(text, encoding="utf-8")
-    git.run("add", path)
-    git.run("commit", "--quiet", "-m", message)
+    git_run(git, "add", path)
+    git_run(git, "commit", "--quiet", "-m", message)
 
 
 def _fails(git: Git, *args: str) -> None:
     """Run a git that stops for the user (a conflict, say) or refuses."""
-    assert git.process(*args, capture_output=True).returncode != 0
+    assert git_process(git, *args, capture_output=True).returncode != 0
 
 
 def make_stopped(directory: Path) -> None:
@@ -46,31 +47,31 @@ def make_stopped(directory: Path) -> None:
     "m". Then a linked worktree beside it (detached) for each state in STATES, by its name."""
     make_repo(directory)
     git = Git(directory / "repo")
-    git.run("switch", "--quiet", "-c", "b")
+    git_run(git, "switch", "--quiet", "-c", "b")
     _commit(git, "a", "b\n", "b")
-    git.run("switch", "--quiet", "-c", "c", "main")
+    git_run(git, "switch", "--quiet", "-c", "c", "main")
     _commit(git, "c", "c\n", "c")
     _commit(git, "d", "d\n", "d")
-    git.run("switch", "--quiet", "-c", "t", "main")
+    git_run(git, "switch", "--quiet", "-c", "t", "main")
     _commit(git, "a", "t\n", "t")
     _fails(git, "merge", "--no-edit", "b")
     _commit(git, "a", "tb\n", "merge b")
-    git.run("switch", "--quiet", "-c", "n", "main")
+    git_run(git, "switch", "--quiet", "-c", "n", "main")
     _commit(git, "n", "n\n", "n")
-    git.run("switch", "--quiet", "main")
+    git_run(git, "switch", "--quiet", "main")
     _commit(git, "a", "m\n", "m")
     patch = directory / "b.patch"
-    patch.write_bytes(git.run_bytes("format-patch", "-1", "--stdout", "b"))
+    patch.write_bytes(git_run_bytes(git, "format-patch", "-1", "--stdout", "b"))
 
     def worktree(name: str, commit: str = "main") -> Git:
-        git.run("worktree", "add", "--quiet", "--detach", f"../{name}", commit)
+        git_run(git, "worktree", "add", "--quiet", "--detach", f"../{name}", commit)
         return Git(directory / name)
 
     def write(at: Git, path: str, text: str) -> None:
         (Path(at.directory) / path).write_text(text, encoding="utf-8")
 
     _fails(worktree("merging"), "merge", "b")
-    worktree("merged").run("merge", "--quiet", "--no-commit", "--no-ff", "c")
+    git_run(worktree("merged"), "merge", "--quiet", "--no-commit", "--no-ff", "c")
     _fails(worktree("squashing"), "merge", "--squash", "b")
     _fails(worktree("picking"), "cherry-pick", "b")
     _fails(worktree("picking-no-commit"), "cherry-pick", "-n", "b")
@@ -78,7 +79,7 @@ def make_stopped(directory: Path) -> None:
     committed = worktree("picks-committed")
     _fails(committed, "cherry-pick", "b", "c~1")
     write(committed, "a", "resolved\n")
-    committed.run("commit", "--quiet", "--no-edit", "-a")
+    git_run(committed, "commit", "--quiet", "--no-edit", "-a")
     blocked = worktree("picks-blocked")
     write(blocked, "c", "untracked\n")
     _fails(blocked, "cherry-pick", "c~1", "c")
@@ -92,16 +93,16 @@ def make_stopped(directory: Path) -> None:
     _fails(reverts_blocked, "revert", "--no-edit", "c", "c~1")
     _fails(worktree("rebasing", "b"), "rebase", "main")
     _fails(worktree("rebasing-apply", "b"), "rebase", "--apply", "main")
-    rebase(worktree("editing", "c"), "main", stop_at=[git.run("rev-parse", "c~1")])
+    rebase(worktree("editing", "c"), "main", stop_at=[git_run(git, "rev-parse", "c~1")])
     splitting = worktree("splitting", "c")
-    rebase(splitting, "main", stop_at=[git.run("rev-parse", "c~1")])
-    splitting.run("reset", "--quiet", "HEAD^")
+    rebase(splitting, "main", stop_at=[git_run(git, "rev-parse", "c~1")])
+    git_run(splitting, "reset", "--quiet", "HEAD^")
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
     _fails(worktree("applying"), "am", str(patch))
-    worktree("bisecting").run("bisect", "start")
+    git_run(worktree("bisecting"), "bisect", "start")
     bisecting_merge = worktree("bisecting-merge")
-    bisecting_merge.run("bisect", "start")
+    git_run(bisecting_merge, "bisect", "start")
     _fails(bisecting_merge, "merge", "b")
 
 
@@ -240,7 +241,7 @@ def test_git_status_is_in_english_whatever_the_users_language(
 
 
 def test_a_bare_repository(tmp_path: Path) -> None:
-    Git(tmp_path).run("init", "--quiet", "--bare", "bare.git")
+    git_run(Git(tmp_path), "init", "--quiet", "--bare", "bare.git")
     git = ReadOnlyGit(tmp_path / "bare.git")
     assert repository_state(git) == State.NONE
     # git status needs a worktree.
@@ -327,7 +328,7 @@ def test_repository_state_refuses_a_repository_the_environment_otherwise_names(
 def test_a_repository_libgit2_cannot_open_raises_a_git_error(
     tmp_path: Path, init: list[str]
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", *init, "other")
+    git_run(Git(tmp_path), "init", "--quiet", *init, "other")
     git = ReadOnlyGit(tmp_path / "other")
     assert operations_in_progress(git) == set()
     with pytest.raises(GitError, match="libgit2 can't read this repository") as raised:

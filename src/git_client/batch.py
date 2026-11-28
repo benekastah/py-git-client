@@ -24,6 +24,8 @@ from git_client.client import (
     encode,
     error_from,
     git_path_question,
+    git_process,
+    git_run_bytes,
     local_object,
     location,
     object_header,
@@ -877,7 +879,7 @@ def hash_blobs(git: Git, contents: Sequence[bytes]) -> list[str]:
                 f.write(content)
         listed = b"".join(os.fsencode(path) + b"\n" for path in paths)
         return decode(
-            git.run_bytes("hash-object", "-w", "--no-filters", "--stdin-paths", input=listed)
+            git_run_bytes(git, "hash-object", "-w", "--no-filters", "--stdin-paths", input=listed)
         ).split()
 
 
@@ -897,8 +899,8 @@ def hash_blob_at(
     top using `git.cdup()`, then down to the path, taking it as it is."""
     if paths_from_top:
         path = os.path.join(encode(git.cdup()), os.fsencode(path))
-    output = git.run_bytes(
-        "hash-object", *(["-w"] if write else []), "--path", path, "--stdin", input=content
+    output = git_run_bytes(
+        git, "hash-object", *(["-w"] if write else []), "--path", path, "--stdin", input=content
     )
     return decode(output).strip()
 
@@ -947,7 +949,7 @@ def merge_file(
                 f.write(content)
         args = ["merge-file", "--stdout", *options]
         args += [arg for label in labels for arg in ("-L", label)]
-        result = git.process(*args, *paths, capture_output=True)
+        result = git_process(git, *args, *paths, capture_output=True)
     if not 0 <= result.returncode <= _MOST_CONFLICTS:
         raise error_from(args, result)
     return result.stdout, result.returncode
@@ -978,7 +980,8 @@ def update_refs(git: Git, updates: Iterable[RefUpdate], message: str | None = No
                 b"update " + encode(update.ref) + b"\0" + encode(update.new) + b"\0" + old + b"\0"
             )
     if commands:
-        git.run_bytes(
+        git_run_bytes(
+            git,
             "update-ref",
             *(["-m", message] if message else []),
             "--stdin",

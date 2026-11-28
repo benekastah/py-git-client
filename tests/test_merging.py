@@ -19,6 +19,7 @@ from git_client import (
     merge_trees,
     refs,
 )
+from git_client.client import git_process, git_run, git_run_bytes
 from git_client.testing import FakeGit, GitCall
 
 Changes = Callable[[Git], None]
@@ -35,7 +36,7 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
     one), made without the worktree, so a path can hold what no filesystem takes."""
     index = Path(git.directory) / ".git" / "scratch-index"
     env = {"GIT_INDEX_FILE": str(index)}
-    git.run("read-tree", *([parent] if parent else ["--empty"]), env=env)
+    git_run(git, "read-tree", *([parent] if parent else ["--empty"]), env=env)
     contents = [content for content in changes.values() if content is not None]
     blobs = iter(hash_blobs(git, contents))
     entries = b"".join(
@@ -45,17 +46,17 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
         + b"\0"
         for path, content in changes.items()
     )
-    git.run_bytes("update-index", "-z", "--index-info", input=entries, env=env)
-    tree = git.run("write-tree", env=env)
+    git_run_bytes(git, "update-index", "-z", "--index-info", input=entries, env=env)
+    tree = git_run(git, "write-tree", env=env)
     index.unlink()
-    return git.run("commit-tree", *(["-p", parent] if parent else []), "-m", "c", tree)
+    return git_run(git, "commit-tree", *(["-p", parent] if parent else []), "-m", "c", tree)
 
 
 def make_branches(git: Git) -> None:
     """Branches, each a commit on main (whose file is `a`), for each kind of merge."""
     # Git for Windows otherwise refuses paths NTFS can't hold (e.g. with a newline).
-    git.run("config", "core.protectNTFS", "false")
-    main = git.run("rev-parse", "main")
+    git_run(git, "config", "core.protectNTFS", "false")
+    main = git_run(git, "rev-parse", "main")
     topic = commit(git, main, {b"x": b"x\n"})
     branches = {
         "ours": commit(git, main, {b"a": b"ours\n"}),
@@ -106,8 +107,8 @@ def make_branches(git: Git) -> None:
     # Each adds the file `corrupt` differently, but one's blob is damaged.
     branches["corrupt-1"] = commit(git, main, {b"corrupt": b"corrupt 1\n"})
     branches["corrupt-2"] = commit(git, main, {b"corrupt": b"corrupt 2\n"})
-    damaged = git.run("rev-parse", f"{branches['corrupt-1']}:corrupt")
-    for object_id in [*git.run("rev-parse", *lost).split(), damaged]:
+    damaged = git_run(git, "rev-parse", f"{branches['corrupt-1']}:corrupt")
+    for object_id in [*git_run(git, "rev-parse", *lost).split(), damaged]:
         path = Path(git.directory) / ".git" / "objects" / object_id[:2] / object_id[2:]
         path.chmod(0o644)  # git makes it read-only
         if object_id == damaged:
@@ -115,7 +116,7 @@ def make_branches(git: Git) -> None:
         else:
             path.unlink()
     for name, object_id in branches.items():
-        git.run("update-ref", f"refs/heads/{name}", object_id)
+        git_run(git, "update-ref", f"refs/heads/{name}", object_id)
 
 
 @pytest.fixture
@@ -127,7 +128,7 @@ def merges(repo_from: Callable[[str, Changes], Git]) -> tuple[Git, dict[str, str
 
 def merged_alone(git: Git, ours: str, theirs: str) -> MergeResult:
     """What `git merge-tree --write-tree` says of one pair, run alone."""
-    result = git.process(
+    result = git_process(git, 
         "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs,
         capture_output=True,
     )  # fmt: skip
@@ -168,8 +169,8 @@ def test_each_pair_gives_what_merge_tree_gives_for_it_alone(
     assert not file_directory.clean and file_directory.conflicts
     assert odd.conflicts == ("new\nline", "sp ace\udcff")
     # Its changes are in its parent already: merging changes nothing there.
-    assert landed == MergeResult(True, git.run("rev-parse", f"{ids['landed']}^{{tree}}"))
-    assert same == MergeResult(True, git.run("rev-parse", f"{ids['x']}^{{tree}}"))
+    assert landed == MergeResult(True, git_run(git, "rev-parse", f"{ids['landed']}^{{tree}}"))
+    assert same == MergeResult(True, git_run(git, "rev-parse", f"{ids['x']}^{{tree}}"))
 
 
 @NEEDS_STDIN
@@ -191,7 +192,7 @@ def test_a_pair_git_cant_merge_gets_its_error_and_the_rest_their_results(
     merges: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
     git, ids = merges
-    tree = git.run("rev-parse", "main^{tree}")
+    tree = git_run(git, "rev-parse", "main^{tree}")
     git_calls.clear()
     missing = "1" * 40
     pairs = [
@@ -283,7 +284,7 @@ def test_a_pair_git_cant_merge_first_gets_its_error(
 ) -> None:
     git, ids = merges
     ids["missing"] = "1" * 40
-    ids["tree"] = git.run("rev-parse", "main^{tree}")
+    ids["tree"] = git_run(git, "rev-parse", "main^{tree}")
     if not batch:
         monkeypatch.setattr(git_client.merging, "_STDIN", "--no-such-option")
     good = [(ids["x"], ids["y"])] if followed else []
@@ -332,7 +333,7 @@ def test_a_failure_to_read_what_isnt_an_object_is_raised(stderr: str) -> None:
 def test_an_object_a_partial_clone_cant_fetch_is_raised_at_once(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    head = repo.run("rev-parse", "HEAD")
+    head = git_run(repo, "rev-parse", "HEAD")
     ids = {
         "ours": commit(repo, head, {b"a": b"ours\n"}),
         "theirs": commit(repo, head, {b"a": b"theirs\n"}),
@@ -340,11 +341,11 @@ def test_an_object_a_partial_clone_cant_fetch_is_raised_at_once(
         "y": commit(repo, head, {b"y": b"y\n"}),
     }
     for name, object_id in ids.items():
-        repo.run("update-ref", f"refs/heads/{name}", object_id)
-    repo.run("config", "uploadpack.allowFilter", "true")
+        git_run(repo, "update-ref", f"refs/heads/{name}", object_id)
+    git_run(repo, "config", "uploadpack.allowFilter", "true")
     git, origin = repo, Path(repo.directory)
     clone = tmp_path / "clone"
-    git.run("clone", "--quiet", "--filter=blob:none", origin.as_uri(), str(clone))
+    git_run(git, "clone", "--quiet", "--filter=blob:none", origin.as_uri(), str(clone))
     origin.rename(tmp_path / "gone")  # as a remote that can't be reached
     git_calls.clear()
     # The second pair's merge reads blobs the clone doesn't have.
@@ -364,7 +365,7 @@ def test_without_stdin_each_pair_takes_a_process_of_its_own_and_gets_the_same_re
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     git, ids = merges
-    tree = git.run("rev-parse", "main^{tree}")
+    tree = git_run(git, "rev-parse", "main^{tree}")
     pairs = [(ids[ours], ids[theirs]) for ours, theirs in KINDS]
     pairs += [(ids["main"], "1" * 40), (ids["main"], ids["unrelated"]), (tree, ids["main"])]
     # As git 2.38 does --stdin, which it doesn't know.
@@ -418,7 +419,7 @@ def test_conflicted_paths_are_from_the_clients_directory(
 def test_anything_but_a_full_object_id_is_refused_before_git_starts(
     repo: Git, name: str, git_calls: list[GitCall]
 ) -> None:
-    head = repo.run("rev-parse", "HEAD")
+    head = git_run(repo, "rev-parse", "HEAD")
     git_calls.clear()
 
     with pytest.raises(ValueError, match="full object id"):
@@ -477,7 +478,7 @@ def test_output_git_never_gives_raises_with_gits_status_and_stderr(
 
 
 def tree_of(git: Git, commit: str) -> str:
-    return git.run("rev-parse", f"{commit}^{{tree}}")
+    return git_run(git, "rev-parse", f"{commit}^{{tree}}")
 
 
 @pytest.mark.parametrize(
@@ -585,7 +586,7 @@ def test_with_a_base_on_git_2_38_it_says_which_git_it_needs(
 def test_a_base_but_a_full_object_id_is_refused_before_git_starts(
     repo: Git, name: str, git_calls: list[GitCall]
 ) -> None:
-    head = repo.run("rev-parse", "HEAD")
+    head = git_run(repo, "rev-parse", "HEAD")
     git_calls.clear()
 
     with pytest.raises(ValueError, match="full object id"):
@@ -595,7 +596,7 @@ def test_a_base_but_a_full_object_id_is_refused_before_git_starts(
 
 
 def test_a_tuple_of_three_is_refused_before_git_starts(repo: Git, git_calls: list[GitCall]) -> None:
-    head = repo.run("rev-parse", "HEAD")
+    head = git_run(repo, "rev-parse", "HEAD")
     git_calls.clear()
 
     with pytest.raises(ValueError, match="too many values"):

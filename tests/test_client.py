@@ -37,6 +37,15 @@ from git_client import (
     printable,
     resolve,
 )
+from git_client.client import (
+    git_ok,
+    git_passthrough,
+    git_popen,
+    git_process,
+    git_run,
+    git_run_bytes,
+    git_succeeds,
+)
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 
@@ -60,15 +69,18 @@ def test_find_git_otherwise_finds_git_on_path_by_its_full_path(
 
 
 def test_run_returns_stdout_stripped(repo: Git) -> None:
-    assert repo.run("rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert git_run(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
 
 
 @pytest.mark.parametrize("char", ["\x85", "\u2028", "\u2029"])
 def test_run_keeps_a_last_character_that_is_not_ascii_space(repo: Git, char: str) -> None:
     # Which str.strip() would take off, though git allows it at the end of a ref name.
-    repo.run("update-ref", f"refs/heads/z{char}", repo.run("rev-parse", "HEAD"))
+    git_run(repo, "update-ref", f"refs/heads/z{char}", git_run(repo, "rev-parse", "HEAD"))
 
-    assert repo.run("for-each-ref", "--format=%(refname)", "refs/heads/z*") == f"refs/heads/z{char}"
+    assert (
+        git_run(repo, "for-each-ref", "--format=%(refname)", "refs/heads/z*")
+        == f"refs/heads/z{char}"
+    )
 
 
 @pytest.mark.parametrize("client", [Git, ReadOnlyGit, FakeGit])
@@ -102,7 +114,7 @@ def test_git_processes_ignore_the_descriptor_setting_on_legacy_clients(
         )
         launcher.chmod(0o755)
         isolated = Git(repo.directory, program=str(launcher))
-        assert isolated.run("rev-parse", "--show-prefix") == ""
+        assert git_run(isolated, "rev-parse", "--show-prefix") == ""
         assert report.read_text(encoding="utf-8") == "False"
 
         git = Git(repo.directory, program=str(launcher))
@@ -115,7 +127,7 @@ def test_git_processes_ignore_the_descriptor_setting_on_legacy_clients(
             assert report.read_text(encoding="utf-8") == "False"
 
         report.unlink()
-        with git.popen("cat-file", "--batch") as process:
+        with git_popen(git, "cat-file", "--batch") as process:
             process.communicate()
             assert process.returncode == 0
         assert report.read_text(encoding="utf-8") == "False"
@@ -124,8 +136,8 @@ def test_git_processes_ignore_the_descriptor_setting_on_legacy_clients(
 def test_run_can_leave_the_output_as_git_wrote_it(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
 
-    assert repo.run("status", "--porcelain", strip=False) == " M a\n"
-    assert repo.run("status", "--porcelain") == "M a"
+    assert git_run(repo, "status", "--porcelain", strip=False) == " M a\n"
+    assert git_run(repo, "status", "--porcelain") == "M a"
 
 
 def test_prefix_is_the_path_from_the_top_of_the_worktree_down_to_the_directory(
@@ -165,11 +177,11 @@ def add_places(repo: Git) -> None:
     (`bare.git`)."""
     top = Path(repo.directory)
     (top / "sub" / "deep" / "er").mkdir(parents=True)
-    repo.run("worktree", "add", "--quiet", str(top.parent / "linked"))
+    git_run(repo, "worktree", "add", "--quiet", str(top.parent / "linked"))
     (top.parent / "linked" / "sub").mkdir()
-    repo.run("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "./", "mod")
+    git_run(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "./", "mod")
     (top / "mod" / "sub").mkdir()
-    Git(top.parent).run("clone", "--quiet", "--bare", "repo", "bare.git")
+    git_run(Git(top.parent), "clone", "--quiet", "--bare", "repo", "bare.git")
 
 
 @pytest.mark.parametrize(
@@ -191,8 +203,8 @@ def test_cdup_and_prefix_are_what_git_prints_wherever_the_client_is(
 ) -> None:
     copy = Path(repo_from("places", add_places).directory).parent
     # Outside a worktree whose top it knows, git prints no cdup at all, not an empty line.
-    cdup = Git(copy / where).run_bytes("rev-parse", "--show-cdup").removesuffix(b"\n")
-    prefix = Git(copy / where).run_bytes("rev-parse", "--show-prefix").removesuffix(b"\n")
+    cdup = git_run_bytes(Git(copy / where), "rev-parse", "--show-cdup").removesuffix(b"\n")
+    prefix = git_run_bytes(Git(copy / where), "rev-parse", "--show-prefix").removesuffix(b"\n")
     git = Git(copy / where, cache=GitCache())
     started = len(git_calls)
 
@@ -213,7 +225,7 @@ def test_cdup_outside_the_worktree_is_its_top(repo: Git, tmp_path: Path) -> None
 def test_prefix_tells_the_object_id_length_in_the_same_process(
     tmp_path: Path, git_calls: list[list[str]]
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", "sha256")
+    git_run(Git(tmp_path), "init", "--quiet", "--object-format=sha256", "sha256")
     git = Git(tmp_path / "sha256", cache=GitCache())
     started = len(git_calls)
 
@@ -246,7 +258,7 @@ def test_where_answers_take_a_path_with_a_newline(
 def test_git_paths_and_head_takes_a_path_with_a_newline_on_an_unborn_branch(
     tmp_path: Path,
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", " a\nb")
+    git_run(Git(tmp_path), "init", "--quiet", " a\nb")
     git = Git(tmp_path / " a\nb")
 
     assert git_paths_and_head(git, "HEAD") == ([tmp_path / " a\nb" / ".git" / "HEAD"], Head())
@@ -257,7 +269,7 @@ def test_git_paths_and_head_takes_a_path_with_a_newline_on_an_unborn_branch(
 def test_a_top_whose_path_ends_in_a_line_of_true_isnt_taken_for_the_marker(
     repo: Git, tmp_path: Path
 ) -> None:
-    repo.run("update-ref", "refs/heads/HEAD", "HEAD")  # so git prints no HEAD line
+    git_run(repo, "update-ref", "refs/heads/HEAD", "HEAD")  # so git prints no HEAD line
     top = tmp_path / "w\ntrue"
     top.mkdir()
     env = {"GIT_DIR": str(Path(repo.directory) / ".git"), "GIT_WORK_TREE": str(top)}
@@ -276,12 +288,12 @@ def test_a_failed_prefix_is_not_remembered(tmp_path: Path) -> None:
     with pytest.raises(GitError):
         git.prefix()
 
-    Git(tmp_path).run("init", "--quiet", "later")
+    git_run(Git(tmp_path), "init", "--quiet", "later")
     assert git.prefix() == ""
 
 
 def test_object_id_length_follows_a_change_of_directory(repo: Git, tmp_path: Path) -> None:
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", "sha256")
+    git_run(Git(tmp_path), "init", "--quiet", "--object-format=sha256", "sha256")
     git = Git(repo.directory, cache=GitCache())
     assert git.object_id_length() == 40
 
@@ -291,7 +303,7 @@ def test_object_id_length_follows_a_change_of_directory(repo: Git, tmp_path: Pat
 
 def test_a_failure_raises_with_what_git_said(repo: Git) -> None:
     with pytest.raises(GitError) as raised:
-        repo.run("switch", "no-such-branch")
+        git_run(repo, "switch", "no-such-branch")
 
     assert raised.value.command == ["switch", "no-such-branch"]
     assert raised.value.returncode != 0
@@ -335,9 +347,9 @@ def test_a_failures_message_can_be_written_whatever_bytes_git_was_given() -> Non
 
 def test_a_failure_keeps_what_git_printed_to_stdout(repo: Git) -> None:
     with pytest.raises(GitError) as raised:
-        repo.run("show-ref", "--verify", "refs/heads/main", "refs/heads/nope")
+        git_run(repo, "show-ref", "--verify", "refs/heads/main", "refs/heads/nope")
 
-    assert raised.value.stdout.startswith(repo.run("rev-parse", "main"))
+    assert raised.value.stdout.startswith(git_run(repo, "rev-parse", "main"))
 
 
 @pytest.fixture
@@ -346,13 +358,13 @@ def waiting(repo: Git) -> Git:
     pause`, for 0.3s."""
     for alias, seconds in (("wait", 10), ("pause", 0.3)):
         sleep = f'"{Path(sys.executable).as_posix()}" -c "import time; time.sleep({seconds})"'
-        repo.run("config", f"alias.{alias}", f"!{sleep}")
+        git_run(repo, "config", f"alias.{alias}", f"!{sleep}")
     return repo
 
 
 def test_a_command_past_the_clients_timeout_raises(waiting: Git) -> None:
     with pytest.raises(GitTimeoutError) as raised:
-        Git(waiting.directory, timeout=0.2).run("wait")
+        git_run(Git(waiting.directory, timeout=0.2), "wait")
 
     assert raised.value.command == ["wait"]
     assert raised.value.returncode is None
@@ -362,14 +374,14 @@ def test_a_commands_own_timeout_takes_the_clients_place(waiting: Git) -> None:
     client = Git(waiting.directory, timeout=0.2)
 
     with pytest.raises(GitTimeoutError):
-        waiting.ok("wait", timeout=0.2)
-    assert client.run("pause", timeout=None) == ""
-    assert client.passthrough("pause", timeout=10)
+        git_ok(waiting, "wait", timeout=0.2)
+    assert git_run(client, "pause", timeout=None) == ""
+    assert git_passthrough(client, "pause", timeout=10)
 
 
 def test_succeeds_raises_rather_than_say_no_past_a_timeout(waiting: Git) -> None:
     with pytest.raises(GitTimeoutError):
-        waiting.succeeds("wait", timeout=0.2)
+        git_succeeds(waiting, "wait", timeout=0.2)
 
 
 @pytest.mark.parametrize("cause", ["timeout", "stopping"])
@@ -382,7 +394,7 @@ def test_no_answer_from_git_isnt_a_git_error(waiting: Git, cause: str) -> None:
 
     with pytest.raises(NoAnswerError):
         try:
-            git.ok("wait")
+            git_ok(git, "wait")
         except GitError:
             pytest.fail("raised a GitError")
 
@@ -390,13 +402,13 @@ def test_no_answer_from_git_isnt_a_git_error(waiting: Git, cause: str) -> None:
 def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
     stop = threading.Event()
     git = Git(repo.directory, stopping=stop.is_set)
-    git.run("branch", "before")
+    git_run(git, "branch", "before")
     stop.set()
 
     with pytest.raises(NotStartedError) as raised:
-        git.run("branch", "after")
+        git_run(git, "branch", "after")
     with pytest.raises(NotStartedError):
-        git.passthrough("branch", "after")
+        git_passthrough(git, "branch", "after")
 
     assert str(raised.value) == "git branch after failed (not started):\nthe tool is stopping"
     assert raised.value.returncode is None
@@ -419,7 +431,7 @@ def test_stopping_starts_no_cat_file_but_leaves_a_running_one(repo: Git) -> None
 def test_resolve_gives_what_each_name_names_or_none_in_order_from_one_process(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
+    head, blob = git_run(repo, "rev-parse", "HEAD", "HEAD:a").split()
 
     found = resolve(repo.read_only(), "no-such-branch", "main", "HEAD:a", "main")
 
@@ -434,10 +446,10 @@ def test_resolve_of_no_names_starts_no_git(git_calls: list[GitCall]) -> None:
 
 def test_resolve_gives_none_for_an_object_the_repository_lacks(repo: Git) -> None:
     # A submodule's commit, which is in the submodule's repository, not this one.
-    repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
-    repo.run("commit", "--quiet", "-m", "add mod")
+    git_run(repo, "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
+    git_run(repo, "commit", "--quiet", "-m", "add mod")
 
-    blob = repo.run("rev-parse", "HEAD:a")
+    blob = git_run(repo, "rev-parse", "HEAD:a")
     assert resolve(repo, "0123" * 10, "HEAD:mod", "HEAD:a") == [None, None, blob]
 
 
@@ -445,7 +457,7 @@ def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
-    head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
+    head, blob = git_run(repo, "rev-parse", "HEAD", "HEAD:a").split()
 
     found = resolve(repo, "main", "main@{u}", "HEAD:a", "main@{u}", "nothing")
 
@@ -517,13 +529,13 @@ def test_resolve_gives_none_for_a_name_that_isnt_one_line(
     found = resolve(repo, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
 
     assert len(git_calls) == 1
-    assert found == [None, None, None, None, repo.run("rev-parse", "HEAD")]
+    assert found == [None, None, None, None, git_run(repo, "rev-parse", "HEAD")]
 
 
 def test_resolve_takes_a_name_that_looks_like_an_option_as_a_name(repo: Git) -> None:
-    repo.run("update-ref", "refs/tags/-x", "HEAD")
+    git_run(repo, "update-ref", "refs/tags/-x", "HEAD")
 
-    assert resolve(repo, "-x") == [repo.run("rev-parse", "HEAD")]
+    assert resolve(repo, "-x") == [git_run(repo, "rev-parse", "HEAD")]
 
 
 def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
@@ -562,7 +574,7 @@ def test_var_gives_none_when_git_has_no_value_for_it(
     anonymous = Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(tmp_path / "config")})
     if (
         not identity
-        and anonymous.process("var", "GIT_AUTHOR_IDENT", capture_output=True).returncode == 0
+        and git_process(anonymous, "var", "GIT_AUTHOR_IDENT", capture_output=True).returncode == 0
     ):
         pytest.skip("git finds an email address from this machine's name")
 
@@ -581,20 +593,20 @@ def test_var_raises_for_what_isnt_a_missing_value(repo: Git) -> None:
 def test_ok_answers_yes_for_exit_0_and_no_for_exit_1(
     repo: Git, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "second")
+    git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "second")
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
 
-    assert repo.ok("merge-base", "--is-ancestor", "HEAD~1", "HEAD")
-    assert not repo.ok("merge-base", "--is-ancestor", "HEAD", "HEAD~1")
-    assert repo.ok("diff", "--quiet", "--cached")
-    assert not repo.ok("diff", "--quiet")
-    assert not repo.ok("config", "--get", "no.such-key")
+    assert git_ok(repo, "merge-base", "--is-ancestor", "HEAD~1", "HEAD")
+    assert not git_ok(repo, "merge-base", "--is-ancestor", "HEAD", "HEAD~1")
+    assert git_ok(repo, "diff", "--quiet", "--cached")
+    assert not git_ok(repo, "diff", "--quiet")
+    assert not git_ok(repo, "config", "--get", "no.such-key")
     assert capfd.readouterr() == ("", "")  # git's output discarded
 
 
 def test_ok_raises_for_a_failure(repo: Git) -> None:
     with pytest.raises(UnknownRevisionError) as raised:
-        repo.ok("merge-base", "--is-ancestor", "no-such-branch", "HEAD")
+        git_ok(repo, "merge-base", "--is-ancestor", "no-such-branch", "HEAD")
 
     assert raised.value.returncode == 128
     assert "no-such-branch" in raised.value.stderr
@@ -603,17 +615,17 @@ def test_ok_raises_for_a_failure(repo: Git) -> None:
 def test_succeeds_answers_yes_for_exit_0_and_no_for_any_other(
     repo: Git, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    assert repo.succeeds("rev-parse", "--verify", "HEAD")
-    assert not repo.succeeds("config", "--get", "no.such-key")  # exit 1
-    assert not repo.succeeds("merge-base", "--is-ancestor", "no-such-branch", "HEAD")  # 128
+    assert git_succeeds(repo, "rev-parse", "--verify", "HEAD")
+    assert not git_succeeds(repo, "config", "--get", "no.such-key")  # exit 1
+    assert not git_succeeds(repo, "merge-base", "--is-ancestor", "no-such-branch", "HEAD")  # 128
     assert capfd.readouterr() == ("", "")  # git's output, and its fatal: line, discarded
-    assert not Git(tmp_path / "no-such-directory").succeeds("status")
+    assert not git_succeeds(Git(tmp_path / "no-such-directory"), "status")
 
 
 def locked_config(repo: Git) -> Path:
     """Lock repo's config file, as a process writing it does, and have git fail at once on
     the lock, as git before 2.56 does; the lock file, to remove to release it."""
-    repo.run("config", "core.configLockTimeout", "0")
+    git_run(repo, "config", "core.configLockTimeout", "0")
     lock = Path(repo.directory) / ".git" / "config.lock"
     lock.write_bytes(b"")
     return lock
@@ -630,7 +642,7 @@ def test_write_configs_waits_while_the_config_file_is_locked(repo: Git) -> None:
         timer.join()
 
     assert time.monotonic() - start >= 0.2
-    assert repo.run("config", "x.y") == "z"
+    assert git_run(repo, "config", "x.y") == "z"
 
 
 def test_write_configs_gives_up_once_its_wait_is_over(repo: Git) -> None:
@@ -659,9 +671,9 @@ def test_write_configs_of_no_change_starts_no_process(
 
 
 def test_write_configs_says_what_each_change_did(repo: Git) -> None:
-    repo.run("config", "--add", "branch.m.x", "1")
-    repo.run("config", "--add", "branch.m.x", "2")
-    repo.run("config", "branch.m.y", "1")
+    git_run(repo, "config", "--add", "branch.m.x", "1")
+    git_run(repo, "config", "--add", "branch.m.x", "2")
+    git_run(repo, "config", "branch.m.y", "1")
 
     results = repo.write_configs(
         ConfigSet("branch.m.z", "new"),
@@ -680,18 +692,20 @@ def test_write_configs_says_what_each_change_did(repo: Git) -> None:
         ConfigResult.NOT_FOUND,
         ConfigResult.CHANGED,
     ]
-    assert repo.run("config", "--get-regexp", "^branch[.]m[.]") == "branch.m.x 1\nbranch.m.z new"
+    assert (
+        git_run(repo, "config", "--get-regexp", "^branch[.]m[.]") == "branch.m.x 1\nbranch.m.z new"
+    )
 
 
 def test_write_configs_raises_what_git_rejects_keeping_the_changes_before(repo: Git) -> None:
-    repo.run("config", "--add", "branch.m.x", "1")
-    repo.run("config", "--add", "branch.m.x", "2")
+    git_run(repo, "config", "--add", "branch.m.x", "1")
+    git_run(repo, "config", "--add", "branch.m.x", "2")
 
     with pytest.raises(GitError) as raised:
         repo.write_configs(ConfigSet("branch.m.y", "1"), ConfigSet("branch.m.x", "3"))
 
     assert raised.value.returncode == 5  # git config's for a key with several values
-    assert repo.run("config", "branch.m.y") == "1"
+    assert git_run(repo, "config", "branch.m.y") == "1"
 
 
 @pytest.mark.parametrize(("key", "returncode"), [("no-section", 2), ("branch.a.1x", 1)])
@@ -706,20 +720,20 @@ def test_write_configs_raises_for_an_unset_git_rejects(
 
 
 def test_write_configs_tells_an_empty_value_to_unset_from_none(repo: Git) -> None:
-    repo.run("config", "--add", "branch.m.x", "")
-    repo.run("config", "--add", "branch.m.x", "2")
-    repo.run("config", "--add", "branch.m.y", "1")
-    repo.run("config", "--add", "branch.m.y", "1")
+    git_run(repo, "config", "--add", "branch.m.x", "")
+    git_run(repo, "config", "--add", "branch.m.x", "2")
+    git_run(repo, "config", "--add", "branch.m.y", "1")
+    git_run(repo, "config", "--add", "branch.m.y", "1")
 
     results = repo.write_configs(ConfigUnset("branch.m.x", ""), ConfigUnset("branch.m.y", "1"))
 
     # The empty value only; then both of y's values are 1, which git won't choose between.
     assert results == [ConfigResult.CHANGED, ConfigResult.SEVERAL_VALUES]
-    assert repo.run("config", "--get-all", "branch.m.x") == "2"
+    assert git_run(repo, "config", "--get-all", "branch.m.x") == "2"
 
 
 def test_write_configs_tries_an_unset_again_while_locked(repo: Git) -> None:
-    repo.run("config", "branch.m.x", "1")
+    git_run(repo, "config", "branch.m.x", "1")
     lock = locked_config(repo)
     with pytest.raises(ConfigLockedError):
         repo.write_configs(ConfigUnset("branch.m.x"), wait=0.2)
@@ -756,16 +770,16 @@ def test_write_configs_refuses_what_isnt_a_change_before_making_any(
 
 def test_input_and_output_keep_their_line_endings(repo: Git) -> None:
     # On Windows, text mode would write each \n as \r\n; hash-object would then hash those.
-    blob = repo.run("hash-object", "-w", "--stdin", input="one\ntwo\n")
+    blob = git_run(repo, "hash-object", "-w", "--stdin", input="one\ntwo\n")
 
-    assert repo.run_bytes("cat-file", "blob", blob) == b"one\ntwo\n"
+    assert git_run_bytes(repo, "cat-file", "blob", blob) == b"one\ntwo\n"
 
 
 def test_text_that_isnt_utf8_comes_back_as_it_was(repo: Git) -> None:
-    blob = repo.run_bytes("hash-object", "-w", "--stdin", input=b"caf\xe9\n").decode().strip()
+    blob = git_run_bytes(repo, "hash-object", "-w", "--stdin", input=b"caf\xe9\n").decode().strip()
 
-    assert repo.run("cat-file", "blob", blob) == "caf\udce9"
-    assert repo.run_bytes("cat-file", "blob", blob) == b"caf\xe9\n"
+    assert git_run(repo, "cat-file", "blob", blob) == "caf\udce9"
+    assert git_run_bytes(repo, "cat-file", "blob", blob) == b"caf\xe9\n"
 
 
 def test_printable_replaces_the_bytes_that_arent_utf8() -> None:
@@ -782,12 +796,18 @@ def test_printable_replaces_any_other_surrogate_too() -> None:
 def test_env_is_added_to_each_commands_environment(repo: Git) -> None:
     client = Git(repo.directory, env={"GIT_AUTHOR_NAME": "Client"})
 
-    client.run("commit", "--quiet", "--allow-empty", "-m", "by client")
-    client.run(
-        "commit", "--quiet", "--allow-empty", "-m", "by command", env={"GIT_AUTHOR_NAME": "Command"}
+    git_run(client, "commit", "--quiet", "--allow-empty", "-m", "by client")
+    git_run(
+        client,
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "by command",
+        env={"GIT_AUTHOR_NAME": "Command"},
     )
 
-    assert client.run("log", "-2", "--format=%an") == "Command\nClient"
+    assert git_run(client, "log", "-2", "--format=%an") == "Command\nClient"
 
 
 def test_each_command_gets_the_environment_as_it_is_then(
@@ -795,7 +815,7 @@ def test_each_command_gets_the_environment_as_it_is_then(
 ) -> None:
     # The library keeps the environment it built for git till ours, or the client's, changes.
     def author() -> str:
-        return repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0]
+        return git_run(repo, "var", "GIT_AUTHOR_IDENT").split(" <")[0]
 
     names = [author()]
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Ours")
@@ -816,19 +836,25 @@ def test_each_command_gets_the_environment_of_an_os_environ_put_in_its_place(
     # As mock.patch("os.environ", {...}) does.
     environ = {**os.environ, "GIT_AUTHOR_NAME": "First"}
     monkeypatch.setattr(os, "environ", environ)
-    names = [repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0]]
+    names = [git_run(repo, "var", "GIT_AUTHOR_IDENT").split(" <")[0]]
     environ["GIT_AUTHOR_NAME"] = "Second"
-    names.append(repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0])
+    names.append(git_run(repo, "var", "GIT_AUTHOR_IDENT").split(" <")[0])
 
     assert names == ["First", "Second"]
 
 
 def test_text_reaches_git_as_utf8(repo: Git) -> None:
-    repo.run(
-        "commit", "--quiet", "--allow-empty", "-m", "Zoë 张", env={"GIT_AUTHOR_NAME": "Zoë 张"}
+    git_run(
+        repo,
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "Zoë 张",
+        env={"GIT_AUTHOR_NAME": "Zoë 张"},
     )
 
-    assert repo.run_bytes("log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
+    assert git_run_bytes(repo, "log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows passes text to git as str")
@@ -837,7 +863,7 @@ def test_text_reaches_git_as_utf8_whatever_the_locales_encoding(repo: Git) -> No
     # in the C locale, when Python neither coerces it nor uses UTF-8 mode. (Its command line
     # is ASCII too, so the name is escaped there.)
     script = (
-        "import sys; from git_client import Git; Git(sys.argv[1]).run('commit', '--quiet',"
+        "import sys; from git_client import Git; Git(sys.argv[1])._run('commit', '--quiet',"
         " '--allow-empty', '-m', 'Zo\\u00eb \\u5f20', env={'GIT_AUTHOR_NAME': 'Zo\\u00eb \\u5f20'})"
     )
     subprocess.run(
@@ -846,7 +872,7 @@ def test_text_reaches_git_as_utf8_whatever_the_locales_encoding(repo: Git) -> No
         check=True,
     )
 
-    assert repo.run_bytes("log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
+    assert git_run_bytes(repo, "log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
 
 
 @pytest.fixture
@@ -866,7 +892,7 @@ def german(repo: Git, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("german")
 def test_captured_messages_are_in_english_whatever_the_users_language(repo: Git) -> None:
     with pytest.raises(UnknownRevisionError) as raised:
-        repo.run("rev-parse", "--verify", "no-such-branch")
+        git_run(repo, "rev-parse", "--verify", "no-such-branch")
 
     assert "Needed a single revision" in raised.value.stderr
 
@@ -874,7 +900,7 @@ def test_captured_messages_are_in_english_whatever_the_users_language(repo: Git)
 @pytest.mark.usefixtures("german")
 def test_passthrough_speaks_the_users_language(repo: Git, tmp_path: Path) -> None:
     with (tmp_path / "out").open("wb") as out:
-        repo.passthrough("status", stdout=out)
+        git_passthrough(repo, "status", stdout=out)
 
     assert "Auf Branch main" in (tmp_path / "out").read_text(encoding="utf-8")
 
@@ -887,10 +913,10 @@ def test_captured_and_passthrough_commands_keep_their_languages_in_turn(
     said: list[str] = []
     for _ in range(2):
         with (tmp_path / "out").open("wb") as out:
-            repo.passthrough("status", stdout=out)
+            git_passthrough(repo, "status", stdout=out)
         said.append((tmp_path / "out").read_text(encoding="utf-8"))
         with pytest.raises(UnknownRevisionError):
-            repo.run("rev-parse", "--verify", "no-such-branch")
+            git_run(repo, "rev-parse", "--verify", "no-such-branch")
 
     assert all("Auf Branch main" in each for each in said)
 
@@ -906,7 +932,7 @@ def test_what_git_runs_keeps_the_users_locale(
     hook.write_text(f'#!/bin/sh\necho "$LC_ALL $LANG" > "{seen.as_posix()}"\n', encoding="utf-8")
     hook.chmod(0o755)
 
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "hooked")
+    git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "hooked")
 
     assert seen.read_text(encoding="utf-8").strip() == "de_DE.UTF-8 fr_FR.UTF-8"
 
@@ -923,7 +949,7 @@ def test_a_git_that_a_hook_runs_speaks_english_too(repo: Git, tmp_path: Path) ->
     )
     hook.chmod(0o755)
 
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "hooked")
+    git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "hooked")
 
     assert "Needed a single revision" in said.read_text(encoding="utf-8")
 
@@ -933,8 +959,8 @@ def test_only_passthrough_reads_the_tools_stdin(repo: Git) -> None:
     # handle, not fd 0, so the tests' process can't stand in for it.
     script = (
         "import sys; from git_client import Git; git = Git(sys.argv[1]);"
-        " print(git.run('hash-object', '--stdin'), flush=True);"
-        " git.passthrough('hash-object', '--stdin')"
+        " print(git._run('hash-object', '--stdin'), flush=True);"
+        " git._passthrough('hash-object', '--stdin')"
     )
     printed = subprocess.run(
         [sys.executable, "-c", script, repo.directory],
@@ -968,7 +994,8 @@ def test_runs_in_its_directory_wherever_we_are(
     monkeypatch.chdir(tmp_path)
 
     assert (
-        Path(repo.run("rev-parse", "--show-toplevel")).resolve() == Path(repo.directory).resolve()
+        Path(git_run(repo, "rev-parse", "--show-toplevel")).resolve()
+        == Path(repo.directory).resolve()
     )
 
 
@@ -976,9 +1003,9 @@ def test_a_path_given_as_bytes_reaches_git(repo: Git) -> None:
     name = "café".encode()
     (Path(repo.directory) / "café").write_bytes(b"x\n")
 
-    repo.run_bytes("add", "--", name)
+    git_run_bytes(repo, "add", "--", name)
 
-    assert repo.run_bytes("diff", "--cached", "--name-only", "-z") == name + b"\0"
+    assert git_run_bytes(repo, "diff", "--cached", "--name-only", "-z") == name + b"\0"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows passes arguments as str")
@@ -987,9 +1014,9 @@ def test_a_path_given_as_bytes_reaches_git_as_it_is(repo: Git) -> None:
     name = b"caf\xe9"
     (Path(repo.directory) / name.decode("utf-8", "surrogateescape")).write_bytes(b"x\n")
 
-    repo.run_bytes("add", "--", name)
+    git_run_bytes(repo, "add", "--", name)
 
-    assert repo.run_bytes("diff", "--cached", "--name-only", "-z") == name + b"\0"
+    assert git_run_bytes(repo, "diff", "--cached", "--name-only", "-z") == name + b"\0"
 
 
 @pytest.mark.usefixtures("fresh_find_git")
@@ -1052,9 +1079,9 @@ def test_find_git_fails_rather_than_run_whatever_git_is_nearby(
 
 def test_passthrough_sends_gits_output_where_its_told(repo: Git, tmp_path: Path) -> None:
     with (tmp_path / "out").open("wb") as out:
-        assert repo.passthrough("rev-parse", "--abbrev-ref", "HEAD", stdout=out)
-        assert not repo.passthrough(
-            "rev-parse", "--quiet", "--verify", "no-such-branch", stdout=out
+        assert git_passthrough(repo, "rev-parse", "--abbrev-ref", "HEAD", stdout=out)
+        assert not git_passthrough(
+            repo, "rev-parse", "--quiet", "--verify", "no-such-branch", stdout=out
         )
 
     assert (tmp_path / "out").read_bytes().strip() == b"main"
@@ -1062,7 +1089,7 @@ def test_passthrough_sends_gits_output_where_its_told(repo: Git, tmp_path: Path)
 
 def test_a_git_error_survives_pickling(repo: Git) -> None:
     with pytest.raises(GitError) as raised:
-        repo.run("show-ref", "--verify", "refs/heads/main", "refs/heads/nope")
+        git_run(repo, "show-ref", "--verify", "refs/heads/main", "refs/heads/nope")
 
     copy = pickle.loads(pickle.dumps(raised.value))
 
@@ -1103,12 +1130,12 @@ def test_object_id_length_asks_git_once_for_threads_asking_at_once(
         """Takes long enough to answer that the threads all ask before it does, and fails the
         first time."""
 
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             time.sleep(0.05)
             if failures:
                 failures.pop()
                 raise GitError(args, 1, "failed")
-            return super().process(*args, **kwargs)
+            return super()._process(*args, **kwargs)
 
     git = SlowGit(repo.directory, cache=GitCache())
 
@@ -1129,10 +1156,10 @@ def test_object_id_length_asks_git_once_for_threads_asking_at_once(
 def make_sha256_repo_with_sha1_ids(directory: Path) -> None:
     """A SHA-256 repository, `repo`, with one commit, that also knows each object's SHA-1 id
     (extensions.compatObjectFormat)."""
-    Git(directory).run("init", "--quiet", "--object-format=sha256", "repo")
+    git_run(Git(directory), "init", "--quiet", "--object-format=sha256", "repo")
     git = Git(directory / "repo")
-    git.run("config", "extensions.compatObjectFormat", "sha1")
-    git.run("commit", "--quiet", "--allow-empty", "-m", "first")
+    git_run(git, "config", "extensions.compatObjectFormat", "sha1")
+    git_run(git, "commit", "--quiet", "--allow-empty", "-m", "first")
 
 
 def resolve_one(git: Git, name: str) -> str | None:
@@ -1157,7 +1184,7 @@ def test_object_id_length_is_the_repositorys_whatever_ids_were_read(
             raise
         pytest.skip("this git can't keep SHA-1 ids beside SHA-256 ones (it's built without Rust)")
     git = Git(repo_templates.copy("sha256 with sha1 ids", tmp_path / "copy") / "repo")
-    sha1 = git.run("rev-parse", "--output-object-format=sha1", "HEAD")
+    sha1 = git_run(git, "rev-parse", "--output-object-format=sha1", "HEAD")
 
     assert ask(git, sha1) == sha1  # git gives a SHA-1 id back for one
     assert git.object_id_length() == 64
@@ -1169,7 +1196,7 @@ def test_a_failed_object_id_length_is_not_remembered(tmp_path: Path) -> None:
     with pytest.raises(GitError):
         git.object_id_length()
 
-    Git(tmp_path).run("init", "--quiet", "later")
+    git_run(Git(tmp_path), "init", "--quiet", "later")
     assert git.object_id_length() == 40
 
 

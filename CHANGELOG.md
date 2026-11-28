@@ -8,6 +8,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- **`Git.run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`, `command` and
+  `environment` are private** (`_run` and the like): a tool has no way to run a command of its
+  own, and uses the typed function for each operation. A tool that still runs commands itself
+  (git-stack and git-recommit, about 130 and 60 calls at their current pins) must move them to
+  typed functions before it takes this version; for a command with none yet, the library needs
+  to add one first. A subclass that overrides `process`, `popen` or `environment` can't any
+  more (git-stack's `StackGit`, which adds `GIT_STACK_LOCK_HELD` to every process, and
+  `PatchGit.run`, which keeps whitespace for `patch_ids`, now typed): time processes with a
+  `PerformanceRecorder`, and tell a hook of a held lock another way (e.g. the lock file's
+  contents). `FakeGit` fakes `_process` and `_popen` instead, and a project's own
+  `FakeMyGit(MyGit, FakeGit)` works as before for methods that call typed functions.
 - pygit2 (`>=1.21.0,<2`, bundling libgit2 1.9.7) is a dependency now, installed from its
   wheels (no compiler) for every system and Python the library supports. A tool no longer
   needs the `pygit2` extra: `py-git-client[pygit2]` (git-stack's `pyproject.toml:11`) still
@@ -164,6 +175,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `abort` takes `"rebase"` and `"am"` too (`git rebase --abort`, `git am --abort`), and `skip`
+  does (`--skip`), where they took `"merge"`, `"cherry-pick"` and `"revert"` (`skip`: not
+  `"merge"`). A tool that ran `git rebase --abort` or `git am --skip` itself can call them.
 - `snapshot_tree(git, include_untracked=False)` writes a tree of the working tree as `git
   stash` records it (in a temporary index copied from the real one) and returns its id, and
   `add_intent_to_add(git, paths)` is `git add --intent-to-add` for many paths in one process.

@@ -14,6 +14,7 @@ from git_client import (
     is_ancestor,
     merge_bases,
 )
+from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -37,11 +38,11 @@ def make_graph(git: Git) -> None:
         ("u2", ["main"]),
     ]:
         flags = [arg for parent in parents for arg in ("-p", commits.get(parent, parent))]
-        commits[name] = git.run("commit-tree", *flags, "-m", name, "main^{tree}")
+        commits[name] = git_run(git, "commit-tree", *flags, "-m", name, "main^{tree}")
     refs = {"a": "a2", "b": "b1", "p": "p", "q": "q", "o": "o", "up": "u1", "topic": "t1"}
     for ref, commit in refs.items():
-        git.run("update-ref", f"refs/heads/{ref}", commits[commit])
-    git.run("update-ref", "refs/heads/up", commits["u2"])
+        git_run(git, "update-ref", f"refs/heads/{ref}", commits[commit])
+    git_run(git, "update-ref", "refs/heads/up", commits["u2"])
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def graph(repo_from: RepoFrom) -> Git:
 
 def message(git: Git, name: str) -> str:
     """The subject of the commit `name` names."""
-    return git.run("log", "-1", "--format=%s", name)
+    return git_run(git, "log", "-1", "--format=%s", name)
 
 
 def test_is_ancestor_asks_one_merge_base_per_pair(graph: Git, git_calls: list[GitCall]) -> None:
@@ -152,8 +153,8 @@ def test_a_tree_is_no_commit(graph: Git) -> None:
 def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git) -> None:
     # Where --fork-point exits 1, its no, but prints an error: a commit that's a tree or a
     # blob, and an upstream that's an annotated tag with no reflog (no commit, as it reads it).
-    blob = graph.run("hash-object", "-w", "--stdin", input="x\n")
-    graph.run("tag", "-a", "-m", "t", "tg", "main")
+    blob = git_run(graph, "hash-object", "-w", "--stdin", input="x\n")
+    git_run(graph, "tag", "-a", "-m", "t", "tg", "main")
     for commit in ("main^{tree}", blob):
         with pytest.raises(WrongTypeError):
             fork_point(graph, "up", commit)
@@ -162,12 +163,12 @@ def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git
 
 
 def test_a_name_starting_with_a_dash_is_a_revision(graph: Git) -> None:
-    graph.run("update-ref", "refs/heads/-x", "a")
+    git_run(graph, "update-ref", "refs/heads/-x", "a")
 
     assert is_ancestor(graph, "main", "-x")
     assert messages(graph, merge_bases(graph, "-x", "b")) == ["first"]
     assert len(independent(graph, "-x", "main")) == 1
-    assert fork_point(graph, "-x", "a") == graph.run("rev-parse", "a")
+    assert fork_point(graph, "-x", "a") == git_run(graph, "rev-parse", "a")
 
 
 @pytest.mark.parametrize("ask", ASKS)

@@ -38,7 +38,7 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   can't list repositories), but ask git of each candidate directory (`rev-parse --git-dir`)
   rather than guess from its files.
 - **Some tests assert the exact command line a function runs.** The tests that run real git
-  (`.run(` as setup, and as the oracle that reads the result back) test git's behavior and
+  (`git_run(` as setup, and as the oracle that reads the result back) test git's behavior and
   are fine. But `FakeGit` tests and `git_calls` assertions that compare a whole argv (e.g.
   `["add", "--update"]`) pin how the library calls git, not what git does, and fail on a
   harmless change of flags. Counting processes (the batching rule) and checking which

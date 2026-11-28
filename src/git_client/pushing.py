@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import KW_ONLY, dataclass
 
-from git_client.client import CLIENT_TIMEOUT, EnvValue, Git, Timeout, decode
+from git_client.client import CLIENT_TIMEOUT, EnvValue, Git, Timeout, decode, git_process
 
 
 @dataclass(frozen=True)
@@ -197,12 +197,12 @@ def push(
     done and accepted means an unlisted one failed, as `stderr` says. One Git can't reach
     (e.g. not a repository) stops the push: it and the push URLs after it have no report.
 
-    With `inherit_output`, git's input and stderr are the tool's, as `Git.passthrough` gives
+    With `inherit_output`, git's input and stderr are the tool's, as a terminal command gives
     them, so the user sees its progress, its hints and the remote's messages, and can answer a
     prompt (e.g. for a password); `stderr` is then None. Its stdout is still captured, for the
     report: there is no `stdout` to send it elsewhere, as the porcelain writes have. A pre-push
     hook's stdout is git's, so what it prints is in `stdout` too (before the report), for the
-    tool to print once git is done: unlike `Git.passthrough`, it doesn't show as the hook runs
+    tool to print once git is done: unlike a terminal command, it doesn't show as the hook runs
     (the hook's stderr does).
     """
     updates = list(updates)
@@ -224,10 +224,10 @@ def push(
         ),
     )
     if inherit_output:
-        result = git.process(*args, stdout=subprocess.PIPE, env=env, timeout=timeout)
+        result = git_process(git, *args, stdout=subprocess.PIPE, env=env, timeout=timeout)
         stderr = None
     else:
-        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+        result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
         stderr = decode(result.stderr)
     stdout = decode(result.stdout)
     return PushResult(result.returncode, stdout, stderr, _destinations(stdout))

@@ -19,6 +19,7 @@ from git_client import (
     count,
     reflogs,
 )
+from git_client.client import git_run, git_run_bytes
 from git_client.history import walk_arguments
 from git_client.testing import FakeGit, GitCall
 
@@ -37,7 +38,7 @@ def _at(when: int) -> dict[str, str]:
 
 def _commit(git: Git, message: bytes, when: int, **env: str) -> None:
     """Commit what's staged with `message`, as it is, by git's committer at `when`."""
-    git.run_bytes(
+    git_run_bytes(git, 
         "commit", "--quiet", "--cleanup=verbatim", "-F", "-", input=message,
         env={**_at(when), **env},
     )  # fmt: skip
@@ -49,22 +50,22 @@ def make_history(git: Git) -> None:
     first, with s1's change picked. Side's are authored in a zone west of UTC. Each committed so
     many thousand seconds after EPOCH as its subject names (the merge 4, the pick 5), so the two
     lines' dates interleave."""
-    git.run("tag", "first")
-    git.run("switch", "--quiet", "-c", "side")
+    git_run(git, "tag", "first")
+    git_run(git, "switch", "--quiet", "-c", "side")
     (Path(git.directory) / "src").mkdir()
     for when, name in ((1000, "c"), (3000, "d")):
         (Path(git.directory) / "src" / name).write_bytes(b"x\n")
-        git.run("add", "src")
+        git_run(git, "add", "src")
         _commit(git, f"s{when // 1000}\n".encode(), when, GIT_AUTHOR_DATE="1700000000 -0730")
-    git.run("switch", "--quiet", "main")
+    git_run(git, "switch", "--quiet", "main")
     (Path(git.directory) / "b").write_bytes(b"b\n")
-    git.run("add", "b")
+    git_run(git, "add", "b")
     author = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "o@e"}
     _commit(git, "second\n\nbody ü\n".encode(), 2000, GIT_AUTHOR_DATE="1700000000 +0130", **author)
-    git.run("merge", "--quiet", "--no-edit", "side", env=_at(4000))
-    git.run("switch", "--quiet", "-c", "copy", "first")
-    git.run("cherry-pick", "side~", env=_at(5000))
-    git.run("switch", "--quiet", "main")
+    git_run(git, "merge", "--quiet", "--no-edit", "side", env=_at(4000))
+    git_run(git, "switch", "--quiet", "-c", "copy", "first")
+    git_run(git, "cherry-pick", "side~", env=_at(5000))
+    git_run(git, "switch", "--quiet", "main")
 
 
 @pytest.fixture
@@ -80,9 +81,9 @@ def test_commits_lists_a_range_newest_first_with_what_git_says_of_each(history: 
     merge, second = commits(history.read_only(), Revisions("main", exclude="side"))
 
     assert merge.subject == "Merge branch 'side'"
-    assert merge.parents == (second.id, history.run("rev-parse", "side"))
-    assert second.id == history.run("rev-parse", "main^")
-    assert second.parents == (history.run("rev-parse", "first"),)
+    assert merge.parents == (second.id, git_run(history, "rev-parse", "side"))
+    assert second.id == git_run(history, "rev-parse", "main^")
+    assert second.parents == (git_run(history, "rev-parse", "first"),)
     zone = timezone(timedelta(hours=1, minutes=30))
     assert second.author == Signature("Other", "o@e", datetime(2023, 11, 14, 23, 43, 20, 0, zone))
     assert second.author.date
@@ -112,10 +113,12 @@ def test_commits_lists_a_range_newest_first_with_what_git_says_of_each(history: 
     ],
 )
 def test_a_date_a_datetime_cant_hold_is_none(history: Git, date: str) -> None:
-    tree, first = history.run("rev-parse", "first^{tree}", "first").split()
+    tree, first = git_run(history, "rev-parse", "first^{tree}", "first").split()
     ident = f"A <a@e> {date}".rstrip()
     content = f"tree {tree}\nparent {first}\nauthor {ident}\ncommitter C <c@e> {EPOCH} +0000\n\nx\n"
-    made = history.run("hash-object", "-t", "commit", "--literally", "-w", "--stdin", input=content)
+    made = git_run(
+        history, "hash-object", "-t", "commit", "--literally", "-w", "--stdin", input=content
+    )
 
     [commit] = commits(history, Revisions(made, exclude="first"))
 
@@ -124,7 +127,7 @@ def test_a_date_a_datetime_cant_hold_is_none(history: Git, date: str) -> None:
 
 
 def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) -> None:
-    history.run("config", "i18n.logOutputEncoding", "ISO-8859-1")
+    git_run(history, "config", "i18n.logOutputEncoding", "ISO-8859-1")
 
     [second] = commits(history, Revisions("main^", exclude="first"), messages=True)
 
@@ -132,13 +135,13 @@ def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) ->
 
 
 def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) -> None:
-    history.run("config", "core.abbrev", "9")
+    git_run(history, "config", "core.abbrev", "9")
     tips = Revisions(["main", "main~"], no_walk=True)
 
     merge, second = commits(history, tips, short_ids=True, messages=True)
 
     assert (merge.short_id, second.short_id) == tuple(
-        history.run("rev-parse", "--short", tip) for tip in ("main", "main~")
+        git_run(history, "rev-parse", "--short", tip) for tip in ("main", "main~")
     )
     assert len(second.short_id or "") == 9
     assert second.message == "second\n\nbody ü\n"
@@ -336,15 +339,15 @@ def make_moves(git: Git) -> None:
     """From make_repo's first commit: `topic`, made there by Test, then moved by Mover to a
     commit on it, `moved`; `quiet`, with no reflog; `-x`, a branch whose name starts with "-";
     and, with a reflog each, a remote-tracking ref, origin/main, and a tag, t."""
-    moved = git.run("commit-tree", "-p", "main", "-m", "moved", "main^{tree}")
-    git.run("update-ref", "-m", "made: here", "refs/heads/topic", "main")
+    moved = git_run(git, "commit-tree", "-p", "main", "-m", "moved", "main^{tree}")
+    git_run(git, "update-ref", "-m", "made: here", "refs/heads/topic", "main")
     mover = {"GIT_COMMITTER_NAME": "Mover", "GIT_COMMITTER_EMAIL": "m@e"}
-    git.run("update-ref", "-m", "déplacé: on", "refs/heads/topic", moved, env=mover)
-    git.run("-c", "core.logAllRefUpdates=false", "update-ref", "refs/heads/quiet", "main")
-    git.run("update-ref", "-m", "dash", "refs/heads/-x", "main")
-    git.run("update-ref", "-m", "fetched", "refs/remotes/origin/main", "main")
+    git_run(git, "update-ref", "-m", "déplacé: on", "refs/heads/topic", moved, env=mover)
+    git_run(git, "-c", "core.logAllRefUpdates=false", "update-ref", "refs/heads/quiet", "main")
+    git_run(git, "update-ref", "-m", "dash", "refs/heads/-x", "main")
+    git_run(git, "update-ref", "-m", "fetched", "refs/remotes/origin/main", "main")
     always = ("-c", "core.logAllRefUpdates=always")  # git logs no tag's moves by default
-    git.run(*always, "update-ref", "-m", "tagged", "refs/tags/t", "main")
+    git_run(git, *always, "update-ref", "-m", "tagged", "refs/tags/t", "main")
 
 
 @pytest.fixture
@@ -358,7 +361,7 @@ def test_reflogs_reads_many_refs_newest_first_with_one_process(
     found = reflogs(moves.read_only(), "refs/heads/topic", "refs/heads/main", "refs/heads/quiet")
 
     assert [call[0] for call in git_calls] == ["log"]
-    first, moved = moves.run("rev-parse", "main", "topic").split()
+    first, moved = git_run(moves, "rev-parse", "main", "topic").split()
     assert found == {
         "refs/heads/topic": [
             ReflogEntry(0, moved, "Mover", "m@e", "déplacé: on"),
@@ -385,14 +388,14 @@ def test_reflogs_gives_each_ref_once_as_given(moves: Git) -> None:
 
 
 def test_reflogs_prints_no_signature_whatever_the_config(moves: Git) -> None:
-    tree = moves.run("rev-parse", "main^{tree}")
+    tree = git_run(moves, "rev-parse", "main^{tree}")
     signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n"
     content = f"tree {tree}\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\n{signature}\ns\n"
-    signed = moves.run("hash-object", "-t", "commit", "-w", "--stdin", input=content)
-    moves.run("update-ref", "-m", "signed", "refs/heads/signed", signed)
-    moves.run("config", "log.showSignature", "true")
+    signed = git_run(moves, "hash-object", "-t", "commit", "-w", "--stdin", input=content)
+    git_run(moves, "update-ref", "-m", "signed", "refs/heads/signed", signed)
+    git_run(moves, "config", "log.showSignature", "true")
     # Which prints its usage, as gpg would its verdict, among the entries.
-    moves.run("config", "gpg.program", "git")
+    git_run(moves, "config", "gpg.program", "git")
 
     found = reflogs(moves, "refs/heads/signed")
 

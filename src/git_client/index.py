@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from git_client.batch import git_paths
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, encode, stdout_of
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, encode, git_process, stdout_of
 
 
 def snapshot_tree(
@@ -37,10 +37,10 @@ def snapshot_tree(
             shutil.copy2(index, copy)
         env = {"GIT_INDEX_FILE": str(copy)}
         add = ("add", "--all" if include_untracked else "--update")
-        stdout_of(add, git.process(*add, capture_output=True, env=env, timeout=timeout))
+        stdout_of(add, git_process(git, *add, capture_output=True, env=env, timeout=timeout))
         write = ("write-tree",)
         written = stdout_of(
-            write, git.process(*write, capture_output=True, env=env, timeout=timeout)
+            write, git_process(git, *write, capture_output=True, env=env, timeout=timeout)
         )
     return decode(written).strip()
 
@@ -61,4 +61,6 @@ def add_intent_to_add(git: Git, paths: Sequence[str], *, timeout: Timeout = CLIE
             raise ValueError(f"path {path!r} is empty or holds a NUL")
         specs.append(b":(top,literal)" + encode(path) + b"\0")
     args = ("add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul")
-    stdout_of(args, git.process(*args, capture_output=True, input=b"".join(specs), timeout=timeout))
+    stdout_of(
+        args, git_process(git, *args, capture_output=True, input=b"".join(specs), timeout=timeout)
+    )

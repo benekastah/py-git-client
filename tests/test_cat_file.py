@@ -28,14 +28,14 @@ from git_client import (
     WrongTypeError,
 )
 from git_client import cat_file as cat_file_module
-from git_client.client import FATAL, object_header
+from git_client.client import FATAL, git_popen, git_run, object_header
 from git_client.testing import real_git
 
 
 def test_resolves_names_to_object_ids(repo: Git) -> None:
     with CatFile(repo) as cat_file:
-        assert cat_file.resolve("HEAD") == repo.run("rev-parse", "HEAD")
-        assert cat_file.resolve("main^{tree}") == repo.run("rev-parse", "main^{tree}")
+        assert cat_file.resolve("HEAD") == git_run(repo, "rev-parse", "HEAD")
+        assert cat_file.resolve("main^{tree}") == git_run(repo, "rev-parse", "main^{tree}")
 
 
 def test_info_gives_the_type_and_size(repo: Git) -> None:
@@ -63,9 +63,9 @@ def test_keeps_answering_after_a_name_git_exits_on(repo: Git) -> None:
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
     with CatFile(repo) as cat_file:
         assert cat_file.resolve("main@{u}") is None
-        assert cat_file.resolve("main") == repo.run("rev-parse", "main")
+        assert cat_file.resolve("main") == git_run(repo, "rev-parse", "main")
         assert cat_file.resolve("main@{u}") is None
-        assert cat_file.resolve("main") == repo.run("rev-parse", "main")
+        assert cat_file.resolve("main") == git_run(repo, "rev-parse", "main")
 
 
 def test_a_name_git_exits_on_starts_no_more_processes(
@@ -101,7 +101,7 @@ def test_verify_gives_the_id_or_git_s_reason_without_another_process(
             cat_file.verify("HEAD@{999}")
 
     assert git_calls == [["cat-file", "--batch-command"]] * 2
-    assert main == repo.run("rev-parse", "main")
+    assert main == git_run(repo, "rev-parse", "main")
     assert (missing.value.stderr, missing.value.reason) == (
         "fatal: bad revision 'refs/heads/nope'",
         "",
@@ -131,7 +131,7 @@ def test_verify_says_a_name_that_names_the_wrong_type_names_something(repo: Git)
 def tag_main(git: Git) -> None:
     """Make a tag named main, like the branch: git warns that main is ambiguous, but
     resolves it."""
-    git.run("tag", "main")
+    git_run(git, "tag", "main")
 
 
 def test_info_gives_what_git_warned_of_the_name(
@@ -158,9 +158,9 @@ def test_info_keeps_a_warning_that_quotes_a_name_with_a_line_break_whole(
     repo: Git, char: str
 ) -> None:
     name = f"a{char}b"
-    head = repo.run("rev-parse", "HEAD")
-    repo.run("update-ref", f"refs/heads/{name}", head)
-    repo.run("update-ref", f"refs/tags/{name}", head)
+    head = git_run(repo, "rev-parse", "HEAD")
+    git_run(repo, "update-ref", f"refs/heads/{name}", head)
+    git_run(repo, "update-ref", f"refs/tags/{name}", head)
 
     with CatFile(repo) as cat_file:
         info = cat_file.info(name)
@@ -174,7 +174,7 @@ def test_verify_keeps_a_reason_that_quotes_a_name_with_a_line_break_whole(
     repo: Git, char: str
 ) -> None:
     name = f"a{char}b"
-    repo.run("update-ref", f"refs/heads/{name}", repo.run("rev-parse", "HEAD"))
+    git_run(repo, "update-ref", f"refs/heads/{name}", git_run(repo, "rev-parse", "HEAD"))
 
     with CatFile(repo) as cat_file, pytest.raises(UnknownRevisionError) as raised:
         cat_file.verify(f"{name}@{{u}}")
@@ -184,7 +184,7 @@ def test_verify_keeps_a_reason_that_quotes_a_name_with_a_line_break_whole(
 
 def warn_as_git_starts(git: Git) -> None:
     """Set a config key git warns of as it starts, as deprecated."""
-    git.run("config", "core.fsyncObjectFiles", "true")
+    git_run(git, "config", "core.fsyncObjectFiles", "true")
 
 
 @pytest.mark.parametrize("env", [{}, {"GIT_TRACE": "2"}], ids=["config", "trace"])
@@ -228,7 +228,7 @@ def test_verify_gives_only_what_git_said_of_that_name(
     repo = repo_from("main-tag", tag_main)
 
     with CatFile(repo) as cat_file:
-        assert cat_file.verify("main") == repo.run("rev-parse", "refs/heads/main")
+        assert cat_file.verify("main") == git_run(repo, "rev-parse", "refs/heads/main")
         with pytest.raises(UnknownRevisionError) as raised:
             cat_file.verify("no-such-branch")
 
@@ -244,13 +244,13 @@ class StartsKeepingGit(Git):
         super().__init__(directory, program=real_git())
         self.started: list[subprocess.Popen[bytes]] = []
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        self.started.append(super().popen(*args, env=env, stderr=stderr))
+        self.started.append(super()._popen(*args, env=env, stderr=stderr))
         return self.started[-1]
 
 
@@ -262,8 +262,8 @@ def test_a_process_that_stopped_between_requests_is_started_again(repo: Git) -> 
         git.started[-1].kill()  # by the OOM killer, say
         git.started[-1].wait()
 
-        assert cat_file.resolve("main") == repo.run("rev-parse", "main")
-        assert cat_file.read(repo.run("rev-parse", "HEAD:a")) == ("blob", b"a\n")
+        assert cat_file.resolve("main") == git_run(repo, "rev-parse", "main")
+        assert cat_file.read(git_run(repo, "rev-parse", "HEAD:a")) == ("blob", b"a\n")
     assert len(git.started) == 2
 
 
@@ -317,13 +317,13 @@ class InterruptedPipe(io.BufferedWriter):
 class InterruptibleGit(StartsKeepingGit):
     """A Git whose long-lived processes' stdin is an InterruptedPipe."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        process = super().popen(*args, env=env, stderr=stderr)
+        process = super()._popen(*args, env=env, stderr=stderr)
         assert process.stdin is not None
         pipe = io.FileIO(os.dup(process.stdin.fileno()), "w")
         process.stdin.close()
@@ -339,7 +339,7 @@ class InterruptibleGit(StartsKeepingGit):
 
 def test_a_request_interrupted_once_sent_leaves_no_answer_for_the_next(repo: Git) -> None:
     git = InterruptibleGit(repo.directory)
-    commit, blob = repo.run("rev-parse", "HEAD"), repo.run("rev-parse", "HEAD:a")
+    commit, blob = git_run(repo, "rev-parse", "HEAD"), git_run(repo, "rev-parse", "HEAD:a")
 
     with CatFile(git) as cat_file:
         cat_file.resolve("HEAD")
@@ -358,7 +358,7 @@ def test_a_read_interrupted_before_its_content_leaves_none_for_the_next(
 ) -> None:
     # Content whose first line reads as an object's header: the answer to the next request,
     # if it were left in the pipe.
-    blob = repo.run("hash-object", "-w", "--stdin", input=f"{'1' * 40} commit 1\n")
+    blob = git_run(repo, "hash-object", "-w", "--stdin", input=f"{'1' * 40} commit 1\n")
 
     def interrupted(line: bytes) -> tuple[str, str, int] | None:
         """object_header, interrupted at the header of blob's content (by Ctrl-C, say)."""
@@ -372,7 +372,7 @@ def test_a_read_interrupted_before_its_content_leaves_none_for_the_next(
         with monkeypatch.context() as patched, pytest.raises(KeyboardInterrupt):
             patched.setattr("git_client.cat_file.object_header", interrupted)
             cat_file.read(blob)
-        assert cat_file.resolve("HEAD") == repo.run("rev-parse", "HEAD")
+        assert cat_file.resolve("HEAD") == git_run(repo, "rev-parse", "HEAD")
 
 
 def test_a_process_whose_setting_up_fails_is_stopped(
@@ -388,7 +388,7 @@ def test_a_process_whose_setting_up_fails_is_stopped(
             patched.setattr("git_client.cat_file.Output", cant_read)
             cat_file.resolve("HEAD")
         assert git.started[0].wait(10) is not None
-        assert cat_file.resolve("HEAD") == repo.run("rev-parse", "HEAD")
+        assert cat_file.resolve("HEAD") == git_run(repo, "rev-parse", "HEAD")
 
 
 def test_a_stop_interrupted_leaves_the_next_request_another_process(
@@ -407,7 +407,7 @@ def test_a_stop_interrupted_leaves_the_next_request_another_process(
             cat_file.resolve("HEAD")
             with pytest.raises(KeyboardInterrupt):
                 cat_file.close()
-        assert cat_file.resolve("HEAD") == repo.run("rev-parse", "HEAD")
+        assert cat_file.resolve("HEAD") == git_run(repo, "rev-parse", "HEAD")
 
 
 class KeepsItsCatFile(StartsKeepingGit):
@@ -461,7 +461,7 @@ def test_a_broken_config_is_an_error_not_an_empty_answer(repo: Git) -> None:
 
 def test_threads_can_share_it(repo: Git) -> None:
     expected: dict[str, str | None] = {
-        name: repo.run("rev-parse", name) for name in ("HEAD", "HEAD^{tree}", "HEAD:a")
+        name: git_run(repo, "rev-parse", name) for name in ("HEAD", "HEAD^{tree}", "HEAD:a")
     }
     expected["no-such-branch"] = None
     wrong: list[tuple[str, str | None]] = []
@@ -489,18 +489,18 @@ def test_threads_can_share_it(repo: Git) -> None:
 def test_sees_refs_as_they_are_when_asked(repo: Git) -> None:
     with CatFile(repo) as cat_file:
         before = cat_file.resolve("main")
-        repo.run("commit", "--quiet", "--allow-empty", "-m", "second")
+        git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "second")
 
         assert cat_file.resolve("main") != before
-        assert cat_file.resolve("main") == repo.run("rev-parse", "main")
+        assert cat_file.resolve("main") == git_run(repo, "rev-parse", "main")
 
 
 def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
-    head = repo.run("rev-parse", "HEAD")
-    replacement = repo.run("commit-tree", "-m", "replacement", f"{head}^{{tree}}")
+    head = git_run(repo, "rev-parse", "HEAD")
+    replacement = git_run(repo, "commit-tree", "-m", "replacement", f"{head}^{{tree}}")
     with CatFile(repo) as cat_file:
         before = cat_file.read(head)
-        repo.run("replace", head, replacement)
+        git_run(repo, "replace", head, replacement)
 
         assert cat_file.read(head) == before
         cat_file.close()
@@ -508,11 +508,11 @@ def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
 
 
 def test_reads_an_objects_type_and_content(repo: Git) -> None:
-    blob = repo.run("rev-parse", "HEAD:a")
+    blob = git_run(repo, "rev-parse", "HEAD:a")
 
     with CatFile(repo) as cat_file:
         assert cat_file.read(blob) == ("blob", b"a\n")
-        kind, commit = cat_file.read(repo.run("rev-parse", "HEAD"))
+        kind, commit = cat_file.read(git_run(repo, "rev-parse", "HEAD"))
 
     assert kind == "commit"
     assert commit.endswith(b"\n\nfirst\n")
@@ -554,7 +554,7 @@ def test_reading_a_large_object_holds_it_once(
 ) -> None:
     size = 8 * 1024 * 1024
     (tmp_path / "large").write_bytes(b"x" * size)
-    blob = repo.run("hash-object", "-w", str(tmp_path / "large"))
+    blob = git_run(repo, "hash-object", "-w", str(tmp_path / "large"))
     read = cat_file_module.Output.read
     read_ahead: list[int] = []
 
@@ -584,8 +584,8 @@ def test_closing_output_whose_thread_waits_for_room_lets_git_exit(
 ) -> None:
     read_with_a_thread(monkeypatch)
     (tmp_path / "large").write_bytes(b"x" * (8 * 1024 * 1024))
-    blob = repo.run("hash-object", "-w", str(tmp_path / "large"))
-    process = repo.popen("cat-file", "--batch")
+    blob = git_run(repo, "hash-object", "-w", str(tmp_path / "large"))
+    process = git_popen(repo, "cat-file", "--batch")
     assert process.stdin is not None and process.stdout is not None
     try:
         process.stdin.write(blob.encode() + b"\n")
@@ -604,8 +604,8 @@ def test_closing_output_whose_thread_waits_for_room_lets_git_exit(
 
 
 def test_reads_an_object_of_the_type_asked_for(repo: Git) -> None:
-    commit, tree = repo.run("rev-parse", "HEAD"), repo.run("rev-parse", "HEAD^{tree}")
-    blob = repo.run("rev-parse", "HEAD:a")
+    commit, tree = git_run(repo, "rev-parse", "HEAD"), git_run(repo, "rev-parse", "HEAD^{tree}")
+    blob = git_run(repo, "rev-parse", "HEAD:a")
 
     with CatFile(repo) as cat_file:
         assert cat_file.read(blob, "blob") == ("blob", b"a\n")
@@ -629,12 +629,12 @@ def test_reading_an_object_that_isnt_there_fails(repo: Git) -> None:
         with pytest.raises(ValueError):
             cat_file.read("main")
         # And it's still in step.
-        assert cat_file.read(repo.run("rev-parse", "HEAD:a")) == ("blob", b"a\n")
+        assert cat_file.read(git_run(repo, "rev-parse", "HEAD:a")) == ("blob", b"a\n")
 
 
 def test_a_corrupt_object_isnt_taken_for_a_missing_one(damaged_repo: Git) -> None:
-    commit = damaged_repo.run("rev-parse", "HEAD")
-    blob = damaged_repo.run("hash-object", "a")  # HEAD:a would read the commit
+    commit = git_run(damaged_repo, "rev-parse", "HEAD")
+    blob = git_run(damaged_repo, "hash-object", "a")  # HEAD:a would read the commit
 
     with CatFile(damaged_repo) as cat_file:
         # cat-file exits on it, at a new process's first request.
@@ -661,7 +661,7 @@ def test_a_corrupt_object_isnt_taken_for_a_missing_one(damaged_repo: Git) -> Non
 def test_a_corrupt_object_cat_file_answers_of_keeps_its_process(
     repo: Git, git_version: tuple[int, int, int]
 ) -> None:
-    commit, blob = repo.run("rev-parse", "HEAD"), repo.run("rev-parse", "HEAD:a")
+    commit, blob = git_run(repo, "rev-parse", "HEAD"), git_run(repo, "rev-parse", "HEAD:a")
     loose = Path(repo.directory) / ".git" / "objects" / commit[:2] / commit[2:]
     loose.chmod(0o644)  # git makes it read-only
     loose.write_bytes(b"garbage")
@@ -686,8 +686,8 @@ def test_a_name_with_a_nul_names_nothing(repo: Git) -> None:
 
 def test_works_in_a_sha256_repository(tmp_path: Path) -> None:
     git = Git(tmp_path / "repo")
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", str(tmp_path / "repo"))
-    blob = git.run("hash-object", "-w", "--stdin", input="content\n")
+    git_run(Git(tmp_path), "init", "--quiet", "--object-format=sha256", str(tmp_path / "repo"))
+    blob = git_run(git, "hash-object", "-w", "--stdin", input="content\n")
 
     with CatFile(git) as cat_file:
         assert len(blob) == 64
@@ -726,7 +726,7 @@ def test_stopping_leaves_no_pipe_open(repo: Git) -> None:
 class GitThatCantStart(Git):
     """A git whose long-lived process can't start (e.g. a tool's that's shutting down)."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -750,13 +750,13 @@ def test_a_process_that_cant_start_leaves_no_file_open(repo: Git) -> None:
 class GitThatDropsStderr(Git):
     """A git whose popen takes `stderr`, but doesn't pass it on."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        return super().popen(*args, env=env)
+        return super()._popen(*args, env=env)
 
 
 def test_verify_says_so_when_git_said_nothing_of_the_name(repo: Git) -> None:
@@ -773,7 +773,7 @@ def test_verify_says_so_when_git_said_nothing_of_the_name(repo: Git) -> None:
 class GitWithoutBatchCommand(Git):
     """A git older than 2.36, whose cat-file exits with a usage error at --batch-command."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -798,7 +798,7 @@ class GitThatDiesMidObject(Git):
     """A git whose cat-file answers the request CatFile sends first, then says an object has
     100 bytes, and stops after 10."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -833,7 +833,7 @@ class GitThatAnswersOnce(Git):
         self.then = then
         self.started: list[subprocess.Popen[bytes]] = []
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,

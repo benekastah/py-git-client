@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import IO, Final, Literal
+from typing import IO, Concatenate, Final, Literal
 
 from git_client.config_file import ConfigChange, ConfigResult, ConfigSet, ConfigUnset
 from git_client.errors import (
@@ -47,7 +47,7 @@ _SEVERAL_VALUES = re.compile(r"^warning: .* has multiple values$", re.MULTILINE)
 # git takes its messages' language from its environment alone, and passes that on to what it
 # runs, so no variable could reach git and not its hooks.
 # git itself keeps the user's LC_CTYPE (from 2.39), which its regex matching follows (see
-# Git.process).
+# Git._process).
 _ENGLISH = {"GIT_TEXTDOMAINDIR": os.devnull}
 
 # What `git var` says when no identity is set for the name or email it's asked for.
@@ -133,7 +133,7 @@ _NOT_A_BYTE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
 
 
 def printable(text: str) -> str:
-    """Text from decode (as `run`, `config` and `refs` give it) with each byte that isn't
+    """Text from decode (as `config` and `refs` give it) with each byte that isn't
     UTF-8 replaced by U+FFFD, and any other surrogate too (`\\ud800`), as a tool that stores
     or shows text needs: decode keeps such bytes as surrogates, which can't be written as
     UTF-8 (to a file, a web page, JSON). Only for what's shown or stored: what printable
@@ -414,7 +414,7 @@ def start_process(
     stdout: int | IO[bytes] | IO[str] | None,
     timeout: Timeout,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run `command` (git's, for `args`) to its end, as Git.process says: where every git
+    """Run `command` (git's, for `args`) to its end, as Git._process says: where every git
     process but a long-lived one starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
     seconds = git.timeout if timeout is CLIENT_TIMEOUT else timeout
@@ -452,7 +452,7 @@ def start_popen(
     environment: dict[str, str],
     stderr: int | IO[bytes],
 ) -> subprocess.Popen[bytes]:
-    """Start `command` (git's, for `args`) as Git.popen says: where every long-lived git
+    """Start `command` (git's, for `args`) as Git._popen says: where every long-lived git
     process starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
     return open_git_process(
@@ -485,8 +485,8 @@ def read_process(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one of the library's reads, a command it fixes, through `git`: the way every typed
     read (e.g. `refs`, `config`, `resolve`) starts a process. A Git's goes through its own
-    `process`, which a subclass may override; a ReadOnlyGit offers no such method. `env` is
-    added to the client's environment, as Git.process adds it."""
+    `_process`, which a subclass may override. `env` is
+    added to the client's environment, as Git._process adds it."""
     return git._process(  # pyright: ignore[reportPrivateUsage]
         *args, capture_output=capture_output, input=input, stdout=stdout, env=env, timeout=timeout
     )
@@ -496,7 +496,7 @@ def read_popen(
     git: ReadOnlyGit, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
 ) -> subprocess.Popen[bytes]:
     """Start one of the library's long-lived reads (CatFile's) through `git`, as read_process
-    runs the others: a Git's through its own `popen`."""
+    runs the others: a Git's through its own `_popen`."""
     return git._popen(*args, stderr=stderr)  # pyright: ignore[reportPrivateUsage]
 
 
@@ -507,7 +507,7 @@ def read_output(
     env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> bytes:
-    """What one of the library's reads printed, as Git.run_bytes gives it, run as read_process
+    """What one of the library's reads printed, as git_run_bytes gives it, run as read_process
     runs it."""
     result = read_process(git, *args, capture_output=True, input=input, env=env, timeout=timeout)
     return stdout_of(args, result)
@@ -1061,39 +1061,13 @@ class Git(ReadOnlyGit):
             performance=self.performance,
         )
 
-    def _process(
-        self,
-        *args: Arg,
-        capture_output: bool = False,
-        input: bytes | None = None,
-        stdout: int | IO[bytes] | IO[str] | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> subprocess.CompletedProcess[bytes]:
-        """One of the library's reads, through `process`, which a subclass may override."""
-        return self.process(
-            *args,
-            capture_output=capture_output,
-            input=input,
-            stdout=stdout,
-            env=env,
-            timeout=timeout,
-        )
-
-    def _popen(
-        self, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
-    ) -> subprocess.Popen[bytes]:
-        """One of the library's long-lived reads, through `popen`, which a subclass may
-        override."""
-        return self.popen(*args, stderr=stderr)
-
-    def command(self, *args: Arg) -> list[str] | list[bytes]:
+    def _command(self, *args: Arg) -> list[str] | list[bytes]:
         """git's command line. On Windows, as str, as the OS keeps it. Elsewhere, as bytes:
         text as git wrote it (whatever the locale's encoding, which in the C locale can't hold
         a name that isn't ASCII), and paths in the filesystem's encoding."""
         return command_line(self, args)
 
-    def environment(
+    def _environment(
         self, env: Mapping[str, EnvValue] | None = None, *, english: bool = False
     ) -> dict[str, str]:
         """The environment for a command: ours, then (if `english`) _ENGLISH, so git's
@@ -1105,7 +1079,7 @@ class Git(ReadOnlyGit):
         kept, for the next command given the same, until os.environ changes."""
         return environment_for(self, env, english=english, read_only=False)
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -1134,15 +1108,15 @@ class Git(ReadOnlyGit):
         return start_process(
             self,
             args,
-            self.command(*args),
-            self.environment(env, english=capture_output),
+            self._command(*args),
+            self._environment(env, english=capture_output),
             capture_output=capture_output,
             input=input,
             stdout=stdout,
             timeout=timeout,
         )
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -1156,10 +1130,10 @@ class Git(ReadOnlyGit):
         it must take `stderr` and pass it on to `super().popen`: CatFile reads git's reasons
         there."""
         return start_popen(
-            self, args, self.command(*args), self.environment(env, english=True), stderr
+            self, args, self._command(*args), self._environment(env, english=True), stderr
         )
 
-    def run_bytes(
+    def _run_bytes(
         self,
         *args: Arg,
         input: bytes | None = None,
@@ -1169,10 +1143,10 @@ class Git(ReadOnlyGit):
         """Run git and return its stdout as it is (e.g. a file's content, or a patch).
         Raises GitError if it fails: a subclass (e.g. UnknownRevisionError) for a failure the
         library knows from what git said."""
-        result = self.process(*args, capture_output=True, input=input, env=env, timeout=timeout)
+        result = self._process(*args, capture_output=True, input=input, env=env, timeout=timeout)
         return stdout_of(args, result)
 
-    def run(
+    def _run(
         self,
         *args: Arg,
         input: str | None = None,
@@ -1190,10 +1164,10 @@ class Git(ReadOnlyGit):
         write each \\n as \\r\\n on Windows.
         """
         encoded = None if input is None else encode(input)
-        output = decode(self.run_bytes(*args, input=encoded, env=env, timeout=timeout))
+        output = decode(self._run_bytes(*args, input=encoded, env=env, timeout=timeout))
         return output.strip(" \t\r\n") if strip else output
 
-    def ok(
+    def _ok(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -1205,14 +1179,14 @@ class Git(ReadOnlyGit):
         GitError for any other exit status, as `run` does (e.g. UnknownRevisionError for a
         revision that names nothing), and GitTimeoutError if it runs past its timeout. Where
         any failure means no, use `succeeds`."""
-        result = self.process(
+        result = self._process(
             *args, capture_output=True, stdout=subprocess.DEVNULL, env=env, timeout=timeout
         )
         if result.returncode not in (0, 1):
             raise error_from(args, result)
         return result.returncode == 0
 
-    def succeeds(
+    def _succeeds(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -1224,12 +1198,12 @@ class Git(ReadOnlyGit):
         failure to report, use `ok`. It still raises when git gives no answer: GitTimeoutError
         past its timeout, NotStartedError once `stopping` says so, and an OSError if git can't
         be started."""
-        result = self.process(
+        result = self._process(
             *args, capture_output=True, stdout=subprocess.DEVNULL, env=env, timeout=timeout
         )
         return result.returncode == 0
 
-    def passthrough(
+    def _passthrough(
         self,
         *args: Arg,
         stdout: int | IO[bytes] | IO[str] | None = None,
@@ -1239,7 +1213,7 @@ class Git(ReadOnlyGit):
         """Run git with its input and output ours (stdout to `stdout`, if given, e.g. stderr
         when ours is for JSON), and say whether it succeeded. Raises GitTimeoutError, rather
         than say no, if it runs past its timeout."""
-        return self.process(*args, stdout=stdout, env=env, timeout=timeout).returncode == 0
+        return self._process(*args, stdout=stdout, env=env, timeout=timeout).returncode == 0
 
     def write_configs(self, *changes: ConfigChange, wait: float = 5.0) -> list[ConfigResult]:
         """Make each change (a ConfigSet or ConfigUnset) to the config file `git config`
@@ -1278,7 +1252,7 @@ class Git(ReadOnlyGit):
         delay = 0.01
         while True:
             try:
-                self.run("config", *args)
+                self._run("config", *args)
                 return
             except ConfigLockedError:
                 remaining = deadline - time.monotonic()
@@ -1304,3 +1278,32 @@ class Git(ReadOnlyGit):
                 return ConfigResult.SEVERAL_VALUES
             return ConfigResult.NOT_FOUND
         return ConfigResult.CHANGED
+
+
+def _on_the_client[**P, R](
+    method: Callable[Concatenate[Git, P], R],
+) -> Callable[Concatenate[Git, P], R]:
+    """The library's own way to a Git's private runner: a function that calls the method of
+    that name on the client it's given, so a subclass's override (FakeGit's, say) sees it, as
+    it sees every process. The runners are private to tools (no public way to run a command
+    of one's own: typed functions only), and the library's modules and tests reach them here
+    rather than through a private name."""
+    name = method.__name__
+
+    def call(git: Git, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        return getattr(git, name)(*args, **kwargs)  # pyright: ignore[reportAny]
+
+    call.__name__ = f"git{name}"
+    call.__doc__ = method.__doc__
+    return call
+
+
+git_command = _on_the_client(Git._command)  # pyright: ignore[reportPrivateUsage]
+git_environment = _on_the_client(Git._environment)  # pyright: ignore[reportPrivateUsage]
+git_process = _on_the_client(Git._process)  # pyright: ignore[reportPrivateUsage]
+git_popen = _on_the_client(Git._popen)  # pyright: ignore[reportPrivateUsage]
+git_run_bytes = _on_the_client(Git._run_bytes)  # pyright: ignore[reportPrivateUsage]
+git_run = _on_the_client(Git._run)  # pyright: ignore[reportPrivateUsage]
+git_ok = _on_the_client(Git._ok)  # pyright: ignore[reportPrivateUsage]
+git_succeeds = _on_the_client(Git._succeeds)  # pyright: ignore[reportPrivateUsage]
+git_passthrough = _on_the_client(Git._passthrough)  # pyright: ignore[reportPrivateUsage]

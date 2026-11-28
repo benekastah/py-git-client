@@ -1,5 +1,5 @@
 """The errors git's commands raise: GitError, and a subclass for each failure a tool may
-want to tell from the rest, chosen from what git said (in English: see Git.process); and
+want to tell from the rest, chosen from what git said (in English: see Git._process); and
 NoAnswerError, when git said nothing."""
 
 import os
@@ -61,8 +61,8 @@ class _CommandError(RuntimeError):
 class GitError(_CommandError):
     """A git command failed. `command` is git's arguments, `returncode` its exit status (None
     if it has none, e.g. a tool's own GitError for a command it refused, saying why in
-    `stderr`), and `stderr` and `stdout` what it printed there (stdout only from `Git.run` and
-    `Git.run_bytes`, e.g. the report of a command that printed one and failed). The message's
+    `stderr`), and `stderr` and `stdout` what it printed there (stdout only from the commands that
+    capture it, e.g. the report of a command that printed one and failed). The message's
     first line is `git <command> failed (<status>):`, the status being the exit status or,
     without one, "no exit status"; `stderr` follows. It shows at most MAX_COMMAND_IN_MESSAGE
     characters of the command line, ending with "…" when cut; `command` keeps all of it. It

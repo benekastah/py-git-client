@@ -15,6 +15,7 @@ from git_client import (
     git_paths,
     git_paths_and_head,
 )
+from git_client.client import git_run, git_run_bytes
 from git_client.testing import GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -23,8 +24,8 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 
 def git_says(git: ReadOnlyGit, option: str) -> Path:
     """What git prints for one rev-parse option, asked on its own, as a path."""
-    output = Git(git.directory, env=git.env).run_bytes(
-        "rev-parse", "--path-format=absolute", option
+    output = git_run_bytes(
+        Git(git.directory, env=git.env), "rev-parse", "--path-format=absolute", option
     )
     # Not run's, which would strip a trailing space from the path.
     return Path(os.fsdecode(output.removesuffix(b"\n")))
@@ -54,7 +55,7 @@ def test_a_subdirectory_of_a_checkout(repo: Git) -> None:
 
 
 def test_a_linked_worktree_has_its_own_and_the_main_ones(repo: Git, tmp_path: Path) -> None:
-    repo.run("worktree", "add", "--quiet", str(tmp_path / "linked"))
+    git_run(repo, "worktree", "add", "--quiet", str(tmp_path / "linked"))
     linked = Git(tmp_path / "linked")
 
     assert_as_git_says(linked)
@@ -62,7 +63,7 @@ def test_a_linked_worktree_has_its_own_and_the_main_ones(repo: Git, tmp_path: Pa
 
 
 def test_a_read_only_client_runs_the_command_itself(repo: Git, tmp_path: Path) -> None:
-    repo.run("worktree", "add", "--quiet", str(tmp_path / "linked"))
+    git_run(repo, "worktree", "add", "--quiet", str(tmp_path / "linked"))
 
     assert_as_git_says(ReadOnlyGit(tmp_path / "linked"))
 
@@ -76,7 +77,7 @@ def test_git_dir_in_the_clients_env_wins_as_for_git(repo: Git, tmp_path: Path) -
 
 def test_a_bare_repository(repo: Git, tmp_path: Path) -> None:
     bare = tmp_path / "bare.git"
-    repo.run("clone", "--quiet", "--bare", repo.directory, str(bare))
+    git_run(repo, "clone", "--quiet", "--bare", repo.directory, str(bare))
 
     assert_as_git_says(Git(bare))
 
@@ -84,9 +85,11 @@ def test_a_bare_repository(repo: Git, tmp_path: Path) -> None:
 def add_submodule(repo: Git) -> None:
     """Make a repository beside repo, and add it to repo as a submodule, `mod`."""
     module = Path(repo.directory).parent / "module"
-    repo.run("clone", "--quiet", repo.directory, str(module))
-    repo.run("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(module), "mod")
-    repo.run("commit", "--quiet", "-m", "add mod")
+    git_run(repo, "clone", "--quiet", repo.directory, str(module))
+    git_run(
+        repo, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(module), "mod"
+    )
+    git_run(repo, "commit", "--quiet", "-m", "add mod")
 
 
 def test_a_submodule(repo_from: RepoFrom) -> None:
@@ -99,7 +102,9 @@ SEPARATE = "separate" if sys.platform == "win32" else "separate "
 
 def test_a_checkout_with_a_separate_git_directory(repo: Git, tmp_path: Path) -> None:
     checkout = Git(tmp_path / "checkout")
-    repo.run("init", "--quiet", "--separate-git-dir", str(tmp_path / SEPARATE), checkout.directory)
+    git_run(
+        repo, "init", "--quiet", "--separate-git-dir", str(tmp_path / SEPARATE), checkout.directory
+    )
 
     assert_as_git_says(checkout)
     assert git_dir(checkout).name == SEPARATE
@@ -165,7 +170,7 @@ def test_a_git_directory_whose_path_holds_a_newline(
 ) -> None:
     checkout = Git(tmp_path / "checkout")
     separate = tmp_path / "g\ntrue"
-    repo.run("init", "--quiet", "--separate-git-dir", str(separate), checkout.directory)
+    git_run(repo, "init", "--quiet", "--separate-git-dir", str(separate), checkout.directory)
 
     first(checkout)
     assert (git_dir(checkout), git_common_dir(checkout)) == (separate, separate)
@@ -175,7 +180,7 @@ def test_a_git_directory_whose_path_holds_a_newline(
 def test_a_client_asks_again_once_it_points_elsewhere(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    repo.run("worktree", "add", "--quiet", str(tmp_path / "linked"))
+    git_run(repo, "worktree", "add", "--quiet", str(tmp_path / "linked"))
     git = Git(repo.directory, cache=GitCache())
     main = git_dir(git)
     git_calls.clear()

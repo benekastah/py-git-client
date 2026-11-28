@@ -17,6 +17,7 @@ from git_client.client import (
     Timeout,
     decode,
     error_from,
+    git_process,
 )
 from git_client.errors import ConflictError, GitError
 
@@ -55,11 +56,11 @@ def _write(
     if not inherit_output:
         if stdout is not None:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
-        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+        result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
         if result.returncode:
             raise error_from(args, result)
         return CommandOutput(decode(result.stdout), decode(result.stderr))
-    result = git.process(*args, stdout=stdout, env=env, timeout=timeout)
+    result = git_process(git, *args, stdout=stdout, env=env, timeout=timeout)
     if not result.returncode:
         return CommandOutput(None, None)
     if can_conflict and result.returncode == _STOPPED and _unmerged(git, env, timeout):
@@ -70,7 +71,7 @@ def _write(
 def _unmerged(git: Git, env: Mapping[str, EnvValue] | None, timeout: Timeout) -> bool:
     """Whether the index has unmerged paths, anywhere in the worktree (`:/`)."""
     args = ("ls-files", "--unmerged", "-z", "--", ":/")
-    result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
     if result.returncode:
         raise error_from(args, result)
     return bool(result.stdout)
@@ -417,7 +418,7 @@ def commit(
 
 def abort(
     git: Git,
-    operation: Literal["merge", "cherry-pick", "revert"],
+    operation: Literal["merge", "cherry-pick", "revert", "rebase", "am"],
     *,
     inherit_output: bool = False,
     stdout: Stdout = None,
@@ -425,15 +426,15 @@ def abort(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Abort the stopped `operation`, putting back what it changed, with one `git <operation>
-    --abort`. Raises a plain GitError if there's none to abort; see `merge` for
-    `inherit_output` and `stdout`."""
+    --abort` (a rebase's or `git am`'s too). Raises a plain GitError if there's none to abort;
+    see `merge` for `inherit_output` and `stdout`."""
     args = (operation, "--abort")
     return _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env, timeout=timeout)
 
 
 def skip(
     git: Git,
-    operation: Literal["cherry-pick", "revert"],
+    operation: Literal["cherry-pick", "revert", "rebase", "am"],
     *,
     inherit_output: bool = False,
     stdout: Stdout = None,
@@ -441,8 +442,8 @@ def skip(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Skip the commit the stopped `operation` stopped at, and go on with the rest, with one
-    `git <operation> --skip`. The next commit can stop it again: see `merge` for the
-    ConflictError that raises, and for `inherit_output` and `stdout`. Raises a plain GitError
+    `git <operation> --skip` (a rebase's or `git am`'s too). The next commit can stop it again:
+    see `merge` for the ConflictError that raises, and for `inherit_output` and `stdout`. Raises a plain GitError
     if there's none to skip."""
     args = (operation, "--skip")
     return _write(
