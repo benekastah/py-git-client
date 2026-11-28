@@ -67,14 +67,19 @@ inputs haven't run (its resources aren't known yet).
   anything runs if both are known then, else failing the second.
 - **Failures.** A batched group fails as a whole: a push git refuses whole (a missing branch,
   a pre-push hook refusing one), a typed config read with one value git can't type. That
-  differs from running its nodes one at a time, and is accepted by design. A failed node's
-  dependents don't run (`get()` raises `Skipped`, naming the node that failed and chained
-  from its error); the nodes independent of it still run. `execute()` raises
-  `ExecutionException` for the first failure in program order.
-- **Retries.** `execute()` again runs what's left (failed, skipped, or added since), in
-  program order among themselves, after everything the earlier run did: so a failed node
-  runs after nodes that followed it and ran (a push that failed before a later URL change
-  goes to the new URL). A node done earlier still counts where it is for what it wrote.
+  differs from running its nodes one at a time, and is accepted by design.
+- **The first failure halts the plan.** The processes its round started together are
+  collected, and nothing more starts. `execute()` raises `ExecutionException`, for the first
+  failure in program order, with a `PlanState` (also `Plan.state()`): the nodes that ran
+  (with readable results), those that failed (with their errors), those that didn't run, and
+  which of the ones that ran can't be undone (`Node.irreversible`: a push), so a tool can
+  tell its user how to recover.
+- **Retries resume.** `execute()` again runs what failed (a failed group again, whole), what
+  didn't run, and nodes added since; what succeeded isn't repeated. That runs after
+  everything the earlier run did, so it isn't program order. A group that partly applied
+  runs again whole: a push of a branch already up to date is harmless, but a ref update that
+  checks the old value fails, as the ref has changed. A node done earlier still counts where
+  it is for what it wrote.
 - **No threads.** A round starts every group's git process (through the client's `popen`,
   with stdout and stderr in temporary files), then collects each in turn, in the calling
   thread. On Ctrl-C, every process started is stopped together; a second Ctrl-C kills them.
@@ -88,13 +93,34 @@ inputs haven't run (its resources aren't known yet).
 
 ## Assumptions
 
-- **Hooks aren't modelled.** The declared resources say what git itself touches. Hooks
-  (pre-push, reference-transaction, post-checkout, pre-commit, pre-rebase, ...) run any
-  program, which may read or write anything. A node whose git operation runs hooks that can
-  matter (working-tree operations, commits, when they come) declares nothing, and is a
-  barrier. For `Push`, the plan assumes its pre-push hook, and the tags and submodules
-  `push.followTags` and `push.recurseSubmodules` push, touch nothing other nodes read or
-  write.
+- **Hooks are well behaved** (`Plan(safe_hooks=True)`, the default). A batched command runs
+  each hook as the commands one by one would. A hook may change the worktree or index (a
+  formatter in pre-commit whose changes go in the commit) or fail its operation (tests in
+  pre-push), but makes no surprise commit and touches no unrelated ref or config: a node
+  declares what git itself touches. A tool that wants hooks out of the way passes
+  `no_verify` to the operations that take it (commit, push). With `safe_hooks=False`, every
+  node whose operation can run a hook (`Node.hooks`) declares nothing, and so is a barrier;
+  a node with no hooks stays declared. The hooks of each operation, as git 2.56 runs them
+  (checked with a hook that logs its name; githooks documents each, and each exists in
+  2.36):
+  - push: pre-push, and reference-transaction as it updates remote-tracking refs (`Push`);
+  - config writes and reads: none (`WriteConfig`, `ConfigValue`, `TypedConfig`);
+  - a ref write (`update_refs`, `ref_transaction`, branch writes, fetch):
+    reference-transaction;
+  - commit: pre-commit, prepare-commit-msg, commit-msg, post-commit, reference-transaction
+    (and post-rewrite with `--amend`);
+  - merge: pre-merge-commit, prepare-commit-msg, commit-msg, post-merge, post-index-change,
+    reference-transaction;
+  - cherry-pick, revert: prepare-commit-msg, post-commit, post-index-change,
+    reference-transaction;
+  - rebase: pre-rebase, prepare-commit-msg, post-commit, post-checkout, post-rewrite,
+    post-index-change, reference-transaction;
+  - switch, worktree add: post-checkout, post-index-change, reference-transaction;
+  - reset: post-index-change, reference-transaction.
+
+  Of these, only `Push` is a node today. For `Push`, the plan also assumes that the tags and
+  submodules `push.followTags` and `push.recurseSubmodules` push touch nothing other nodes
+  read or write.
 - **Shared remote-tracking refs.** A push also updates the remote's tracking refs
   (`refs/remotes/<remote>/...`, as its fetch refspecs map them). If two remotes' refspecs map
   onto one local ref, pushes to both write it, and their order would matter: the plan
@@ -122,20 +148,23 @@ inputs haven't run (its resources aren't known yet).
   make it unsound), **dead-write elimination** (git performs both writes), reducing two
   pushes of one ref to the last, and cancelling writes.
 
-## Planned: commit points and rollback (design only, not implemented)
+## Planned: undo (design only, not implemented)
 
-On a failure, undo back to the last commit point: an explicit marker, or an irreversible
-operation (an implicit one); without one, roll back the whole plan. Undo needs the state
-before each write: batched snapshot reads (refs, config) at the plan's start, a process
-each.
+Undo is optional, and costs extra reads, so it's opt-in (`Plan(undo=...)`, or per node). A
+node can be undone only if the plan has the state before it, read before it runs:
 
-- **Undone by writing back the state read before:** ref and config writes (`update_refs`,
-  `ref_transaction`, create, rename and delete branch, `set_upstream`, `write_configs`).
-- **No undo needed:** object writes (`write_trees`, `write_commit`, `hash_blobs`), which leave
+- a config write: the key's value before (a config read);
+- a ref write (`update_refs`, `ref_transaction`, create, rename or delete a branch,
+  `set_upstream`): the refs before (a refs read; a deleted branch's tip);
+- a push: the remote's branch before (`ls-remote`), undone by a push back with a lease,
+  which a server or its hooks may refuse, and after which CI may already have run;
+- a working-tree operation (reset, merge, rebase, cherry-pick, commit, switch): the HEAD
+  before, restored at best effort (`reset --hard` or a checkout can destroy uncommitted
+  changes, and hooks have side effects);
+- object writes (`write_trees`, `write_commit`, `hash_blobs`) need none: they leave only
   unreferenced objects.
-- **Best effort:** working-tree operations (reset, merge, rebase, cherry-pick, commit,
-  switch), undone by restoring HEAD from the saved state; but `reset --hard` or a checkout can
-  destroy uncommitted changes, and hooks have side effects.
-- **Not undoable:** a push (only by pushing back, which a server or its hooks may refuse, and
-  CI may have run already), removing a dirty worktree, whatever hooks did. These are
-  implicit commit points.
+
+What can't be undone is an implicit commit point: a push without the remote's branch read
+before, removing a dirty worktree, what hooks did. On a failure with undo on, the plan
+rolls back to the last commit point (one of those, or an explicit marker), and reports
+where it stands.
