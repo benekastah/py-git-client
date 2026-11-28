@@ -22,6 +22,7 @@ from git_client.batch import (
     merge_file,
     patch_ids,
     refs,
+    resolve,
     update_refs,
 )
 from git_client.branches import (
@@ -252,6 +253,7 @@ __all__ = [
     "remove_worktree",
     "rename_branch",
     "reset",
+    "resolve",
     "revert",
     "run_hook",
     "set_upstream",

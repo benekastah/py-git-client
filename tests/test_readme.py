@@ -14,7 +14,7 @@ import pytest
 
 import git_client
 import git_client.testing
-from git_client import Git
+from git_client import Git, resolve
 from git_client.testing import RepoTemplates
 
 README = Path(__file__).parent.parent / "README.md"
@@ -87,7 +87,7 @@ def test_the_readmes_python_examples_run(
         signal.signal(signal.SIGTERM, on_sigterm)
 
     # The last thing "Using it" does.
-    assert Git(Path("path", "to", "repo")).resolve("refs/heads/old") is None
+    assert resolve(Git(Path("path", "to", "repo")), "refs/heads/old")[0] is None
 
 
 @pytest.mark.parametrize(

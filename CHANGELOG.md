@@ -27,8 +27,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - All Git subprocesses close extra inheritable file descriptors or handles. Remove the
   `close_fds` keyword from calls to `Git`, `ReadOnlyGit` and `FakeGit`, and remove imports
   of `CLOSE_FDS`.
+- `Git.resolve(name)` and `ReadOnlyGit.resolve(name)` are the function `resolve(git, *names)`,
+  which resolves many names with one `git cat-file --batch-check` and gives a list, in the
+  names' order, of an id or None each: `git.resolve(name)` becomes `resolve(git, name)[0]`,
+  and a tool that resolves several names in a row passes them all at once. move-forward's
+  `src/move_forward/plugins/git/actions.py:215` changes so; `CatFile.resolve` is unchanged.
 - A `ReadOnlyGit` offers only the library's reads, each a command the library fixes:
-  `resolve`, `var`, `prefix()`, `cdup()` and `object_id_length()`, and `refs`, `config`,
+  `var`, `prefix()`, `cdup()` and `object_id_length()`, and `resolve`, `refs`, `config`,
   `git_paths`, `git_paths_and_head`, `git_dir`, `git_common_dir` and `CatFile`, which take one.
   `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`, `command` and
   `environment` are `Git`'s alone: a tool that ran a command through a `ReadOnlyGit` (e.g.
@@ -90,10 +95,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   output. For example, `git_paths(git, "HEAD")` asks only
   `rev-parse --path-format=absolute --git-path HEAD` and expects one path line.
   Pass `cache=GitCache()` in tests that exercise the batched cache warm-up.
-- `resolve` (a `ReadOnlyGit`'s too) sends cat-file a name of all zeros first, as `CatFile`
-  does: a `FakeGit` answering `cat-file --batch-check` prints
-  `0000000000000000000000000000000000000000 missing` as its first line, or `resolve` raises
-  `GitError` (#54).
+- `resolve` sends cat-file a name of all zeros first, as `CatFile` does: a `FakeGit`
+  answering `cat-file --batch-check` prints `0000000000000000000000000000000000000000 missing`
+  as its first line, then a line for each name, or `resolve` raises `GitError` (#54).
 - `GitTimeoutError` and `NotStartedError` are `NoAnswerError`s, no longer `GitError`s, so
   `except GitError` no longer takes "git didn't answer" for "git said no" (e.g. a timed-out
   `rev-parse @{upstream}` for "no upstream"). A tool that catches `GitError` to report any
@@ -491,8 +495,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - A `ReadOnlyGit`'s reads but `config()` run with `-c core.fsmonitor=false`, so no
   `core.fsmonitor` hook runs as git reads the index for a name such as `:path` (in `resolve`
   and `CatFile`); `git_calls` records the command without it (#55, #70).
-- The subprocess path of `resolve` takes one process per lookup, where a name cat-file
-  exits on (e.g. `main@{upstream}` with no upstream) took a second (#54).
+- The subprocess path of `resolve` takes one process for all its names, and one more for the
+  names after each that cat-file exits on (e.g. `main@{upstream}` with no upstream), where a
+  name it exited on took a second process of its own (#54).
 - With a shared cache, threads that ask `object_id_length()` at the same time
   can reuse one Git process's answer (#54).
 - Starting git costs less, a command with a timeout most: the environment built for git is

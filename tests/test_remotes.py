@@ -18,6 +18,7 @@ from git_client import (
     refs,
     remote_refs,
     remote_urls,
+    resolve,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -145,7 +146,7 @@ def test_tags_and_no_fetch_head(remote: tuple[Git, dict[str, str]]) -> None:
         FetchRef("refs/remotes/origin/moved", FetchStatus.FAST_FORWARD, ids["first"], ids["next"]),
         FetchRef("refs/tags/late", FetchStatus.NEW, None, ids["other"]),
     }
-    assert git.resolve("FETCH_HEAD") is None
+    assert resolve(git, "FETCH_HEAD")[0] is None
     assert tracking(git)["refs/tags/late"] == ids["other"]
 
 
@@ -323,7 +324,7 @@ def test_fetch_fetches_no_submodules_on_any_git(
 
     assert result.returncode == 0
     # `git fetch` would have fetched it, by fetch.recurseSubmodules' on-demand.
-    assert Git(clone / "sub").resolve(new) is None
+    assert resolve(Git(clone / "sub"), new)[0] is None
 
 
 def origin(git: Git) -> Git:

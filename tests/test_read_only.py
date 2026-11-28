@@ -18,6 +18,7 @@ from git_client import (
     git_paths,
     git_paths_and_head,
     refs,
+    resolve,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -54,7 +55,7 @@ def client(request: pytest.FixtureRequest, repo: Git) -> ReadOnlyGit:
 def typed_reads(git: ReadOnlyGit, repo: Git) -> None:
     """Every read a ReadOnlyGit offers, through `git`, each as `repo`'s git answers it."""
     head = repo.run("rev-parse", "HEAD")
-    assert git.resolve("HEAD") == head
+    assert resolve(git, "HEAD")[0] == head
     ident = repo.run("var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
     assert (git.var("GIT_AUTHOR_IDENT") or "").rsplit(" ", 2)[0] == ident
     assert (git.prefix(), git.cdup(), git.object_id_length()) == ("", "", 40)
@@ -93,7 +94,7 @@ def test_a_git_subclass_sees_every_process_its_typed_reads_start(
 ) -> None:
     git = CountingGit(repo.directory)
 
-    git.resolve("HEAD")
+    resolve(git, "HEAD")
     git.var("GIT_AUTHOR_IDENT")
     git.prefix()
     git_dir(git)
@@ -118,7 +119,7 @@ def test_a_subclass_read_only_one_is_a_plain_read_only_git(repo: Git) -> None:
     git = CountingGit(repo.directory)
 
     reader = git.read_only()
-    reader.resolve("HEAD")
+    resolve(reader, "HEAD")
 
     assert type(reader) is ReadOnlyGit
     assert git.started == []  # a client of its own
@@ -192,12 +193,12 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
     blob = repo.run("rev-parse", ":a")
     fsmonitor.unlink()
 
-    assert reader.resolve(":a") == blob
+    assert resolve(reader, ":a")[0] == blob
     with CatFile(reader) as cat_file:
         assert cat_file.resolve(":a") == blob
     assert not fsmonitor.exists()
 
-    Git(repo.directory).resolve(":a")
+    resolve(Git(repo.directory), ":a")
     assert fsmonitor.exists()
 
 
@@ -212,7 +213,7 @@ def test_in_a_partial_clone_a_read_only_client_fetches_no_missing_object(repo: G
     Git(origin.parent).run("clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone")
     before = files(clone)
 
-    assert ReadOnlyGit(clone).resolve(blob) is None
+    assert resolve(ReadOnlyGit(clone), blob)[0] is None
 
     assert files(clone) == before
-    assert Git(clone).resolve(blob) == blob  # which a Git fetches
+    assert resolve(Git(clone), blob)[0] == blob  # which a Git fetches

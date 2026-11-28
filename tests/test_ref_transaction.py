@@ -14,6 +14,7 @@ from git_client import (
     NotARepositoryError,
     NotStartedError,
     ref_transaction,
+    resolve,
 )
 from git_client.client import Arg
 from git_client.testing import GitCall
@@ -36,7 +37,7 @@ def refs(repo_from: RepoFrom) -> Git:
 
 
 def tip(git: Git, branch: str) -> str | None:
-    return git.resolve(f"refs/heads/{branch}")
+    return resolve(git, f"refs/heads/{branch}")[0]
 
 
 def test_commit_makes_every_change_with_one_process(refs: Git, git_calls: list[GitCall]) -> None:

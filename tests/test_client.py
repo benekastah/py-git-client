@@ -35,6 +35,7 @@ from git_client import (
     git_paths,
     git_paths_and_head,
     printable,
+    resolve,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
@@ -399,8 +400,8 @@ def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
 
     assert str(raised.value) == "git branch after failed (not started):\nthe tool is stopping"
     assert raised.value.returncode is None
-    assert repo.resolve("before") is not None
-    assert repo.resolve("after") is None
+    assert resolve(repo, "before")[0] is not None
+    assert resolve(repo, "after")[0] is None
 
 
 def test_stopping_starts_no_cat_file_but_leaves_a_running_one(repo: Git) -> None:
@@ -415,9 +416,20 @@ def test_stopping_starts_no_cat_file_but_leaves_a_running_one(repo: Git) -> None
             new.resolve("HEAD")
 
 
-def test_resolve_gives_the_object_a_name_names_or_none(repo: Git) -> None:
-    assert repo.resolve("main") == repo.run("rev-parse", "HEAD")
-    assert repo.resolve("no-such-branch") is None
+def test_resolve_gives_what_each_name_names_or_none_in_order_from_one_process(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
+
+    found = resolve(repo.read_only(), "no-such-branch", "main", "HEAD:a", "main")
+
+    assert found == [None, head, blob, head]
+    assert [call for call in git_calls if call[0] == "cat-file"] == [["cat-file", "--batch-check"]]
+
+
+def test_resolve_of_no_names_starts_no_git(git_calls: list[GitCall]) -> None:
+    assert resolve(FakeGit()) == []
+    assert git_calls == []
 
 
 def test_resolve_gives_none_for_an_object_the_repository_lacks(repo: Git) -> None:
@@ -425,25 +437,40 @@ def test_resolve_gives_none_for_an_object_the_repository_lacks(repo: Git) -> Non
     repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
     repo.run("commit", "--quiet", "-m", "add mod")
 
-    assert repo.resolve("0123" * 10) is None
-    assert repo.resolve("HEAD:mod") is None
-    assert repo.resolve("HEAD:a") == repo.run("rev-parse", "HEAD:a")
+    blob = repo.run("rev-parse", "HEAD:a")
+    assert resolve(repo, "0123" * 10, "HEAD:mod", "HEAD:a") == [None, None, blob]
 
 
-def test_resolve_gives_none_for_a_name_git_exits_on_in_one_process(
+def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
-    assert repo.resolve("main@{u}") is None
-    assert len(git_calls) == 1
+    head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
+
+    found = resolve(repo, "main", "main@{u}", "HEAD:a", "main@{u}", "nothing")
+
+    assert found == [head, None, blob, None, None]
+    # One, and one more after each exit.
+    assert [call for call in git_calls if call[0] == "cat-file"] == [
+        ["cat-file", "--batch-check"]
+    ] * 3
 
 
-def test_resolve_reads_a_fakes_answer_after_its_answer_for_the_name_sent_first() -> None:
+def test_resolve_reads_a_fakes_answers_after_its_answer_for_the_name_sent_first() -> None:
     git = FakeGit()
-    git.respond(["cat-file", "--batch-check"], f"{'0' * 40} missing\n{'a' * 40} commit 100\n")
+    answers = f"{'0' * 40} missing\n{'a' * 40} commit 100\nmain missing\n"
+    git.respond(["cat-file", "--batch-check"], answers)
 
-    assert git.resolve("HEAD") == "a" * 40
-    assert git.calls[0].input == b"0" * 40 + b"\nHEAD\n"
+    assert resolve(git, "HEAD", "main") == ["a" * 40, None]
+    assert git.calls[0].input == b"0" * 40 + b"\nHEAD\nmain\n"
+
+
+def test_resolve_raises_for_a_fakes_answer_to_more_names_than_it_sent() -> None:
+    git = FakeGit()
+    git.respond(["cat-file", "--batch-check"], f"{'0' * 40} missing\nHEAD missing\nx missing\n")
+
+    with pytest.raises(GitError, match="2 answers for 1 name"):
+        resolve(git, "HEAD")
 
 
 def test_resolve_gives_the_id_git_found_even_if_it_found_a_damaged_copy_first() -> None:
@@ -457,7 +484,7 @@ def test_resolve_gives_the_id_git_found_even_if_it_found_a_damaged_copy_first() 
         f"error: unable to unpack {'a' * 40} header\n",
     )
 
-    assert git.resolve("HEAD") == "a" * 40
+    assert resolve(git, "HEAD") == ["a" * 40]
 
 
 @pytest.mark.parametrize("stdout", [f"{'a' * 40} commit 100\n", ""])
@@ -470,7 +497,7 @@ def test_resolve_raises_for_a_fake_answer_without_one_for_the_name_sent_first(
     git.respond(["cat-file", "--batch-check"], stdout)
 
     with pytest.raises(GitError, match="all zeros"):
-        git.resolve("HEAD")
+        resolve(git, "HEAD")
 
 
 def test_resolve_raises_for_a_corrupt_object_rather_than_say_it_names_nothing(
@@ -478,23 +505,25 @@ def test_resolve_raises_for_a_corrupt_object_rather_than_say_it_names_nothing(
 ) -> None:
     # Loose, cat-file says the name is missing; packed, it exits.
     with pytest.raises(CorruptObjectError):
-        damaged_repo.resolve("HEAD~1")
+        resolve(damaged_repo, "main", "HEAD~1")
     with pytest.raises(CorruptObjectError):
-        damaged_repo.resolve("main^{tree}")
-    assert damaged_repo.resolve("main@{u}") is None
+        resolve(damaged_repo, "main^{tree}", "main")
+    assert resolve(damaged_repo, "main@{u}") == [None]
 
 
-def test_resolve_gives_none_for_a_name_that_isnt_one_line(repo: Git) -> None:
-    assert repo.resolve("HEAD\nHEAD") is None
-    assert repo.resolve("HEAD\r") is None
-    assert repo.resolve("HEAD\0") is None
-    assert repo.resolve("") is None
+def test_resolve_gives_none_for_a_name_that_isnt_one_line(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    found = resolve(repo, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
+
+    assert len(git_calls) == 1
+    assert found == [None, None, None, None, repo.run("rev-parse", "HEAD")]
 
 
 def test_resolve_takes_a_name_that_looks_like_an_option_as_a_name(repo: Git) -> None:
     repo.run("update-ref", "refs/tags/-x", "HEAD")
 
-    assert repo.resolve("-x") == repo.run("rev-parse", "HEAD")
+    assert resolve(repo, "-x") == [repo.run("rev-parse", "HEAD")]
 
 
 def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
@@ -504,7 +533,7 @@ def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
     git = Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)})
 
     with pytest.raises(NotARepositoryError):
-        git.resolve("HEAD")
+        resolve(git, "HEAD")
     assert len(git_calls) == 1
 
 
@@ -1106,17 +1135,19 @@ def make_sha256_repo_with_sha1_ids(directory: Path) -> None:
     git.run("commit", "--quiet", "--allow-empty", "-m", "first")
 
 
+def resolve_one(git: Git, name: str) -> str | None:
+    return resolve(git, name)[0]
+
+
 def resolve_with_cat_file(git: Git, name: str) -> str | None:
     with CatFile(git) as cat_file:
         return cat_file.resolve(name)
 
 
 @pytest.mark.needs_git(2, 46, reason="extensions.compatObjectFormat")
-@pytest.mark.parametrize(
-    "resolve", [Git.resolve, resolve_with_cat_file], ids=["resolve", "CatFile"]
-)
+@pytest.mark.parametrize("ask", [resolve_one, resolve_with_cat_file], ids=["resolve", "CatFile"])
 def test_object_id_length_is_the_repositorys_whatever_ids_were_read(
-    resolve: Callable[[Git, str], str | None], repo_templates: RepoTemplates, tmp_path: Path
+    ask: Callable[[Git, str], str | None], repo_templates: RepoTemplates, tmp_path: Path
 ) -> None:
     try:
         repo_templates.build("sha256 with sha1 ids", make_sha256_repo_with_sha1_ids)
@@ -1128,7 +1159,7 @@ def test_object_id_length_is_the_repositorys_whatever_ids_were_read(
     git = Git(repo_templates.copy("sha256 with sha1 ids", tmp_path / "copy") / "repo")
     sha1 = git.run("rev-parse", "--output-object-format=sha1", "HEAD")
 
-    assert resolve(git, sha1) == sha1  # git gives a SHA-1 id back for one
+    assert ask(git, sha1) == sha1  # git gives a SHA-1 id back for one
     assert git.object_id_length() == 64
 
 

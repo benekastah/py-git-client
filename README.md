@@ -59,6 +59,7 @@ from git_client import (
     hash_blobs,
     merge_file,
     refs,
+    resolve,
     update_refs,
 )
 
@@ -75,7 +76,9 @@ git.run("status", "--porcelain", strip=False)  # " M file\n": as git wrote it, n
 git.ok("merge-base", "--is-ancestor", "a", "b")  # True for exit 0, False for 1 (git's no)
 git.succeeds("merge-base", "--is-ancestor", "a", "b")  # the same, but False also if a or b
 # names nothing: True for exit 0, False for any other
-git.resolve("main@{upstream}")  # an object id, or None if it names nothing
+# An object id for each name, in order, or None for one that names nothing, from one git
+# (one more after each name git exits on, e.g. a branch's @{upstream} when it has none).
+head, upstream = resolve(git, "HEAD", "main@{upstream}")
 git.var("GIT_AUTHOR_IDENT")  # git's value, or None if no identity is set
 git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at the top;
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
@@ -423,7 +426,7 @@ commits), without an index:
 ```python
 from datetime import UTC, datetime
 
-from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, update_refs
+from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, resolve, update_refs
 from git_client import write_commit, write_trees
 
 git = Git("path/to/repo")
@@ -432,7 +435,7 @@ git = Git("path/to/repo")
 # id: one call for each depth, each writing that depth's trees for any number of commits.
 [src] = write_trees(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
 [top, empty] = write_trees(git, [[TreeEntry("040000", "tree", src, "src")], []])
-head = git.resolve("HEAD")
+[head] = resolve(git, "HEAD")
 assert head is not None
 commit = write_commit(
     git,
@@ -829,8 +832,8 @@ takes precedence over cached data.
 ### Reading only
 
 A tool that only reads can show that it does with a `ReadOnlyGit`, which takes the same
-arguments as `Git` and offers the library's fixed read operations: `resolve`, `var`, `prefix()`,
-`cdup()` and `object_id_length()`, and the functions that take one: `refs`, `config`,
+arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
+and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `config`,
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`, `line_changes`,
 `tree_entries`, `status`, `worktrees` and `CatFile`. It has no public way to run a command of
@@ -844,7 +847,7 @@ so it takes a `Git`, and raises `TypeError` for a `ReadOnlyGit`.
 
 ```python
 reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
-reader.resolve("HEAD")
+resolve(reader, "HEAD")
 refs(reader, "refs/heads/")
 with CatFile(reader) as cat_file:
     cat_file.resolve("main@{upstream}")
@@ -902,7 +905,7 @@ from git_client import Git, PerformanceRecorder
 recording = PerformanceRecorder()
 git = Git("path/to/repo", performance=recording)
 reader = git.read_only()
-reader.resolve("HEAD")
+resolve(reader, "HEAD")
 git.run("status", "--short")
 
 for event in recording.events:

@@ -16,14 +16,18 @@ from git_client.client import (
     Git,
     LinesUnfit,
     ReadOnlyGit,
+    Timeout,
     ask_where,
     ask_where_alone,
     asking,
+    batch_line,
     decode,
     encode,
     error_from,
     git_path_question,
+    local_object,
     location,
+    object_header,
     read_output,
     read_process,
     read_where,
@@ -34,7 +38,15 @@ from git_client.client import (
     where_command,
     where_questions,
 )
-from git_client.errors import GitError, UnknownRevisionError, WrongTypeError
+from git_client.errors import (
+    CORRUPT_OBJECT,
+    MISSING_OBJECT,
+    CorruptObjectError,
+    GitError,
+    MissingObjectError,
+    UnknownRevisionError,
+    WrongTypeError,
+)
 from git_client.performance import record_read
 
 # What patch_ids gives every command, against the user's config, which would drop patches
@@ -422,6 +434,73 @@ def _ahead_behind_alone(
         except WrongTypeError:  # e.g. a tag of a tree
             counts[ref.name] = None
     return counts
+
+
+# What resolve sends cat-file before the names, as CatFile does its first request: one git
+# answers rather than exits on, so having answered it, git can only exit on a name.
+_PROBE_LINE = b"0" * 40 + b"\n"
+
+
+@record_read("git")
+def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) -> list[str | None]:
+    """The id of the object each of `names` names, in order, as `CatFile.resolve` finds it, or
+    None for one that names nothing: as `git rev-parse --verify` finds it, but only if the
+    repository has that object (not for a full id it lacks, nor for a submodule's commit).
+    Raises CorruptObjectError if an object git reads for one is damaged, MissingObjectError if
+    it's in a partial clone that couldn't fetch it (from a Git: a ReadOnlyGit's gives None),
+    and GitError for another failure (e.g. NotARepositoryError). A native-enabled reader may
+    answer a full SHA-1 id in-process.
+
+    One `git cat-file --batch-check` for all the names the native reader didn't answer (none
+    for none), and one more for the names after each that git exits on rather than say it
+    names nothing (e.g. `@{u}` of a branch with no upstream). A FakeGit test responds to
+    `["cat-file", "--batch-check"]` with an answer for a name of all zeros (`<zeros> missing`),
+    which resolve sends first, then a line for each name."""
+    found: list[str | None] = [None] * len(names)
+    args = ("cat-file", "--batch-check")
+    asked: list[tuple[int, bytes]] = []  # the names cat-file is to answer, by index
+    for index, name in enumerate(names):
+        if (line := batch_line(name)) is None:
+            continue
+        if (local := local_object(git, name, args, timeout=timeout)) is not None:
+            found[index] = local.id
+        else:
+            asked.append((index, line))
+    while asked:
+        lines = _PROBE_LINE + b"".join(line for _, line in asked)
+        result = read_process(git, *args, capture_output=True, input=lines, timeout=timeout)
+        answered, *replies = result.stdout.split(b"\n")
+        if answered != _PROBE_LINE[:-1] + b" missing":
+            if not answered and result.returncode != 0:
+                # It exited as it started, as it does when it can't read the repository.
+                raise error_from(args, result)
+            # Not git's answer (e.g. a FakeGit's, made before resolve sent the names).
+            raise GitError(
+                args,
+                result.returncode,
+                f"cat-file answered {decode(answered)!r} for the name of all zeros sent first,"
+                " not that it's missing",
+            )
+        replies = replies[:-1]  # each ends with a newline
+        if len(replies) > len(asked):
+            raise GitError(
+                args,
+                result.returncode,
+                f"cat-file printed {len(replies)} answers for"
+                f" {len(asked)} name{'s' * (len(asked) != 1)}",
+            )
+        headers = [object_header(reply) for reply in replies]
+        for (index, _), header in zip(asked, headers, strict=False):
+            found[index] = None if header is None else header[0]
+        # Unless an object git read for a name it answered or exited on was damaged.
+        if None in headers or len(replies) < len(asked):
+            if CORRUPT_OBJECT.search(stderr := decode(result.stderr)):
+                raise CorruptObjectError(args, result.returncode, stderr)
+            if MISSING_OBJECT.search(stderr):
+                raise MissingObjectError(args, result.returncode, stderr)
+        # If it exited, it was on the name after its last answer, which names nothing.
+        asked = asked[len(replies) + 1 :]
+    return found
 
 
 @record_read("git")

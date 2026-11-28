@@ -14,6 +14,7 @@ from git_client import (
     WrongTypeError,
     commits,
     hash_blobs,
+    resolve,
     tree_entries,
     write_commit,
     write_trees,
@@ -136,7 +137,7 @@ def test_write_commit_writes_a_root_commit_with_identities_and_message_as_given(
 
 
 def test_write_commit_gives_parents_in_order(repo: Git) -> None:
-    first = repo.resolve("HEAD")
+    first = resolve(repo, "HEAD")[0]
     assert first is not None
     second = write_commit(repo, EMPTY_TREE, [first], "second")
     merge = write_commit(repo, "HEAD^{tree}", [second, first], "merge\n")
