@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 from collections.abc import Iterator, Sequence
-from typing import ClassVar, Self, cast
+from typing import ClassVar, Literal, Self, cast
 
 # How much of a command line a GitError's message shows: a long one (thousands of paths, say)
 # would bury what git said.
@@ -169,6 +169,82 @@ class ConflictError(GitError):
     """A rebase, merge, cherry-pick or revert stopped on a conflict."""
 
 
+class EmptyCherryPickError(GitError):
+    """A cherry-pick stopped because the commit it applies makes no change (it was empty, or
+    HEAD already has its change), for the user to skip it or commit it anyway (`git commit
+    --allow-empty`); or a commit refused in such a stopped cherry-pick, git saying the same.
+    Not a rebase's pick, of which git says the same but to skip it with `git rebase --skip`:
+    that's a plain GitError."""
+
+
+class UnmergedPathsError(GitError):
+    """git refused to start because the index has unmerged paths: a conflict not yet resolved,
+    which a stopped merge, cherry-pick, revert or rebase leaves, but also something that's no
+    operation (e.g. `git stash pop`'s conflict). So not an OperationInProgressError: the paths
+    are to be resolved (and added), or reset, where there may be nothing to `--continue` or
+    `--abort`."""
+
+
+type Operation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
+"""An operation that can stop and wait for the user, as OperationInProgressError names it."""
+
+
+class OperationInProgressError(GitError):
+    """git refused to start because an earlier operation hasn't finished: a merge, cherry-pick,
+    revert, rebase or `git am` stopped (on a conflict, say) and waiting for the user to
+    `--continue` or `--abort` it. `operation` is the one git names. A refusal for unmerged
+    paths alone is an UnmergedPathsError.
+
+    Not every write refuses: see the README's "Porcelain writes" for which do, and when."""
+
+    def __init__(
+        self, args: Sequence[str | bytes], returncode: int | None, stderr: str, stdout: str = ""
+    ) -> None:
+        super().__init__(args, returncode, stderr, stdout)
+        said = _IN_PROGRESS.search(stderr)
+        named = None if said is None else next((n for n in said.groups() if n), None)
+        # None only for a tool's own error, whose stderr git didn't write.
+        self.operation: Operation | None = None if named is None else _OPERATIONS[named]
+
+
+# What git names an operation in progress by, in the messages of _IN_PROGRESS.
+_OPERATIONS: dict[str, Operation] = {
+    "merge": "merge",
+    "merging": "merge",
+    "cherry-pick": "cherry-pick",
+    "cherry-picking": "cherry-pick",
+    "revert": "revert",
+    "reverting": "revert",
+    "rebase": "rebase",
+    "rebasing": "rebase",
+    "am": "am",
+}
+# What git says as it refuses to start while another operation is in progress, each group
+# naming it: merge's, commit --amend's, switch's, rebase's (of its own directories, then of
+# am's), and the sequencer's (cherry-pick and revert of several commits).
+_IN_PROGRESS = re.compile(
+    r"^fatal: You have not concluded your (merge|cherry-pick) \((?:MERGE|CHERRY_PICK)_HEAD exists"
+    r"|^fatal: You are in the middle of a (merge|cherry-pick) -- cannot amend\."
+    r"|^fatal: cannot switch branch (?:while (merging|cherry-picking|reverting|rebasing)"
+    r"|in the middle of an (am) session)"
+    r"|^fatal: It seems that there is already a (rebase)-(?:merge|apply) directory, and"
+    r"|^fatal: It looks like 'git (am)' is in progress\. Cannot rebase\."
+    r"|^error: (cherry-pick|revert) is already in progress",
+    re.MULTILINE,
+)
+# What git says of a cherry-pick with nothing to commit, then how to skip it (in a pick of
+# several commits too: git has advice for those, but gives the one for one commit). A rebase's
+# pick says the same, then to skip it with `git rebase --skip`.
+_EMPTY_CHERRY_PICK = re.compile(
+    r"^The previous cherry-pick is now empty, possibly due to conflict resolution\.(?s:.*?)"
+    r"^Otherwise, please use 'git cherry-pick --skip'",
+    re.MULTILINE,
+)
+# What merge, cherry-pick, revert and commit say as they refuse unmerged paths. (reset says
+# "in the middle of a merge" of those and of an unfinished merge alike: neither error.)
+_UNMERGED = re.compile(
+    r"^error: [\w-]+ is not possible because you have unmerged files\.", re.MULTILINE
+)
 # What git says (on stderr, but for a conflict: on stdout) for each failure, in the order
 # they're tried: a push to a remote that can't be reached is a RemoteError, say, and one that
 # stops a rebase on a conflict a ConflictError.
@@ -298,6 +374,9 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     (CorruptObjectError, CORRUPT_OBJECT),
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
+    (OperationInProgressError, _IN_PROGRESS),
+    (UnmergedPathsError, _UNMERGED),
+    (EmptyCherryPickError, _EMPTY_CHERRY_PICK),
     (
         UnknownRevisionError,
         # "ambiguous argument 'x': unknown revision or path not in the working tree", but not
