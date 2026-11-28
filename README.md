@@ -613,22 +613,26 @@ test responds to `["ls-remote"]`.
 
 `remotes` gives the URLs git fetches each remote from and pushes it to, as git rewrites them
 (`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from `git remote get-url --all`
-and `get-url --push --all`: two processes a remote, as git asks one at a time (`git remote -v`
-lists them all at once, but only each remote's first fetch URL).
+and `get-url --push --all`: a process for each remote and kind of URL asked for, as git asks
+one remote at a time (`git remote -v` lists them all at once, but only each remote's first
+fetch URL).
 
 ```python
 git = Git("path/to/repo")  # or a ReadOnlyGit
 # By name, in order: RemoteUrls(fetch=("git@github.com:me/repo.git",), push=(...)), each push
-# URL its pushurls, else its URLs.
-remotes(git, "origin")["origin"].push
-remotes(git)  # every remote of the repository, as `git remote` lists them (one more process)
+# URL its pushurls, else its URLs. Two processes; [] gives {}, with none.
+remotes(git, ["origin"])["origin"].push
+remotes(git, push_urls=False)  # every remote's fetch URLs (push=()): 1 + 1 a remote
+# Every remote's name, as `git remote` lists them, from that one process (URLs all ()).
+names = list(remotes(git, fetch_urls=False, push_urls=False))
 ```
 
 git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote named
 that the repository's own config doesn't name raises GitError: git ignores one set only in the
 global or system config, by `-c` or by the environment (which `fetch` and `remote_refs` take);
-with no names, such a remote, which `git remote` lists, is left out. A `FakeGit` test responds
-to `["remote"]` (for the names) and `["remote", "get-url"]`.
+with no names and URLs to ask, such a remote, which `git remote` lists, is left out (asking
+names alone keeps it). A `FakeGit` test responds to `["remote"]` (for the names) and
+`["remote", "get-url"]`.
 
 ### Branches
 

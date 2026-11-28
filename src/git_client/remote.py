@@ -283,7 +283,9 @@ def remote_refs(
 class RemoteUrls:
     """The URLs git fetches a remote from (`fetch`) and pushes it to (`push`: its pushurls,
     else its URLs), each as git rewrites it (url.<base>.insteadOf, and for a push URL that
-    isn't a pushurl, url.<base>.pushInsteadOf first), in the order its config gives them."""
+    isn't a pushurl, url.<base>.pushInsteadOf first), in the order its config gives them;
+    () for those `remotes` wasn't asked for (git gives at least one for a remote: with no URL,
+    its name)."""
 
     fetch: tuple[str, ...]
     push: tuple[str, ...]
@@ -295,35 +297,48 @@ _NO_SUCH_REMOTE = re.compile(r"^error: No such remote '", re.MULTILINE)
 
 @record_read("git")
 def remotes(
-    git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT
+    git: ReadOnlyGit,
+    names: Sequence[str] | None = None,
+    *,
+    fetch_urls: bool = True,
+    push_urls: bool = True,
+    timeout: Timeout = CLIENT_TIMEOUT,
 ) -> dict[str, RemoteUrls]:
-    """The URLs of each remote named, by name, in order; with no names, of each remote of the
-    repository (as `git remote` lists them), in git's order. For each, `git remote get-url
-    --all` and `git remote get-url --push --all`, two processes a remote, as git asks one at a
-    time (`git remote -v` lists all of them in one, but only each remote's first fetch URL);
-    with no names, one `git remote` before them. git prints a URL a line, as it is, so one
-    with a newline in it reads as two. A remote with no URL has its name, as git takes it for
-    one (a path).
+    """The URLs of each remote of `names`, by name, in order ({} for none, with no process);
+    with `names` None, of every remote `git remote` lists, in its order. The fetch URLs
+    unless not `fetch_urls`, from `git remote get-url --all`, and the push URLs unless not
+    `push_urls`, from `git remote get-url --push --all`: a process for each remote and kind
+    of URL, as git asks one remote at a time (`git remote -v` lists them all in one, but only
+    each remote's first fetch URL), and with `names` None, one `git remote` before them. So
+    with `names` None and neither kind, it's every remote's name from that one process. git
+    prints a URL a line, as it is, so one with a newline in it reads as two. A remote with no
+    URL has its name, as git takes it for one (a path).
 
     Raises GitError if git fails, e.g. for a remote named that the repository's own config
     doesn't name: get-url ignores one set only in the global or system config, by `-c` or by
-    the environment (which `fetch` and `remote_refs` take), so with no names, such a remote,
-    which `git remote` lists, is left out. A `FakeGit` test responds to `["remote"]` (for the
-    names) and `["remote", "get-url"]`."""
-    listed = not names
-    if listed:
-        names = tuple(_lines(decode(read_output(git, "remote", timeout=timeout))))
+    the environment (which `fetch` and `remote_refs` take), so with `names` None and URLs to
+    ask, such a remote, which `git remote` lists, is left out. Raises TypeError for a str as
+    `names`, and ValueError for names with neither kind of URL to ask. A `FakeGit` test
+    responds to `["remote"]` (for the names) and `["remote", "get-url"]`."""
+    if isinstance(names, str):  # a Sequence[str] too, but of one-letter names
+        raise TypeError(f"names is a sequence of remotes, not one: [{names!r}]")
+    if names is not None and not (fetch_urls or push_urls):
+        raise ValueError("remotes was given names, but no URLs to ask of them")
+    listed = names is None
+    if names is None:
+        names = _lines(decode(read_output(git, "remote", timeout=timeout)))
+    kinds = [push for push, asked in ((False, fetch_urls), (True, push_urls)) if asked]
     found: dict[str, RemoteUrls] = {}
     for name in dict.fromkeys(names):
-        urls: list[tuple[str, ...]] = []
-        for push in (False, True):
+        urls: dict[bool, tuple[str, ...]] = {False: (), True: ()}
+        for push in kinds:
             args = ("remote", "get-url", "--all", *(["--push"] if push else []), "--", name)
             result = read_process(git, *args, capture_output=True, timeout=timeout)
             if listed and result.returncode != 0 and _NO_SUCH_REMOTE.search(decode(result.stderr)):
                 break
-            urls.append(tuple(_lines(decode(stdout_of(args, result)))))
+            urls[push] = tuple(_lines(decode(stdout_of(args, result))))
         else:
-            found[name] = RemoteUrls(*urls)
+            found[name] = RemoteUrls(urls[False], urls[True])
     return found
 
 

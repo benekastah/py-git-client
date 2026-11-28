@@ -604,11 +604,27 @@ def test_remotes_are_the_urls_git_fetches_from_and_pushes_to(
     git = configured(repo, REWRITES)
     git_calls.clear()
 
-    assert remotes(git.read_only(), "b", "a") == {
+    assert remotes(git.read_only(), ["b", "a"]) == {
         "b": RemoteUrls(fetch=("ssh://fetch/host/b",), push=("ssh://fetch/other/b",)),
         "a": RemoteUrls(fetch=("ssh://fetch/host/a",), push=("ssh://push/a",)),
     }
     assert len(git_calls) == 4  # two for each: git asks one remote at a time
+
+
+def test_remotes_asks_only_the_urls_asked_for(repo: Git, git_calls: list[GitCall]) -> None:
+    git = configured(repo, REWRITES)
+    git_calls.clear()
+
+    assert remotes(git, ["b", "a"], push_urls=False) == {
+        "b": RemoteUrls(fetch=("ssh://fetch/host/b",), push=()),
+        "a": RemoteUrls(fetch=("ssh://fetch/host/a",), push=()),
+    }
+    assert remotes(git, ["b"], fetch_urls=False) == {
+        "b": RemoteUrls(fetch=(), push=("ssh://fetch/other/b",))
+    }
+    assert len(git_calls) == 3  # one for each remote and URL asked for
+    with pytest.raises(ValueError, match="no URLs"):
+        remotes(git, ["b"], fetch_urls=False, push_urls=False)
 
 
 def test_remotes_lists_every_url(repo: Git) -> None:
@@ -621,30 +637,64 @@ def test_remotes_lists_every_url(repo: Git) -> None:
     pushurl = p3
 """)  # fmt: skip
 
-    assert remotes(git, "r") == {"r": RemoteUrls(fetch=("a 1", "a2"), push=("p1", "p2", "p3"))}
+    assert remotes(git, ["r"]) == {"r": RemoteUrls(fetch=("a 1", "a2"), push=("p1", "p2", "p3"))}
 
 
-def test_remotes_of_no_names_are_every_remote_of_the_repository(
-    repo: Git, tmp_path: Path, git_calls: list[GitCall]
-) -> None:
-    # One only the global config names, which git remote lists but get-url refuses, is left
-    # out; one with no URL has its name, which git takes for a path.
+def remotes_elsewhere(repo: Git, tmp_path: Path) -> Git:
+    """A client of `repo` with REWRITES, a remote with no URL ("n o"), and, by config git
+    remote lists but get-url refuses, "g" in the global config and "cmd" in the environment's
+    (as `git -c` gives it)."""
     config = tmp_path / "global"
     config.write_text('[remote "g"]\n    url = https://host/g\n', encoding="utf-8")
     git = configured(repo, REWRITES + '[remote "n o"]\n    fetch = +refs/*:refs/*\n')
-    git = Git(git.directory, env={"GIT_CONFIG_GLOBAL": str(config)})
+    env = {
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "remote.cmd.url",
+        "GIT_CONFIG_VALUE_0": "https://host/cmd",
+    }
+    return Git(git.directory, env=env)
+
+
+def test_remotes_of_none_named_are_every_remote_get_url_takes(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    git = remotes_elsewhere(repo, tmp_path)
     git_calls.clear()
 
     found = remotes(git)
 
-    assert list(found) == ["a", "b", "n o"]
-    assert found["n o"] == RemoteUrls(fetch=("n o",), push=("n o",))
-    assert len(git_calls) == 1 + 2 * 3 + 1  # the names, each remote's, and g's refusal
+    assert list(found) == ["a", "b", "n o"]  # g and cmd left out
+    assert found["n o"] == RemoteUrls(fetch=("n o",), push=("n o",))  # its name: a path
+    assert len(git_calls) == 1 + 2 * 3 + 2  # the names, each remote's, and two refusals
     with pytest.raises(GitError, match="No such remote 'g'"):
-        remotes(git, "g")  # named: git's error
+        remotes(git, ["g"])  # named: git's error
 
 
-def test_remotes_of_no_names_raises_for_another_failure_of_get_url() -> None:
+def test_remotes_names_alone_are_every_remote_git_lists_from_one_process(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    git = remotes_elsewhere(repo, tmp_path)
+    git_calls.clear()
+
+    found = remotes(git.read_only(), fetch_urls=False, push_urls=False)
+
+    assert sorted(found) == ["a", "b", "cmd", "g", "n o"]
+    assert set(found.values()) == {RemoteUrls(fetch=(), push=())}
+    assert git_calls == [["remote"]]
+
+
+def test_remotes_of_no_names_given_is_empty_without_git(git_calls: list[GitCall]) -> None:
+    assert remotes(FakeGit(), []) == {}
+    assert git_calls == []
+
+
+def test_remotes_refuses_one_name_for_names() -> None:
+    with pytest.raises(TypeError, match="not one"):
+        remotes(FakeGit(), "origin")
+
+
+def test_remotes_raises_for_another_failure_of_get_url() -> None:
     git = FakeGit()
     git.respond(["remote", "get-url"], stderr="fatal: bad config line 1\n", returncode=128)
     git.respond(["remote"], "r\n")
@@ -659,7 +709,7 @@ def test_remotes_of_a_repository_with_none_is_empty(repo: Git) -> None:
 
 def test_remotes_of_no_remote_raises(repo: Git) -> None:
     with pytest.raises(GitError, match="No such remote '-r'"):
-        remotes(repo, "-r")
+        remotes(repo, ["-r"])
 
 
 # Names git takes that str.splitlines() would split: line and paragraph separators, and NEL.
@@ -701,4 +751,4 @@ def test_remote_refs_lists_refs_whose_names_splitlines_would_split(
 def test_remotes_keeps_a_url_that_splitlines_would_split(repo: Git) -> None:
     git = configured(repo, '[remote "r"]\n    url = https://host/a b\u0085c\n')
 
-    assert remotes(git, "r")["r"].fetch == ("https://host/a b\u0085c",)
+    assert remotes(git, ["r"])["r"].fetch == ("https://host/a b\u0085c",)
