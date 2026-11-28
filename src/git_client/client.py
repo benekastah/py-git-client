@@ -290,12 +290,19 @@ def _kill(process: subprocess.Popen[bytes], own_group: bool) -> None:
     process.kill()
 
 
-def _wait_for_exit(process: subprocess.Popen[bytes], seconds: float) -> None:
+def _wait_for_exit(
+    process: subprocess.Popen[bytes],
+    seconds: float,
+    others: Sequence[subprocess.Popen[bytes]] = (),
+) -> None:
     """Wait at most `seconds` for the process to exit, in short sleeps, so that an interrupt
     (e.g. a second Ctrl-C) ends the wait at once on every system: on Windows, Popen.wait
-    doesn't wake for Ctrl-C, but time.sleep does."""
+    doesn't wake for Ctrl-C, but time.sleep does. Polls `others` at each, so a performance
+    recorder sees each exit within a sleep of when it happens."""
     deadline = time.monotonic() + seconds
     while process.poll() is None and (left := deadline - time.monotonic()) > 0:
+        for other in others:
+            other.poll()
         time.sleep(min(left, 0.01))
 
 
@@ -485,9 +492,9 @@ def start_process(
     return subprocess.CompletedProcess(process.args, process.returncode, output, errors)
 
 
-# Set while Started starts git through popen: where git's stdout goes (a file), and whether
-# git gets a process group of its own (as start_process would give it, for the client's
-# timeout). None for a long-lived process.
+# Set while Started starts git through popen, till the first process starts (which takes
+# it): where git's stdout goes (a file), and whether git gets a process group of its own (as
+# start_process would give it, for the client's timeout). None for a long-lived process.
 _collecting: contextvars.ContextVar[tuple[IO[bytes], bool] | None] = contextvars.ContextVar(
     "_collecting", default=None
 )
@@ -495,9 +502,18 @@ _collecting: contextvars.ContextVar[tuple[IO[bytes], bool] | None] = contextvars
 
 def collecting_into() -> IO[bytes] | None:
     """While Started starts a process through `popen`, the file it wants git's stdout in (a
-    fake writes its answer there); else None."""
-    collecting = _collecting.get()
+    fake writes its answer there), for the first process asked; else None."""
+    collecting = _take_collecting()
     return None if collecting is None else collecting[0]
+
+
+def _take_collecting() -> tuple[IO[bytes], bool] | None:
+    """What Started set for the process it starts (see _collecting), leaving None, so only
+    the first process started inside its `popen` call is Started's."""
+    collecting = _collecting.get()
+    if collecting is not None:
+        _collecting.set(None)
+    return collecting
 
 
 def start_popen(
@@ -511,7 +527,7 @@ def start_popen(
     process starts, a ReadOnlyGit's and a Git's, and every one Started starts to collect
     later, reading /dev/null and writing to its file (git_calls wraps it)."""
     refuse_if_stopping(git, args)
-    collecting = _collecting.get()
+    collecting = _take_collecting()
     return open_git_process(
         command,
         git.performance,
@@ -535,18 +551,25 @@ class Started:
     one. Leaving its `with` block before the result stops it. For a caller that starts
     several independent processes, then collects each in turn: with `together`, an
     interrupt leaves it running for that caller to stop with the others (stop_together),
-    rather than one after another, each with its own grace.
+    rather than one after another, each with its own grace; `alongside` are the others,
+    which waiting for this one polls, so the client's `performance` recorder sees when each
+    exits, not when it's collected.
 
     It starts through the client's `popen` (its stderr a file; that its stdout goes to a
     file too and it reads /dev/null, start_popen knows from Started), so a Git subclass that
     overrides `popen`, git_calls and the client's `performance` recorder (each process's
-    start and observed exit) see it, and FakeGit answers it from its responses."""
+    start and observed exit) see it, and FakeGit answers it from its responses. Started's
+    process must be the first that `popen` starts: an override that starts another before
+    it calls the base `popen` gives that one Started's file and /dev/null."""
 
-    def __init__(self, git: Git, *args: Arg, together: bool = False) -> None:
+    def __init__(
+        self, git: Git, *args: Arg, together: bool = False, alongside: Sequence[Started] = ()
+    ) -> None:
         import tempfile  # here: importing it takes milliseconds every tool would pay
 
         self._args = args
         self._together = together
+        self._alongside = alongside
         self._own_group = _own_process_group(git.timeout, git.process_groups)
         self._deadline = None if git.timeout is None else time.monotonic() + git.timeout
         # Closed in __exit__, or here if git doesn't start.
@@ -583,7 +606,8 @@ class Started:
             remaining = math.inf if self._deadline is None else self._deadline - time.monotonic()
             try:
                 # In short sleeps, as _stop waits, so Ctrl-C ends it at once on Windows too.
-                _wait_for_exit(process, remaining)
+                others = [started._running for started in self._alongside]
+                _wait_for_exit(process, remaining, others)
                 if process.poll() is None:
                     raise subprocess.TimeoutExpired(process.args, remaining)
             except subprocess.TimeoutExpired:

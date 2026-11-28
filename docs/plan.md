@@ -103,8 +103,11 @@ inputs haven't run (its resources aren't known yet).
   The round's nodes that hadn't finished are `interrupted` in `Plan.state()`: what they did
   is unknown (a push may have updated the remote, wholly or in part), so the irreversible
   ones count in `irreversible`; a retry runs them again.
-- **Observing.** The client's `PerformanceRecorder` records each process's start and exit;
-  `git_calls` counts them; a `Git` subclass overriding `popen` sees each start. `FakeGit`
+- **Observing.** The client's `PerformanceRecorder` records each process's start and exit
+  (within 10 ms: waiting for one process polls the round's others, so one collected after a
+  slower one still ends when it exited); `git_calls` counts them; a `Git` subclass
+  overriding `popen` sees each start (the plan's process must be the first its `popen`
+  starts). `FakeGit`
   answers a plan's processes from its responses, so a project can unit-test its plans.
 - **Scheduling.** Finding the order with the fewest git processes is a combinatorial
   optimization, NP-hard in general. The rounds are a greedy heuristic: they get the large

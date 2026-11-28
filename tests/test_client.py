@@ -5,10 +5,10 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, override
 
 import pytest
 
@@ -37,7 +37,7 @@ from git_client import (
     printable,
     resolve,
 )
-from git_client.client import Started
+from git_client.client import EnvValue, Started
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 
@@ -1212,6 +1212,34 @@ def test_a_started_process_reads_nothing_on_its_stdin(repo: Git) -> None:
         result = started.result()
 
     assert result.stdout.strip() == repo.run("hash-object", "--stdin", input="").encode()
+
+
+def test_only_the_first_process_a_popen_starts_is_the_started_one(repo: Git) -> None:
+    also: list[subprocess.Popen[bytes]] = []
+
+    class AlsoStarting(Git):
+        """A Git whose popen starts a long-lived cat-file after each process it starts."""
+
+        @override
+        def popen(
+            self,
+            *args: Arg,
+            env: Mapping[str, EnvValue] | None = None,
+            stderr: int | IO[bytes] = subprocess.DEVNULL,
+        ) -> subprocess.Popen[bytes]:
+            process = super().popen(*args, env=env, stderr=stderr)
+            also.append(super().popen("cat-file", "--batch-command"))
+            return process
+
+    with Started(AlsoStarting(repo.directory, timeout=5), "rev-parse", "HEAD") as started:
+        result = started.result()
+
+    assert result.stdout.strip() == repo.run("rev-parse", "HEAD").encode()
+    [cat_file] = also
+    assert cat_file.stdin is not None and cat_file.stdout is not None  # its own pipes
+    cat_file.stdin.close()
+    cat_file.wait()
+    cat_file.stdout.close()
 
 
 def test_a_started_process_running_past_its_deadline_is_stopped(repo: Git) -> None:

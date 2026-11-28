@@ -475,7 +475,7 @@ class Plan:
         """Start git with `args` for a node's execute_group, to collect later (Started),
         through the plan's client: on Ctrl-C, the plan stops every process it started this
         way, together."""
-        started = Started(self.git, *args, together=True)
+        started = Started(self.git, *args, together=True, alongside=self._started)
         self._started.append(started)
         return started
 

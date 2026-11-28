@@ -219,6 +219,29 @@ def test_a_performance_recorder_sees_each_plan_process_start_and_end(remotes: Gi
     assert all(event.end is not None and not event.persistent for event in processes)
 
 
+def test_a_plan_process_collected_after_a_slower_one_ends_when_it_exits(remotes: Git) -> None:
+    # The quick push to mirror is collected after the slow one to origin, but its exit is
+    # recorded when it exits.
+    hook = Path(remotes.directory) / ".git" / "hooks" / "pre-push"
+    hook.write_text('#!/bin/sh\ncase "$1" in origin) sleep 0.5;; esac\n', encoding="utf-8")
+    hook.chmod(0o755)
+    recorder = PerformanceRecorder()
+    plan = Plan(Git(remotes.directory, performance=recorder))
+    plan.add(ConfigValue("x.y"))  # its read tells the plan the pushes may run together
+    plan.add(Push("origin", "a"))
+    plan.add(Push("mirror", "b"))
+
+    plan.execute()
+
+    ends = {
+        remote: event.end
+        for event in recorder.events
+        for remote in ("origin", "mirror")
+        if remote in event.args and event.end is not None
+    }
+    assert ends["mirror"] < ends["origin"] - 0.25
+
+
 @pytest.mark.parametrize("safe_hooks", [True, False])
 def test_a_node_that_runs_hooks_is_a_barrier_unless_hooks_are_safe(
     remotes: Git, git_calls: list[GitCall], safe_hooks: bool
