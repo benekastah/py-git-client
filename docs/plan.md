@@ -204,6 +204,18 @@ family adds a scenario at least; a change that lowers a threshold says why.
   make it unsound), **dead-write elimination** (git performs both writes), reducing two
   pushes of one ref to the last, and cancelling writes.
 
+## Planned: threads (not decided)
+
+Whether a thread would ever save anything, decided by the costs (`thread_start_cost` in
+`plan/cost.py`, reserved for it): a thread pays only where the blocking in-process work it
+overlaps weighs more than starting it. For independent blocking operations in-process (pygit2
+reads and writes that release the GIL, large disk reads), the saving is the sum of their
+costs less the largest, which must exceed `thread_start_cost` for each thread added. Never a
+thread to wait on a git process: processes already run at once once started (start all,
+collect in turn), and in-process work runs in the calling thread while they do. Pure-Python
+parsing doesn't overlap under the GIL: only calls that release it do, so measure pygit2's
+first.
+
 ## Planned: undo (design only, not implemented)
 
 Undo is optional, and costs extra reads, so it's opt-in (`Plan(undo=...)`, or per node). A

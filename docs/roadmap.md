@@ -12,3 +12,7 @@ is done, remove it in the same change. What's wrong with what's built is in
   rev-list --left-right --count` per branch that tracks a local branch (rare), each against
   its own base (`<remote>/<branch>`, which git's `%(push)` names only under some
   `push.default`s); one process for several pairs would replace them.
+- **Whether a plan should use threads.** Decide by the costs ([plan.md](plan.md), Planned:
+  threads): a thread pays only where the blocking in-process work it overlaps (pygit2 calls
+  that release the GIL, large disk reads: measure them first) weighs more than starting it;
+  never for waiting on a git process, which already runs at once.

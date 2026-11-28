@@ -19,6 +19,14 @@ disk_io_cost: dict[str, int] = {
 }
 """One small ordinary disk read in-process (pygit2), by system."""
 
+thread_start_cost: dict[str, int] = {
+    "linux": 60_000,  # unmeasured
+    "macos": 80_000,  # unmeasured
+    "windows": 120_000,  # unmeasured
+}
+"""Starting one Python thread and getting it running, by system: used by nothing yet,
+reserved for deciding whether a thread would pay (see docs/plan.md, Planned: threads)."""
+
 node_base_cost = 100
 """What every node weighs besides: a Python-level operation, about 100 ns."""
 
