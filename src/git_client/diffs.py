@@ -37,7 +37,8 @@ _NOT_A_TREE = re.compile(r"^fatal: not a tree object$", re.MULTILINE)
 # A numstat entry's counts, before its path ("-" for a binary file's).
 _NUMSTAT = re.compile(rb"([0-9]+|-)\t([0-9]+|-)\t")
 # Where a file's part of a patch starts: no other line of a patch starts so (each line of a
-# file's content starts with " ", "+", "-" or "\\", and a binary patch's hold no space).
+# file's content starts with " ", "+", "-" or "\\", as diff.suppressBlankEmpty is off, and a
+# binary patch's hold no space).
 _PATCH_PART = re.compile(rb"^diff --git ", re.MULTILINE)
 
 
@@ -169,8 +170,10 @@ def patches(
     - `binary`: a binary file's patch as `git apply` takes it (`--binary`), not "Binary files
       ... differ".
 
-    diff-tree reads no diff config that changes the patch but `diff.renameLimit`; a file's
-    attributes (e.g. `binary`, `-diff`) apply."""
+    No diff config changes the patch but `diff.renameLimit`: diff-tree reads only that,
+    `diff.suppressBlankEmpty` and `core.quotePath`, which the library overrides. The attributes
+    git reads (the worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`,
+    not the diffed trees') apply, e.g. `binary` or `-diff`."""
     switches = ["--raw", "--numstat", "-p", "--full-index", f"-U{context}"]
     output = _diff_tree(
         git,
@@ -299,7 +302,10 @@ def _diff_tree(
             # Two trees' line; git prints it back as their header, ended by a newline.
             lines.append(next(ids) + b" " + next(ids))
             headers.append(lines[-1] + b"\n")
+    # The config diff-tree reads that changes a patch: a blank line of context with no " "
+    # before it, and a path with a byte past ASCII unquoted.
     args = (
+        *("-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true"),
         "diff-tree",
         "--stdin",
         "-z",

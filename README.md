@@ -402,8 +402,10 @@ which is dropped. All three also take `ignore_submodules=True`, to leave out sub
 changes, and `pathspecs`, git's pathspecs as a user types them (from the client's directory,
 with wildcards and magic). A file that becomes a symlink or a submodule, or the reverse, has
 status `T`; one that becomes a directory, or the reverse, is deleted and its new form added. No
-other diff config changes what git reports (not `diff.noprefix` or `diff.context`), but a
-file's attributes (e.g. `binary`, `-diff`) apply to its patch. A name that is empty or holds a
+other diff config changes what git reports (not `diff.noprefix` or `diff.context`; the library
+overrides `diff.suppressBlankEmpty` and `core.quotePath`), but the attributes git reads (the
+worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not the diffed trees'),
+e.g. `binary` or `-diff`, apply to a file's patch. A name that is empty or holds a
 newline, a carriage return or a NUL raises ValueError; one that names nothing,
 `UnknownRevisionError`; one that names what isn't a commit (in a pair, a tree),
 `WrongTypeError`. As they use a `CatFile`, a `FakeGit` can't answer them (it raises
