@@ -93,6 +93,9 @@ def make_stopped(directory: Path) -> None:
     _fails(worktree("rebasing", "b"), "rebase", "main")
     _fails(worktree("rebasing-apply", "b"), "rebase", "--apply", "main")
     rebase(worktree("editing", "c"), "main", stop_at=[git.run("rev-parse", "c~1")])
+    splitting = worktree("splitting", "c")
+    rebase(splitting, "main", stop_at=[git.run("rev-parse", "c~1")])
+    splitting.run("reset", "--quiet", "HEAD^")
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
     _fails(worktree("applying"), "am", str(patch))
@@ -120,6 +123,7 @@ STATES: list[tuple[str, State, set[InProgress]]] = [
     ("rebasing", State.REBASE_INTERACTIVE, {"rebase"}),
     ("rebasing-apply", State.REBASE, {"rebase"}),
     ("editing", State.REBASE_INTERACTIVE, {"rebase"}),
+    ("splitting", State.REBASE_INTERACTIVE, {"rebase"}),
     ("executing", State.REBASE_INTERACTIVE, {"rebase"}),
     ("merging-in-rebase", State.REBASE_INTERACTIVE, {"rebase", "merge"}),
     ("applying", State.APPLY_MAILBOX, {"am"}),
@@ -291,6 +295,19 @@ def test_repository_state_reads_the_git_dir_the_environment_names(
     assert repository_state(git) == State.MERGE
 
 
+@pytest.mark.parametrize("value", ["missing", ""])
+def test_a_git_dir_that_is_no_repository_is_not_a_repository(
+    stopped: Callable[[str], ReadOnlyGit], value: str
+) -> None:
+    # As for git status under the same GIT_DIR.
+    git = ReadOnlyGit(stopped("repo").directory, env={"GIT_DIR": value})
+    with pytest.raises(NotARepositoryError):
+        operations_in_progress(git)
+    with pytest.raises(NotARepositoryError) as raised:
+        repository_state(git)
+    assert raised.value.command == []
+
+
 @pytest.mark.parametrize("name", ["GIT_COMMON_DIR", "GIT_WORK_TREE"])
 def test_repository_state_refuses_a_repository_the_environment_otherwise_names(
     stopped: Callable[[str], ReadOnlyGit], name: str
@@ -316,6 +333,7 @@ def test_a_repository_libgit2_cannot_open_raises_a_git_error(
     with pytest.raises(GitError, match="libgit2 can't read this repository") as raised:
         repository_state(git)
     assert type(raised.value) is GitError
+    assert raised.value.command == []
 
 
 def test_status_short_and_branch_do_not_change_what_git_status_says(

@@ -170,9 +170,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   CHERRYPICK_SEQUENCE, REBASE_INTERACTIVE, ...: libgit2's names), in-process, with no git
   started. It misses a cherry-pick or revert of several commits that git keeps only in its
   sequencer state (stopped by a file in the way of the first commit, or a conflict committed
-  with `git commit`), and gives one state at a time. `operations_in_progress(git)` gives the set of operations ("merge",
-  "cherry-pick", "revert", "rebase", "am", "bisect") one `git status` says are in progress,
-  as git itself sees them, those included. `no_operation_in_progress(git)` raises
+  with `git commit`), and gives one state at a time. `operations_in_progress(git)` gives the
+  set of operations ("merge", "cherry-pick", "revert", "rebase", "am", "bisect") one `git
+  status` says are in progress, as git itself sees them, those included. `no_operation_in_progress(git)` raises
   `OperationInProgressError` for the first of them (rebase, am, cherry-pick, revert, merge;
   not a bisect alone), whose message is then "a rebase is in progress", not a git failure's
   (`OperationInProgressError` takes `operation=`, and `GitError` a `message=` of its own).

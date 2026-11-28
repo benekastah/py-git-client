@@ -160,6 +160,9 @@ def read_repository_state(directory: str, env: Mapping[str, str | bytes]) -> str
     try:
         if git_dir is not None:
             path = os.path.join(directory, os.fsdecode(git_dir))
+            # An empty or missing one is no repository, as for git.
+            if not git_dir or not os.path.exists(path):
+                return None
         else:
             ceilings = env.get(
                 "GIT_CEILING_DIRECTORIES", os.environ.get("GIT_CEILING_DIRECTORIES", "")
@@ -170,8 +173,5 @@ def read_repository_state(directory: str, env: Mapping[str, str | bytes]) -> str
         return pygit2.Repository(path).state().name
     except (pygit2.GitError, pygit2.InvalidError) as error:
         raise GitError(
-            ("repository_state",),
-            None,
-            str(error),
-            message=f"libgit2 can't read this repository: {error}",
+            (), None, str(error), message=f"libgit2 can't read this repository: {error}"
         ) from error
