@@ -228,6 +228,31 @@ def test_refs_reads_where_each_branch_fetches_from_and_pushes_to(tracking: Git) 
     assert (tag.upstream_remote, tag.push, tag.push_track) == ("", "", None)
 
 
+def test_refs_reads_each_refs_and_upstreams_short_name_as_git_shortens_it(
+    tracking: Git,
+) -> None:
+    tracking.run("branch", "--quiet", "--track", "v1", "topic")  # named like a tag
+    tracking.run("branch", "--quiet", "--set-upstream-to", "refs/heads/v1", "main")
+
+    found = refs(tracking, short_names=True)
+
+    shortened = {ref.short_name: ref.upstream_short_name for ref in found.values()}
+    assert shortened == {
+        "main": "heads/v1",  # unambiguous, unlike "v1"
+        "synced": "main",
+        "ahead": "main",
+        "behind": "main",
+        "topic": "main",
+        "gone": "origin/gone",
+        "heads/v1": "topic",
+        "origin/topic": "",
+        "tags/v1": "",
+        "tree": "",
+    }
+    unasked = refs(tracking, "refs/heads/main")["refs/heads/main"]
+    assert (unasked.short_name, unasked.upstream_short_name) == (None, None)
+
+
 def test_refs_reads_each_commits_committer_date(tracking: Git) -> None:
     found = refs(tracking, "refs/heads/main", "refs/tags/v1", dates=True)
 

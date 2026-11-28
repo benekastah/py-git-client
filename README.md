@@ -126,6 +126,9 @@ for ref in refs(git, "refs/heads/").values():
 both = refs(git, "refs/heads/", track=True, push_track=True, remotes=True, dates=True)
 counted = refs(git, "refs/heads/", ahead_behind="refs/heads/main")
 print(both["refs/heads/main"].track, counted["refs/heads/a"].ahead_behind)  # Track(), (0, 0)
+# For showing, each name and its upstream's ("" if none) as git shortens them: "main",
+# "origin/main", or "heads/v1" where a tag is named v1 too.
+shown = refs(git, "refs/heads/", short_names=True)["refs/heads/main"].short_name  # "main"
 # for-each-ref's filters (contains, no_contains, merged, no_merged, points_at) and order:
 # the branches main has, newest first, then by name; the first 10.
 done = refs(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
