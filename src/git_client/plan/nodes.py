@@ -80,7 +80,8 @@ class Node[T]:
     """Whether running the node starts a git process (see plan.cost)."""
 
     does_io: ClassVar[bool] = False
-    """Whether running the node reads or writes the disk in-process (pygit2)."""
+    """Whether running the node reads or writes the disk in-process (pygit2): reserved, False
+    for every node until the planned native reads become nodes (see plan.cost)."""
 
     reported: ClassVar[bool] = True
     """Whether PlanState lists the node (not a Value, done from the start)."""

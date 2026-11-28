@@ -17,7 +17,8 @@ disk_io_cost: dict[str, int] = {
     "macos": 50_000,  # unmeasured
     "windows": 100_000,  # unmeasured
 }
-"""One small ordinary disk read in-process (pygit2), by system."""
+"""One small ordinary disk read in-process (pygit2), by system: reserved, as no node does
+in-process I/O yet (Node.does_io), until the planned native reads become nodes."""
 
 thread_start_cost: dict[str, int] = {
     "linux": 60_000,  # unmeasured

@@ -125,9 +125,12 @@ each member's I/O and base (`Node.group_cost`). The weights, by system, are name
   `git rev-parse HEAD` 1.0 ms, `for-each-ref` 2 ms), 5,000,000 on macOS (4-7 ms), 24,000,000 on
   Windows (about 24 ms on GitHub's runners);
 - `disk_io_cost`, one small ordinary disk read in-process (pygit2): 20,000 on Linux, 50,000 on
-  macOS, 100,000 on Windows, all unmeasured;
-- `node_base_cost`, a Python-level operation: 100. (The maintainer asked for "+1"; in
-  nanoseconds a node's own work is about 100.)
+  macOS, 100,000 on Windows, all unmeasured. Reserved: no node does in-process I/O yet
+  (`Node.does_io` is False for each), so it, and the tests' spawn:io profiles, weigh nothing
+  until the planned native reads (pygit2) become nodes;
+- `node_base_cost`, a node's own Python-level work: 100;
+- `thread_start_cost`: reserved, used by nothing until threads are decided (see Planned:
+  threads).
 
 They are placeholders, to calibrate from measured durations of each kind of node
 (`PerformanceRecorder`). A plan's cost is a sum: starting a process is CPU-bound, so starting
