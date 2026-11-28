@@ -61,7 +61,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `core.quotePath=false` for the paths git quotes, under `diff.suppressBlankEmpty=true`, and
   for a merge in a `first_parent` walk (which has no patch now): a tool that kept ids from an
   earlier version computes them again. A `FakeGit` test responds to `["-c",
-  "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "log"]`.
+  "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true", "log"]`.
 - `patch_ids` gives every patch `-M --inter-hunk-context=0 --diff-algorithm=myers
   --submodule=short` and 3 lines of context (unless a spec asks for others), and a root
   commit's patch too, so `diff.renames`, `diff.context`, `diff.interHunkContext`,

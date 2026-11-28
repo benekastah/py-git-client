@@ -41,6 +41,12 @@ _NUMSTAT = re.compile(rb"([0-9]+|-)\t([0-9]+|-)\t")
 # binary patch's hold no space).
 _PATCH_PART = re.compile(rb"^diff --git ", re.MULTILINE)
 
+PATCH_CONFIG = ("-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true")
+"""What git gets before each command that prints patches (`diff-tree`, `log -p`), against the
+config it reads that changes a patch, and so its id: a blank line of context printed as an
+empty line, with no " " before it (which patch-id doesn't count as the hunk's, so it hashes the
+next file's header in), and a path with a byte past ASCII unquoted."""
+
 
 @dataclass(frozen=True)
 class TreeChange:
@@ -242,11 +248,7 @@ class _Output:
         if self.output[at : at + 1] != b"\0":
             self.fail(f"no empty field before a patch at {at}")
         at += 1
-        # A patch ends with a newline (git ends each line with one), so the next header
-        # starts a line, as no line of a patch starts so.
-        end = len(self.output) if following is None else self.output.find(b"\n" + following, at) + 1
-        if end == 0:
-            self.fail(f"no next header {following!r} after a patch at {at}")
+        end = self.patch_end(at, following)
         patch = self.output[at:end]
         starts = [part.start() for part in _PATCH_PART.finditer(patch)]
         types = sum(change.status == "T" for change in changes)
@@ -262,6 +264,24 @@ class _Output:
             found.append(FilePatch(change, count.added, count.removed, patch[start:stop]))
             start = stop
         return found, end
+
+    def patch_end(self, at: int, following: bytes | None) -> int:
+        """Where the patch from `at` ends: at the next diff's header, `following` (None for
+        the end of the output). A patch ends with a newline (git ends each line with one), so
+        the next header starts a line, as no line of a patch starts so; it's looked for from
+        `at - 1`, for an empty patch right after a header's newline. Raises GitError if it
+        isn't there."""
+        if following is None:
+            return len(self.output)
+        end = self.output.find(b"\n" + following, at - 1) + 1
+        if end == 0:
+            self.fail(f"no next header {following!r} after a patch at {at}")
+        return end
+
+    def texts(self, at: int, following: bytes | None) -> tuple[bytes, int]:
+        """A diff's output as it is, from `at` to the next diff's header, and where it ends."""
+        end = self.patch_end(at, following)
+        return self.output[at:end], end
 
     def fail(self, what: str) -> NoReturn:
         raise GitError(self.args, 0, f"diff-tree printed {what}\n{self.stderr}".rstrip())
@@ -289,10 +309,8 @@ def _diff_tree(
         line + (b"\0" if isinstance(diff, str) else b"\n")
         for diff, line in zip(diffs, lines, strict=True)
     ]
-    # The config diff-tree reads that changes a patch: a blank line of context with no " "
-    # before it, and a path with a byte past ASCII unquoted.
     args = (
-        *("-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true"),
+        *PATCH_CONFIG,
         "diff-tree",
         "--stdin",
         "-z",
@@ -312,6 +330,22 @@ def _diff_tree(
     input = b"".join(line + b"\n" for line in lines)
     result = read_process(git, *args, capture_output=True, input=input, env=env, timeout=timeout)
     return _Output(stdout_of(args, result), headers, args, decode(result.stderr))
+
+
+def diff_tree_texts(
+    git: ReadOnlyGit, lines: Sequence[bytes], options: Sequence[str], timeout: Timeout
+) -> list[bytes]:
+    """What one `git diff-tree --stdin` with `options` (without -z) prints for each of `lines`
+    (from diff_tree_lines), after the header it prints back, with PATCH_CONFIG. Raises
+    GitError where a header isn't where it should be."""
+    args = (*PATCH_CONFIG, "diff-tree", "--stdin", "--root", "--always", *options)
+    input = b"".join(line + b"\n" for line in lines)
+    result = read_process(git, *args, capture_output=True, input=input, timeout=timeout)
+    # Each header is the line given, ended by a newline.
+    output = _Output(
+        stdout_of(args, result), [line + b"\n" for line in lines], args, decode(result.stderr)
+    )
+    return output.parts(output.texts)
 
 
 def diff_tree_lines(git: ReadOnlyGit, diffs: Sequence[Diff]) -> list[bytes]:

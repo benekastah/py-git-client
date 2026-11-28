@@ -36,12 +36,10 @@ from git_client import (
     update_refs,
 )
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
+from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, RepoTemplates
 
 ZEROS = "0" * 40
-
-# What git gets before each command printing patches for patch_ids (see FakeGit tests).
-PATCH_CONFIG = ["-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false"]
 
 
 def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
@@ -771,7 +769,7 @@ def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
 
     monkeypatch.setattr(git_client.diffs, "_resolve", resolve)
     git = FakeGit(object_id_length=40)
-    git.respond(PATCH_CONFIG + ["diff-tree"], output)
+    git.respond([*PATCH_CONFIG, "diff-tree"], output)
 
     with pytest.raises(GitError, match="diff-tree printed"):
         patch_ids(git, [DiffPatch(("a", "b")), DiffPatch("c")])
@@ -787,7 +785,7 @@ def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
 )
 def test_patch_ids_raises_for_patch_id_output_git_doesnt_document(output: bytes) -> None:
     git = FakeGit(object_id_length=40)
-    git.respond(PATCH_CONFIG + ["log"], b"")
+    git.respond([*PATCH_CONFIG, "log"], b"")
     git.respond(["patch-id"], output)
 
     with pytest.raises(GitError, match="patch-id"):

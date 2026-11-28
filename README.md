@@ -468,8 +468,8 @@ algorithm and no textconv, none for a merge, and a walk is the one `commits` tak
 are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
 commit, a diff of it, and a reversed revert of it. Attributes still apply (a file marked
 `binary` or `-diff`, in `.gitattributes` or `core.attributesFile`, is hashed by its blobs' ids).
-A `FakeGit` test of `CommitPatches` responds to `["-c", "core.quotePath=true", "-c",
-"diff.suppressBlankEmpty=false", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
+A `FakeGit` test of `CommitPatches` responds to `["-c", "diff.suppressBlankEmpty=false", "-c",
+"core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
 real repository, as `changed_paths` does.
 
 ### Blame

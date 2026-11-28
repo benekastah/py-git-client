@@ -34,7 +34,7 @@ from git_client.client import (
     where_command,
     where_questions,
 )
-from git_client.diffs import Diff, diff_tree_lines
+from git_client.diffs import PATCH_CONFIG, Diff, diff_tree_lines, diff_tree_texts
 from git_client.errors import GitError, UnknownRevisionError, WrongTypeError
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
@@ -58,12 +58,6 @@ _PATCH_SETTINGS = (
     # as core.abbrev (or the repository's size) says.
     "--full-index",
 )
-
-# What git gets before `log` and `diff-tree`, against config that changes how a patch is
-# printed, and so its id: each path quoted as git quotes it by default (core.quotePath), and a
-# blank line of context as a space (diff.suppressBlankEmpty prints an empty line, which
-# patch-id doesn't count as one of the hunk's, so it hashes the next file's header in).
-_PATCH_CONFIG = ("-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false")
 
 # What `log -p` gets besides: no gpg run on each commit (log.showSignature), each commit's full
 # id at the start of a line, where patch-id looks for it (log.abbrevCommit, format.pretty), a
@@ -705,7 +699,7 @@ def patch_ids(
             walk, input, env = walk_arguments(spec.revisions)
             settings = _diff_settings(spec.reverse, spec.context)
             full_diff = ["--full-diff"] if spec.full_diff else []
-            log = (*_PATCH_CONFIG, "log", *settings, *_LOG_SETTINGS, *full_diff, *walk)
+            log = (*PATCH_CONFIG, "log", *settings, *_LOG_SETTINGS, *full_diff, *walk)
             pieces.append(read_output(git, *log, input=input, env=env, timeout=timeout))
         pieces.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}".encode())
     args = ("patch-id", "--stable")
@@ -736,36 +730,12 @@ def _diff_patches(
         groups.setdefault((spec.reverse, spec.context), []).append(i)
     patches = [b""] * len(specs)
     for (reverse, context), group in groups.items():
-        args = (*_PATCH_CONFIG, "diff-tree", "--stdin", "--root", "--always")
-        args += _diff_settings(reverse, context)
-        input = b"".join(lines[i] + b"\n" for i in group)
-        output = read_output(git, *args, input=input, timeout=timeout)
-        # Each diff's header is its line (see diff_tree_lines), with a newline.
-        headers = [lines[i] + b"\n" for i in group]
-        for i, patch in zip(group, _split_at(output, headers, args), strict=True):
+        settings = _diff_settings(reverse, context)
+        texts = diff_tree_texts(git, [lines[i] for i in group], settings, timeout)
+        for i, patch in zip(group, texts, strict=True):
             commit = decode(lines[i]) if isinstance(specs[i].diff, str) else "0" * length
             patches[i] = f"commit {commit}\n".encode() + patch
     return patches
-
-
-def _split_at(output: bytes, headers: list[bytes], args: Sequence[str]) -> list[bytes]:
-    """What comes after each of `headers` in `output`, up to the next, where each starts a line
-    (as no line of a patch can be one: each starts with a space, a +, a -, or a word). Raises
-    GitError where one isn't."""
-    found: list[bytes] = []
-    at = 0
-    for i, header in enumerate(headers):
-        if not output.startswith(header, at):
-            raise GitError(args, 0, f"diff-tree printed no {header!r} at {output[at:][:100]!r}")
-        start = at + len(header)
-        if i + 1 == len(headers):
-            at = len(output)
-        else:
-            # The next header's line, looked for from the newline ending this one, for a diff
-            # that printed nothing. If it isn't there, the next check fails, at the end.
-            at = output.find(b"\n" + headers[i + 1], start - 1) + 1 or len(output)
-        found.append(output[start:at])
-    return found
 
 
 def hash_blobs(git: Git, contents: Sequence[bytes]) -> list[str]:
