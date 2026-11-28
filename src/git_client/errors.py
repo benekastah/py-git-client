@@ -177,6 +177,14 @@ class EmptyCherryPickError(GitError):
     that's a plain GitError."""
 
 
+class UnmergedPathsError(GitError):
+    """git refused to start because the index has unmerged paths: a conflict not yet resolved,
+    which a stopped merge, cherry-pick, revert or rebase leaves, but also something that's no
+    operation (e.g. `git stash pop`'s conflict). So not an OperationInProgressError: the paths
+    are to be resolved (and added), or reset, where there may be nothing to `--continue` or
+    `--abort`."""
+
+
 type Operation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
 """An operation that can stop and wait for the user, as OperationInProgressError names it."""
 
@@ -184,11 +192,8 @@ type Operation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
 class OperationInProgressError(GitError):
     """git refused to start because an earlier operation hasn't finished: a merge, cherry-pick,
     revert, rebase or `git am` stopped (on a conflict, say) and waiting for the user to
-    `--continue` or `--abort` it, or an index with unmerged paths, its conflicts unresolved.
-    `operation` is the one git names (git's own word for it), or None where git doesn't say
-    which: of unmerged paths (which something that's no operation can leave too, e.g. `git
-    stash pop`'s conflict), and in "Cannot do a soft reset in the middle of a merge", which
-    git also says of unmerged paths a cherry-pick left.
+    `--continue` or `--abort` it. `operation` is the one git names. A refusal for unmerged
+    paths alone is an UnmergedPathsError.
 
     Not every write refuses: see the README's "Porcelain writes" for which do, and when."""
 
@@ -198,6 +203,7 @@ class OperationInProgressError(GitError):
         super().__init__(args, returncode, stderr, stdout)
         said = _IN_PROGRESS.search(stderr)
         named = None if said is None else next((n for n in said.groups() if n), None)
+        # None only for a tool's own error, whose stderr git didn't write.
         self.operation: Operation | None = None if named is None else _OPERATIONS[named]
 
 
@@ -215,8 +221,7 @@ _OPERATIONS: dict[str, Operation] = {
 }
 # What git says as it refuses to start while another operation is in progress, each group
 # naming it: merge's, commit --amend's, switch's, rebase's (of its own directories, then of
-# am's), the sequencer's (cherry-pick and revert of several commits); then, naming none, what
-# merge, cherry-pick, revert and commit say of unmerged paths, and reset's.
+# am's), and the sequencer's (cherry-pick and revert of several commits).
 _IN_PROGRESS = re.compile(
     r"^fatal: You have not concluded your (merge|cherry-pick) \((?:MERGE|CHERRY_PICK)_HEAD exists"
     r"|^fatal: You are in the middle of a (merge|cherry-pick) -- cannot amend\."
@@ -224,9 +229,7 @@ _IN_PROGRESS = re.compile(
     r"|in the middle of an (am) session)"
     r"|^fatal: It seems that there is already a (rebase)-(?:merge|apply) directory, and"
     r"|^fatal: It looks like 'git (am)' is in progress\. Cannot rebase\."
-    r"|^error: (cherry-pick|revert) is already in progress"
-    r"|^error: [\w-]+ is not possible because you have unmerged files\."
-    r"|^fatal: Cannot do a \w+ reset in the middle of a merge\.",
+    r"|^error: (cherry-pick|revert) is already in progress",
     re.MULTILINE,
 )
 # What git says of a cherry-pick with nothing to commit, then how to skip it (in a pick of
@@ -236,6 +239,11 @@ _EMPTY_CHERRY_PICK = re.compile(
     r"^The previous cherry-pick is now empty, possibly due to conflict resolution\.(?s:.*?)"
     r"^Otherwise, please use 'git cherry-pick --skip'",
     re.MULTILINE,
+)
+# What merge, cherry-pick, revert and commit say as they refuse unmerged paths. (reset says
+# "in the middle of a merge" of those and of an unfinished merge alike: neither error.)
+_UNMERGED = re.compile(
+    r"^error: [\w-]+ is not possible because you have unmerged files\.", re.MULTILINE
 )
 # What git says (on stderr, but for a conflict: on stdout) for each failure, in the order
 # they're tried: a push to a remote that can't be reached is a RemoteError, say, and one that
@@ -367,6 +375,7 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
     (OperationInProgressError, _IN_PROGRESS),
+    (UnmergedPathsError, _UNMERGED),
     (EmptyCherryPickError, _EMPTY_CHERRY_PICK),
     (
         UnknownRevisionError,

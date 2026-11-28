@@ -17,6 +17,7 @@ from git_client import (
     GitError,
     OperationInProgressError,
     UnknownRevisionError,
+    UnmergedPathsError,
     abort,
     cherry_pick,
     commit,
@@ -887,7 +888,7 @@ def applying_mail(git: Git) -> None:
 
 
 # Each a state, a write git refuses in it, and the operation its message names.
-IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], str | None]] = [
+IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], str]] = [
     # "You have not concluded your merge (MERGE_HEAD exists)." and its cherry-pick's.
     (merged, lambda git: merge(git, "c"), "merge"),
     (cherry_picked, lambda git: merge(git, "c"), "cherry-pick"),
@@ -909,14 +910,6 @@ IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], s
     (picking_several, lambda git: cherry_pick(git, "c", "ahead"), "cherry-pick"),
     (picking_several, lambda git: revert(git, "c", "ahead"), "cherry-pick"),
     (reverting_several, lambda git: cherry_pick(git, "c", "ahead"), "revert"),
-    # "Merging is not possible because you have unmerged files.", and the others'.
-    (merging, lambda git: merge(git, "c"), None),
-    (rebasing_b, lambda git: cherry_pick(git, "c"), None),
-    (cherry_picking, lambda git: revert(git, "c"), None),
-    (merging, lambda git: commit(git, "x"), None),
-    # "Cannot do a soft reset in the middle of a merge.", and keep's.
-    (merged, lambda git: reset(git, mode="soft"), None),
-    (cherry_picking, lambda git: reset(git, mode="keep"), None),
 ]
 
 
@@ -925,7 +918,7 @@ def test_a_write_during_another_operation_raises_operation_in_progress(
     repo: Git,
     state: Callable[[Git], None],
     write: Callable[[Git], CommandOutput],
-    operation: str | None,
+    operation: str,
 ) -> None:
     state(repo)
 
@@ -934,6 +927,51 @@ def test_a_write_during_another_operation_raises_operation_in_progress(
 
     assert raised.value.operation == operation
     assert raised.value.returncode == 128
+
+
+def popping_a_conflicting_stash(git: Git) -> None:
+    """Unmerged paths with no operation in progress: `git stash pop`'s conflict."""
+    (Path(git.directory) / "a").write_bytes(b"stashed\n")
+    git.run("stash", "--quiet")
+    (Path(git.directory) / "a").write_bytes(b"committed\n")
+    git.run("commit", "--quiet", "-am", "committed")
+    with pytest.raises(GitError):
+        git.run("stash", "pop")
+
+
+# "Merging is not possible because you have unmerged files.", and the others'.
+UNMERGED: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput]]] = [
+    (popping_a_conflicting_stash, lambda git: merge(git, "c")),
+    (popping_a_conflicting_stash, lambda git: cherry_pick(git, "c")),
+    (popping_a_conflicting_stash, lambda git: revert(git, "c")),
+    (popping_a_conflicting_stash, lambda git: commit(git, "x")),
+    (merging, lambda git: merge(git, "c")),
+    (rebasing_b, lambda git: cherry_pick(git, "c")),
+]
+
+
+@pytest.mark.parametrize(("state", "write"), UNMERGED)
+def test_a_write_refused_for_unmerged_paths_raises_unmerged_paths(
+    repo: Git, state: Callable[[Git], None], write: Callable[[Git], CommandOutput]
+) -> None:
+    state(repo)
+
+    with pytest.raises(UnmergedPathsError) as raised:
+        write(repo)
+
+    assert raised.value.returncode == 128
+
+
+def test_reset_refused_in_the_middle_of_a_merge_there_isnt_is_another_failure(
+    repo: Git,
+) -> None:
+    # git says "Cannot do a soft reset in the middle of a merge." of unmerged paths too.
+    popping_a_conflicting_stash(repo)
+
+    with pytest.raises(GitError) as raised:
+        reset(repo, mode="soft")
+
+    assert type(raised.value) is GitError
 
 
 def test_a_write_refused_for_staged_changes_in_another_operation_is_another_failure(

@@ -72,6 +72,7 @@ from git_client.errors import (
     PushRejectedError,
     RemoteError,
     UnknownRevisionError,
+    UnmergedPathsError,
     WrongTypeError,
 )
 from git_client.history import (
@@ -208,6 +209,7 @@ __all__ = [
     "TreeEntry",
     "UnknownRevisionError",
     "Unmerged",
+    "UnmergedPathsError",
     "Untracked",
     "Worktree",
     "WrongTypeError",

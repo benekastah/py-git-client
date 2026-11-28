@@ -487,19 +487,26 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   refname 'main' is ambiguous." (#53).
 - `ObjectType`, the types `CatFile.read` takes, exported from `git_client` (#50).
 - `OperationInProgressError`, a `GitError` for a command git refuses to start because a merge,
-  cherry-pick, revert, rebase or `git am` hasn't finished, or because of unmerged paths, its
-  `operation` the one git names (`"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"`, `"am"`),
-  or None. Raised from what git says, so not with `inherit_output` (a plain `GitError`). git
-  doesn't refuse every write during another operation (the README's "Porcelain writes" says
-  which it does), so it replaces git-stack's `operation_in_progress()` (`git_stack/git.py:906`,
-  which looks in the git directory itself) only before a write git refuses, e.g. a `switch`
-  or a `rebase`, with captured output: attempt it and catch `OperationInProgressError`. It
-  doesn't replace the checks before commands that write only git-stack's config
-  (`ensure_no_operation_in_progress`, `core.py:392`, from `stack.py:430, 504, 614, 815`;
-  `settle_waiting`, `core.py:575`), nor those after a failed rebase or cherry-pick that ask
-  whether it stopped (`core.py:675, 864, 1049`, `integrations.py:897, 917, 972`): a stop that
-  is no conflict still raises a plain `GitError`, and git has no command that says whether an
-  operation is in progress, so git-stack keeps its own check there.
+  cherry-pick, revert, rebase or `git am` hasn't finished, its `operation` the one
+  git names (`"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"` or `"am"`); and
+  `UnmergedPathsError`, a `GitError` for one git refuses because the index has unmerged paths,
+  which `git stash pop`'s conflict leaves too, with no operation to continue or abort: a tool
+  doesn't tell the user to `--continue` or `--abort` for it. Raised from what git says, so not
+  with `inherit_output` (a plain `GitError`). git doesn't refuse every write during another
+  operation (the README's "Porcelain writes" says which it does), so they replace git-stack's
+  `operation_in_progress()` (`git_stack/git.py:906`, which looks in the git directory itself)
+  only before a write git refuses, e.g. a `switch` or a `rebase`, with captured output: attempt
+  it and catch them. They don't replace the checks before commands that write only
+  git-stack's config (`ensure_no_operation_in_progress`, `core.py:392`, from `stack.py:430,
+  504, 614, 815`; `settle_waiting`, `core.py:575`), the integration worktree's when a build
+  starts again (`integrations.py:917`), or those after a failed rebase or cherry-pick, or an
+  abort, that ask whether it left something stopped (`core.py:675, 864, 1049`,
+  `integrations.py:972`): a stop that's neither a conflict nor an empty cherry-pick still
+  raises a plain `GitError`. git says whether an operation is in progress only in `git
+  status`'s long format, for people, with no machine-readable command; a typed read of it (the
+  long format's state line, or `cat-file --batch-check` of `MERGE_HEAD`, `CHERRY_PICK_HEAD`,
+  `REVERT_HEAD` and `REBASE_HEAD`) is a separate decision, not made here, so git-stack keeps
+  its own check there.
 - `EmptyCherryPickError`, a `GitError` for a cherry-pick stopped by a commit that makes no
   change (empty, or its change already in HEAD, even with `allow_empty`), from git's message,
   so with captured output; not for a rebase's pick, which git says to skip with `git rebase

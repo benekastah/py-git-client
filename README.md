@@ -766,7 +766,7 @@ rebase(git, None, stop_at=[git.run("rev-list", "--max-parents=0", "HEAD")])
 try:
     switch(git, "topic")  # which git refuses: the rebase hasn't finished
 except OperationInProgressError as error:
-    assert error.operation == "rebase"  # "merge", "cherry-pick", "revert", "am", or None
+    assert error.operation == "rebase"  # or "merge", "cherry-pick", "revert" or "am"
 git.run("rebase", "--abort")
 ```
 
@@ -800,12 +800,14 @@ partway by an untracked file) is a plain `GitError`, the operation still in prog
 `abort` and `skip` with nothing to abort or skip raise a plain `GitError`.
 
 A write git refuses to start because an earlier merge, cherry-pick, revert, rebase or `git am`
-hasn't finished (exit status 128) raises `OperationInProgressError`, whose `operation` is the one
-git names (`"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"` or `"am"`), or None where it
-doesn't say: for unmerged paths, which something that's no operation can leave too (e.g. `git
-stash pop`'s conflict), and in reset's "in the middle of a merge", which git also says of a
-cherry-pick's unmerged paths. A tool can attempt the write and catch it rather than look for
-an operation itself, but only where git refuses, which isn't everywhere (git 2.36 to 2.56):
+hasn't finished (exit status 128) raises `OperationInProgressError`, whose `operation` is the
+one git names: `"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"` or `"am"`,
+for the tool to tell the user to `--continue` or `--abort` it. A write refused for unmerged
+paths (exit status 128) raises `UnmergedPathsError` instead: a stopped operation leaves them,
+but so does something that's no operation (e.g. `git stash pop`'s conflict), so there may be
+nothing to continue or abort, only paths to resolve and add, or reset. A tool can attempt the
+write and catch these rather than look for an operation itself, but only where git refuses,
+which isn't everywhere (git 2.36 to 2.56):
 
 - `switch` refuses during any of them (during a bisect, it only warns).
 - `rebase` refuses during a rebase or `git am`, but during a merge, cherry-pick or revert only
@@ -820,7 +822,7 @@ an operation itself, but only where git refuses, which isn't everywhere (git 2.3
 - `commit` concludes a stopped merge, cherry-pick, revert or rebase, refusing only unmerged
   paths; with `amend`, it refuses an unfinished merge or cherry-pick.
 - `reset` refuses an unfinished merge or unmerged paths with mode `"soft"` or `"keep"`, never
-  with the others.
+  with the others, saying "in the middle of a merge" of both, so it's a plain `GitError`.
 
 With `inherit_output`, git's message goes to the tool's stderr, which the library doesn't read:
 a refusal is a plain `GitError`.
@@ -982,7 +984,8 @@ said and raises a subclass:
 | `PushRejectedError` | A push was (or, with `--dry-run`, would be) rejected, e.g. not a fast-forward. |
 | `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
-| `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished, or of unmerged paths (its `operation`, or None if git doesn't say). |
+| `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
+| `UnmergedPathsError` | git refused to start because the index has unmerged paths, which a stopped operation leaves, or something that's no operation (e.g. `git stash pop`). |
 
 Any other failure is a plain `GitError`. `ok` raises them too, for any exit status but 0
 (True) and 1 (False, git's no for `merge-base --is-ancestor`, `diff --quiet` and the like).
