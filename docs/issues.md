@@ -11,14 +11,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   gets another id than under git's defaults, and another in another checkout. The ones from
   outside the repository could be overridden (e.g. `-c core.attributesFile=`), if a tool needs
   ids that match across users.
-- **`operation_heads` misses some stopped operations, and takes a ref named like a pseudo-ref
-  for one.** It reads only REBASE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD and MERGE_HEAD, which
-  git doesn't leave for a pick or revert of several commits stopped before changing anything,
-  a rebase stopped at `break` or a failed `exec`, `git am` or bisect (see the README); and
-  where there's no such pseudo-ref, git's name lookup finds `refs/heads/MERGE_HEAD` (or a tag,
-  ...) instead. Fix: a git command that answers for those states and for pseudo-refs alone
-  (2.56's `show-ref --verify` reads a pseudo-ref, not a branch; 2.36's refuses one), not a
-  stat of git's files.
+- **`repository_state` reads what libgit2 reads, which isn't always what git does.** It
+  misses a cherry-pick or revert of several commits that git keeps only in its sequencer
+  state, gives one state where git has several (a merge during a bisect), and reads a
+  repository git refuses (e.g. with a broken `HEAD`) as NONE, where `git status` raises
+  NotARepositoryError; libgit2's own errors (pygit2.GitError) aren't the library's. The
+  README says to use `operations_in_progress` where that matters. Fix, if a tool needs it:
+  ask libgit2 for the sequencer state too, once pygit2 offers it.
 - **`RepoTemplates.build` reuses a template of the same name silently.** Two test modules
   that each build a template `name` with a different `make` share whichever ran first in that
   worker, so a test fails only under some orders (it happened with two "submodule"s). Fix:

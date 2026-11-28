@@ -17,8 +17,8 @@ the shape of the code or a rule here changes.
   public until every operation is typed.
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
-- `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids (the only
-  native reads today; there are no native writes).
+- `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids, and
+  `read_repository_state` (`repository_state`'s, which needs pygit2); there are no native writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
@@ -41,10 +41,11 @@ the shape of the code or a rule here changes.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktrees`, the repository's (`git worktree list --porcelain -z`); `operation_heads`,
-  the operations stopped in a worktree, from their `*_HEAD` pseudo-refs (one `git cat-file
-  --batch-check`), with a function per pseudo-ref and `no_operation_in_progress`;
-  `add_worktree`, `remove_worktree` and `prune_worktrees`, `git worktree`'s writes.
+  and `worktrees`, the repository's (`git worktree list --porcelain -z`); what a worktree is
+  in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
+  `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
+  headlines, which `no_operation_in_progress` raises for; `add_worktree`, `remove_worktree`
+  and `prune_worktrees`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
   `remotes`.

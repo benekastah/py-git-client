@@ -1,14 +1,15 @@
-"""What git says of a repository's worktrees (one's status, the operation stopped in one, and
-the list of them), and adding and removing them."""
+"""What git says of a repository's worktrees (one's status, the operations in progress in one,
+and the list of them), and adding and removing them."""
 
 import os
+import re
 from collections.abc import Iterator
 from dataclasses import KW_ONLY, dataclass
+from enum import Enum
 from itertools import takewhile
 from pathlib import Path
 from typing import Literal
 
-from git_client.batch import resolve
 from git_client.client import (
     CLIENT_TIMEOUT,
     Git,
@@ -16,9 +17,16 @@ from git_client.client import (
     Timeout,
     decode,
     read_output,
+    refuse_if_stopping,
     stdout_of,
 )
-from git_client.errors import GitError, OperationInProgressError
+from git_client.errors import (
+    GitError,
+    NotARepositoryError,
+    Operation,
+    OperationInProgressError,
+)
+from git_client.native import read_repository_state
 from git_client.performance import record_read
 
 
@@ -253,85 +261,151 @@ def worktrees(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> list[Wo
     return found
 
 
-type OperationKind = Literal["rebase", "cherry-pick", "revert", "merge"]
-"""An operation that, stopped in a worktree, leaves git a pseudo-ref there naming a commit: its
-`*_HEAD`, which operation_heads reads."""
+class RepositoryState(Enum):
+    """What libgit2 says a worktree is in the middle of (`git_repository_state`, which pygit2
+    gives as its RepositoryState), one state at a time, with the same names: NONE, MERGE,
+    REVERT and REVERT_SEQUENCE (of several commits), CHERRYPICK and CHERRYPICK_SEQUENCE,
+    BISECT, REBASE (the apply backend's), REBASE_INTERACTIVE (the merge backend's, with or
+    without --interactive), REBASE_MERGE, APPLY_MAILBOX (`git am`) and
+    APPLY_MAILBOX_OR_REBASE."""
 
-# Each kind's pseudo-ref, in the order operation_heads asks for all of them: a rebase first,
-# as its stop at a merge (`--rebase-merges`) leaves MERGE_HEAD too, and it's the rebase that
-# the user continues or aborts.
-_HEADS: dict[OperationKind, str] = {
-    "rebase": "REBASE_HEAD",
-    "cherry-pick": "CHERRY_PICK_HEAD",
-    "revert": "REVERT_HEAD",
-    "merge": "MERGE_HEAD",
-}
+    NONE = 0
+    MERGE = 1
+    REVERT = 2
+    REVERT_SEQUENCE = 3
+    CHERRYPICK = 4
+    CHERRYPICK_SEQUENCE = 5
+    BISECT = 6
+    REBASE = 7
+    REBASE_INTERACTIVE = 8
+    REBASE_MERGE = 9
+    APPLY_MAILBOX = 10
+    APPLY_MAILBOX_OR_REBASE = 11
 
 
 @record_read("git")
-def operation_heads(
-    git: ReadOnlyGit, *kinds: OperationKind, timeout: Timeout = CLIENT_TIMEOUT
-) -> dict[OperationKind, str | None]:
-    """The commit each of `kinds` (all four if none: "rebase", "cherry-pick", "revert",
-    "merge", in that order) has stopped at in the client's worktree, keyed in the order asked,
-    or None for one that hasn't: the id its pseudo-ref (REBASE_HEAD, CHERRY_PICK_HEAD,
-    REVERT_HEAD, MERGE_HEAD) names, as `resolve` finds it (an octopus merge's first commit).
-    Each worktree has its own; a bare repository has none. All from one `git cat-file
-    --batch-check`.
+def repository_state(git: ReadOnlyGit) -> RepositoryState:
+    """What the client's worktree (a linked worktree's own; NONE in a bare repository) is in
+    the middle of, as libgit2 reads it, in-process: no git starts. It needs the pygit2 extra,
+    raising ImportError without it (there's no git command that answers the same), and
+    raises ValueError if the environment names a repository (GIT_DIR, GIT_COMMON_DIR,
+    GIT_WORK_TREE), and NotARepositoryError if there's none.
 
-    Only those pseudo-refs are read, so some stopped states go unseen (see the README's
-    "Operations in progress"): e.g. a cherry-pick or revert of several commits that stopped
-    before changing anything, `git am` and bisect. And git finds a branch or tag of that name
-    (refs/heads/MERGE_HEAD, say) where there's no pseudo-ref, as it does on the command line.
-    Raises ValueError for a kind that isn't one, and GitError (e.g. NotARepositoryError) as
-    `resolve` does."""
-    for kind in kinds:
-        if kind not in _HEADS:
-            raise ValueError(f"no pseudo-ref names a commit for {kind!r}: one of {list(_HEADS)}")
-    asked = list(dict.fromkeys(kinds or _HEADS))
-    found = resolve(git, *(_HEADS[kind] for kind in asked), timeout=timeout)
-    return dict(zip(asked, found, strict=True))
+    libgit2 sees a cherry-pick or revert only while CHERRY_PICK_HEAD or REVERT_HEAD exists, so
+    it says NONE for one of several commits that stopped before changing anything (a file in
+    the way) or whose conflict was resolved with `git commit`, not `--continue`, where git
+    leaves only its sequencer state: `operations_in_progress` sees those. And it gives one
+    state, the first of rebase, `git am`, merge, revert, cherry-pick and bisect: a merge
+    stopped during a bisect is MERGE. See the README's "Operations in progress"."""
+    refuse_if_stopping(git, ("repository_state",))
+    name = read_repository_state(git.directory, git.env)
+    if name is None:
+        raise NotARepositoryError(
+            (), None, "", message=f"not a git repository: {git.directory or '.'}"
+        )
+    return RepositoryState[name]
 
 
-def rebase_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
-    """The commit a rebase stopped at (REBASE_HEAD), or None: `operation_heads(git, "rebase")`,
-    one process. For more than one kind, operation_heads asks them all in one."""
-    return operation_heads(git, "rebase", timeout=timeout)["rebase"]
+type InProgress = Literal["merge", "cherry-pick", "revert", "rebase", "am", "bisect"]
+"""An operation `git status` says is in progress in a worktree."""
+
+# What operations_in_progress has git status run with: its long format's headlines, as git
+# prints them with neither comment prefix nor color, and nothing it needn't work out
+# (untracked files, renames, how far the branch is from its upstream, the stash, submodules).
+_STATUS = (
+    "-c",
+    "status.displayCommentPrefix=false",
+    "-c",
+    "color.status=false",
+    "-c",
+    "advice.statusHints=false",
+    "-c",
+    "status.aheadBehind=false",
+    "-c",
+    "status.showStash=false",
+    "-c",
+    "status.submoduleSummary=false",
+    "--no-optional-locks",
+    "status",
+    "--untracked-files=no",
+    "--no-renames",
+    "--ignore-submodules=all",
+)
+# The first line of git status's long format: where HEAD is.
+_STATUS_HEAD = re.compile(
+    r"On branch |HEAD detached (?:at|from) |Not currently on any branch\.$"
+    r"|(?:interactive )?rebase in progress; onto "
+)
+# What git status says of each operation in progress (2.36 to 2.56), at the start of a line.
+_IN_PROGRESS: dict[InProgress, re.Pattern[str]] = {
+    "rebase": re.compile(
+        r"(?:interactive )?rebase in progress; onto "
+        r"|You are currently (?:rebasing|editing a commit|splitting a commit)"
+    ),
+    "am": re.compile(r"You are in the middle of an am session\.$"),
+    "merge": re.compile(
+        r"You have unmerged paths\.$|All conflicts fixed but you are still merging\.$"
+    ),
+    "cherry-pick": re.compile(
+        r"Cherry-pick currently in progress\.$|You are currently cherry-picking commit "
+    ),
+    "revert": re.compile(r"Revert currently in progress\.$|You are currently reverting commit "),
+    "bisect": re.compile(r"You are currently bisecting"),
+}
+# A line like those, which a git that says something new of an operation might print.
+_SAYS_IN_PROGRESS = re.compile(r"You are (?:currently|in the middle)|in progress")
 
 
-def cherry_pick_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
-    """The commit a cherry-pick stopped at (CHERRY_PICK_HEAD), or None: `operation_heads(git,
-    "cherry-pick")`, one process. For more than one kind, operation_heads asks them all in
-    one."""
-    return operation_heads(git, "cherry-pick", timeout=timeout)["cherry-pick"]
+@record_read("git")
+def operations_in_progress(
+    git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> frozenset[InProgress]:
+    """The operations stopped in the client's worktree, as one `git status` (its long format,
+    in English) says: "merge", "cherry-pick", "revert", "rebase" (either backend, interactive,
+    at a `break` or a failed `exec`), "am" and "bisect"; empty if none. That's what git itself
+    reads, so it sees what `repository_state` doesn't: a cherry-pick or revert of several
+    commits that only git's sequencer state says is in progress; and every one at once (a
+    bisect with a merge stopped in it is both).
+
+    git works out the worktree's status too, so this costs what `git status` costs (but for
+    untracked files, which it doesn't look for). Raises GitError for a line of git's that says
+    something is in progress but isn't one it knows, or a first line that isn't where HEAD is,
+    rather than say nothing is; and as git fails, e.g. NotARepositoryError, or a plain
+    GitError in a bare repository. A FakeGit test responds to `["-c",
+    "status.displayCommentPrefix=false", ...]` (the arguments in _STATUS) with git's output."""
+    lines = decode(read_output(git, *_STATUS, timeout=timeout)).splitlines()
+    if not lines or not _STATUS_HEAD.match(lines[0]):
+        raise GitError(
+            _STATUS, 0, f"git status began {lines[0] if lines else ''!r}, not with where HEAD is"
+        )
+    found: set[InProgress] = set()
+    # Paths and commit subjects are indented: only git's own lines start a line.
+    for line in lines:
+        said: set[InProgress] = {
+            operation for operation, pattern in _IN_PROGRESS.items() if pattern.match(line)
+        }
+        if said:
+            found |= said
+        elif _SAYS_IN_PROGRESS.search(line) and not line[:1].isspace():
+            raise GitError(_STATUS, 0, f"git status said {line!r}, of no operation it knows")
+    return frozenset(found)
 
 
-def revert_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
-    """The commit a revert stopped at (REVERT_HEAD), or None: `operation_heads(git, "revert")`,
-    one process. For more than one kind, operation_heads asks them all in one."""
-    return operation_heads(git, "revert", timeout=timeout)["revert"]
-
-
-def merge_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
-    """The commit a stopped merge is merging (MERGE_HEAD; an octopus merge's first), or None:
-    `operation_heads(git, "merge")`, one process. For more than one kind, operation_heads asks
-    them all in one."""
-    return operation_heads(git, "merge", timeout=timeout)["merge"]
+# The order no_operation_in_progress names them in: an operation before one it runs (a
+# rebase stopped at a merge with --rebase-merges is in a merge too), as the user continues it.
+_FIRST: tuple[Operation, ...] = ("rebase", "am", "cherry-pick", "revert", "merge")
 
 
 def no_operation_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
-    """Raise OperationInProgressError if a rebase, cherry-pick, revert or merge has stopped in
-    the client's worktree, its `operation` the first of those that operation_heads finds (a
-    rebase stopped at a merge is a rebase); return None if none has. One process; it sees what
-    operation_heads sees, no more."""
-    for kind, commit in operation_heads(git, timeout=timeout).items():
-        if commit is not None:
-            raise OperationInProgressError(
-                ("cat-file", "--batch-check"),
-                None,
-                f"a {kind} is in progress: {_HEADS[kind]} is {commit}",
-                operation=kind,
-            )
+    """Raise OperationInProgressError if a rebase, `git am`, cherry-pick, revert or merge is
+    in progress in the client's worktree, as `operations_in_progress` finds it (one `git
+    status`), its `operation` the first of them in that order (a rebase stopped at a merge is
+    a rebase); return None if none is. A bisect alone isn't one: git goes on with other
+    operations during a bisect."""
+    found = operations_in_progress(git, timeout=timeout)
+    for operation in _FIRST:
+        if operation in found:
+            raise OperationInProgressError(_STATUS, None, "", operation=operation)
 
 
 def add_worktree(

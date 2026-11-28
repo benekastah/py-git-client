@@ -154,25 +154,29 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
-- `operation_heads(git, *kinds)` says which rebase, cherry-pick, revert or merge has stopped
-  in the client's worktree, and at which commit (its REBASE_HEAD, CHERRY_PICK_HEAD,
-  REVERT_HEAD or MERGE_HEAD, or None), for the kinds asked (an `OperationKind`; all four if
-  none), from one `git cat-file --batch-check`; `rebase_head`, `cherry_pick_head`,
-  `revert_head` and `merge_head` ask for one each, and `no_operation_in_progress(git)` raises
-  `OperationInProgressError` (`operation` the first found, a rebase before a merge it stopped
-  at), taking `operation=` now. Each takes a `ReadOnlyGit`. It reads only those pseudo-refs,
-  so it doesn't see a pick or revert of several commits stopped before changing anything
-  (only `sequencer/` is left), a rebase stopped at `break` or a failed `exec`, `git am` or
-  bisect (the README's "Operations in progress" has the table). git-stack's
-  `operation_in_progress` (`git_stack/git.py:906`, a stat of six paths from `git rev-parse
-  --git-path`, or pygit2's) can become `no_operation_in_progress` after its own rebases
-  (`git_stack/core.py:675`, `864`, which stop with REBASE_HEAD) and single-commit picks and
-  merges in an integration worktree (`git_stack/integrations.py:897`, `917`, `972`). It keeps
-  its own check after its pick of several commits (`git_stack/core.py:1049`), whose stop
-  before changing anything this misses, and, unless it accepts the gaps above, for the gates
-  before each command (`ensure_no_operation_in_progress`, `git_stack/core.py:392`, its 14
-  callers in `git_stack/stack.py`, and `settle_waiting`, `core.py:575`, `stack.py:1081`),
-  where a user's own `git am` or interactive rebase may have stopped.
+- Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
+  README's "Operations in progress" has a table of what each says of each stopped state).
+  `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,
+  CHERRYPICK_SEQUENCE, REBASE_INTERACTIVE, ...: libgit2's names), in-process, with no git
+  started; it needs the `pygit2` extra (ImportError without it). It misses a cherry-pick or
+  revert of several commits that git keeps only in its sequencer state (stopped by a file in
+  the way of the first commit, or a conflict committed with `git commit`), and gives one
+  state at a time. `operations_in_progress(git)` gives the set of operations ("merge",
+  "cherry-pick", "revert", "rebase", "am", "bisect") one `git status` says are in progress,
+  as git itself sees them, those included. `no_operation_in_progress(git)` raises
+  `OperationInProgressError` for the first of them (rebase, am, cherry-pick, revert, merge;
+  not a bisect alone), whose message is then "a rebase is in progress", not a git failure's
+  (`OperationInProgressError` takes `operation=`, and `GitError` a `message=` of its own).
+  git-stack's `operation_in_progress` (`git_stack/git.py:906`, a stat of six paths from
+  `git rev-parse --git-path`, or pygit2's) becomes, where the gaps don't matter,
+  `repository_state(git) != RepositoryState.NONE`: after its own rebases
+  (`git_stack/core.py:675`, `864`) and its single-commit picks and merges in an integration
+  worktree (`git_stack/integrations.py:897`, `917`, `972`). Where they do, it calls
+  `no_operation_in_progress` (or `operations_in_progress`): after `cherry-pick --ff
+  *commits` (`git_stack/core.py:1049`), whose stop before changing anything libgit2
+  misses, and for its gates before each command, where a user's own pick may be unfinished
+  (`ensure_no_operation_in_progress`, `git_stack/core.py:392`, and its 14 callers in
+  `git_stack/stack.py`; `settle_waiting`, `core.py:575`; `stack.py:1081`).
 - `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
   it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
   process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`

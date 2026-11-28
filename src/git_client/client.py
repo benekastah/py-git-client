@@ -810,8 +810,8 @@ class ReadOnlyGit:
     `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`,
     `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`,
     `merge_bases`, `independent`, `fork_point`, `changed_paths`, `line_changes`, `patch_ids`,
-    `tree_entries`, `status`, `worktrees`, `operation_heads`, `rebase_head`, `cherry_pick_head`,
-    `revert_head`, `merge_head`, `no_operation_in_progress`, `stripspace` and `CatFile`).
+    `tree_entries`, `status`, `worktrees`, `repository_state`, `operations_in_progress`,
+    `no_operation_in_progress`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),
     so a tool that only reads can show that it does by making one: what it doesn't offer, it
     can't be asked to run (the library's private helpers can, as anything private can be
