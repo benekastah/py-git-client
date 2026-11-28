@@ -187,9 +187,10 @@ class Plan:
         """Run every node not done yet, in program order among themselves (see Plan). Raises
         graphlib.CycleError, running nothing, if nodes read each other.
 
-        The first failure halts the plan: the processes the round started together are
-        collected, nothing more starts, and ExecutionException says where the plan stands
-        (`state`: what ran, failed and didn't run; see `state()`).
+        The first failure halts the plan: the processes the round started before it are
+        collected, nothing more starts (not even the round's later groups), and
+        ExecutionException says where the plan stands (`state`: what ran, failed and didn't
+        run; see `state()`).
 
         Run again, it resumes: it runs what failed and what didn't run, and nodes added
         since; what succeeded isn't repeated, and a failed group only its members its run
@@ -470,9 +471,13 @@ class Plan:
             else:  # a read to find out whether an optimization applies
                 self._probes += weight
         running: list[tuple[list[Node[object]], Generator[None]]] = []
+        started: list[list[Node[object]]] = []  # the groups run, or started
         self._started = []
         try:
             for group in groups:
+                if any(node._error is not None for node in (n for g in started for n in g)):
+                    break  # the first failure halts the plan: nothing more starts
+                started.append(group)
                 try:
                     steps = type(group[0]).execute_group(group, self)
                     if steps is not None:
@@ -494,7 +499,7 @@ class Plan:
                 for _, steps in running:
                     steps.close()  # which stops any process left
             raise
-        for group in groups:
+        for group in started:
             for node in group:
                 if not node._done and node._error is None:
                     node._fail(PlanError(f"{node!r} was given no result"))

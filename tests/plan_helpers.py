@@ -621,3 +621,20 @@ class ReadRef(Node[str]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             node._set(plan.git.run("rev-parse", "--verify", "--quiet", node.ref))
+
+
+class FailingWrite(Effect[None]):
+    """Fails at once (no process), declaring that it writes a ref no other node uses."""
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef("refs/heads/plan-test-failing"),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        raise ZeroDivisionError

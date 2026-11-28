@@ -81,12 +81,13 @@ inputs haven't run (its resources aren't known yet).
 - **Failures.** A batched group fails as a whole: a push git refuses whole (a missing branch,
   a pre-push hook refusing one), a typed config read with one value git can't type. That
   differs from running its nodes one at a time, and is accepted by design.
-- **The first failure halts the plan.** The processes its round started together are
-  collected, and nothing more starts. `execute()` raises `ExecutionException`, for the first
-  failure in program order, with a `PlanState` (also `Plan.state()`): the nodes that ran
-  (with readable results), those that failed (with their errors), those that didn't run, and
-  which of the ones that ran can't be undone (`Node.irreversible`: a push), so a tool can
-  tell its user how to recover.
+- **The first failure halts the plan.** The processes its round started before it are
+  collected, and nothing more starts, not even the round's later groups (a group whose
+  `execute_group` fails as it starts stops the round there). `execute()` raises
+  `ExecutionException`, for the first failure in program order, with a `PlanState` (also
+  `Plan.state()`): the nodes that ran (with readable results), those that failed (with their
+  errors), those that didn't run, and which of the ones that ran can't be undone
+  (`Node.irreversible`: a push), so a tool can tell its user how to recover.
 - **Retries resume.** `execute()` again runs what failed, what didn't run, and nodes added
   since; what succeeded isn't repeated. A failed group resumes only the members its run
   didn't report done, from its typed result's per-member reports: a push's branches git

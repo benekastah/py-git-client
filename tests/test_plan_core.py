@@ -27,6 +27,7 @@ from git_client.testing import GitCall
 from tests.plan_helpers import (
     PUSH,
     Broken,
+    FailingWrite,
     SetConfig,
     Undeclared,
     fail,
@@ -96,8 +97,8 @@ def test_a_cycle_runs_nothing(repo: Git, git_calls: list[GitCall]) -> None:
 
 
 def test_the_first_failure_halts_the_plan(remotes: Git, git_calls: list[GitCall]) -> None:
-    # The failing Map and the read run in the first round, started together: the read is
-    # collected. The push, which would run after the reads, never starts.
+    # The failing Map and the read are in the first round: the Map fails as it starts, so
+    # the read, after it, doesn't start, as in program order; nor does anything later.
     git_calls.clear()
     plan = Plan(remotes)
     failing = plan.add(Map(fail))
@@ -112,9 +113,8 @@ def test_the_first_failure_halts_the_plan(remotes: Git, git_calls: list[GitCall]
     assert raised.value.group == (failing,)
     assert isinstance(raised.value.__cause__, ZeroDivisionError)
     state = raised.value.state
-    assert (state.ran, state.not_run) == ((read,), (pushed, later))
+    assert (state.ran, state.not_run) == ((), (read, pushed, later))
     assert dict(state.failed) == {failing: raised.value.__cause__}
-    assert read.get() == "../origin.git"
     with pytest.raises(NotExecuted, match="failed"):
         failing.get()
     with pytest.raises(NotExecuted, match="hasn't run"):
@@ -232,3 +232,20 @@ def test_a_retry_resumes_where_the_plan_halted(remotes: Git, git_calls: list[Git
     assert read.get() == "../origin.git"
     assert [ref.status for ref in first.get() + again.get()] == [PushStatus.CREATED] * 2
     assert remote_tip(remotes, "mirror", "c") == remote_tip(remotes, "origin", "c")
+
+
+def test_a_group_failing_as_it_starts_starts_no_later_group_of_its_round(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.run("branch", "c")
+    git_calls.clear()
+    plan = Plan(remotes)
+    failing = plan.add(FailingWrite())
+    pushed = plan.add(Push("origin", "c"))  # same round: nothing between them
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    assert raised.value.state.not_run == (pushed,)
+    assert pushes(git_calls) == []
