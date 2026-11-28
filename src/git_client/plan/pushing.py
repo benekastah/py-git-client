@@ -1,8 +1,5 @@
 """The node that pushes a branch, many to one remote in one push."""
 
-# The plan and its nodes share their outcomes (_done, _error, _set...), private to the package.
-# pyright: reportPrivateUsage=false
-
 from collections.abc import Generator, Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Self, cast, override
 
@@ -122,9 +119,9 @@ class Push(Effect[tuple[PushRef, ...]]):
         if found is None:
             return False
         if found[0]._parameters(plan) != self._parameters(plan):
-            self._fail(ConflictingPushes(found[0], self))
+            plan.fail(self, ConflictingPushes(found[0], self))
         else:
-            self._copy_outcome(found[0])
+            plan.copy_outcome(self, found[0])
         return True
 
     def _repeats(self, plan: Plan, before: Sequence[Node[object]]) -> tuple[Push] | None:
@@ -171,7 +168,7 @@ class Push(Effect[tuple[PushRef, ...]]):
         with plan.start(*push_arguments(remote, cls._updates(nodes), atomic=atomic)) as started:
             yield
             result = push_result(started.result())
-        cls._outcomes(nodes, remote, result)
+        cls._outcomes(plan, nodes, remote, result)
 
     @staticmethod
     def _updates(nodes: Sequence[Push]) -> list[PushUpdate]:
@@ -183,7 +180,7 @@ class Push(Effect[tuple[PushRef, ...]]):
         )
 
     @staticmethod
-    def _outcomes(nodes: Sequence[Push], remote: str, result: PushResult) -> None:
+    def _outcomes(plan: Plan, nodes: Sequence[Push], remote: str, result: PushResult) -> None:
         """Give each node its outcome from `result`."""
         # What a GitError shows as the command: push() doesn't say its own.
         command = ["push", remote, *dict.fromkeys(node._ref() for node in nodes)]
@@ -191,10 +188,10 @@ class Push(Effect[tuple[PushRef, ...]]):
             error = push_failure(result, node._ref(), command)
             if error is None:
                 refs = (ref for d in result.destinations for ref in d.refs)
-                node._set(tuple(ref for ref in refs if ref.target == node._ref()))
+                plan.set_result(node, tuple(ref for ref in refs if ref.target == node._ref()))
             else:
                 stderr = result.stderr or ""  # the plan captures it: never None
-                node._fail(error(command, result.returncode, stderr, result.stdout))
+                plan.fail(node, error(command, result.returncode, stderr, result.stdout))
 
     @override
     def __repr__(self) -> str:

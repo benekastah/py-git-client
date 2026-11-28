@@ -1,8 +1,5 @@
 """Nodes that read git's config, many in one process."""
 
-# The plan and its nodes share their outcomes (_done, _error, _set...), private to the package.
-# pyright: reportPrivateUsage=false
-
 from collections.abc import Generator, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, override
@@ -59,10 +56,10 @@ class ConfigValue(Node[str | None]):
         with plan.start(*CONFIG_LIST) as started:
             yield
             entries = config_entries(stdout_of(CONFIG_LIST, started.result()))
-        plan._learn(entries)  # what else the plan wants to know from config (tracking refs)
+        plan.learn_config(entries)  # what else the plan wants to know from config (tracking refs)
         for node in nodes:
             values = entries.get(node.key.get())
-            node._set((values[-1] or "") if values else None)
+            plan.set_result(node, (values[-1] or "") if values else None)
 
     def as_bool(self, default: bool = False) -> TypedConfig[bool]:
         """A node of the value as git reads a bool (`--type=bool`: "yes", "on", "1", no
@@ -127,10 +124,11 @@ class TypedConfig[T](Node[T]):
             result = started.result()
         values = config_values_from(args, result, keys, nodes[0].git_type)
         for node in nodes:
-            node._give(values[node.key.get()])
+            node.give(plan, values[node.key.get()])
 
-    def _give(self, value: TypedValue | None) -> None:
-        self._set(self.default if value is None else value)
+    def give(self, plan: Plan, value: TypedValue | None) -> None:
+        """Take `value`, as read, for the node's result (its default if not set)."""
+        plan.set_result(self, self.default if value is None else value)
 
 
 class WriteConfig(Effect[ConfigResult]):
@@ -155,7 +153,7 @@ class WriteConfig(Effect[ConfigResult]):
         for node, result in zip(
             nodes, plan.git.write_configs(*(node.change for node in nodes)), strict=True
         ):
-            node._set(result)
+            plan.set_result(node, result)
 
     @override
     def __repr__(self) -> str:
@@ -182,6 +180,6 @@ class TrackingRefs(Node[None]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
         with plan.start(*CONFIG_LIST) as started:
             yield
-            plan._learn(config_entries(stdout_of(CONFIG_LIST, started.result())))
+            plan.learn_config(config_entries(stdout_of(CONFIG_LIST, started.result())))
         for node in nodes:
-            node._set(None)
+            plan.set_result(node, None)

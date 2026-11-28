@@ -150,7 +150,7 @@ class SetConfig(Effect[None]):
             time.sleep(0.05)  # so a read started meanwhile would show
             plan.git.run("config", node.key, node.value)
             node.events.append("end write")
-            node._set(None)
+            plan.set_result(node, None)
 
 
 class Undeclared(Node[None]):
@@ -168,7 +168,7 @@ class Undeclared(Node[None]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             plan.git.run("version")
-            node._set(None)
+            plan.set_result(node, None)
 
 
 class MoveRef(Effect[None]):
@@ -191,7 +191,7 @@ class MoveRef(Effect[None]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             plan.git.run("update-ref", node.ref, node.to)
-            node._set(None)
+            plan.set_result(node, None)
 
 
 @dataclass(frozen=True)
@@ -232,7 +232,7 @@ class Put(Effect[int]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             node.cells[node.name.get()] = node.source.get() + 1
-            node._set(node.cells[node.name.get()])
+            plan.set_result(node, node.cells[node.name.get()])
 
 
 class Take(Effect[int]):
@@ -258,7 +258,7 @@ class Take(Effect[int]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            node._set(node.cells.get(node.name, 0))
+            plan.set_result(node, node.cells.get(node.name, 0))
 
 
 class Stamp(Effect[int]):
@@ -287,7 +287,7 @@ class Stamp(Effect[int]):
                 self.name,
                 self.value,
             ):
-                self._copy_outcome(earlier)
+                plan.copy_outcome(self, earlier)
                 return True
             between = plan.access(earlier)
             if between is None or Cell(self.name) in between.writes:
@@ -299,7 +299,7 @@ class Stamp(Effect[int]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             node.cells[node.name] = node.value
-            node._set(node.value)
+            plan.set_result(node, node.value)
 
 
 class Barrier(Effect[int]):
@@ -312,7 +312,7 @@ class Barrier(Effect[int]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            node._set(0)
+            plan.set_result(node, 0)
 
 
 def cell_of(number: int) -> str:
@@ -548,7 +548,7 @@ class SwitchHead(Effect[None]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             plan.git.run("symbolic-ref", "HEAD", f"refs/heads/{node.branch}")
-            node._set(None)
+            plan.set_result(node, None)
 
 
 def interleaved_pushes_nodes() -> list[Node[object]]:
@@ -622,7 +622,7 @@ class ReadRef(Node[str]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            node._set(plan.git.run("rev-parse", "--verify", "--quiet", node.ref))
+            plan.set_result(node, plan.git.run("rev-parse", "--verify", "--quiet", node.ref))
 
 
 class FailingWrite(Effect[None]):

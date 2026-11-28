@@ -1,8 +1,5 @@
 """A plan's nodes: what every node has, plain values, derived ones, and effects."""
 
-# The plan and its nodes share their outcomes (_done, _error, _set...), private to the package.
-# pyright: reportPrivateUsage=false
-
 from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
@@ -133,8 +130,8 @@ class Node[T]:
         del plan, before
 
     def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
-        """Give the node its outcome without running it (`_set`, `_fail` or
-        `_copy_outcome`), if the nodes before it in program order (`before`, which have all
+        """Give the node its outcome without running it (`plan.set_result`, `fail` or
+        `copy_outcome`), if the nodes before it in program order (`before`, which have all
         run or won't: see `Plan.access`) tell it, and say whether it did. Asked once the node
         may run, in both modes, so what it gives is part of the class's meaning. What it
         raises propagates out of `Plan.execute` as it is. False, by default."""
@@ -158,11 +155,12 @@ class Node[T]:
     # Self parameter's override.
     @classmethod
     def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> Generator[None] | None:
-        """Run the group (nodes of this class), and give each member its result (`_set`)
-        or its own error (`_fail`). An exception it raises fails every member left without
-        either. One that runs git is a generator that starts its process (`plan.start`),
-        yields while it runs, then collects it: the plan starts every group's process
-        before it collects any, so they run at once, in no thread but the caller's."""
+        """Run the group (nodes of this class), and give each member its result
+        (`plan.set_result`) or its own error (`plan.fail`). An exception it raises fails
+        every member left without either. One that runs git is a generator that starts its
+        process (`plan.start`), yields while it runs, then collects it: the plan starts every
+        group's process before it collects any, so they run at once, in no thread but the
+        caller's."""
         raise NotImplementedError
 
     def get(self) -> T:
@@ -173,20 +171,26 @@ class Node[T]:
             raise NotExecuted(f"{self!r} hasn't run")
         return cast(T, self._result)
 
-    def _set(self, result: object) -> None:
-        # It takes any result: a T parameter would keep T from being covariant.
-        # object's own, as a frozen dataclass refuses its fields' setattr.
-        object.__setattr__(self, "_result", result)
-        object.__setattr__(self, "_done", True)
-        object.__setattr__(self, "_error", None)
+    @property
+    def done(self) -> bool:
+        """Whether the node has its result (see get)."""
+        return self._done
 
-    def _fail(self, error: Exception) -> None:
-        object.__setattr__(self, "_error", error)
+    @property
+    def error(self) -> Exception | None:
+        """Why the node failed, if it did (and hasn't run again since)."""
+        return self._error
 
-    def _copy_outcome(self, other: Node[object]) -> None:
-        """Take `other`'s outcome (result or error) for this node's."""
-        for name in ("_done", "_result", "_error"):
-            object.__setattr__(self, name, getattr(other, name))
+
+def set_outcome(
+    node: Node[object], *, done: bool, result: object = None, error: Exception | None = None
+) -> None:
+    """Set the node's outcome: Plan.set_result, fail and copy_outcome, and a Value's."""
+    # It takes any result: a T parameter would keep T from being covariant. object's own
+    # setattr, as a frozen dataclass refuses its fields'.
+    object.__setattr__(node, "_done", done)
+    object.__setattr__(node, "_result", result)
+    object.__setattr__(node, "_error", error)
 
 
 @dataclass(frozen=True, eq=False)
@@ -198,7 +202,7 @@ class Value[T](Node[T]):
     value: T
 
     def __post_init__(self) -> None:
-        self._set(self.value)
+        set_outcome(self, done=True, result=self.value)
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
@@ -246,7 +250,7 @@ class Map[T](Node[T]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            node._set(node.fn(*(input.get() for input in node._inputs)))
+            plan.set_result(node, node.fn(*(input.get() for input in node._inputs)))
 
     @override
     def __repr__(self) -> str:

@@ -1,8 +1,5 @@
 """The plan: its nodes in program order, run in rounds."""
 
-# The plan and its nodes share their outcomes (_done, _error, _set...), private to the package.
-# pyright: reportPrivateUsage=false
-
 import graphlib
 import itertools
 import logging
@@ -13,7 +10,14 @@ from dataclasses import dataclass
 from git_client.client import Arg, Git, Started, stop_together
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import ConfigValue, TrackingRefs
-from git_client.plan.nodes import Effect, ExecutionException, Node, PlanError, PlanState
+from git_client.plan.nodes import (
+    Effect,
+    ExecutionException,
+    Node,
+    PlanError,
+    PlanState,
+    set_outcome,
+)
 from git_client.plan.resources import (
     CONFIG,
     Access,
@@ -203,12 +207,12 @@ class Plan:
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
-        left = [node for node in order if not node._done]
+        left = [node for node in order if not node.done]
         # What ran in earlier runs (not a Value, done from the start).
         self._interrupted.clear()
-        self._done_before = {node for node in order if node._done and type(node).reported}
+        self._done_before = {node for node in order if node.done and type(node).reported}
         for node in left:
-            object.__setattr__(node, "_error", None)
+            set_outcome(node, done=False)
         for node in left:  # asked again, once their inputs are done: they may change
             self._access.pop(node, None)
             self._key.pop(node, None)
@@ -224,16 +228,16 @@ class Plan:
             self._run(groups)
             if any(self.conflicts_with_config(node) for group in groups for node in group):
                 self._tracking = None  # config may have changed: read again if it matters
-            if any(type(group[0]) is TrackingRefs and group[0]._error for group in groups):
+            if any(type(group[0]) is TrackingRefs and group[0].error for group in groups):
                 self._probing = False  # it failed: the pushes stay apart, as if unknown
             learned = self._tracking is not None and before is None
             if self._tracking != before:
                 for node in left:  # to declare what they write as it's known now
                     self._access.pop(node, None)
                     self._key.pop(node, None)
-            if any(node._error is not None for node in left):
+            if any(node.error is not None for node in left):
                 break  # the first failure halts the plan
-            still = [node for node in left if not node._done and node._error is None]
+            still = [node for node in left if not node.done and node.error is None]
             # Each round finishes at least one node: the first left (all before it have
             # finished), or the reads that run before it; or it reads the remotes' tracking
             # refs, once. So this is a bug's, never a plan's.
@@ -262,10 +266,10 @@ class Plan:
     def state(self) -> PlanState:
         """Where the plan stands: what ran, failed and didn't run (see PlanState)."""
         order = [node for node in self.order() if type(node).reported]
-        left = [node for node in order if not node._done and node._error is None]
+        left = [node for node in order if not node.done and node.error is None]
         return PlanState(
-            ran=tuple(node for node in order if node._done),
-            failed={node: node._error for node in order if node._error is not None},
+            ran=tuple(node for node in order if node.done),
+            failed={node: node.error for node in order if node.error is not None},
             not_run=tuple(node for node in left if node not in self._interrupted),
             initial_cost=self.initial_cost,
             optimized_cost=self.optimized_cost,
@@ -280,7 +284,7 @@ class Plan:
         before: list[Node[object]] = []  # the nodes left before this one
         self._wants_tracking = False
         for node in left:
-            if all(input._done for input in node.inputs()):
+            if all(input.done for input in node.inputs()):
                 if not self._ask(node):
                     continue
                 if not any(self._conflict(earlier, node) for earlier in before):
@@ -334,7 +338,7 @@ class Plan:
         is counted alone, and fails only when the plan runs."""
         groups: dict[Hashable, list[Node[object]]] = {}
         for node in self.order():
-            if not node._done and node._error is None and type(node).reported:
+            if not node.done and node.error is None and type(node).reported:
                 groups.setdefault(self._peek_key(node), []).append(node)
         return self._cost + sum(type(group[0]).group_cost(group) for group in groups.values())
 
@@ -356,7 +360,7 @@ class Plan:
         raise), else one of its own; asking, but keeping and failing nothing."""
         if node in self._key:
             return self._key[node]
-        if all(input._done for input in node.inputs()):
+        if all(input.done for input in node.inputs()):
             try:
                 return (type(node), node.batch_key(self))
             # Whatever it raises, it raises again when the plan runs it.
@@ -374,7 +378,7 @@ class Plan:
             reads, writes = node.reads(self), node.writes(self)
         # Whatever it raises is its failure.
         except Exception as error:  # noqa: BLE001
-            node._fail(error)
+            self.fail(node, error)
             return False
         self._key[node] = key
         self._access[node] = (
@@ -387,7 +391,7 @@ class Plan:
         done (in this run or an earlier one); None if it declared nothing, or its inputs
         haven't run. A node done in an earlier run is in program order where it is: what
         it wrote may matter to a node after it (see Push's repeat rule)."""
-        if node not in self._access and all(input._done for input in node.inputs()):
+        if node not in self._access and all(input.done for input in node.inputs()):
             self._ask(node)
         return self._access.get(node)
 
@@ -395,7 +399,7 @@ class Plan:
         """Ask each node whose inputs are done whether the plan is wrong (Node.check),
         before anything runs."""
         for node in left:
-            if all(input._done for input in node.inputs()):
+            if all(input.done for input in node.inputs()):
                 self._ask(node)
         for node in left:
             if node in self._key:
@@ -439,6 +443,19 @@ class Plan:
             for other in theirs.reads | theirs.writes
         )
 
+    def set_result(self, node: Node[object], result: object) -> None:
+        """Give the node its result (from its class's execute_group, or settle)."""
+        set_outcome(node, done=True, result=result)
+
+    def fail(self, node: Node[object], error: Exception) -> None:
+        """Fail the node with `error` (from its class's execute_group, or settle)."""
+        set_outcome(node, done=False, error=error)
+
+    def copy_outcome(self, node: Node[object], other: Node[object]) -> None:
+        """Give the node `other`'s outcome, its result or error (from settle)."""
+        result = other.get() if other.done and other.error is None else None
+        set_outcome(node, done=other.done, result=result, error=other.error)
+
     def ran_before(self, node: Node[object]) -> bool:
         """Whether the node was done before this run (or this run hasn't started): what the
         caller did since, the plan can't see."""
@@ -457,7 +474,7 @@ class Plan:
         if self._tracking is None:
             return None
         before = self._order[: self._position.get(node, 0)]
-        if any(not other._done and self._may_write_config(other) for other in before):
+        if any(not other.done and self._may_write_config(other) for other in before):
             return None
         return self._tracking.get(remote, frozenset())
 
@@ -467,8 +484,9 @@ class Plan:
         access = self._access.get(node)
         return access is None or overlap(access.writes, (CONFIG,))
 
-    def _learn(self, entries: Mapping[str, list[str | None]]) -> None:
-        """Take what the plan wants from config's entries, just read (tracking refs)."""
+    def learn_config(self, entries: Mapping[str, list[str | None]]) -> None:
+        """Take what the plan wants to know from config's entries (`git config --list`),
+        just read by a node, so it needn't read them itself (the remotes' tracking refs)."""
         self._tracking = tracking_prefixes(entries)
 
     def start(self, *args: Arg) -> Started:
@@ -493,7 +511,7 @@ class Plan:
         self._started = []
         try:
             for group in groups:
-                if any(node._error is not None for node in (n for g in started for n in g)):
+                if any(node.error is not None for node in (n for g in started for n in g)):
                     break  # the first failure halts the plan: nothing more starts
                 started.append(group)
                 try:
@@ -503,13 +521,13 @@ class Plan:
                         next(steps, None)
                 # Whatever it raises is its members' failure.
                 except Exception as error:  # noqa: BLE001
-                    _fail(group, error)
+                    _fail_group(group, error)
             for group, steps in running:
                 try:
                     for _ in steps:
                         pass
                 except Exception as error:  # noqa: BLE001
-                    _fail(group, error)
+                    _fail_group(group, error)
         except BaseException:
             self._interrupted.update(node for group in started for node in group)
             try:
@@ -520,15 +538,15 @@ class Plan:
             raise
         for group in started:
             for node in group:
-                if not node._done and node._error is None:
-                    node._fail(PlanError(f"{node!r} was given no result"))
+                if not node.done and node.error is None:
+                    self.fail(node, PlanError(f"{node!r} was given no result"))
 
 
-def _fail(group: list[Node[object]], error: Exception) -> None:
+def _fail_group(group: list[Node[object]], error: Exception) -> None:
     """Fail the group's members left without a result with `error`."""
     for node in group:
-        if not node._done:
-            node._fail(error)
+        if not node.done:
+            set_outcome(node, done=False, error=error)
 
 
 def _without_tracking(access: Access) -> Access:
