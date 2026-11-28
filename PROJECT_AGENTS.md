@@ -102,9 +102,9 @@ the shape of the code or a rule here changes.
   Where git has a way to do the work for many items in one process (`rev-parse` with many
   arguments, `for-each-ref` with many patterns, `log -g`, `diff-tree --stdin`,
   `merge-tree --stdin`, `update-ref --stdin`, `cat-file --batch`, `mktree --batch`,
-  `branch -d` with many names, `fetch --multiple`, ...), use it; where git has no batch
-  form, the function takes one item and callers (or the Plan) run more processes, which is
-  fine.
+  `branch -d` with many names, `fetch --multiple` for many remotes or groups, not
+  refspecs), use it; where git has no batch form, the function takes one item and callers
+  run more processes, which is fine.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
