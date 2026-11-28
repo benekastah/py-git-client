@@ -107,7 +107,8 @@ class Push(Effect[tuple[PushRef, ...]]):
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
         remote = self.remote.get()
-        return RemoteRef(remote, self._ref()), TrackingRef(remote, self._ref())
+        tracking = TrackingRef(remote, self._ref(), plan.tracking_prefixes(remote))
+        return RemoteRef(remote, self._ref()), tracking
 
     @override
     def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:

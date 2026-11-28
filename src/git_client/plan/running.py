@@ -5,11 +5,19 @@
 
 import graphlib
 import itertools
-from collections.abc import Generator, Hashable
+from collections.abc import Generator, Hashable, Mapping
 
 from git_client.client import Arg, Git, Started, stop_together
+from git_client.plan.config import ConfigValue, TrackingRefs
 from git_client.plan.nodes import Effect, ExecutionException, Node, PlanError, PlanState
-from git_client.plan.resources import Access
+from git_client.plan.resources import (
+    CONFIG,
+    Access,
+    LocalRef,
+    TrackingRef,
+    overlap,
+    tracking_prefixes,
+)
 
 
 class Plan:
@@ -72,6 +80,8 @@ class Plan:
         self.atomic_pushes = atomic_pushes
         self.reorder = reorder
         self.safe_hooks = safe_hooks
+        self._tracking: dict[str, frozenset[str]] | None = None
+        self._wants_tracking = False
         self._started: list[Started] = []
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -153,17 +163,26 @@ class Plan:
             self._key.pop(node, None)
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
+        self._tracking = None
         while left:
             groups = self._round(left)
             for group in groups:
                 groups_of.update((node, group) for node in group)
+            known = self._tracking is not None
             self._run(groups)
+            if any(self.conflicts_with_config(node) for group in groups for node in group):
+                self._tracking = None  # config may have changed: read again if it matters
+            if self._tracking is not None and not known:
+                for node in left:  # to declare what they write, now that it's known
+                    self._access.pop(node, None)
+                    self._key.pop(node, None)
             if any(node._error is not None for node in left):
                 break  # the first failure halts the plan
             still = [node for node in left if not node._done and node._error is None]
             # Each round finishes at least one node: the first left (all before it have
-            # finished), or the reads that run before it. So this is a bug's, never a plan's.
-            if len(still) == len(left):
+            # finished), or the reads that run before it; or it reads the remotes' tracking
+            # refs, once. So this is a bug's, never a plan's.
+            if len(still) == len(left) and not (self._tracking is not None and not known):
                 raise PlanError(f"no node of {left!r} could run")
             left = still
         state = self.state()
@@ -186,6 +205,7 @@ class Plan:
         a node whose input failed, and fails one whose questions raise."""
         may_run: list[Node[object]] = []
         before: list[Node[object]] = []  # the nodes left before this one
+        self._wants_tracking = False
         for node in left:
             if all(input._done for input in node.inputs()):
                 if not self._ask(node):
@@ -201,6 +221,12 @@ class Plan:
         groups: dict[Hashable, list[Node[object]]] = {}
         for node in reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
+        if self._wants_tracking and self.reorder:
+            # Their remotes' tracking refs may decide whether pushes run together: read
+            # first, with this round's reads (a ConfigValue's read tells it, or the plan's).
+            groups = {key: group for key, group in groups.items() if group[0] in reads}
+            if not any(type(group[0]) is ConfigValue for group in groups.values()):
+                groups[TrackingRefs] = [TrackingRefs()]
         return list(groups.values())
 
     def _ask(self, node: Node[object]) -> bool:
@@ -240,21 +266,58 @@ class Plan:
             if node in self._key:
                 node.check(self, self._order[: self._position[node]])
 
-    def conflicts(self, first: Node[object], then: Node[object]) -> bool:
+    def conflicts(self, first: Node[object], then: Node[object], *, tracking: bool = True) -> bool:
         """Whether the order of two nodes may matter: as they declared (see `access`), a
         node that declared nothing, or whose inputs haven't run, conflicting with every
         other. Without `safe_hooks`, so does a node that runs hooks (Node.runs_hooks), but
-        with one of its own commute class (pushes), as declared."""
+        with one of its own commute class (pushes), as declared. Without `tracking`, as if
+        the TrackingRefs whose prefixes aren't known were known not to overlap."""
         a, b = self.access(first), self.access(then)
         if a is None or b is None:
             return True
+        if not tracking:  # as if unknown TrackingRefs were known to be apart
+            a, b = _known_tracking(a), _known_tracking(b)
         kinds = type(first), type(then)
         hooked = not self.safe_hooks and any(kind.runs_hooks for kind in kinds)
         commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
         return (hooked and not commute) or a.conflicts(b)
 
     def _conflict(self, earlier: Node[object], node: Node[object]) -> bool:
-        return self.conflicts(earlier, node)
+        conflicts = self.conflicts(earlier, node)
+        if conflicts and self._tracking is None and self._unknown_tracking(earlier, node):
+            self._wants_tracking = True  # it may be what keeps them apart
+        return conflicts
+
+    def _unknown_tracking(self, first: Node[object], then: Node[object]) -> bool:
+        """Whether the two conflict only as one writes a TrackingRef whose prefixes aren't
+        known, and the other writes one of another remote's, or reads a ref it may be."""
+        a, b = self.access(first), self.access(then)
+        if a is None or b is None or self.conflicts(first, then, tracking=False):
+            return False
+        return any(
+            isinstance(tracking, TrackingRef)
+            and tracking.unknown
+            and isinstance(other, TrackingRef | LocalRef)
+            and tracking.overlaps(other)
+            for mine, theirs in ((a, b), (b, a))
+            for tracking in mine.writes
+            for other in theirs.reads | theirs.writes
+        )
+
+    def conflicts_with_config(self, node: Node[object]) -> bool:
+        """Whether the node may have written config (declared, or declaring nothing)."""
+        access = self.access(node)
+        return access is None or overlap(access.writes, (CONFIG,))
+
+    def tracking_prefixes(self, remote: str) -> frozenset[str] | None:
+        """Where pushes to `remote` (a name, or a URL, which has none) update remote-tracking
+        refs (see TrackingRef), once the plan has read the remotes' fetch refspecs, since
+        the last config write; else None."""
+        return None if self._tracking is None else self._tracking.get(remote, frozenset())
+
+    def _learn(self, entries: Mapping[str, list[str | None]]) -> None:
+        """Take what the plan wants from config's entries, just read (tracking refs)."""
+        self._tracking = tracking_prefixes(entries)
 
     def start(self, *args: Arg) -> Started:
         """Start git with `args` for a node's execute_group, to collect later (Started),
@@ -303,3 +366,11 @@ def _fail(group: list[Node[object]], error: Exception) -> None:
     for node in group:
         if not node._done:
             node._fail(error)
+
+
+def _known_tracking(access: Access) -> Access:
+    """`access` without its TrackingRefs whose prefixes aren't known."""
+    return Access(
+        access.reads,
+        frozenset(r for r in access.writes if not (isinstance(r, TrackingRef) and r.unknown)),
+    )

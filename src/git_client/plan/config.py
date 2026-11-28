@@ -59,6 +59,7 @@ class ConfigValue(Node[str | None]):
         with plan.start(*CONFIG_LIST) as started:
             yield
             entries = config_entries(stdout_of(CONFIG_LIST, started.result()))
+        plan._learn(entries)  # what else the plan wants to know from config (tracking refs)
         for node in nodes:
             values = entries.get(node.key.get())
             node._set((values[-1] or "") if values else None)
@@ -159,3 +160,28 @@ class WriteConfig(Effect[ConfigResult]):
     @override
     def __repr__(self) -> str:
         return f"WriteConfig({self.change!r})"
+
+
+class TrackingRefs(Node[None]):
+    """The plan's own read of the remotes' fetch refspecs (see TrackingRef), when whether
+    two remotes share remote-tracking refs decides if their pushes may run together, and no
+    ConfigValue's read this round tells it."""
+
+    reported = False
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return (CONFIG,)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
+        with plan.start(*CONFIG_LIST) as started:
+            yield
+            plan._learn(config_entries(stdout_of(CONFIG_LIST, started.result())))
+        for node in nodes:
+            node._set(None)

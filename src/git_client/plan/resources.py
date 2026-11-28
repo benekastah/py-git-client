@@ -1,7 +1,7 @@
 """What a plan's nodes declare they read and write, so the plan knows which it may run
 earlier (see Plan): typed, so that two names for one thing can't miss each other."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import override
 
@@ -49,22 +49,63 @@ class RemoteRef(Resource):
 @dataclass(frozen=True)
 class TrackingRef(Resource):
     """The remote-tracking ref git updates as it pushes `ref` to `remote`, which the remote's
-    fetch refspecs say. It may be any local ref under refs/ but a branch or tag: a plan
-    assumes no fetch refspec maps a ref onto a branch or tag but one of the same name (a
-    mirror's maps each onto itself), which a push leaves where it was. Pushes are taken not
-    to conflict through it: two whose refspecs map onto one remote-tracking ref may leave
-    either's value there."""
+    fetch refspecs say: somewhere under `prefixes`, the literal starts of their
+    destinations (`refs/remotes/origin/` for `+refs/heads/*:refs/remotes/origin/*`), once
+    the plan has read them (Plan.tracking_prefixes), or None till then.
+
+    Pushes to one remote don't conflict through it (git refuses to fetch two refs into one
+    remote-tracking ref). Those to two remotes do while their prefixes aren't known, or if
+    they're prefix-related: a conservative bound, not git's refspec matching, whose false
+    positives cost only reordering. Until its prefixes are known, it may be any local ref
+    under refs/ but a branch or tag: a plan assumes no fetch refspec maps a ref onto a
+    branch or tag but one of the same name (a mirror's maps each onto itself), which a push
+    leaves where it was."""
 
     remote: str
     ref: str
+    prefixes: frozenset[str] | None = None
 
     @override
     def overlaps(self, other: Resource) -> bool:
+        if isinstance(other, TrackingRef):
+            if other.remote == self.remote:
+                return False
+            if self.prefixes is None or other.prefixes is None:
+                return True
+            return any(
+                a.startswith(b) or b.startswith(a) for a in self.prefixes for b in other.prefixes
+            )
+        if not isinstance(other, LocalRef):
+            return False
+        if self.prefixes is not None:
+            return other.ref.startswith(tuple(self.prefixes))
         return (
-            isinstance(other, LocalRef)
-            and other.ref.startswith("refs/")  # not HEAD, which a fetch refspec can't name
+            other.ref.startswith("refs/")  # not HEAD, which a fetch refspec can't name
             and not other.ref.startswith(("refs/heads/", "refs/tags/"))
         )
+
+    @property
+    def unknown(self) -> bool:
+        """Whether its prefixes aren't known yet."""
+        return self.prefixes is None
+
+
+def tracking_prefixes(entries: Mapping[str, list[str | None]]) -> dict[str, frozenset[str]]:
+    """Each remote's TrackingRef prefixes, from config()'s entries: the literal start (before
+    any `*`) of each of its fetch refspecs' destinations (remote.<name>.fetch, all of
+    them), but negative ones (`^`), which fetch nothing."""
+    found: dict[str, set[str]] = {}
+    for key, values in entries.items():
+        section, _, rest = key.partition(".")
+        name, _, variable = rest.rpartition(".")
+        if section != "remote" or variable != "fetch" or not name:
+            continue
+        prefixes = found.setdefault(name, set())
+        for value in values:
+            source, colon, destination = (value or "").removeprefix("+").partition(":")
+            if colon and destination and not source.startswith("^"):
+                prefixes.add(destination.split("*", 1)[0])
+    return {name: frozenset(prefixes) for name, prefixes in found.items()}
 
 
 def overlap(these: Iterable[Resource], those: Iterable[Resource]) -> bool:

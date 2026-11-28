@@ -1147,7 +1147,15 @@ def test_independent_groups_start_together_and_are_collected_in_turn(
 
     plan.execute()
 
-    assert events == ["start origin", "start mirror", "collect", "collect"]
+    # The remotes' tracking refs first, which tell they may push together.
+    assert events == [
+        "start --list",
+        "collect",
+        "start origin",
+        "start mirror",
+        "collect",
+        "collect",
+    ]
     assert [ref.status for ref in to_origin.get() + to_mirror.get()] == [PushStatus.UP_TO_DATE] * 2
 
 
@@ -1174,8 +1182,11 @@ def test_every_started_process_past_its_timeout_fails_its_node(remotes: Git) -> 
 def interrupted_plan(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> tuple[Plan, StartingGit]:
     """A plan of two slow pushes, interrupted (Ctrl-C) as it collects the first."""
     slow_pushes(remotes)
+    result = Started.result
 
     def interrupted(self: Started) -> subprocess.CompletedProcess[bytes]:
+        if "push" not in self._args:  # pyright: ignore[reportPrivateUsage]
+            return result(self)  # the remotes' fetch refspecs, read first
         raise KeyboardInterrupt
 
     monkeypatch.setattr(Started, "result", interrupted)
@@ -1199,7 +1210,7 @@ def test_an_interrupt_stops_every_started_process(
         plan.execute()
     except KeyboardInterrupt:
         # Here, while the plan's frames live: nothing but the plan has stopped them.
-        assert [process.poll() is not None for process in git.started] == [True, True]
+        assert [process.poll() is not None for process in git.started] == [True] * 3
     else:
         pytest.fail("no KeyboardInterrupt")
 
@@ -1516,3 +1527,65 @@ def test_a_retry_pushes_only_the_branches_a_failed_push_didnt(
         PushStatus.CREATED,
         PushStatus.UP_TO_DATE,
     ]
+
+
+def test_pushes_to_remotes_with_their_own_tracking_refs_run_at_once(
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Whether the two remotes share remote-tracking refs matters only once the pushes could
+    # run together: their fetch refspecs are read then, once.
+    events: list[str] = []
+    collecting(events, monkeypatch)
+    git_calls.clear()
+    plan = Plan(StartingGit(remotes.directory, events))
+    plan.add(Push("origin", "a"))
+    plan.add(Push("mirror", "b"))
+
+    plan.execute()
+
+    assert events == [
+        "start --list",
+        "collect",
+        "start origin",
+        "start mirror",
+        "collect",
+        "collect",
+    ]
+    assert git_calls.count(GitCall(["config", "--list", "-z"], "")) == 1
+
+
+def test_pushes_to_remotes_that_share_tracking_refs_run_in_turn(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remotes.run("config", "remote.mirror.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    events: list[str] = []
+    collecting(events, monkeypatch)
+    plan = Plan(StartingGit(remotes.directory, events))
+    plan.add(Push("origin", "a"))
+    plan.add(Push("mirror", "b"))
+
+    plan.execute()
+
+    assert events == [
+        "start --list",
+        "collect",
+        "start origin",
+        "collect",
+        "start mirror",
+        "collect",
+    ]
+
+
+def test_no_tracking_refs_are_read_where_no_push_could_move(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.run("branch", "c")
+    git_calls.clear()
+    plan = Plan(remotes)
+    to_origin = plan.add(Push("origin", "c"))
+    plan.add(Push("origin", "a"))  # one remote: no question
+    plan.add(Push("mirror", "c", after=[to_origin]))  # in turn anyway: no question
+
+    plan.execute()
+
+    assert ["config", "--list", "-z"] not in git_calls
