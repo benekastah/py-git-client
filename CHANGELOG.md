@@ -8,6 +8,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- pygit2 (`>=1.21.0,<2`, bundling libgit2 1.9.7) is a dependency now, installed from its
+  wheels (no compiler) for every system and Python the library supports. A tool no longer
+  needs the `pygit2` extra: `py-git-client[pygit2]` (git-stack's `pyproject.toml:11`) still
+  installs, the extra being empty, and can become `py-git-client`. Nothing copes with pygit2
+  missing any more: native reads no longer fall back to git when it can't be imported.
 - A git that doesn't exit when asked to stop (e.g. one waiting for an editor) is killed after
   5 seconds, not a quarter of a second (see "Fixed"). So, with such a git, a call with a
   timeout raises `GitTimeoutError` up to the timeout plus 6 seconds after it started (it was
@@ -163,7 +168,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   README's "Operations in progress" has a table of what each says of each stopped state).
   `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,
   CHERRYPICK_SEQUENCE, REBASE_INTERACTIVE, ...: libgit2's names), in-process, with no git
-  started; it needs the `pygit2` extra (ImportError without it). It misses a cherry-pick or
+  started. It misses a cherry-pick or
   revert of several commits that git keeps only in its sequencer state (stopped by a file in
   the way of the first commit, or a conflict committed with `git commit`), and gives one
   state at a time. `operations_in_progress(git)` gives the set of operations ("merge",
@@ -560,7 +565,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (`git_stack/stack.py:3144`) with `push(git, remote, updates, atomic=True, ...,
   inherit_output=True)`, which also gives it each destination's report.
 
-- Optional native object reads through the `pygit2` extra and
+- Opt-in native object reads through pygit2, with
   `ReadOnlyGit(..., native=True)` or `Git.read_only(native=True)`. Full SHA-1
   object IDs can be resolved and read in-process. `Git` uses subprocesses when
   it needs to consult Git.

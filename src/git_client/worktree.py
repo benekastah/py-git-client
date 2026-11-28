@@ -286,10 +286,9 @@ class RepositoryState(Enum):
 @record_read("git")
 def repository_state(git: ReadOnlyGit) -> RepositoryState:
     """What the client's worktree (a linked worktree's own; NONE in a bare repository) is in
-    the middle of, as libgit2 reads it, in-process: no git starts. It needs the pygit2 extra,
-    raising ImportError without it (there's no git command that answers the same), and
-    raises ValueError if the environment names a repository (GIT_DIR, GIT_COMMON_DIR,
-    GIT_WORK_TREE), and NotARepositoryError if there's none.
+    the middle of, as libgit2 reads it, in-process: no git starts. Raises ValueError if the
+    environment names a repository (GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE), and
+    NotARepositoryError if there's none.
 
     libgit2 sees a cherry-pick or revert only while CHERRY_PICK_HEAD or REVERT_HEAD exists, so
     it says NONE for one of several commits that stopped before changing anything (a file in

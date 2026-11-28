@@ -27,8 +27,8 @@ what git-stack, git-recommit and move-forward share for that:
   (git 2.40), as for a cherry-pick: each merge's tree and conflicted paths, or why git
   couldn't merge that pair.
 
-It has no required dependencies (`pygit2` is an optional extra), and needs Python 3.15 or
-newer and git 2.36 or newer (for `git cat-file --batch-command`; 2.38 for `merge_trees`).
+It depends on `pygit2` (libgit2, installed as a wheel: no compiler needed), and needs Python
+3.15 or newer and git 2.36 or newer (for `git cat-file --batch-command`; 2.38 for `merge_trees`).
 
 ## Installing
 
@@ -997,13 +997,12 @@ operations' `--continue`.
 
 ### Operations in progress
 
-Two ways to ask what a worktree is in the middle of. `repository_state` asks libgit2, in
-the tool's process (no git starts; it needs the `pygit2` extra, and raises ImportError
-without it), and gives one `RepositoryState`, with libgit2's names. `operations_in_progress`
-asks git, with one `git status` (in English, its long format), and gives the set of
-operations it says are in progress: it sees every state git records, at the cost of a
-`git status`. `no_operation_in_progress` raises `OperationInProgressError` for the first
-of those, in the order rebase, `git am`, cherry-pick, revert, merge (a rebase stopped at a
+Two ways to ask what a worktree is in the middle of. `repository_state` asks libgit2, in the
+tool's process (no git starts), and gives one `RepositoryState`, with libgit2's names.
+`operations_in_progress` asks git, with one `git status` (in English, its long format), and
+gives the set of operations it says are in progress: it sees every state git records, at the
+cost of a `git status`. `no_operation_in_progress` raises `OperationInProgressError` for the
+first of those, in the order rebase, `git am`, cherry-pick, revert, merge (a rebase stopped at a
 merge it replays is a rebase); a bisect alone isn't one. Each takes a `ReadOnlyGit`:
 
 ```python
@@ -1135,22 +1134,19 @@ environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name
 
 #### Native object reads
 
-Install the `pygit2` extra (`pip install 'py-git-client[pygit2]'`) and opt in with
-`ReadOnlyGit(directory, native=True)` or `git.read_only(native=True)`.
-`resolve` and `CatFile` can then use libgit2 for full SHA-1 object IDs, including
-typed peeling such as `<id>^{tree}`. The reader opens the repository afresh for each
-native read. Once a `CatFile` starts a subprocess, it uses that process until it
-closes or exits. For bulk lookups, a subprocess-backed `CatFile` reuses its
-repository setup across requests.
+Opt in with `ReadOnlyGit(directory, native=True)` or `git.read_only(native=True)`. `resolve` and
+`CatFile` can then use libgit2 for full SHA-1 object IDs, including typed peeling such as
+`<id>^{tree}`. The reader opens the repository afresh for each native read. Once a `CatFile`
+starts a subprocess, it uses that process until it closes or exits. For bulk lookups, a
+subprocess-backed `CatFile` reuses its repository setup across requests.
 
-Named revisions, config, refs, repository paths, requests with a timeout, and
-repositories with shallow history or partial clone metadata use Git subprocesses.
-Git also handles replacement refs and explicit overrides to repository or config
-discovery. The reader falls back to Git if pygit2 is unavailable or can't answer a
-request. Native reads validate the configuration libgit2 needs to read an object.
-Use a subprocess-backed client when you need Git's diagnostics for invalid config
-values. `Git` uses subprocesses for every operation.
-`git_calls` sees fallback subprocesses and all operations that start Git.
+Named revisions, config, refs, repository paths, requests with a timeout, and repositories with
+shallow history or partial clone metadata use Git subprocesses. Git also handles replacement
+refs and explicit overrides to repository or config discovery. The reader falls back to Git if
+pygit2 can't answer a request. Native reads validate the configuration libgit2 needs to read an
+object. Use a subprocess-backed client when you need Git's diagnostics for invalid config
+values. `Git` uses subprocesses for every operation. `git_calls` sees fallback subprocesses and
+all operations that start Git.
 
 ### Performance recording
 

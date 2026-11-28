@@ -7,12 +7,14 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Paul Harper", email = "benekastah@gmail.com" }]
 requires-python = ">=3.15"
-dependencies = []
-
-[project.optional-dependencies]
-pygit2 = [
+dependencies = [
     "pygit2>=1.21.0,<2",
 ]
+
+[project.optional-dependencies]
+# Empty: pygit2 is a dependency. Kept so `py-git-client[pygit2]`, which git-stack installs,
+# still resolves.
+pygit2 = []
 
 [dependency-groups]
 # The template's dev tools, kept current by `copier update`; the project's own go in `dev`
@@ -26,7 +28,6 @@ template-dev = [
 ]
 dev = [
     { include-group = "template-dev" },
-    "pygit2>=1.21.0,<2",
 ]
 
 [build-system]

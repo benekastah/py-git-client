@@ -5,7 +5,6 @@ own, of one repository built once, read by both."""
 import os
 import pickle
 import subprocess
-import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -255,14 +254,6 @@ def test_outside_a_repository(outside_any_repository: Path) -> None:
         operations_in_progress(git)
     with pytest.raises(NotARepositoryError):
         no_operation_in_progress(git)
-
-
-def test_repository_state_needs_pygit2(
-    stopped: Callable[[str], ReadOnlyGit], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(sys.modules, "pygit2", None)
-    with pytest.raises(ImportError, match=r"py-git-client\[pygit2\]"):
-        repository_state(stopped("merging"))
 
 
 @pytest.mark.parametrize("in_client", [False, True])

@@ -1,4 +1,5 @@
-"""Optional libgit2 reads for local objects addressed by full SHA-1 ids."""
+"""libgit2 reads: opt-in ones of local objects addressed by full SHA-1 ids, and
+`read_repository_state`."""
 
 import os
 import re
@@ -64,10 +65,9 @@ def read_local_object(
     # libgit2 can discover a repository from a file; git -C requires a directory.
     if not os.path.isdir(directory):
         return None
-    try:
-        import pygit2
-    except ImportError:
-        return None
+    # Imported here, not at the top: it takes about 25ms, which would make importing git_client
+    # (about 39ms) 65% slower for a tool that never reads natively.
+    import pygit2
 
     object_id, requested_type = match.groups()
     note_backend_read()
@@ -138,14 +138,12 @@ _DISCOVERY_OVERRIDES = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"}
 def read_repository_state(directory: str, env: Mapping[str, str | bytes]) -> str | None:
     """The name of libgit2's `git_repository_state` (pygit2's `RepositoryState`, e.g.
     "MERGE") for the repository git -C `directory` finds (a linked worktree's own), or None if
-    there's none. Raises ImportError without pygit2, and ValueError if the environment names
-    a repository (GIT_DIR, ...), which git would read and libgit2 wouldn't."""
+    there's none. Raises ValueError if the environment names a repository (GIT_DIR, ...), which
+    git would read and libgit2 wouldn't."""
     if overrides := sorted(_DISCOVERY_OVERRIDES & {*os.environ, *env}):
         raise ValueError(f"libgit2 can't read the repository {', '.join(overrides)} names")
-    try:
-        import pygit2
-    except ImportError as error:
-        raise ImportError("repository_state needs pygit2: install py-git-client[pygit2]") from error
+    import pygit2  # as in read_local_object
+
     directory = directory or "."
     # git -C needs a directory, where libgit2 would discover a repository from a file's.
     if not os.path.isdir(directory):

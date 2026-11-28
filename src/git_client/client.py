@@ -882,7 +882,7 @@ class ReadOnlyGit:
 
     Git commands start with only their standard streams.
 
-    With `native=True`, this reader can use the optional pygit2 backend for local SHA-1
+    With `native=True`, this reader can use the opt-in pygit2 backend for local SHA-1
     objects addressed by their full ids. Git itself uses subprocesses for all operations.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and

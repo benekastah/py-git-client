@@ -1,5 +1,4 @@
 import os
-import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -100,17 +99,6 @@ def test_replace_ref_uses_git_even_when_added_after_a_native_read(
         assert objects.read(original) == ("blob", b"replacement")
         objects.close()
         assert objects.read(original) == ("blob", b"original")
-
-
-def test_native_reads_fall_back_when_pygit2_is_unavailable(
-    repo: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commit = resolve(repo, "HEAD")[0]
-    assert commit is not None
-    monkeypatch.setitem(sys.modules, "pygit2", None)
-    git_calls.clear()
-    assert resolve(repo.read_only(native=True), commit)[0] == commit
-    assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
 def test_object_read_with_deadline_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
