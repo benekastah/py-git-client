@@ -621,8 +621,8 @@ def test_a_ref_pushed_twice_otherwise_as_config_says_fails_the_second(
 class MoveRef(Effect[None]):
     """Points a ref of the repository at `to`: declares that it writes it."""
 
-    def __init__(self, ref: str, to: str) -> None:
-        self.ref, self.to, self.after = ref, to, []
+    def __init__(self, ref: str, to: str, after: Iterable[Node[object]] = ()) -> None:
+        self.ref, self.to, self.after = ref, to, list(after)
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
@@ -765,10 +765,10 @@ class Stamp(Effect[int]):
 
 
 class Fail(Effect[int]):
-    """Fails, declaring it writes a cell."""
+    """Fails the first time it runs (then gives 1), declaring it writes a cell."""
 
     def __init__(self, name: str, after: list[Node[object]]) -> None:
-        self.name, self.after = name, after
+        self.name, self.after, self.attempts = name, after, 0
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
@@ -781,7 +781,12 @@ class Fail(Effect[int]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        raise ZeroDivisionError
+        for node in nodes:
+            node.attempts += 1
+            if node.attempts == 1:
+                node._fail(ZeroDivisionError())
+            else:
+                node._set(1)
 
 
 class Barrier(Effect[int]):
@@ -872,54 +877,67 @@ def test_reordering_gives_what_program_order_gives(
             groups.clear()
             with contextlib.suppress(ExecutionException):
                 plan.execute()
-            runs.append(([outcome(node, nodes) for node in nodes], cells, len(groups)))
-        (in_order, in_order_cells, in_order_groups), (outcomes, cells, fewer) = runs
+            runs.append(([outcome(node, nodes) for node in nodes], dict(cells), len(groups)))
+            with contextlib.suppress(ExecutionException):
+                plan.execute()  # again: what failed (once) runs now
+            runs.append(([outcome(node, nodes) for node in nodes], dict(cells), len(groups)))
+        (in_order, in_order_cells, in_order_groups), retried_in_order = runs[0], runs[1]
+        (outcomes, cells, fewer), retried = runs[2], runs[3]
 
         assert outcomes == in_order, seed
         assert cells == in_order_cells, seed
+        assert retried[:2] == retried_in_order[:2], seed
         seen["fewer groups"] += fewer < in_order_groups
         seen["a failure"] += any(o.startswith("failed") for o in outcomes)
         seen["a skip"] += any(o.startswith("skipped") for o in outcomes)
     assert all(seen.values()), seen  # each case came up
 
 
-def random_git_plan(seed: int, git: Git, reorder: bool) -> tuple[Plan, list[Node[object]]]:
-    """A plan of random pushes, changes of the remote's URL, config writes and reads: the
-    same for a seed."""
-    rng = random.Random(seed)
-    nodes: list[Node[object]] = []
-    for _ in range(8):
-        kind = rng.random()
-        if kind < 0.4:
-            nodes.append(Push("origin", rng.choice("acc"), force=rng.random() < 0.4))
-        elif kind < 0.6:
-            url = rng.choice(["../origin.git", "../mirror.git"])
-            nodes.append(WriteConfig(ConfigSet("remote.origin.url", url)))
-        elif kind < 0.7:
-            nodes.append(WriteConfig(ConfigSet("x.k", rng.choice(["yes", "no"]))))
-        elif kind < 0.75:
-            nodes.append(WriteConfig(ConfigUnset("x.k")))
-        elif kind < 0.85:
-            nodes.append(ConfigValue("x.k"))
-        else:
-            nodes.append(ConfigValue("x.k").as_bool())
-    plan = Plan(git, reorder=reorder)
-    for node in nodes:
-        plan.add(node)
-    return plan, nodes
+def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
+    """A random push (by name, by URL, or to a remote read from config; after an earlier
+    node, at times), change of the remote's URL or of the config's remote, move of a
+    branch, or config write or read (typed, which a "maybe" fails)."""
+    after: list[Node[object]] = [n for n in nodes if isinstance(n, Effect) and rng.random() < 0.15]
+    kind = rng.random()
+    if kind < 0.35:
+        remote: str | Node[str] = rng.choice(["origin", "origin", "../origin.git"])
+        if rng.random() < 0.25:
+            remote = ConfigValue("x.remote").or_default("origin")
+        return Push(remote, rng.choice("acc"), force=rng.random() < 0.3, after=after)
+    if kind < 0.5:
+        url = rng.choice(["../origin.git", "../mirror.git"])
+        return WriteConfig(ConfigSet("remote.origin.url", url), after=after)
+    if kind < 0.55:
+        return WriteConfig(ConfigSet("x.remote", rng.choice(["origin", "mirror"])), after=after)
+    if kind < 0.65:
+        return MoveRef("refs/heads/c", rng.choice(["HEAD", "HEAD~1"]), after=after)
+    if kind < 0.75:
+        value = rng.choice(["yes", "maybe"])
+        return WriteConfig(ConfigSet("x.k", value), after=after)
+    if kind < 0.8:
+        return WriteConfig(ConfigUnset("x.k"), after=after)
+    if kind < 0.85:
+        return ConfigValue("x.k")
+    return ConfigValue("x.k").as_bool()
 
 
 def run_random_git_plan(
     seed: int, git: Git, reorder: bool
-) -> tuple[str | None, list[str], list[str], list[Node[object]]]:
-    """What became of random_git_plan's run: what it raised, each node's outcome, the
-    remotes' refs, and the nodes."""
-    plan, nodes = random_git_plan(seed, git, reorder)
-    try:
-        plan.execute()
-        raised = None
-    except (ExecutionException, ConflictingPushes) as error:
-        raised = type(error).__name__
+) -> tuple[list[str | None], list[str], list[str], list[Node[object]]]:
+    """A random plan of random_git_node, run, then given more nodes and run again: what
+    each run raised, each node's outcome, the remotes' refs, and the nodes."""
+    rng = random.Random(seed)
+    plan = Plan(git, reorder=reorder)
+    nodes: list[Node[object]] = []
+    raised: list[str | None] = []
+    for count in (7, 3):
+        for _ in range(count):
+            nodes.append(plan.add(random_git_node(rng, nodes)))
+        try:
+            plan.execute()
+            raised.append(None)
+        except (ExecutionException, ConflictingPushes) as error:
+            raised.append(type(error).__name__)
     remotes = [
         Git(Path(git.directory).parent / f"{name}.git").run("for-each-ref")
         for name in ("origin", "mirror")
@@ -952,7 +970,9 @@ def test_reordering_gives_what_program_order_gives_with_git(
         return Git(repo_templates.copy("plan-remotes-c", tmp_path / name) / "repo")
 
     repo_templates.build("plan-remotes-c", make)
-    seen = {"a repeat": 0, "conflicting pushes": 0}
+    pristine = Path(copy("untouched").directory).parent
+    untouched = [Git(pristine / f"{name}.git").run("for-each-ref") for name in ("origin", "mirror")]
+    seen = {"a repeat": 0, "conflicting pushes": 0, "a failure": 0}
     for seed in range(12):
         reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), reorder=True)
         with monkeypatch.context() as unsettled:  # program order, as git answers each push
@@ -960,11 +980,14 @@ def test_reordering_gives_what_program_order_gives_with_git(
             unsettled.setattr(Push, "check", never_checks)
             raw = run_random_git_plan(seed, copy(f"{seed}-raw"), reorder=False)
 
-        if reordered[0] == "ConflictingPushes":
+        if "ConflictingPushes" in reordered[0]:
             seen["conflicting pushes"] += 1
+            if reordered[0][0] == "ConflictingPushes":  # raised before anything ran
+                assert reordered[2] == untouched, seed
             continue
         # A repeated push reports the first's report: but the remotes end as git leaves
         # them, and every other node's outcome is git's.
+        assert reordered[0] == raw[0], seed
         assert reordered[2] == raw[2], seed
         for node, got, expected in zip(reordered[3], reordered[1], raw[1], strict=True):
             if isinstance(node, Push):
@@ -972,6 +995,7 @@ def test_reordering_gives_what_program_order_gives_with_git(
             else:
                 assert got == expected, seed
         seen["a repeat"] += reordered[1] != raw[1]
+        seen["a failure"] += any(kind_of(o) != "result" for o in reordered[1])
     assert all(seen.values()), seen
 
 
@@ -1392,3 +1416,18 @@ def test_a_branch_that_fails_a_push_whole_fails_alone(
 
     assert set(raised.value.failures) == {failing}
     assert [ref.status for ref in good.get()] == [PushStatus.CREATED]
+
+
+def test_a_node_that_declares_nothing_between_two_pushes_makes_them_two(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.run("branch", "c")
+    git_calls.clear()
+    plan = Plan(remotes)
+    plan.add(Push("origin", "c"))
+    plan.add(Undeclared(Value(None)))  # it may have changed the remote's URL, say
+    plan.add(Push("origin", "c"))
+
+    plan.execute()
+
+    assert len(pushes(git_calls)) == 2
