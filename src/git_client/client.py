@@ -297,8 +297,8 @@ def _wait_for_exit(
 ) -> None:
     """Wait at most `seconds` for the process to exit, in short sleeps, so that an interrupt
     (e.g. a second Ctrl-C) ends the wait at once on every system: on Windows, Popen.wait
-    doesn't wake for Ctrl-C, but time.sleep does. Polls `others` at each, so a performance
-    recorder sees each exit within a sleep of when it happens."""
+    doesn't wake for Ctrl-C, but time.sleep does. Polls `others` at each, so while it waits
+    a performance recorder sees each of their exits within a sleep of when it happens."""
     deadline = time.monotonic() + seconds
     while process.poll() is None and (left := deadline - time.monotonic()) > 0:
         for other in others:
@@ -553,14 +553,16 @@ class Started:
     interrupt leaves it running for that caller to stop with the others (stop_together),
     rather than one after another, each with its own grace; `alongside` are the others,
     which waiting for this one polls, so the client's `performance` recorder sees when each
-    exits, not when it's collected.
+    exits during that wait, not when it's collected.
 
     It starts through the client's `popen` (its stderr a file; that its stdout goes to a
     file too and it reads /dev/null, start_popen knows from Started), so a Git subclass that
     overrides `popen`, git_calls and the client's `performance` recorder (each process's
     start and observed exit) see it, and FakeGit answers it from its responses. Started's
-    process must be the first that `popen` starts: an override that starts another before
-    it calls the base `popen` gives that one Started's file and /dev/null."""
+    process must be the first that `popen` starts through the base `popen` (start_popen):
+    an override that starts another that way before it calls the base `popen` gives that
+    one Started's file and /dev/null; one it runs to completion (`run`, `process`) doesn't
+    take them."""
 
     def __init__(
         self, git: Git, *args: Arg, together: bool = False, alongside: Sequence[Started] = ()

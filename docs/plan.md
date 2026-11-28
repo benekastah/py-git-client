@@ -106,8 +106,8 @@ inputs haven't run (its resources aren't known yet).
   failed before git reported anything) run again whole. (When more node families come:
   `delete_branches`' `deleted`, a fetch's reported refs, `write_configs`' per-change results;
   `update_refs` and `ref_transaction` are all or nothing.) A retry runs after everything the
-  earlier run did, so it isn't program order. A node done earlier still counts where it is
-  for what it wrote.
+  earlier run did, so it isn't program order. A node done in an earlier run is a barrier:
+  nothing is judged across it (no repeated push reaches past it).
 - **No threads.** A round starts every group's git process (through the client's `popen`,
   with stdout and stderr in temporary files), then collects each in turn, in the calling
   thread. On Ctrl-C, every process started is stopped together; a second Ctrl-C kills them.
@@ -115,11 +115,12 @@ inputs haven't run (its resources aren't known yet).
   is unknown (a push may have updated the remote, wholly or in part), so the irreversible
   ones count in `irreversible`; a retry runs them again.
 - **Observing.** The client's `PerformanceRecorder` records each process's start and exit
-  (within 10 ms: waiting for one process polls the round's others, so one collected after a
-  slower one still ends when it exited); `git_calls` counts them; a `Git` subclass
-  overriding `popen` sees each start (the plan's process must be the first its `popen`
-  starts). `FakeGit`
-  answers a plan's processes from its responses, so a project can unit-test its plans.
+  (while the plan waits for one process, it polls the round's others every 10 ms, so one
+  collected after a slower one is recorded as ending within 10 ms of its exit; an exit
+  while the plan is busy elsewhere is recorded when it next polls); `git_calls` counts
+  them; a `Git` subclass overriding `popen` sees each start (the plan's process must be the
+  first its `popen` starts through the base `popen`). `FakeGit` answers a plan's processes
+  from its responses, so a project can unit-test its plans.
 - **Scheduling.** Finding the order with the fewest git processes is a combinatorial
   optimization, NP-hard in general. The rounds are a greedy heuristic: they get the large
   wins (reads hoisted into one batch, a remote's pushes in one), not a promised minimum.

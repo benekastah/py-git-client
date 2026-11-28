@@ -205,8 +205,8 @@ class Plan:
         didn't report done (a push's branches git pushed are done). That isn't program
         order: what's left runs after everything the earlier run did, so a push that failed
         before a later change of its remote's URL, which succeeded, goes to the new URL. It
-        assumes nobody else writes meanwhile (the caller holds a lock). A node done earlier
-        still counts where it is in program order for what it wrote (see `access`)."""
+        assumes nobody else writes meanwhile (the caller holds a lock). A node done in an
+        earlier run is a barrier: nothing is judged across it (see `ran_before`)."""
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
@@ -231,7 +231,9 @@ class Plan:
             self._run(groups)
             if any(self.conflicts_with_config(node) for group in groups for node in group):
                 self._tracking = None  # config may have changed: read again if it matters
-            if any(type(group[0]) is TrackingRefs and group[0].error for group in groups):
+            if any(
+                type(group[0]) is TrackingRefs and group[0].error is not None for group in groups
+            ):
                 self._probing = False  # it failed: the pushes stay apart, as if unknown
             learned = self._tracking is not None and before is None
             if self._tracking != before:
@@ -400,8 +402,7 @@ class Plan:
     def access(self, node: Node[object]) -> Access | None:
         """What a node declared it reads and writes, as it declared it when its inputs were
         done (in this run or an earlier one); None if it declared nothing, or its inputs
-        haven't run. A node done in an earlier run is in program order where it is: what
-        it wrote may matter to a node after it (see Push's repeat rule)."""
+        haven't run."""
         if node not in self._access and all(input.done for input in node.inputs()):
             self._ask(node)
         return self._access.get(node)
@@ -486,8 +487,8 @@ class Plan:
             raise error
 
     def ran_before(self, node: Node[object]) -> bool:
-        """Whether the node was done before this run (or this run hasn't started): what the
-        caller did since, the plan can't see."""
+        """Whether the node was done before this run: what the caller did since, the plan
+        can't see."""
         return node in self._done_before
 
     def conflicts_with_config(self, node: Node[object]) -> bool:
