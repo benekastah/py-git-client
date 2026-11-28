@@ -1,27 +1,36 @@
-"""What a plan's nodes weigh, for its cost reports and the tests that check them: about a
-microsecond for work in memory (1), plus what starting a process and disk I/O add.
-
-Placeholders, to calibrate from measured durations of each kind of node (from a
-PerformanceRecorder): starting git takes about 1 ms on Linux, 4-7 ms on macOS and about
-24 ms on GitHub's Windows runners (see AGENTS.md); disk I/O in-process (pygit2) is
-unmeasured. Only a process dominating matters to the plan's own decisions.
+"""What a plan's nodes weigh, in nanoseconds, for its cost reports and the tests that check
+them: rough numbers, meant to be calibrated from measured durations of each kind of node (a
+PerformanceRecorder's). Only a process start dominating matters to the plan's own decisions.
 """
 
 import sys
 
-PROCESS_START: dict[str, float] = {"linux": 1000.0, "darwin": 5000.0, "win32": 24000.0}
-"""Starting a process, by `sys.platform`."""
+process_spawn_cost: dict[str, int] = {
+    "linux": 1_000_000,  # measured here: `git rev-parse HEAD` 1.0 ms, `for-each-ref` 2 ms
+    "macos": 5_000_000,  # 4-7 ms (AGENTS.md)
+    "windows": 24_000_000,  # about 24 ms on GitHub's runners (AGENTS.md)
+}
+"""Starting one ordinary git process, by system."""
 
-DISK_IO = 100.0
-"""Disk I/O in-process (pygit2): unmeasured."""
+disk_io_cost: dict[str, int] = {
+    "linux": 20_000,  # unmeasured: a small read, page-cached, through Python
+    "macos": 50_000,  # unmeasured
+    "windows": 100_000,  # unmeasured
+}
+"""One small ordinary disk read in-process (pygit2), by system."""
 
-MEMORY = 1.0
-"""Work in memory, with no process and no I/O: what every node adds."""
+node_base_cost = 100
+"""What every node weighs besides: a Python-level operation, about 100 ns."""
 
-platform = sys.platform
-"""The system whose weights apply (tests set it to compare systems)."""
+system = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
+"""The system whose weights apply (tests set it to compare profiles)."""
 
 
-def process_start() -> float:
-    """What starting a process weighs on `platform` (Linux's, elsewhere)."""
-    return PROCESS_START.get(platform, PROCESS_START["linux"])
+def process_start() -> int:
+    """What starting a process weighs on `system`."""
+    return process_spawn_cost[system]
+
+
+def disk_io() -> int:
+    """What a small disk read weighs on `system`."""
+    return disk_io_cost[system]

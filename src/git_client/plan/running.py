@@ -36,9 +36,9 @@ class CostReport:
     (`initial`), and as it ran them, or as it would where they haven't run (`optimized`);
     and the reads it made only to find out whether an optimization applied (`probes`: the
     remotes' tracking refs), which may not pay off, and so are kept apart. `suspicious`
-    flags a plan worth a human's look: a large one (a process start at least,
-    on Linux's weights) with nodes that could share a group, optimized to little less (more
-    than 9/10ths)."""
+    flags a plan worth a human's look: a large one (a process start at least) with nodes
+    that could share a group, optimized to little less (more than 9/10ths). In
+    nanoseconds (see plan.cost)."""
 
     initial: float
     optimized: float
@@ -58,7 +58,8 @@ class CostReport:
     @property
     def suspicious(self) -> bool:
         """See the class."""
-        return self.batchable and self.initial >= 1000 and self.ratio > 0.9
+        large = self.initial >= plan_cost.process_start()
+        return self.batchable and large and self.ratio > 0.9
 
 
 class Plan:
@@ -269,7 +270,7 @@ class Plan:
                     continue
                 if not any(self._conflict(earlier, node) for earlier in before):
                     if node.settle(self, self._order[: self._position[node]]):
-                        self._cost += plan_cost.MEMORY
+                        self._cost += plan_cost.node_base_cost
                         continue  # given its outcome: finished
                     may_run.append(node)
             before.append(node)

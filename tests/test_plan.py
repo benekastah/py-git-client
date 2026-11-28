@@ -58,6 +58,42 @@ from tests.conftest import Changes, make_repo
 PUSH = ["-c", "core.abbrev=no", "push", "--porcelain"]
 
 
+# Cost reductions the optimizer must keep: scenario -> the least share of a plan's initial
+# cost it saves, on every profile's weights (COST_REDUCTIONS_BY_PROFILE where a profile's
+# differs: none yet, as no node does disk I/O). Each is what the optimizer achieves now less
+# a margin of about a tenth of the plan's cost. A node family adds one at least (see
+# docs/plan.md, Testing); lowering one says why.
+COST_REDUCTIONS = {
+    "pushes to one remote": 0.7,  # 5 pushes: 1 process, against 5
+    "config reads": 0.7,  # 5 reads: 1 process, against 5
+    "reads hoisted over pushes": 0.4,  # 2 reads and 2 pushes: 2 processes, against 4
+    "nothing to batch": 0.0,  # a push, a read it needs: 2 processes either way
+}
+
+
+COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {}
+
+# The weights the tests use: each system's, and two extremes of a process start against a
+# disk read (spawn:io), set by use_profile.
+COST_PROFILES = {
+    "linux": None,
+    "macos": None,
+    "windows": None,
+    "spawn:io 10:1": (1_000_000, 100_000),
+    "spawn:io 10000:1": (1_000_000, 100),
+}
+
+
+def use_profile(monkeypatch: pytest.MonkeyPatch, profile: str) -> None:
+    """Weigh the plan's nodes as COST_PROFILES' `profile` says."""
+    weights = COST_PROFILES[profile]
+    if weights is not None:
+        spawn, io = weights
+        monkeypatch.setitem(git_client.plan.cost.process_spawn_cost, profile, spawn)
+        monkeypatch.setitem(git_client.plan.cost.disk_io_cost, profile, io)
+    monkeypatch.setattr(git_client.plan.cost, "system", profile)
+
+
 def with_remotes(git: Git) -> None:
     """Bare remotes origin and mirror beside the repository, with branches a and b at main's
     second commit, as the repository has them."""
@@ -851,9 +887,11 @@ def outcome(node: Node[object], nodes: Sequence[Node[object]]) -> str:
     return repr(result)
 
 
+@pytest.mark.parametrize("profile", COST_PROFILES)
 def test_reordering_gives_what_program_order_gives(
-    repo: Git, monkeypatch: pytest.MonkeyPatch
+    repo: Git, monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:
+    use_profile(monkeypatch, profile)  # for its check that optimized <= initial
     groups: list[str] = []
     for cls in (Put, Take, Stamp):
         run = cls.execute_group
@@ -1563,13 +1601,13 @@ def interleaved_pushes(git: Git) -> Plan:
     return plan
 
 
-@pytest.mark.parametrize("system", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("profile", COST_PROFILES)
 def test_the_remotes_tracking_refs_are_read_where_that_saves_processes(
-    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, system: str
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:
     # Known apart, the pushes are 2 (origin's 3 in one, mirror's 2 in one), against 5 in
-    # turn: the read pays for itself, on every system's weights.
-    monkeypatch.setattr(git_client.plan.cost, "platform", system)
+    # turn: the read pays for itself, on every profile's weights.
+    use_profile(monkeypatch, profile)
     git_calls.clear()
 
     interleaved_pushes(remotes).execute()
@@ -1578,11 +1616,11 @@ def test_the_remotes_tracking_refs_are_read_where_that_saves_processes(
     assert len(pushes(git_calls)) == 2
 
 
-@pytest.mark.parametrize("system", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("profile", COST_PROFILES)
 def test_the_remotes_tracking_refs_arent_read_where_that_saves_at_most_a_process(
-    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, system: str
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, profile: str
 ) -> None:
-    monkeypatch.setattr(git_client.plan.cost, "platform", system)
+    use_profile(monkeypatch, profile)
     for branch in "cdx":
         remotes.run("branch", branch)
     git_calls.clear()
@@ -1634,18 +1672,6 @@ def test_pushes_to_two_remotes_run_at_once_once_a_config_read_told_their_trackin
     ]
 
 
-# Cost reductions the optimizer must keep: scenario -> the least share of a plan's initial
-# cost it saves, on every system's weights. Each is what the optimizer achieves now less a
-# margin of about a tenth of the plan's cost. A node family adds one at least (see
-# docs/plan.md, Testing); lowering one says why.
-COST_REDUCTIONS = {
-    "pushes to one remote": 0.7,  # 5 pushes: 1 process, against 5
-    "config reads": 0.7,  # 5 reads: 1 process, against 5
-    "reads hoisted over pushes": 0.4,  # 2 reads and 2 pushes: 2 processes, against 4
-    "nothing to batch": 0.0,  # a push, a read it needs: 2 processes either way
-}
-
-
 def assert_cost_reduced(plan: Plan, at_least: float) -> None:
     """Assert that the plan, once run, cost at most what its nodes do run each alone, and
     saved at least `at_least` of it: exactly nothing where `at_least` is 0."""
@@ -1677,18 +1703,19 @@ def cost_scenario(name: str, git: Git) -> Plan:
     return plan
 
 
-@pytest.mark.parametrize("system", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("profile", COST_PROFILES)
 @pytest.mark.parametrize("scenario", COST_REDUCTIONS)
 def test_the_optimizer_keeps_its_cost_reductions(
-    remotes: Git, monkeypatch: pytest.MonkeyPatch, scenario: str, system: str
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, scenario: str, profile: str
 ) -> None:
-    monkeypatch.setattr(git_client.plan.cost, "platform", system)
+    use_profile(monkeypatch, profile)
     plan = cost_scenario(scenario, remotes)
     estimate = plan.report()
 
     plan.execute()
 
-    assert_cost_reduced(plan, COST_REDUCTIONS[scenario])
+    at_least = COST_REDUCTIONS_BY_PROFILE.get((scenario, profile), COST_REDUCTIONS[scenario])
+    assert_cost_reduced(plan, at_least)
     assert estimate.initial == plan.initial_cost
     assert estimate.optimized >= plan.optimized_cost  # known keys only, before running
 

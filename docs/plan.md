@@ -109,24 +109,27 @@ inputs haven't run (its resources aren't known yet).
 
 ## Costs
 
-Costs are for reports and tests. A node weighs its disk I/O (if any), plus its process start
-(if any), plus 1 (`Node.weight`); a group weighs one process start plus each member's I/O and
-1 (`Node.group_cost`). The units are about a microsecond (a node in memory weighs 1); the
-weights are named in `plan/cost.py`, by `sys.platform`:
+Costs are for reports and tests, in nanoseconds. A node weighs its disk I/O (if any), plus its
+process start (if any), plus a base (`Node.weight`); a group weighs one process start plus
+each member's I/O and base (`Node.group_cost`). The weights, by system, are named in
+`plan/cost.py`:
 
-- a process start: 1000 on Linux (measured here: `rev-parse` 1.0 ms, `for-each-ref` 2.1 ms),
-  5000 on macOS (4-7 ms), 24000 on Windows (about 24 ms on GitHub's runners);
-- disk I/O in-process (pygit2): 100, unmeasured;
-- work in memory: 1 (a Python operation takes about 0.0001 ms: a process is some 10,000).
+- `process_spawn_cost`, starting one ordinary git process: 1,000,000 on Linux (measured here:
+  `git rev-parse HEAD` 1.0 ms, `for-each-ref` 2 ms), 5,000,000 on macOS (4-7 ms), 24,000,000 on
+  Windows (about 24 ms on GitHub's runners);
+- `disk_io_cost`, one small ordinary disk read in-process (pygit2): 20,000 on Linux, 50,000 on
+  macOS, 100,000 on Windows, all unmeasured;
+- `node_base_cost`, a Python-level operation: 100. (The maintainer asked for "+1"; in
+  nanoseconds a node's own work is about 100.)
 
 They are placeholders, to calibrate from measured durations of each kind of node
 (`PerformanceRecorder`). A plan's cost is a sum: starting a process is CPU-bound, so starting
 several at once doesn't make it free. `Plan.report()` (and `PlanState`) gives:
 
 - `initial`: the nodes each alone, in program order (no batching, hoisting or settling);
-- `optimized`: the groups the plan ran (a settled node weighs 1), and an estimate for the
-  nodes not run yet (grouped where their batch keys are known); a retry adds what it runs
-  again;
+- `optimized`: the groups the plan ran (a settled node weighs the base), and an estimate for
+  the nodes not run yet (grouped where their batch keys are known); a retry adds what it
+  runs again;
 - `probes`: reads made only to find out whether an optimization applies (the remotes'
   tracking refs), kept apart, as they may not pay off;
 - `ratio` (optimized / initial) and `saved`, and `suspicious`: a plan of a process start or
@@ -141,12 +144,15 @@ than the read, which depends only on a process start dominating.
 ## Testing
 
 The randomized tests compare `reorder=True` with `reorder=False` on plans that succeed, and
-check `optimized <= initial` for each. `tests/test_plan.py`'s `COST_REDUCTIONS` names the
-representative scenarios and the least share of their initial cost the optimizer must save,
-on each system's weights (`assert_cost_reduced`): what it saves now less a margin of about a
-tenth. One scenario saves nothing (threshold 0, ratio exactly 1), so a false optimization
-fails too. Each new node family adds a scenario at least; a change that lowers a threshold
-says why.
+check `optimized <= initial` for each, on every cost profile. `tests/test_plan.py` names the
+profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
+a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
+and the representative scenarios with the least share of their initial cost the optimizer
+must save (`COST_REDUCTIONS`, with `COST_REDUCTIONS_BY_PROFILE` where a profile differs, e.g.
+a plan of disk reads saves less where I/O is dear), checked by `assert_cost_reduced`. Each
+threshold is what the optimizer saves now less a margin of about a tenth. One scenario saves
+nothing (threshold 0, ratio exactly 1), so a false optimization fails too. Each new node
+family adds a scenario at least; a change that lowers a threshold says why.
 
 ## Assumptions
 

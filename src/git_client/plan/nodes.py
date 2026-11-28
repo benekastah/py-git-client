@@ -136,17 +136,17 @@ class Node[T]:
         return False
 
     def weight(self) -> float:
-        """What running the node alone weighs (see plan.cost): its disk I/O and process
-        start, if any, plus 1."""
+        """What running the node alone weighs, in nanoseconds (see plan.cost): its disk I/O
+        and process start, if any, plus the base every node weighs."""
         return self.group_cost([self])
 
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]]) -> float:
         """What running `nodes` as one group weighs: one process start, if they start one,
-        and each one's disk I/O and 1."""
-        start = plan_cost.process_start() if cls.starts_process else 0.0
-        io = plan_cost.DISK_IO if cls.does_io else 0.0
-        return start + (io + plan_cost.MEMORY) * len(nodes)
+        and each one's disk I/O and base."""
+        start = plan_cost.process_start() if cls.starts_process else 0
+        io = plan_cost.disk_io() if cls.does_io else 0
+        return start + (io + plan_cost.node_base_cost) * len(nodes)
 
     # Its nodes are Any so that a subclass can take Sequence[Self]: basedpyright refuses a
     # Self parameter's override.
