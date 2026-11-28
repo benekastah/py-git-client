@@ -18,8 +18,16 @@ from git_client import (
     git_paths,
     git_paths_and_head,
     init,
+    submodule_add,
 )
 from git_client.testing import GitCall
+
+# A submodule from a file:// URL, which git doesn't let submodules use by default.
+ALLOW_FILE_PROTOCOL = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "protocol.file.allow",
+    "GIT_CONFIG_VALUE_0": "always",
+}
 
 # The repo_from fixture's type (see conftest.py).
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]
@@ -89,7 +97,7 @@ def add_submodule(repo: Git) -> None:
     """Make a repository beside repo, and add it to repo as a submodule, `mod`."""
     module = Path(repo.directory).parent / "module"
     clone(repo, repo.directory, str(module))
-    repo.run("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(module), "mod")
+    submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), str(module), "mod")
     commit(repo, "add mod", quiet=True)
 
 

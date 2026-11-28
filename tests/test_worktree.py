@@ -35,6 +35,7 @@ from git_client import (
     set_upstream,
     status,
     switch,
+    worktree_lock,
     worktrees,
 )
 from git_client.testing import FakeGit, GitCall
@@ -208,9 +209,9 @@ def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
     create_branch(repo, "topic")
     add_worktree(repo, str(tmp_path / "linked"), "topic")
     add_worktree(repo, str(tmp_path / "detached"), "HEAD", detach=True)
-    repo.run("worktree", "lock", "--reason", "on a\nstick", str(tmp_path / "detached"))
+    worktree_lock(repo, tmp_path / "detached", reason="on a\nstick")
     add_worktree(repo, str(tmp_path / "gone"), "HEAD", detach=True)
-    repo.run("worktree", "lock", str(tmp_path / "gone"))
+    worktree_lock(repo, tmp_path / "gone")
     shutil.rmtree(tmp_path / "gone")
 
     found = [

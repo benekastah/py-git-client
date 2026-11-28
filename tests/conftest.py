@@ -19,7 +19,9 @@ from git_client import (
     find_git,
     init,
     push,
+    repack,
     resolve,
+    verify_pack,
 )
 from git_client.testing import RepoTemplates, real_git
 
@@ -131,16 +133,11 @@ def corrupt_packed_commit(git: Git) -> None:
     """Pack every object, then make the commit at HEAD's data in the pack garbage, past the
     header that says its type and size."""
     commit = rev(git, "HEAD")
-    git.run("repack", "-a", "-d", "-q")
+    repack(git, all=True, delete=True)
     pack_dir = Path(git.directory) / ".git" / "objects" / "pack"
     (index,) = pack_dir.glob("*.idx")
-    # "<id> <type> <size> <size in the pack> <offset>"
-    (line,) = (
-        line
-        for line in git.run("verify-pack", "-v", str(index)).splitlines()
-        if line.startswith(commit)
-    )
-    offset = int(line.split()[4])
+    [packed] = verify_pack(git, [index])
+    (offset,) = (found.offset for found in packed if found.id == commit)
     pack = index.with_suffix(".pack")
     data = bytearray(pack.read_bytes())
     for i in range(offset + 3, offset + 12):

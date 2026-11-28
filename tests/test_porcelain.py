@@ -25,6 +25,7 @@ from git_client import (
     Untracked,
     abort,
     add,
+    am,
     cherry_pick,
     commit,
     commits,
@@ -32,6 +33,7 @@ from git_client import (
     count,
     create_branch,
     decode,
+    format_patch,
     git_paths,
     git_paths_and_head,
     merge,
@@ -40,6 +42,8 @@ from git_client import (
     reset,
     revert,
     skip,
+    stash_pop,
+    stash_push,
     status,
     switch,
 )
@@ -915,9 +919,9 @@ def applying(git: Git) -> None:
 
 def applying_mail(git: Git) -> None:
     """A `git am` of b's patch onto main, stopped on a conflict."""
-    patch = git.run("format-patch", "--stdout", "b~..b", strip=False)
+    patch = format_patch(git, Revisions("b", "b~"))
     with pytest.raises(GitError):
-        git.run("am", input=patch)
+        am(git, patch)
 
 
 # Each a state, a write git refuses in it, and the operation its message names.
@@ -965,11 +969,11 @@ def test_a_write_during_another_operation_raises_operation_in_progress(
 def popping_a_conflicting_stash(git: Git) -> None:
     """Unmerged paths with no operation in progress: `git stash pop`'s conflict."""
     (Path(git.directory) / "a").write_bytes(b"stashed\n")
-    git.run("stash", "--quiet")
+    stash_push(git)
     (Path(git.directory) / "a").write_bytes(b"committed\n")
     commit(git, "committed", quiet=True, all=True)
     with pytest.raises(GitError):
-        git.run("stash", "pop")
+        stash_pop(git)
 
 
 # "Merging is not possible because you have unmerged files.", and the others'.

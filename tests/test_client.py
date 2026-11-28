@@ -46,11 +46,19 @@ from git_client import (
     init,
     printable,
     resolve,
+    submodule_add,
     toplevel,
     update_index,
     update_refs,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
+
+# A submodule from a file:// URL, which git doesn't let submodules use by default.
+ALLOW_FILE_PROTOCOL = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "protocol.file.allow",
+    "GIT_CONFIG_VALUE_0": "always",
+}
 
 
 @pytest.mark.usefixtures("fresh_find_git")
@@ -64,6 +72,7 @@ def test_find_git_takes_the_projects_variable_first(monkeypatch: pytest.MonkeyPa
 def test_find_git_otherwise_finds_git_on_path_by_its_full_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+
     monkeypatch.delenv("MY_PROJECT_GIT", raising=False)
 
     found = Path(find_git("MY_PROJECT_GIT"))
@@ -180,7 +189,7 @@ def add_places(repo: Git) -> None:
     (top / "sub" / "deep" / "er").mkdir(parents=True)
     add_worktree(repo, str(top.parent / "linked"), "HEAD")
     (top.parent / "linked" / "sub").mkdir()
-    repo.run("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "./", "mod")
+    submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), "./", "mod")
     (top / "mod" / "sub").mkdir()
     clone(Git(top.parent), "repo", "bare.git", bare=True)
 
