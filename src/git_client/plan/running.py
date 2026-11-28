@@ -146,14 +146,13 @@ class Plan:
         collected, nothing more starts, and ExecutionException says where the plan stands
         (`state`: what ran, failed and didn't run; see `state()`).
 
-        Run again, it resumes: it runs what failed (each failed group again, whole) and what
-        didn't run, and nodes added since; what succeeded isn't repeated. That isn't program
+        Run again, it resumes: it runs what failed and what didn't run, and nodes added
+        since; what succeeded isn't repeated, and a failed group only its members its run
+        didn't report done (a push's branches git pushed are done). That isn't program
         order: what's left runs after everything the earlier run did, so a push that failed
-        before a later change of its remote's URL, which succeeded, goes to the new URL. A
-        group that partly applied before it failed runs again whole: a push of a branch
-        already up to date is harmless, but a ref update that checks the old value fails, as
-        the ref has changed. A node done earlier still counts where it is in program order
-        for what it wrote (see `access`)."""
+        before a later change of its remote's URL, which succeeded, goes to the new URL. It
+        assumes nobody else writes meanwhile (the caller holds a lock). A node done earlier
+        still counts where it is in program order for what it wrote (see `access`)."""
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order

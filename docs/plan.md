@@ -43,8 +43,13 @@ inputs haven't run (its resources aren't known yet).
 - `LocalRef("HEAD")`: config depends on HEAD's branch, through `includeIf "onbranch:"`.
 - `RemoteRef` overlaps the same ref at any remote: a remote's name and its URL, or two URLs,
   may be one repository.
-- `TrackingRef` overlaps every local ref under `refs/` but branches and tags, and no other
-  `TrackingRef` (see the assumptions).
+- `TrackingRef(remote, ref, prefixes)` is where a push updates the remote's tracking ref,
+  under the literal starts of the remote's fetch destinations (`refs/remotes/origin/` for
+  `+refs/heads/*:refs/remotes/origin/*`), once read. Pushes to one remote never overlap
+  through it (git refuses to fetch two refs into one tracking ref). Pushes to two remotes do
+  while their prefixes aren't known, or if they're prefix-related: a conservative bound, not
+  git's refspec matching, whose false positives cost only reordering. While unknown, it may
+  be any local ref under `refs/` but a branch or tag.
 
 ## The rules, as implemented
 
@@ -55,10 +60,18 @@ inputs haven't run (its resources aren't known yet).
   may run: the reads that may run go first, so the writes left wait only for each other.
   Nodes of one class and batch key that run in a round are one group, run by one call
   (`execute_group`): one git process, where git has a batch form.
-- **Pushes.** Pushes don't conflict with each other, except two of one ref. A remote's pushes
-  in a round are one `git push` (non-atomic by default: each branch succeeds or fails
-  alone; `atomic=True`, or `Plan(atomic_pushes=True)`, makes it all or nothing). Pushes of
-  different refs to different remotes run at once.
+- **Pushes.** Pushes don't conflict with each other, except two of one ref, and two to
+  remotes whose tracking refs may be shared. A remote's pushes in a round are one `git push`
+  (non-atomic by default: each branch succeeds or fails alone; `atomic=True`, or
+  `Plan(atomic_pushes=True)`, makes it all or nothing). Pushes of different refs to remotes
+  with their own tracking refs run at once.
+- **Tracking refs, read lazily.** Whether two remotes share tracking refs matters only where
+  it is all that keeps two nodes apart (pushes to both that could run together or be
+  reordered, a read of a ref under `refs/remotes/`). Then the remotes' fetch refspecs
+  (`remote.<name>.fetch`, every value) are read from `git config --list`: free if a config
+  read runs that round anyway, else one process, made only if it pays for itself (see
+  Costs). A config write forgets them. Pushes to one remote, or pushes in turn anyway, read
+  nothing.
 - **Repeated and differing pushes.** A push that repeats the nearest earlier push of its ref
   of its remote (same force, lease and atomic), with no node between that may write
   anything a push reads or writes, is that push: it reports the first push's report (CREATED,
@@ -74,12 +87,15 @@ inputs haven't run (its resources aren't known yet).
   (with readable results), those that failed (with their errors), those that didn't run, and
   which of the ones that ran can't be undone (`Node.irreversible`: a push), so a tool can
   tell its user how to recover.
-- **Retries resume.** `execute()` again runs what failed (a failed group again, whole), what
-  didn't run, and nodes added since; what succeeded isn't repeated. That runs after
-  everything the earlier run did, so it isn't program order. A group that partly applied
-  runs again whole: a push of a branch already up to date is harmless, but a ref update that
-  checks the old value fails, as the ref has changed. A node done earlier still counts where
-  it is for what it wrote.
+- **Retries resume.** `execute()` again runs what failed, what didn't run, and nodes added
+  since; what succeeded isn't repeated. A failed group resumes only the members its run
+  didn't report done, from its typed result's per-member reports: a push's branches git
+  pushed are done, and only the others push again. Members with no report (a group that
+  failed before git reported anything) run again whole. (When more node families come:
+  `delete_branches`' `deleted`, a fetch's reported refs, `write_configs`' per-change results;
+  `update_refs` and `ref_transaction` are all or nothing.) A retry runs after everything the
+  earlier run did, so it isn't program order. A node done earlier still counts where it is
+  for what it wrote.
 - **No threads.** A round starts every group's git process (through the client's `popen`,
   with stdout and stderr in temporary files), then collects each in turn, in the calling
   thread. On Ctrl-C, every process started is stopped together; a second Ctrl-C kills them.
@@ -91,6 +107,25 @@ inputs haven't run (its resources aren't known yet).
   wins (reads hoisted into one batch, a remote's pushes in one), not a promised minimum.
   A round costs O(n²) for n nodes, a plan O(n³) at worst.
 
+## Costs
+
+Each node has an estimated cost (`Node.cost`), in process equivalents, named in `plan/cost.py`:
+a git process is 1, work in-process with disk I/O (pygit2) 0.05, work in memory (a `Map`, a
+`Value`, an answer the plan knew) 0.001; a group costs one process and 0.01 a member
+(`Node.group_cost`), so batching shows its savings. `Plan.cost` (and `PlanState.cost`) sums
+the groups that ran; `Plan.estimate()` gives, before running, the cost of each node alone in
+program order, an upper bound (batch keys may depend on what nodes read).
+
+The weights are placeholders, and depend on the system: starting git takes about 1 ms on
+Linux (measured here: `rev-parse` 1.0 ms, `for-each-ref` 2.1 ms), 4-7 ms on macOS and about
+24 ms on GitHub's Windows runners; a Python operation in memory about 0.0001 ms (so a process
+is some 10,000 times a memory operation, not 1,000); pygit2 I/O is unmeasured. A plan's cost
+is a sum: starting a process is CPU-bound, so starting several at once doesn't make it free.
+Only the order of magnitude matters to the plan: its rules stay rule-based (fewest
+processes), and the one decision the costs make is that an optional read must pay for
+itself: the remotes' fetch refspecs are read only if knowing them saves more than the read
+(e.g. pushes interleaved between two remotes, two processes saved against one).
+
 ## Assumptions
 
 - **Hooks are well behaved** (`Plan(safe_hooks=True)`, the default). A batched command runs
@@ -99,33 +134,21 @@ inputs haven't run (its resources aren't known yet).
   pre-push), but makes no surprise commit and touches no unrelated ref or config: a node
   declares what git itself touches. A tool that wants hooks out of the way passes
   `no_verify` to the operations that take it (commit, push). With `safe_hooks=False`, every
-  node whose operation can run a hook (`Node.hooks`) declares nothing, and so is a barrier;
-  a node with no hooks stays declared. The hooks of each operation, as git 2.56 runs them
-  (checked with a hook that logs its name; githooks documents each, and each exists in
-  2.36):
-  - push: pre-push, and reference-transaction as it updates remote-tracking refs (`Push`);
-  - config writes and reads: none (`WriteConfig`, `ConfigValue`, `TypedConfig`);
-  - a ref write (`update_refs`, `ref_transaction`, branch writes, fetch):
-    reference-transaction;
-  - commit: pre-commit, prepare-commit-msg, commit-msg, post-commit, reference-transaction
-    (and post-rewrite with `--amend`);
-  - merge: pre-merge-commit, prepare-commit-msg, commit-msg, post-merge, post-index-change,
-    reference-transaction;
-  - cherry-pick, revert: prepare-commit-msg, post-commit, post-index-change,
-    reference-transaction;
-  - rebase: pre-rebase, prepare-commit-msg, post-commit, post-checkout, post-rewrite,
-    post-index-change, reference-transaction;
-  - switch, worktree add: post-checkout, post-index-change, reference-transaction;
-  - reset: post-index-change, reference-transaction.
-
-  Of these, only `Push` is a node today. For `Push`, the plan also assumes that the tags and
-  submodules `push.followTags` and `push.recurseSubmodules` push touch nothing other nodes
-  read or write.
-- **Shared remote-tracking refs.** A push also updates the remote's tracking refs
-  (`refs/remotes/<remote>/...`, as its fetch refspecs map them). If two remotes' refspecs map
-  onto one local ref, pushes to both write it, and their order would matter: the plan
-  assumes it doesn't. No fetch refspec maps a ref onto a branch or tag but one of the same
-  name.
+  node whose operation can run a hook (`Node.runs_hooks`) is a barrier, conflicting with
+  every node but those of its own commute class (`Node.commute_class`): pushes still batch
+  and commute among themselves (a batched push runs its pre-push hook once, which is
+  accepted). `Push` runs hooks; the config nodes, `Map` and `Value` don't. Of the operations
+  still to come, as githooks lists them and git 2.56 runs them (checked with a hook that
+  logs its name): commit, merge, cherry-pick, revert, rebase, switch, reset, worktree add,
+  fetch and every ref write (`update_refs`, `ref_transaction`, branch writes, through the
+  reference-transaction hook) run hooks. For `Push`, the plan also assumes that the tags
+  and submodules `push.followTags` and `push.recurseSubmodules` push touch nothing other
+  nodes read or write.
+- **No fetch refspec maps a ref onto a branch or tag** but one of the same name (a mirror's
+  maps each onto itself), which a push leaves where it was.
+- **No concurrent writers.** The caller holds a lock (git-stack does) and retries promptly,
+  so nobody else writes during `execute()` or between a failure and its retry: hoisted
+  reads, a known answer, and a retry that skips what its run reported done all presume it.
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 - **Credential prompts.** Processes that run at once (pushes to two remotes) may prompt on
   the terminal at once: give the plan a credential helper, or `GIT_TERMINAL_PROMPT=0`.
@@ -144,6 +167,10 @@ inputs haven't run (its resources aren't known yet).
   known new value, valid only if the write succeeded (a reference-transaction hook may refuse
   it), never for symrefs (`HEAD`) or replace refs, nor for fields the write doesn't set
   (upstream, track, dates).
+- **The cost estimate in the performance record**, next to the plan's wall time, and weights
+  calibrated from measured per-node-type durations (`PerformanceRecorder`).
+- Not needed: choosing a backend per node by cost (pygit2 or a process): the project's rule
+  already takes pygit2 where the behaviour is identical.
 - Not planned: **config-read elision** (reads are cheap; includes and other scopes would
   make it unsound), **dead-write elimination** (git performs both writes), reducing two
   pushes of one ref to the last, and cancelling writes.
