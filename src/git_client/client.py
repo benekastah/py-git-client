@@ -985,7 +985,9 @@ class ReadOnlyGit:
     def var(self, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
         """git's value for one of its variables (as `git var`, e.g. GIT_AUTHOR_IDENT), or None
         if no identity is set for it. Raises GitError for an unknown variable, or another
-        failure (e.g. a broken config)."""
+        failure (e.g. a broken config). One process per variable, as `git var` takes one: its
+        `-l` isn't the same answer (it gives an identity where `git var` refuses one, e.g.
+        with user.useConfigOnly, and lists config lines a value's newline could forge)."""
         result = self._process("var", name, capture_output=True, timeout=timeout)
         if result.returncode == FATAL and _NO_IDENTITY.search(decode(result.stderr)):
             return None
