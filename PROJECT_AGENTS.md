@@ -96,6 +96,15 @@ the shape of the code or a rule here changes.
 - **Typed Git operations return parsed results.** Prefer plumbing or documented
   machine-readable formats. Cover the fields consumers need and extend the results as they
   need more. Arbitrary commands through `Git.run` and `Git.run_bytes` return raw output.
+- **Every typed function that git can batch batches.** Its signature always accepts one or
+  more of the thing that can be batched (a sequence parameter; results keyed by or ordered
+  like the input), never one function for the single case and another for the batch case.
+  Where git has a way to do the work for many items in one process (`rev-parse` with many
+  arguments, `for-each-ref` with many patterns, `log -g`, `diff-tree --stdin`,
+  `merge-tree --stdin`, `update-ref --stdin`, `cat-file --batch`, `mktree --batch`,
+  `branch -d` with many names, `fetch --multiple`, ...), use it; where git has no batch
+  form, the function takes one item and callers (or the Plan) run more processes, which is
+  fine.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
