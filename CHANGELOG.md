@@ -228,8 +228,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `passthrough("revert", "--no-edit", *commits)` (`stack.py:1025`) with `revert(git,
     *commits, inherit_output=True, stdout=...)`: catching `ConflictError`, and on any other
     `GitError` still checking `operation_in_progress()`, as now. Stops that aren't
-    conflicts (a commit that's become empty; a pick of several commits stopped partway by
-    an untracked file) raise a plain `GitError` with the operation still in progress.
+    conflicts (a commit that's become empty, which raises `EmptyCherryPickError` with
+    captured output; a pick of several commits stopped partway by an untracked file) raise a
+    plain `GitError` with the operation still in progress.
   - The integration worktree's `run("merge", "--no-ff", "--no-edit", "-m", m, tip)`,
     `run("cherry-pick", "-x", "--allow-empty", c)` and `run("cherry-pick", "--skip")`
     (`integrations.py:882, 892, 898`) with `merge(git, tip, ff="no", message=m)`,
@@ -485,6 +486,35 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `ObjectInfo.warnings`, from `CatFile.info`: what git warned of the name, e.g. "warning:
   refname 'main' is ambiguous." (#53).
 - `ObjectType`, the types `CatFile.read` takes, exported from `git_client` (#50).
+- `OperationInProgressError`, a `GitError` for a command git refuses to start because a merge,
+  cherry-pick, revert, rebase or `git am` hasn't finished, its `operation` (an `Operation`,
+  exported from `git_client`) the one git names (`"merge"`, `"cherry-pick"`, `"revert"`,
+  `"rebase"` or `"am"`); and
+  `UnmergedPathsError`, a `GitError` for one git refuses because the index has unmerged paths,
+  which `git stash pop`'s conflict leaves too, with no operation to continue or abort: a tool
+  doesn't tell the user to `--continue` or `--abort` for it. Raised from what git says, so not
+  with `inherit_output` (a plain `GitError`). git doesn't refuse every write during another
+  operation (the README's "Porcelain writes" says which it does), so they replace git-stack's
+  `operation_in_progress()` (`git_stack/git.py:906`, which looks in the git directory itself)
+  only before a write git refuses, e.g. a `switch` or a `rebase`, with captured output: attempt
+  it and catch them. They don't replace the checks before commands that write only
+  git-stack's config (`ensure_no_operation_in_progress`, `core.py:392`, from `stack.py:430,
+  504, 614, 815`; `settle_waiting`, `core.py:575`), the integration worktree's when a build
+  starts again (`integrations.py:917`), or those after a failed rebase or cherry-pick, or an
+  abort, that ask whether it left something stopped (`core.py:675, 864, 1049`,
+  `integrations.py:972`): a stop that's neither a conflict nor an empty cherry-pick still
+  raises a plain `GitError`. git says whether an operation is in progress only in `git
+  status`'s long format, for people, with no machine-readable command; a typed read of it (the
+  long format's state line, or `cat-file --batch-check` of `MERGE_HEAD`, `CHERRY_PICK_HEAD`,
+  `REVERT_HEAD` and `REBASE_HEAD`) is a separate decision, not made here, so git-stack keeps
+  its own check there.
+- `EmptyCherryPickError`, a `GitError` for a cherry-pick stopped by a commit that makes no
+  change (empty, or its change already in HEAD, even with `allow_empty`), from git's message,
+  so with captured output; not for a rebase's pick, which git says to skip with `git rebase
+  --skip` (a plain `GitError`). It replaces the check in git-stack's `pick_step`
+  (`integrations.py:897`, `operation_in_progress()` and `diff --cached --quiet HEAD` after a
+  failed `cherry-pick -x --allow-empty`): catch `EmptyCherryPickError` and `skip(git,
+  "cherry-pick")`.
 
 ### Changed
 
