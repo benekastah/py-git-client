@@ -5,7 +5,7 @@ import graphlib
 import random
 import subprocess
 import time
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Self, assert_type, cast, override
@@ -16,6 +16,7 @@ from git_client import (
     Arg,
     ConfigSet,
     ConfigUnset,
+    EnvValue,
     Git,
     GitError,
     GitTimeoutError,
@@ -1099,7 +1100,8 @@ def test_what_a_push_writes_conflicts_with() -> None:
 
 
 class StartingGit(Git):
-    """A Git that notes each process it starts for a plan, and keeps them."""
+    """A Git that notes each process it starts with `popen`, as a plan's are, and keeps
+    them: a subclass sees the plan's processes there."""
 
     def __init__(self, directory: str, events: list[str], timeout: float | None = None) -> None:
         super().__init__(directory, timeout=timeout)
@@ -1107,12 +1109,14 @@ class StartingGit(Git):
         self.started: list[subprocess.Popen[bytes]] = []
 
     @override
-    def _start(
-        self, *args: Arg, output: IO[bytes], errors: IO[bytes], own_group: bool
-    ) -> subprocess.Popen[bytes] | subprocess.CompletedProcess[bytes]:
-        process = super()._start(*args, output=output, errors=errors, own_group=own_group)
+    def popen(
+        self,
+        *args: Arg,
+        env: Mapping[str, EnvValue] | None = None,
+        stderr: int | IO[bytes] = subprocess.DEVNULL,
+    ) -> subprocess.Popen[bytes]:
+        process = super().popen(*args, env=env, stderr=stderr)
         self.events.append(f"start {args[-2]}")
-        assert isinstance(process, subprocess.Popen)
         self.started.append(process)
         return process
 

@@ -2,6 +2,7 @@
 text and paths to it as git expects them."""
 
 import contextlib
+import contextvars
 import enum
 import functools
 import math
@@ -455,6 +456,21 @@ def start_process(
     return subprocess.CompletedProcess(process.args, process.returncode, output, errors)
 
 
+# Set while Started starts git through popen: where git's stdout goes (a file), and whether
+# git gets a process group of its own (as start_process would give it, for the client's
+# timeout). None for a long-lived process.
+_collecting: contextvars.ContextVar[tuple[IO[bytes], bool] | None] = contextvars.ContextVar(
+    "_collecting", default=None
+)
+
+
+def collecting_into() -> IO[bytes] | None:
+    """While Started starts a process through `popen`, the file it wants git's stdout in (a
+    fake writes its answer there); else None."""
+    collecting = _collecting.get()
+    return None if collecting is None else collecting[0]
+
+
 def start_popen(
     git: ReadOnlyGit,
     args: Sequence[Arg],
@@ -463,43 +479,20 @@ def start_popen(
     stderr: int | IO[bytes],
 ) -> subprocess.Popen[bytes]:
     """Start `command` (git's, for `args`) as Git.popen says: where every long-lived git
-    process starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
+    process starts, a ReadOnlyGit's and a Git's, and every one Started starts to collect
+    later, reading /dev/null and writing to its file (git_calls wraps it)."""
     refuse_if_stopping(git, args)
+    collecting = _collecting.get()
     return open_git_process(
         command,
         git.performance,
         args,
-        persistent=True,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
+        persistent=collecting is None,
+        stdin=subprocess.PIPE if collecting is None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE if collecting is None else collecting[0],
         stderr=stderr,
         env=environment,
-    )
-
-
-def start_later(
-    git: ReadOnlyGit,
-    args: Sequence[Arg],
-    command: list[str] | list[bytes],
-    environment: dict[str, str],
-    output: IO[bytes],
-    errors: IO[bytes],
-    own_group: bool,
-) -> subprocess.Popen[bytes]:
-    """Start `command` (git's, for `args`) for Started: reading nothing, writing to `output`
-    and `errors` (files, which never fill as a pipe does), in a process group of its own if
-    `own_group`. Where every process Started starts begins (git_calls wraps it)."""
-    refuse_if_stopping(git, args)
-    return open_git_process(
-        command,
-        git.performance,
-        args,
-        persistent=False,
-        stdin=subprocess.DEVNULL,
-        stdout=output,
-        stderr=errors,
-        env=environment,
-        process_group=0 if own_group else None,
+        process_group=0 if collecting is not None and collecting[1] else None,
     )
 
 
@@ -513,12 +506,12 @@ class Started:
     one. Leaving its `with` block before the result stops it. For a caller that starts
     several independent processes, then collects each in turn.
 
-    It starts through the client's `_start` (not `process` or `popen`), which FakeGit
-    answers from its responses. A tool times these processes with the client's
-    `performance` recorder (each process's start and observed exit), not by overriding
-    `process` or `popen`, which don't see them."""
+    It starts through the client's `popen` (its stderr a file; that its stdout goes to a
+    file too and it reads /dev/null, start_popen knows from Started), so a Git subclass that
+    overrides `popen`, git_calls and the client's `performance` recorder (each process's
+    start and observed exit) see it, and FakeGit answers it from its responses."""
 
-    def __init__(self, git: ReadOnlyGit, *args: Arg) -> None:
+    def __init__(self, git: Git, *args: Arg) -> None:
         import tempfile  # here: importing it takes milliseconds every tool would pay
 
         self._args = args
@@ -527,28 +520,27 @@ class Started:
         # Closed in __exit__, or here if git doesn't start.
         self._output = tempfile.TemporaryFile()  # noqa: SIM115
         self._errors = tempfile.TemporaryFile()  # noqa: SIM115
+        token = _collecting.set((self._output, self._own_group))
         try:
-            self._running = git._start(  # pyright: ignore[reportPrivateUsage]
-                *args, output=self._output, errors=self._errors, own_group=self._own_group
-            )
+            self._running = git.popen(*args, stderr=self._errors)
         except BaseException:
             self._close()
             raise
+        finally:
+            _collecting.reset(token)
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exception: object) -> None:
         process = self._running
-        if isinstance(process, subprocess.Popen) and process.poll() is None:
+        if process.poll() is None:
             _stop(process, self._own_group, interrupted=True)
         self._close()
 
     def result(self) -> subprocess.CompletedProcess[bytes]:
         """The finished process (see the class)."""
         process = self._running
-        if not isinstance(process, subprocess.Popen):
-            return process
         if process.poll() is None:
             remaining = math.inf if self._deadline is None else self._deadline - time.monotonic()
             try:
@@ -1182,22 +1174,6 @@ class ReadOnlyGit:
             stderr,
         )
 
-    def _start(
-        self, *args: Arg, output: IO[bytes], errors: IO[bytes], own_group: bool
-    ) -> subprocess.Popen[bytes] | subprocess.CompletedProcess[bytes]:
-        """Start git for Started (see there), with ReadOnlyGit's environment and `-c`: the
-        process, or (from a fake) the finished one."""
-        command = args if args[0] == "config" else (*_NO_FSMONITOR, *args)
-        return start_later(
-            self,
-            args,
-            command_line(self, command),
-            environment_for(self, None, english=True, read_only=True),
-            output,
-            errors,
-            own_group,
-        )
-
 
 class Git(ReadOnlyGit):
     """Runs any git command in `directory`, as `git -C <directory>` does: a ReadOnlyGit, with
@@ -1208,8 +1184,8 @@ class Git(ReadOnlyGit):
     Every process it starts, its reads' too (`resolve`, `refs`, `config`, `CatFile`, ...),
     starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
     each) sees them all; but not those of the ReadOnlyGit its `read_only()` gives, a client of
-    its own, nor those Started starts to collect later (a plan's), which its `performance`
-    recorder times, as it times every process."""
+    its own. Those Started starts to collect later (a plan's) start through `popen` too; its
+    `performance` recorder times every process, from its start to its exit."""
 
     def read_only(self, *, native: bool = False) -> ReadOnlyGit:
         """A new ReadOnlyGit with this client's current settings, cache and recorder.
@@ -1255,20 +1231,6 @@ class Git(ReadOnlyGit):
         """One of the library's long-lived reads, through `popen`, which a subclass may
         override."""
         return self.popen(*args, stderr=stderr)
-
-    def _start(
-        self, *args: Arg, output: IO[bytes], errors: IO[bytes], own_group: bool
-    ) -> subprocess.Popen[bytes] | subprocess.CompletedProcess[bytes]:
-        """Start git for Started (see there), as `process` runs it with `capture_output`."""
-        return start_later(
-            self,
-            args,
-            self.command(*args),
-            self.environment(None, english=True),
-            output,
-            errors,
-            own_group,
-        )
 
     def command(self, *args: Arg) -> list[str] | list[bytes]:
         """git's command line. On Windows, as str, as the OS keeps it. Elsewhere, as bytes:
@@ -1335,9 +1297,10 @@ class Git(ReadOnlyGit):
         until its stdin closes (e.g. `cat-file --batch`). Its stderr goes nowhere, or to
         `stderr`: a file, say, not a pipe, which nothing would read until it filled and git
         stopped. It has no timeout, and its messages are in English (see `process`). Raises
-        NotStartedError, starting nothing, once `stopping` says so. A subclass that overrides
-        it must take `stderr` and pass it on to `super().popen`: CatFile reads git's reasons
-        there."""
+        NotStartedError, starting nothing, once `stopping` says so. Started starts its
+        processes (a plan's) here too, to collect later: then git reads /dev/null and writes
+        to a file (see Started). A subclass that overrides it must take `stderr` and pass it
+        on to `super().popen`: CatFile and Started read git's reasons there."""
         return start_popen(
             self, args, self.command(*args), self.environment(env, english=True), stderr
         )

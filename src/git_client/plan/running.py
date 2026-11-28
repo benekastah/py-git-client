@@ -34,7 +34,7 @@ class Plan:
     O(n²) for n nodes, and a plan O(n³) at worst over its rounds: fine for the hundreds of
     nodes a tool's plan has, not for millions.
 
-    Every process starts through `git` (its `_start`, see Started), so its timeout,
+    Every process starts through `git` (its `popen`, see Started), so its timeout,
     `stopping` and process groups apply as to any of its commands; its `performance`
     recorder times them. On Ctrl-C, execute()
     stops every git process the round started (as an interrupted command is stopped: see

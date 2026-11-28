@@ -35,6 +35,7 @@ from git_client.client import (
     GitCache,
     ReadOnlyGit,
     Timeout,
+    collecting_into,
     decode,
     encode,
     error_from,
@@ -412,7 +413,6 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[GitCall]:
     whichever fixture is set up first."""
     calls: list[GitCall] = []
     start_process, start_popen = git_client.client.start_process, git_client.client.start_popen
-    start_later = git_client.client.start_later
 
     def record(git: ReadOnlyGit, args: Sequence[Arg]) -> None:
         refuse_if_stopping(git, args)  # which starts nothing
@@ -431,16 +431,9 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[GitCall]:
         record(git, args)
         return start_popen(git, args, *rest)
 
-    def recording_later(
-        git: ReadOnlyGit, args: Sequence[Arg], *rest: Any
-    ) -> subprocess.Popen[bytes]:
-        record(git, args)
-        return start_later(git, args, *rest)
-
     # Where every git process of every client starts.
     monkeypatch.setattr(git_client.client, "start_process", recording_process)
     monkeypatch.setattr(git_client.client, "start_popen", recording_popen)
-    monkeypatch.setattr(git_client.client, "start_later", recording_later)
     return calls
 
 
@@ -558,19 +551,20 @@ class FakeGit(Git):
                 return completed
         raise UnexpectedCommand(f"no response for git {' '.join(command)}")
 
-    def _start(
-        self, *args: Arg, output: IO[bytes], errors: IO[bytes], own_group: bool
-    ) -> subprocess.Popen[bytes] | subprocess.CompletedProcess[bytes]:
-        # A process to collect later (git_client.client.Started, e.g. a plan's): answered at
-        # once, as `process` answers.
-        return self.process(*args, capture_output=True)
-
     def popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
+        output = collecting_into()
+        if output is not None and not isinstance(stderr, int):
+            # A process to collect later (git_client.client.Started, a plan's): answered at
+            # once, as `process` answers, into its files.
+            completed = self.process(*args, capture_output=True, env=env)
+            output.write(completed.stdout)
+            stderr.write(completed.stderr)
+            return _Answered(completed)
         refuse_if_stopping(self, args)
         raise UnexpectedCommand(
             f"FakeGit can't start a long-lived git {' '.join(map(os.fsdecode, args))}"
@@ -580,6 +574,27 @@ class FakeGit(Git):
         """A ReadOnlyGit whose processes are the fake's, sharing what it was told of where
         things are (see Git.read_only). The fake always uses its scripted responses."""
         return _FakeReadOnlyGit(self)
+
+
+class _Answered(subprocess.Popen[bytes]):
+    """A FakeGit's answer to a process a caller collects later: finished already, with the
+    exit status of its response. No process stands behind it."""
+
+    # Popen's own __init__ would start a process: what the rest of Popen reads is set.
+    def __init__(  # pyright: ignore[reportMissingSuperCall]
+        self, completed: subprocess.CompletedProcess[bytes]
+    ) -> None:
+        self.args = completed.args
+        self.returncode = completed.returncode
+        self.pid = 0
+        self.stdin = self.stdout = self.stderr = None
+        self._child_created = False
+
+    def poll(self) -> int:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
 
 
 class _FakeReadOnlyGit(ReadOnlyGit):
