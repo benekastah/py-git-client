@@ -107,7 +107,7 @@ class Node[T]:
     def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> Generator[None] | None:
         """Run the group (nodes of this class), and give each member its result (`_set`)
         or its own error (`_fail`). An exception it raises fails every member left without
-        either. One that runs git is a generator that starts its process (with Started),
+        either. One that runs git is a generator that starts its process (`plan.start`),
         yields while it runs, then collects it: the plan starts every group's process
         before it collects any, so they run at once, in no thread but the caller's."""
         raise NotImplementedError

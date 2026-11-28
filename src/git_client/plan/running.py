@@ -7,7 +7,7 @@ import graphlib
 import itertools
 from collections.abc import Generator, Hashable
 
-from git_client.client import Git
+from git_client.client import Arg, Git, Started, stop_together
 from git_client.plan.nodes import Effect, ExecutionException, Node, PlanError, Skipped
 from git_client.plan.resources import Access
 
@@ -51,6 +51,7 @@ class Plan:
         self.git = git
         self.atomic_pushes = atomic_pushes
         self.reorder = reorder
+        self._started: list[Started] = []
         self.ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
         self._key: dict[Node[object], Hashable] = {}
@@ -209,10 +210,19 @@ class Plan:
         a, b = self._access.get(earlier), self._access[node]
         return a is None or b is None or a.conflicts(b)
 
+    def start(self, *args: Arg) -> Started:
+        """Start git with `args` for a node's execute_group, to collect later (Started),
+        through the plan's client: on Ctrl-C, the plan stops every process it started this
+        way, together."""
+        started = Started(self.git, *args, together=True)
+        self._started.append(started)
+        return started
+
     def _run(self, groups: list[list[Node[object]]]) -> None:
         """Run the groups: start each one's processes, then collect each (see
         Node.execute_group). On an interrupt, stop every process started."""
         running: list[tuple[list[Node[object]], Generator[None]]] = []
+        self._started = []
         try:
             for group in groups:
                 try:
@@ -230,8 +240,11 @@ class Plan:
                 except Exception as error:  # noqa: BLE001
                     _fail(group, error)
         except BaseException:
-            for _, steps in running:
-                steps.close()  # which stops its processes
+            try:
+                stop_together([process.stopping for process in self._started])
+            finally:
+                for _, steps in running:
+                    steps.close()  # which stops any process left
             raise
         for group in groups:
             for node in group:

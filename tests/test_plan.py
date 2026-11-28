@@ -12,6 +12,7 @@ from typing import IO, Self, assert_type, cast, override
 
 import pytest
 
+import git_client.client
 from git_client import (
     Arg,
     ConfigSet,
@@ -1166,9 +1167,8 @@ def test_every_started_process_past_its_timeout_fails_its_node(remotes: Git) -> 
     assert all(isinstance(e, GitTimeoutError) for e in raised.value.failures.values())
 
 
-def test_an_interrupt_stops_every_started_process(
-    remotes: Git, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def interrupted_plan(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> tuple[Plan, StartingGit]:
+    """A plan of two slow pushes, interrupted (Ctrl-C) as it collects the first."""
     slow_pushes(remotes)
 
     def interrupted(self: Started) -> subprocess.CompletedProcess[bytes]:
@@ -1179,11 +1179,58 @@ def test_an_interrupt_stops_every_started_process(
     plan = Plan(git)
     plan.add(Push("origin", "a"))
     plan.add(Push("mirror", "b"))
+    return plan, git
+
+
+def asked_nothing(process: subprocess.Popen[bytes], own_group: bool) -> None:
+    """In place of asking a process to stop: so it takes the whole grace."""
+
+
+def test_an_interrupt_stops_every_started_process(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, git = interrupted_plan(remotes, monkeypatch)
+
+    try:
+        plan.execute()
+    except KeyboardInterrupt:
+        # Here, while the plan's frames live: nothing but the plan has stopped them.
+        assert [process.poll() is not None for process in git.started] == [True, True]
+    else:
+        pytest.fail("no KeyboardInterrupt")
+
+
+def test_an_interrupt_stops_every_started_process_at_once(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Processes that ignore being asked to stop take the whole grace, which they share
+    # when they're stopped together.
+    monkeypatch.setattr(git_client.client, "_GRACE", 0.4)
+    monkeypatch.setattr(git_client.client, "_ask_to_stop", asked_nothing)
+    plan, git = interrupted_plan(remotes, monkeypatch)
+    start = time.monotonic()
 
     with pytest.raises(KeyboardInterrupt):
         plan.execute()
 
-    assert len(git.started) == 2
+    assert time.monotonic() - start < 0.7
+    assert all(process.poll() is not None for process in git.started)
+
+
+def test_a_second_interrupt_kills_every_started_process(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(git_client.client, "_ask_to_stop", asked_nothing)
+    plan, git = interrupted_plan(remotes, monkeypatch)
+
+    def interrupted_again(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(git_client.client.time, "sleep", interrupted_again)
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
     assert all(process.poll() is not None for process in git.started)
 
 

@@ -6,7 +6,6 @@
 from collections.abc import Generator, Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Self, cast, override
 
-from git_client.client import Started
 from git_client.errors import GitError, PushRejectedError, error_for
 from git_client.plan.nodes import Effect, Node, PlanError, lift
 from git_client.plan.resources import (
@@ -158,9 +157,7 @@ class Push(Effect[tuple[PushRef, ...]]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
         remote, atomic = cast(tuple[str, bool], nodes[0].batch_key(plan))
-        with Started(
-            plan.git, *push_arguments(remote, cls._updates(nodes), atomic=atomic)
-        ) as started:
+        with plan.start(*push_arguments(remote, cls._updates(nodes), atomic=atomic)) as started:
             yield
             result = push_result(started.result())
         unreported = cls._outcomes(nodes, remote, result)
@@ -169,7 +166,7 @@ class Push(Effect[tuple[PushRef, ...]]):
             # refuses one): each alone, as program order pushes them, so the others don't
             # fail with it. It costs a process each, only then.
             for node in unreported:
-                with Started(plan.git, *push_arguments(remote, cls._updates([node]))) as alone:
+                with plan.start(*push_arguments(remote, cls._updates([node]))) as alone:
                     cls._outcomes([node], remote, push_result(alone.result()))
 
     @staticmethod

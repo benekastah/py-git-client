@@ -15,7 +15,7 @@ from git_client.batch import (
     config_values_from,
 )
 from git_client.batch import ConfigValue as TypedValue
-from git_client.client import Started, stdout_of
+from git_client.client import stdout_of
 from git_client.config_file import ConfigChange, ConfigResult
 from git_client.errors import GitError
 from git_client.plan.nodes import Effect, Map, Node, lift
@@ -56,7 +56,7 @@ class ConfigValue(Node[str | None]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
-        with Started(plan.git, *CONFIG_LIST) as started:
+        with plan.start(*CONFIG_LIST) as started:
             yield
             entries = config_entries(stdout_of(CONFIG_LIST, started.result()))
         for node in nodes:
@@ -121,7 +121,7 @@ class TypedConfig[T](Node[T]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
         keys = list(dict.fromkeys(node.key.get() for node in nodes))
         args = config_values_arguments(keys, nodes[0].git_type)
-        with Started(plan.git, *args) as started:
+        with plan.start(*args) as started:
             yield
             result = started.result()
         try:
@@ -141,7 +141,7 @@ class TypedConfig[T](Node[T]):
     def _read_alone(self, plan: Plan) -> TypedValue | None:
         keys = [self.key.get()]
         args = config_values_arguments(keys, self.git_type)
-        with Started(plan.git, *args) as started:
+        with plan.start(*args) as started:
             return config_values_from(args, started.result(), keys, self.git_type)[keys[0]]
 
     def _give(self, value: TypedValue | None) -> None:

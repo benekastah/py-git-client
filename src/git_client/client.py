@@ -244,21 +244,59 @@ def _stop(process: subprocess.Popen[bytes], own_group: bool, *, interrupted: boo
             if interrupted:
                 _wait_for_exit(process, _GRACE)
         finally:
-            _kill_tree(process)
+            _kill(process, own_group)
         return
     try:
-        # Gone already, or (on macOS) only zombies left in its group.
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            if own_group:
-                os.killpg(process.pid, signal.SIGINT)
-            else:
-                process.send_signal(signal.SIGINT)
+        _ask_to_stop(process, own_group)
         _wait_for_exit(process, _GRACE)
     finally:
+        _kill(process, own_group)
+
+
+def stop_together(processes: Sequence[tuple[subprocess.Popen[bytes], bool]]) -> None:
+    """Stop each (process, own_group), on an interrupt, as _stop stops one, but together:
+    ask each to stop, wait for them all at most _GRACE, then kill what's left, at once if
+    the wait is interrupted (a second Ctrl-C)."""
+    running = [(process, own_group) for process, own_group in processes if process.poll() is None]
+    try:
+        if sys.platform != "win32":  # on Windows, Ctrl-C reached them too
+            for process, own_group in running:
+                _ask_to_stop(process, own_group)
+        deadline = time.monotonic() + _GRACE
+        while any(process.poll() is None for process, _ in running):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            time.sleep(min(left, 0.01))
+    finally:
+        for process, own_group in running:
+            _kill(process, own_group)
+        for process, _ in running:  # reaped, once killed: at once
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(_AFTER_STOP)
+
+
+def _ask_to_stop(process: subprocess.Popen[bytes], own_group: bool) -> None:
+    """Off Windows, send git (and its group, if it has one of its own) SIGINT, as Ctrl-C."""
+    if sys.platform == "win32":
+        return
+    # Gone already, or (on macOS) only zombies left in its group.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         if own_group:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGKILL)
-        process.kill()
+            os.killpg(process.pid, signal.SIGINT)
+        else:
+            process.send_signal(signal.SIGINT)
+
+
+def _kill(process: subprocess.Popen[bytes], own_group: bool) -> None:
+    """Kill git, and its group if it has one of its own (on Windows, its process tree)."""
+    if sys.platform == "win32":
+        _kill_tree(process)
+        return
+    if own_group:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
 
 
 def _wait_for_exit(process: subprocess.Popen[bytes], seconds: float) -> None:
@@ -504,17 +542,20 @@ class Started:
     (counted from the start) when collected is stopped, raising GitTimeoutError; on an
     interrupt, it's stopped; in a process group of its own where `process` would give it
     one. Leaving its `with` block before the result stops it. For a caller that starts
-    several independent processes, then collects each in turn.
+    several independent processes, then collects each in turn: with `together`, an
+    interrupt leaves it running for that caller to stop with the others (stop_together),
+    rather than one after another, each with its own grace.
 
     It starts through the client's `popen` (its stderr a file; that its stdout goes to a
     file too and it reads /dev/null, start_popen knows from Started), so a Git subclass that
     overrides `popen`, git_calls and the client's `performance` recorder (each process's
     start and observed exit) see it, and FakeGit answers it from its responses."""
 
-    def __init__(self, git: Git, *args: Arg) -> None:
+    def __init__(self, git: Git, *args: Arg, together: bool = False) -> None:
         import tempfile  # here: importing it takes milliseconds every tool would pay
 
         self._args = args
+        self._together = together
         self._own_group = _own_process_group(git.timeout, git.process_groups)
         self._deadline = None if git.timeout is None else time.monotonic() + git.timeout
         # Closed in __exit__, or here if git doesn't start.
@@ -532,9 +573,15 @@ class Started:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exception: object) -> None:
+    @property
+    def stopping(self) -> tuple[subprocess.Popen[bytes], bool]:
+        """The process and whether it has a group of its own: for stop_together."""
+        return self._running, self._own_group
+
+    def __exit__(self, kind: type[BaseException] | None, *exception: object) -> None:
         process = self._running
-        if process.poll() is None:
+        interrupted = kind is not None and not issubclass(kind, Exception)
+        if process.poll() is None and not (self._together and interrupted):
             _stop(process, self._own_group, interrupted=True)
         self._close()
 
@@ -557,7 +604,8 @@ class Started:
                     decode(self._read(self._output)),
                 ) from None
             except BaseException:  # e.g. KeyboardInterrupt
-                _stop(process, self._own_group, interrupted=True)
+                if not self._together:
+                    _stop(process, self._own_group, interrupted=True)
                 raise
         return subprocess.CompletedProcess(
             process.args, process.returncode, self._read(self._output), self._read(self._errors)
