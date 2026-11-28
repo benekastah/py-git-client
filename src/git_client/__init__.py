@@ -112,7 +112,7 @@ from git_client.pushing import (
     PushUpdate,
     push,
 )
-from git_client.remotes import (
+from git_client.remote import (
     FetchRef,
     FetchRefspec,
     FetchResult,

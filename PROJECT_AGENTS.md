@@ -39,7 +39,7 @@ the shape of the code or a rule here changes.
   and `worktrees`, the repository's (`git worktree list --porcelain -z`); `add_worktree`,
   `remove_worktree` and `prune_worktrees`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
-- `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `remote_refs` and
+- `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
   `remotes`.
 - `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
   `write_commit` (`git commit-tree`, one process each).

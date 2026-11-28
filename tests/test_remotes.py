@@ -1,4 +1,3 @@
-import importlib
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -28,9 +27,6 @@ from git_client.testing import FakeGit, GitCall
 Changes = Callable[[Git], None]
 
 NEEDS_PORCELAIN = pytest.mark.needs_git(2, 41, reason="for fetch --porcelain")
-
-# The module, which `git_client.remotes`, the function the package exports, hides.
-REMOTES_MODULE = importlib.import_module("git_client.remotes")
 
 
 def make_remote(git: Git) -> None:
@@ -165,7 +161,7 @@ def test_before_git_2_41_it_fetches_and_reports_no_refs(
     git, ids = remote
     if git_version >= (2, 41):
         # As git 2.40 does --porcelain, which its fetch doesn't know.
-        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
     git_calls.clear()
 
     result = fetch(git, ["origin"], [FetchRefspec("refs/heads/new", "refs/remotes/origin/new")])
@@ -233,7 +229,7 @@ def test_several_remotes_before_git_2_41(
     git, ids = remote
     add_second(git)
     if git_version >= (2, 41):
-        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
     git_calls.clear()
 
     result = fetch(git, ["origin", "second"], tags=False)
@@ -387,7 +383,7 @@ def test_fetch_runs_git_with_the_env_and_timeout_given(
 ) -> None:
     git, ids = remote
     if not porcelain and git_version >= (2, 41):
-        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
     recording = Recording(git.directory)
     recording.seen = []
     # A remote named only by this env.
@@ -503,7 +499,7 @@ def test_fetch_fetches_no_submodules_on_any_git(
     new = sub.run("rev-parse", "refs/ids/new")
     clone = Path(sub.directory).parent / "clone"
     if how == "without" and git_version >= (2, 41):
-        monkeypatch.setattr(REMOTES_MODULE, "_PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
 
     result = fetch(Git(clone), ["origin"], inherit_output=how == "inherited")
 
