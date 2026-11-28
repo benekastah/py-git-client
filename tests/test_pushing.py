@@ -100,6 +100,7 @@ def test_push_reports_a_destination_that_failed_outright(repo: Git, tmp_path: Pa
         (str(small), False, [(PushStatus.REJECTED, "[remote rejected] (unpacker error)")]),
         (str(last), True, [(PushStatus.FAST_FORWARD, ANY)]),
     ]
+    assert result.stderr is not None
     assert "remote unpack failed" in result.stderr
 
 
@@ -123,6 +124,7 @@ def test_push_leaves_out_a_destination_refused_before_any_ref(repo: Git, tmp_pat
         (str(first), True, [PushStatus.FAST_FORWARD]),
         (str(last), True, [PushStatus.FAST_FORWARD]),
     ]
+    assert result.stderr is not None
     assert f"error: failed to push some refs to '{middle}'" in result.stderr
 
 
@@ -140,6 +142,7 @@ def test_push_stops_at_a_destination_it_cannot_reach(repo: Git, tmp_path: Path) 
 
     assert result.returncode == 128
     assert [(d.url, d.done) for d in result.destinations] == [(str(first), True)]
+    assert result.stderr is not None
     assert "does not appear to be a git repository" in result.stderr
     assert Git(last).run("rev-parse", "main") != repo.run("rev-parse", "main")
 
@@ -149,6 +152,7 @@ def test_push_reports_unreachable_destination(repo: Git, tmp_path: Path) -> None
 
     assert result.returncode != 0
     assert not result.destinations
+    assert result.stderr is not None
     assert "does not appear to be a git repository" in result.stderr
 
 
@@ -381,10 +385,31 @@ def test_push_skips_the_pre_push_hook_only_if_asked(repo: Git, tmp_path: Path) -
     assert Git(destination).run("rev-parse", "new") == repo.run("rev-parse", "main")
 
 
+def test_an_inherited_push_reports_and_leaves_stderr_to_the_tool(
+    repo: Git, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    destination = tmp_path / "remote"
+    repo.run("clone", "--quiet", "--bare", ".", str(destination))
+    hook = Path(repo.directory) / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\necho on stdout\necho on stderr >&2\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+    result = push(repo, str(destination), [PushUpdate("refs/heads/new", "main")],
+                  inherit_output=True)  # fmt: skip
+
+    assert result.returncode == 0
+    assert result.stderr is None
+    assert [ref.status for d in result.destinations for ref in d.refs] == [PushStatus.CREATED]
+    # git gives the hook its own stdout, which push reads its report from.
+    assert result.stdout.startswith("on stdout\n")
+    assert "on stderr\n" in capfd.readouterr().err
+
+
 def test_push_reads_a_remote_like_an_option_as_a_remote(repo: Git) -> None:
     result = push(repo, "--version", [PushUpdate("refs/heads/main", "main")])
 
     assert result.returncode == 128
+    assert result.stderr is not None
     assert "'--version'" in result.stderr
     assert "git version" not in result.stdout
 

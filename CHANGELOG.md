@@ -281,20 +281,37 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     inherit_output=True)`. git-recommit keeps its own checks that `sha` is an ancestor of
     HEAD and that no merge follows it: `rebase` flattens merges without a word, as `git
     rebase -i` does.
-- `fetch(git, remote, refspecs=(), *, prune=False, tags=None, write_fetch_head=True)` fetches
-  with one `git fetch --porcelain`, refspecs typed as `FetchRefspec(source, destination=None,
-  *, force=False)`, and returns a `FetchResult` (exit status, output, and each `FetchRef` git
-  reported, with its `FetchStatus` and old and new ids; `refs` None before git 2.41, where it
-  runs fetch again without `--porcelain`). It fetches no submodules on any git (git takes no
-  `--recurse-submodules` with `--porcelain`; on older git it passes `--no-recurse-submodules`),
-  where `git fetch` by default fetches the commits a fetched superproject commit needs: a tool
-  that wants them runs `git submodule update`. Its output is captured, so it shows no progress,
-  and with `--porcelain` git prints no summary (older git's goes to `stderr`): git-stack's
-  `passthrough("fetch", "--prune", remote)` (`git_stack/git.py:1223`) stays a passthrough,
-  unless git-stack accepts losing them (it can print `refs` itself). git-stack replaces
-  `fetch --quiet --no-write-fetch-head <remote> <refspecs>` (`git_stack/stack.py:3039`,
-  `git_stack/adapters/github.py:580`); move-forward, `fetch --quiet <remote>` and `fetch --quiet
-  . <commit>:refs/heads/<branch>` (`src/move_forward/plugins/git/actions.py:260`, `283`).
+- `fetch(git, remotes, refspecs=(), *, prune=False, tags=None, write_fetch_head=True,
+  inherit_output=False, stdout=None)` fetches from each of `remotes` (a sequence: a str raises
+  `TypeError`, an empty name `ValueError`, as git would fetch the default remote) with one `git
+  fetch --porcelain --jobs=1`, several remotes or a group with `--multiple`, one after another
+  (git takes remote names and groups there, not URLs, and refspecs for one remote only:
+  `ValueError` with several; a group with refspecs makes git exit 128), refspecs typed as
+  `FetchRefspec(source, destination=None, *, force=False)`, and returns a `FetchResult` (exit
+  status, output, and each `FetchRef` git reported, every remote's together, as git names the
+  local ref, not the remote; with its `FetchStatus` and old and new ids; `refs` None before git
+  2.41, where it runs fetch again without `--porcelain`). It fetches no submodules on any git (git
+  takes no `--recurse-submodules` with `--porcelain`; on older git it passes
+  `--no-recurse-submodules`), where `git fetch` by default fetches the commits a fetched
+  superproject commit needs: a tool that wants them runs `git submodule update`. Its output is
+  captured, so it shows no progress, and with `--porcelain` git prints no summary (older git's
+  goes to `stderr`). With `inherit_output`, git's input and output are the tool's (stdout to
+  `stdout`, if given), as `passthrough` gives them: it runs once without `--porcelain` (whose
+  refusal by an older git would reach the user), its `stdout`, `stderr` and `refs` None, so
+  `FetchResult.stdout` and `stderr` are `str | None`. It never raises for git's failure:
+  `returncode` says (1 for a rejected ref, or a remote among several that couldn't be fetched, the
+  others fetched). git-stack can replace `fetch --quiet --no-write-fetch-head <remote> <refspecs>`
+  (`git_stack/stack.py:3039`, `git_stack/adapters/github.py:580`) and `passthrough("fetch",
+  "--prune", remote)` (`git_stack/git.py:1223`, with `inherit_output=True`); move-forward, `fetch
+  --quiet <remote>` and `fetch --quiet . <commit>:refs/heads/<branch>`
+  (`src/move_forward/plugins/git/actions.py:260`, `283`). git-stack's fetch of each remote in turn
+  (`git_stack/stack.py:2155-2156`, `2170-2171`) can be one `fetch(git, remotes, prune=True,
+  inherit_output=True)`, one process where it ran one per remote, but that isn't the same:
+  git-stack stops at the first remote that fails, saying "fetching X failed", where the one
+  process fetches the rest and exits 1 without saying which (only git's own "could not fetch X"
+  does, on the terminal); its `events.Fetching(name)` before each remote has no counterpart; and a
+  `branch.<b>.remote` that holds a URL (`upstream_remotes` leaves out only `.`) makes `--multiple`
+  exit 128, fetching none, where the loop fetched each.
 - `remote_refs(git, remote, patterns=(), *, heads=False, symrefs=False, env=None)`: what a
   remote has, from one `git ls-remote`, as a `RemoteRefs` (each ref's id, and with `symrefs`
   each symbolic ref's target). git-stack replaces `ls-remote --symref <remote> HEAD`
@@ -424,15 +441,23 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `color_enabled(git, key, *, stdout_is_tty)`: whether to color output, as `git config
   --get-colorbool` decides, replacing git-stack's `git.run("config", "--get-colorbool",
   "color.stack", tty, check=False)`.
-- `push(git, remote, updates, *, atomic=False, set_upstream=False, no_verify=False)` makes
-  many `PushUpdate`s (a target ref, a source or None to delete, per-ref `force` and `lease`)
-  with one `git push`, and reports each destination and ref's status, including partial
-  success and full old and new object IDs for ref updates when Git reports them. A
-  destination whose push failed outright (e.g. an unpacker error) is reported with `done`
-  False; a nonzero `returncode` while every listed destination is done and accepted means
-  one failed before git reported any ref (e.g. a pre-push hook refused it), as `stderr`
-  says. A `PushUpdate` whose source starts with `+` or is `""` raises ValueError: only
-  `force` forces, and only None deletes.
+- `push(git, remote, updates, *, atomic=False, set_upstream=False, no_verify=False,
+  inherit_output=False)` makes many `PushUpdate`s (a target ref, a source or None to delete,
+  per-ref `force` and `lease`) with one `git push`, and reports each destination and ref's status,
+  including partial success and full old and new object IDs for ref updates when Git reports them.
+  A destination whose push failed outright (e.g. an unpacker error) is reported with `done` False;
+  a nonzero `returncode` while every listed destination is done and accepted means one failed
+  before git reported any ref (e.g. a pre-push hook refused it), as `stderr` says. A `PushUpdate`
+  whose source starts with `+` or is `""` raises ValueError: only `force` forces, and only None
+  deletes. With `inherit_output`, git's stdin and stderr are the tool's, as `passthrough` gives
+  them (progress, hints, the remote's messages, prompts), and `stderr` is None, so
+  `PushResult.stderr` is `str | None`; its stdout is still captured for the report, with a
+  pre-push hook's stdout before it, shown only once git is done. git-stack can replace
+  `passthrough("push", ..., f"--force-with-lease={ref}:{tip}", remote, f":{ref}")`
+  (`git_stack/git.py:1218`) with `push(git, remote, [PushUpdate(ref, None, lease=tip)],
+  no_verify=no_verify, inherit_output=True)`, and `passthrough("push", "--atomic", ...)`
+  (`git_stack/stack.py:3144`) with `push(git, remote, updates, atomic=True, ...,
+  inherit_output=True)`, which also gives it each destination's report.
 
 - Optional native object reads through the `pygit2` extra and
   `ReadOnlyGit(..., native=True)` or `Git.read_only(native=True)`. Full SHA-1
