@@ -3,7 +3,6 @@ temporary index) and `add_intent_to_add` (in the real one)."""
 
 import contextlib
 import shutil
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -29,6 +28,8 @@ def snapshot_tree(
     fails, e.g. NotARepositoryError, or a plain GitError in a bare repository, which has no
     worktree. A FakeGit test responds to `["rev-parse", "--git-path", "index"]` with a path,
     `["add"]` and `["write-tree"]` with an id."""
+    import tempfile  # here: importing it costs milliseconds every tool would pay at start
+
     [index] = git_paths(git, "index")
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / "index"
