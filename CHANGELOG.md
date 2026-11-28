@@ -161,8 +161,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 - `Revisions(..., no_walk=True)` lists only the commits it includes, each once, none of their
   ancestors (`--no-walk`), still filtered by `merges`, `paths`, `author` and `since`, for
-  `commits`, `count`, `any_commit` and `CommitPatches`; with an `exclude` (a range, which git
-  walks regardless) it raises ValueError. git-stack's `identity_counts("--no-walk", *commits)`
+  `commits`, `count`, `any_commit` and `CommitPatches`. It raises ValueError with an
+  `exclude`, or an include that is a range or excludes (`..`, `...`, `^!`, `^-`, a leading
+  `^`), which without a walk would drop only the commits named. git-stack's
+  `identity_counts("--no-walk", *commits)`
   (`git_stack/core.py:1042`, run as `log --format=%an <%ae> %ad %s` at `git_stack/git.py:1332`)
   becomes `commits(git, Revisions(commits, no_walk=True))`, each identity from its `author`
   (`raw_date` for `%ad`) and `subject`.

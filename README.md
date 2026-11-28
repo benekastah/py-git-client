@@ -306,7 +306,7 @@ count(git, mine)  # how many
 any_commit(git, Revisions("a", exclude="main", merges=True))  # whether any: stops at the first
 # Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
 commits(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
-# Only the commits given, each once, and none of their ancestors (--no-walk): no exclude,
+# Only the commits given, each once, and none of their ancestors (--no-walk; no range),
 # each with its id as git abbreviates it (%h: core.abbrev, longer where needed to be unique).
 for commit in commits(git, Revisions(["a", "main"], no_walk=True), short_ids=True):
     print(commit.short_id, commit.subject)

@@ -79,9 +79,11 @@ class Revisions:
     reachable from any of `include` and from none of `exclude` (each a revision git resolves,
     e.g. a ref, an object id, "main~2"; one string or several). So `Revisions("topic",
     exclude="main")` is git's `main..topic`. With `no_walk`, only the commits `include` names,
-    each once, and none of their ancestors (`--no-walk`): git walks a range regardless, so it
-    takes no `exclude` (nor `cherry_pick`, which needs one; ValueError otherwise). Then, of
-    those:
+    each once, and none of their ancestors (`--no-walk`). Without a walk, an exclude or a
+    range would drop only the commits it names, not their history (git would list a range's
+    tip alone), so it takes no `exclude` (nor `cherry_pick`, which needs one), and no include
+    that is a range or excludes: one with ".." or "...", "^!" or "^-", or starting with "^"
+    (ValueError). Then, of those:
 
     - `merges`: True, only merges (`--merges`); False, none (`--no-merges`).
     - `first_parent`: follow only each merge's first parent (`--first-parent`).
@@ -134,6 +136,9 @@ class Revisions:
             raise ValueError("cherry_pick takes one include and one exclude")
         if no_walk and exclude:
             raise ValueError("no_walk lists the commits given, so it takes no exclude")
+        for name in include if no_walk else ():
+            if name.startswith("^") or any(part in name for part in ("..", "^!", "^-")):
+                raise ValueError(f"no_walk lists the commits given, not a range: {name!r}")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
         # Given to git a line each, where an empty one ends the revisions (dropping the rest),
@@ -257,6 +262,7 @@ def walk_arguments(
         "--merges": revisions.merges is True,
         "--no-merges": revisions.merges is False,
         "--first-parent": revisions.first_parent,
+        # After --stdin: git turns --no-walk off for an excluded revision read after it.
         "--no-walk": revisions.no_walk,
     }
     options += tuple(switch for switch, on in switches.items() if on)

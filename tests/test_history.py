@@ -19,6 +19,7 @@ from git_client import (
     count,
     reflogs,
 )
+from git_client.history import walk_arguments
 from git_client.testing import FakeGit, GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -298,11 +299,27 @@ def test_no_walk_still_filters_the_commits_given(history: Git) -> None:
     ]
 
 
-# git walks a range even with --no-walk, so no_walk would mean nothing with these.
+# Without a walk, an exclude or a range would only drop the commits it names, not their
+# history: git would quietly list a range's tip alone.
 @pytest.mark.parametrize("walk", [{"exclude": "first"}, {"exclude": "copy", "cherry_pick": True}])
-def test_no_walk_refuses_a_range(walk: dict[str, Any]) -> None:
+def test_no_walk_refuses_an_exclude(walk: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="no_walk"):
         Revisions("side", no_walk=True, **walk)
+
+
+@pytest.mark.parametrize("name", ["first..side", "copy...side", "^first", "side^!", "side^-"])
+def test_no_walk_refuses_a_range_or_an_excluded_revision(name: str) -> None:
+    with pytest.raises(ValueError, match="no_walk"):
+        Revisions(["main", name], no_walk=True)
+    Revisions(name)  # a walk takes it
+
+
+def test_no_walk_follows_the_revisions_git_reads_from_stdin() -> None:
+    # git turns --no-walk off when it reads an excluded revision after it, so it comes after
+    # --stdin: then git lists a range's tip alone, as a refused one would be.
+    options, _, _ = walk_arguments(Revisions("main", no_walk=True))
+
+    assert options.index("--stdin") < options.index("--no-walk")
 
 
 def make_moves(git: Git) -> None:
