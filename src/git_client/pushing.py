@@ -205,11 +205,29 @@ def push(
     tool to print once git is done: unlike `Git.passthrough`, it doesn't show as the hook runs
     (the hook's stderr does).
     """
+    args = push_arguments(
+        remote, updates, atomic=atomic, set_upstream=set_upstream, no_verify=no_verify
+    )
+    if inherit_output:
+        result = git.process(*args, stdout=subprocess.PIPE, env=env, timeout=timeout)
+        return push_result(result, inherited=True)
+    return push_result(git.process(*args, capture_output=True, env=env, timeout=timeout))
+
+
+def push_arguments(
+    remote: str,
+    updates: Iterable[PushUpdate],
+    *,
+    atomic: bool = False,
+    set_upstream: bool = False,
+    no_verify: bool = False,
+) -> list[str]:
+    """git's arguments for `push` (see there): raises ValueError without an update."""
     updates = list(updates)
     if not updates:
         raise ValueError("push was given no updates")
     switches = {"--atomic": atomic, "--set-upstream": set_upstream, "--no-verify": no_verify}
-    args = (
+    return [
         "-c",
         "core.abbrev=no",
         "push",
@@ -222,12 +240,14 @@ def push(
             f"{'+' if u.force else ''}{'' if u.source is None else u.source}:{u.target}"
             for u in updates
         ),
-    )
-    if inherit_output:
-        result = git.process(*args, stdout=subprocess.PIPE, env=env, timeout=timeout)
-        stderr = None
-    else:
-        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
-        stderr = decode(result.stderr)
+    ]
+
+
+def push_result(
+    result: subprocess.CompletedProcess[bytes], *, inherited: bool = False
+) -> PushResult:
+    """What a push (of `push_arguments`) did, from its finished process: its stderr None if
+    it was the tool's (`inherited`)."""
     stdout = decode(result.stdout)
+    stderr = None if inherited else decode(result.stderr)
     return PushResult(result.returncode, stdout, stderr, _destinations(stdout))

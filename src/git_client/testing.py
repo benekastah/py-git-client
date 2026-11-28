@@ -35,6 +35,7 @@ from git_client.client import (
     GitCache,
     ReadOnlyGit,
     Timeout,
+    collecting_into,
     decode,
     encode,
     error_from,
@@ -465,11 +466,12 @@ class FakeGit(Git):
     Assert the commands where they're the behavior (what's pushed, deleted or rewritten;
     `calls` also has what was sent on stdin, e.g. to `update-ref --stdin`); otherwise give
     realistic output and assert the result. It can't start long-lived processes (`popen`),
-    so CatFile needs a real Git. Like Git, it raises NotStartedError, recording nothing,
-    once its `stopping` says so. Its `read_only()` is a ReadOnlyGit (not a FakeGit) that
-    answers from the fake's responses and records in its `calls` (through FakeGit's own
-    `process`, not a faked subclass's, as with a real Git): give that to code that only reads,
-    so it has no public way to run a command of its own.
+    so CatFile needs a real Git. It answers the processes a plan (git_client.plan) starts as
+    it answers `process`, so a plan can run on it. Like Git, it raises NotStartedError,
+    recording nothing, once its `stopping` says so. Its `read_only()` is a ReadOnlyGit (not
+    a FakeGit) that answers from the fake's responses and records in its `calls` (through
+    FakeGit's own `process`, not a faked subclass's, as with a real Git): give that to code
+    that only reads, so it has no public way to run a command of its own.
 
     To fake a project's own subclass of Git, put that class first, so FakeGit stands where
     Git was beneath it: its methods, and its own `process` (which calls `super().process`),
@@ -555,6 +557,14 @@ class FakeGit(Git):
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
+        output = collecting_into()
+        if output is not None and not isinstance(stderr, int):
+            # A process to collect later (git_client.client.Started, a plan's): answered at
+            # once, as `process` answers, into its files.
+            completed = self.process(*args, capture_output=True, env=env)
+            output.write(completed.stdout)
+            stderr.write(completed.stderr)
+            return _Answered(completed)
         refuse_if_stopping(self, args)
         raise UnexpectedCommand(
             f"FakeGit can't start a long-lived git {' '.join(map(os.fsdecode, args))}"
@@ -564,6 +574,27 @@ class FakeGit(Git):
         """A ReadOnlyGit whose processes are the fake's, sharing what it was told of where
         things are (see Git.read_only). The fake always uses its scripted responses."""
         return _FakeReadOnlyGit(self)
+
+
+class _Answered(subprocess.Popen[bytes]):
+    """A FakeGit's answer to a process a caller collects later: finished already, with the
+    exit status of its response. No process stands behind it."""
+
+    # Popen's own __init__ would start a process: what the rest of Popen reads is set.
+    def __init__(  # pyright: ignore[reportMissingSuperCall]
+        self, completed: subprocess.CompletedProcess[bytes]
+    ) -> None:
+        self.args = completed.args
+        self.returncode = completed.returncode
+        self.pid = 0
+        self.stdin = self.stdout = self.stderr = None
+        self._child_created = False
+
+    def poll(self) -> int:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self.returncode
 
 
 class _FakeReadOnlyGit(ReadOnlyGit):

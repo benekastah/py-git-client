@@ -10,7 +10,9 @@ the shape of the code or a rule here changes.
   it fixes), `Git`, which extends it with runners for a caller's command line (`run`, `run_bytes`,
   `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `start_process` and
   `start_popen`, where every git process starts,
-  and `read_process`, `read_popen` and `read_output`, which the reads run through; and
+  and `read_process`, `read_popen` and `read_output`, which the reads run through;
+  `Started`, a process started now (through the client's `popen`) and collected later, so
+  a caller runs several at once in one thread; and
   `GitCache`, the opt-in repository metadata store shared across clients. When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
   (`where_questions`, `read_where`, `ask_where`). Those raw runners are still
@@ -136,10 +138,11 @@ the shape of the code or a rule here changes.
   and `_popen`, which on a Git call its public `process` and `popen`, so a subclass's
   override sees every process). Until then, a function that runs a command it's given takes a Git.
 - **Every git process starts in `start_process`** (or `start_popen` for one that answers
-  requests), which `Git.process`, `Git.popen` and a ReadOnlyGit's reads call, so the way git
-  is started stays the quickest each system allows, a client whose `stopping` says so starts
-  nothing, and `git_calls` (which wraps both) sees every process (`FakeGit` replaces
-  `process` and `popen`, and asks `stopping` too). Launches close extra inheritable
+  requests, or that Started collects later), which `Git.process`, `Git.popen` and a
+  ReadOnlyGit's reads call, so the way git is started stays the quickest each system
+  allows, a client whose `stopping` says so starts nothing, and `git_calls` (which wraps
+  both) sees every process (`FakeGit` replaces `process` and `popen`, answering Started's
+  from its responses, and asks `stopping` too). Launches close extra inheritable
   descriptors or handles. Never pass a working directory (`cwd=`): it keeps Python from
   using `posix_spawn`; use `-C`.
 - **Performance recording uses the launch boundary.** Count one Git process per successful

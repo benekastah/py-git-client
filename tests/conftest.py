@@ -141,3 +141,26 @@ def damaged_repo(request: pytest.FixtureRequest, repo_from: Callable[[str, Chang
     """make_repo's repository with its commit's object corrupt: loose, or in a pack."""
     corrupt: Changes = request.param
     return repo_from(corrupt.__name__, corrupt)
+
+
+def with_remotes(git: Git) -> None:
+    """Bare remotes origin and mirror beside the repository, with branches a and b at main's
+    second commit, as the repository has them."""
+    git.run("commit", "--allow-empty", "-qm", "second")
+    for remote in ("origin", "mirror"):
+        git.run("init", "-q", "--bare", f"../{remote}.git")
+        git.run("remote", "add", remote, f"../{remote}.git")
+        git.run("push", "-q", remote, "main:a", "main:b")
+    git.run("branch", "a")
+    git.run("branch", "b")
+
+
+def remotes_template(directory: Path) -> None:
+    """make_repo's repository, with with_remotes' remotes: the template `remotes` copies."""
+    make_repo(directory)
+    with_remotes(Git(directory / "repo"))
+
+
+@pytest.fixture
+def remotes(repo_from: Callable[[str, Changes], Git]) -> Git:
+    return repo_from("plan-remotes", with_remotes)
