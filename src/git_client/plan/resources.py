@@ -91,20 +91,30 @@ class TrackingRef(Resource):
 
 
 def tracking_prefixes(entries: Mapping[str, list[str | None]]) -> dict[str, frozenset[str]]:
-    """Each remote's TrackingRef prefixes, from config()'s entries: the literal start (before
-    any `*`) of each of its fetch refspecs' destinations (remote.<name>.fetch, all of
-    them), but negative ones (`^`), which fetch nothing."""
+    """Where a push to each remote updates remote-tracking refs (TrackingRef's prefixes),
+    from config()'s entries: for a remote's name, the literal start (before any `*`) of each
+    of its fetch refspecs' destinations (remote.<name>.fetch, all of them), but negative
+    ones (`^`), which fetch nothing; for a URL that is literally a remote's url or pushurl,
+    that remote's too (git updates them for a push by it), of every remote it names."""
     found: dict[str, set[str]] = {}
+    urls: dict[str, set[str]] = {}
     for key, values in entries.items():
         section, _, rest = key.partition(".")
         name, _, variable = rest.rpartition(".")
-        if section != "remote" or variable != "fetch" or not name:
+        if section != "remote" or not name:
+            continue
+        if variable in ("url", "pushurl"):
+            for value in values:
+                urls.setdefault(value or "", set()).add(name)
+        if variable != "fetch":
             continue
         prefixes = found.setdefault(name, set())
         for value in values:
             source, colon, destination = (value or "").removeprefix("+").partition(":")
             if colon and destination and not source.startswith("^"):
                 prefixes.add(destination.split("*", 1)[0])
+    for url, names in urls.items():
+        found.setdefault(url, set()).update(*(found.get(name, set()) for name in names))
     return {name: frozenset(prefixes) for name, prefixes in found.items()}
 
 

@@ -155,6 +155,12 @@ def with_remotes(git: Git) -> None:
     git.run("branch", "b")
 
 
+def remotes_template(directory: Path) -> None:
+    """make_repo's repository, with with_remotes' remotes: the template `remotes` copies."""
+    make_repo(directory)
+    with_remotes(Git(directory / "repo"))
+
+
 @pytest.fixture
 def remotes(repo_from: Callable[[str, Changes], Git]) -> Git:
     return repo_from("plan-remotes", with_remotes)

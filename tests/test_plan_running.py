@@ -1,10 +1,13 @@
+import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import pytest
 
 import git_client.client
 from git_client import (
+    ConfigSet,
     Git,
     GitTimeoutError,
     PerformanceRecorder,
@@ -14,6 +17,7 @@ from git_client.plan import (
     ConfigValue,
     ExecutionException,
     Map,
+    Node,
     Plan,
     Push,
     TypedConfig,
@@ -21,16 +25,20 @@ from git_client.plan import (
     WriteConfig,
 )
 from git_client.plan.config import TrackingRefs
-from git_client.testing import GitCall
+from git_client.testing import GitCall, RepoTemplates
+from tests.conftest import remotes_template
 from tests.plan_helpers import (
     COST_PROFILES,
+    ReadRef,
     SetConfig,
     StartingGit,
     asked_nothing,
     assert_cost_reduced,
     collecting,
     interleaved_pushes,
+    interleaved_pushes_nodes,
     interrupted_plan,
+    outcome,
     pushes,
     slow_pushes,
     use_profile,
@@ -312,3 +320,55 @@ def test_pushes_to_two_remotes_run_at_once_once_a_config_read_told_their_trackin
         "collect",
         "collect",
     ]
+
+
+def a_read_of_a_tracking_ref_after_a_push(git: Git, reorder: bool, setup: str) -> list[str]:
+    """What each node of a plan that pushes, then reads a remote-tracking ref, became."""
+    for branch in "cdexyz":
+        git.run("branch", "-f", branch, "HEAD")
+    plan = Plan(git, reorder=reorder)
+    nodes: list[Node[object]] = []
+    if setup == "a config write forgets":
+        nodes += interleaved_pushes_nodes()  # reads the refspecs, when reordering
+        nodes.append(
+            WriteConfig(ConfigSet("remote.mirror.fetch", "+refs/heads/*:refs/remotes/origin/*"))
+        )
+        nodes.append(Push("mirror", "z"))
+        nodes.append(ReadRef("refs/remotes/origin/z"))
+    else:  # a push by the remote's URL updates its tracking refs
+        nodes.append(ConfigValue("x.y"))  # tells the plan the remotes' refspecs
+        nodes.append(Push("../origin.git", "c"))
+        nodes.append(ReadRef("refs/remotes/origin/c"))
+    for node in nodes:
+        plan.add(node)
+    with contextlib.suppress(ExecutionException):
+        plan.execute()
+    return [outcome(node, nodes) for node in nodes]
+
+
+@pytest.mark.parametrize("setup", ["a config write forgets", "a push by URL"])
+def test_a_read_of_a_tracking_ref_isnt_hoisted_past_a_push_that_may_write_it(
+    repo_templates: RepoTemplates, tmp_path: Path, setup: str
+) -> None:
+    def copy(name: str) -> Git:
+        return Git(repo_templates.copy("plan-remotes", tmp_path / name) / "repo")
+
+    repo_templates.build("plan-remotes", remotes_template)
+    reordered = a_read_of_a_tracking_ref_after_a_push(copy("reordered"), True, setup)
+    in_order = a_read_of_a_tracking_ref_after_a_push(copy("in-order"), False, setup)
+
+    assert reordered == in_order
+
+
+def test_a_failed_read_of_the_remotes_refspecs_leaves_the_pushes_in_turn(
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(cls: type[TrackingRefs], nodes: Sequence[TrackingRefs], plan: Plan) -> None:
+        raise OSError("no config")
+
+    monkeypatch.setattr(TrackingRefs, "execute_group", classmethod(failing))
+    git_calls.clear()
+
+    interleaved_pushes(remotes).execute()  # an optional read: its failure only costs order
+
+    assert len(pushes(git_calls)) == 5

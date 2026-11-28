@@ -549,13 +549,21 @@ class SwitchHead(Effect[None]):
             node._set(None)
 
 
+def interleaved_pushes_nodes() -> list[Node[object]]:
+    """Pushes to origin and mirror, in turn: c, x, d, y, e."""
+    return [
+        Push("origin" if remote == "o" else "mirror", branch)
+        for remote, branch in zip("omomo", "cxdye", strict=True)
+    ]
+
+
 def interleaved_pushes(git: Git) -> Plan:
-    """A plan of pushes to origin and mirror, in turn: c, x, d, y, e."""
+    """A plan of interleaved_pushes_nodes(), with their branches."""
     for branch in "cdexy":
         git.run("branch", branch)
     plan = Plan(git)
-    for remote, branch in zip("omomo", "cxdye", strict=True):
-        plan.add(Push("origin" if remote == "o" else "mirror", branch))
+    for node in interleaved_pushes_nodes():
+        plan.add(node)
     return plan
 
 
@@ -588,3 +596,28 @@ def cost_scenario(name: str, git: Git) -> Plan:
     else:
         plan.add(Push(ConfigValue("x.remote").or_default("origin"), "c"))
     return plan
+
+
+class ReadRef(Node[str]):
+    """A ref's object id (rev-parse), declaring that it reads the ref."""
+
+    def __init__(self, ref: str, after: Iterable[Node[object]] = ()) -> None:
+        self.ref, self._after = ref, tuple(after)
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return self._after
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef(self.ref),)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            node._set(plan.git.run("rev-parse", "--verify", "--quiet", node.ref))

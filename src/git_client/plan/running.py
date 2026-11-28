@@ -123,6 +123,7 @@ class Plan:
         self.reorder = reorder
         self.safe_hooks = safe_hooks
         self._tracking: dict[str, frozenset[str]] | None = None
+        self._probing = True
         self._wants_tracking = False
         self._cost = 0.0
         self._done_before: set[Node[object]] = set()
@@ -211,16 +212,20 @@ class Plan:
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
         self._tracking = None
+        self._probing = True  # until a read of the remotes' refspecs fails
         while left:
             groups = self._round(left)
             for group in groups:
                 groups_of.update((node, group) for node in group)
-            known = self._tracking is not None
+            before = self._tracking
             self._run(groups)
             if any(self.conflicts_with_config(node) for group in groups for node in group):
                 self._tracking = None  # config may have changed: read again if it matters
-            if self._tracking is not None and not known:
-                for node in left:  # to declare what they write, now that it's known
+            if any(type(group[0]) is TrackingRefs and group[0]._error for group in groups):
+                self._probing = False  # it failed: the pushes stay apart, as if unknown
+            learned = self._tracking is not None and before is None
+            if self._tracking != before:
+                for node in left:  # to declare what they write as it's known now
                     self._access.pop(node, None)
                     self._key.pop(node, None)
             if any(node._error is not None for node in left):
@@ -229,7 +234,8 @@ class Plan:
             # Each round finishes at least one node: the first left (all before it have
             # finished), or the reads that run before it; or it reads the remotes' tracking
             # refs, once. So this is a bug's, never a plan's.
-            if len(still) == len(left) and not (self._tracking is not None and not known):
+            probed = any(type(group[0]) is TrackingRefs for group in groups)
+            if len(still) == len(left) and not (learned or probed):
                 raise PlanError(f"no node of {left!r} could run")
             left = still
         state = self.state()
@@ -283,7 +289,7 @@ class Plan:
         groups: dict[Hashable, list[Node[object]]] = {}
         for node in reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
-        if self._wants_tracking and self.reorder and self._tracking_pays(left):
+        if self._wants_tracking and self.reorder and self._probing and self._tracking_pays(left):
             # Their remotes' tracking refs may decide whether pushes run together: read
             # first, with this round's reads (a ConfigValue's read tells it, or the plan's).
             groups = {key: group for key, group in groups.items() if group[0] in reads}
@@ -424,11 +430,23 @@ class Plan:
         access = self.access(node)
         return access is None or overlap(access.writes, (CONFIG,))
 
-    def tracking_prefixes(self, remote: str) -> frozenset[str] | None:
-        """Where pushes to `remote` (a name, or a URL, which has none) update remote-tracking
-        refs (see TrackingRef), once the plan has read the remotes' fetch refspecs, since
-        the last config write; else None."""
-        return None if self._tracking is None else self._tracking.get(remote, frozenset())
+    def tracking_prefixes(self, remote: str, node: Node[object]) -> frozenset[str] | None:
+        """Where `node`'s push to `remote` (a name, or a URL: a remote's own url updates that
+        remote's) updates remote-tracking refs (see TrackingRef), once the plan has read the
+        remotes' fetch refspecs, since the last config write, and if no node before it that
+        hasn't run may write config (and so change them); else None."""
+        if self._tracking is None:
+            return None
+        before = self._order[: self._position.get(node, 0)]
+        if any(not other._done and self._may_write_config(other) for other in before):
+            return None
+        return self._tracking.get(remote, frozenset())
+
+    def _may_write_config(self, node: Node[object]) -> bool:
+        """Whether the node may write config: so declared, declaring nothing, or not asked
+        yet (its inputs haven't run)."""
+        access = self._access.get(node)
+        return access is None or overlap(access.writes, (CONFIG,))
 
     def _learn(self, entries: Mapping[str, list[str | None]]) -> None:
         """Take what the plan wants from config's entries, just read (tracking refs)."""
