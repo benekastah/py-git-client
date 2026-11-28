@@ -143,6 +143,7 @@ def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) ->
     assert len(second.short_id or "") == 9
     assert second.message == "second\n\nbody ü\n"
     assert commits(history, tips)[0].short_id is None
+    assert commits(history, tips, short_ids=True) == commits(history, tips)
 
 
 def test_commits_filters_merges_and_first_parents(history: Git) -> None:
