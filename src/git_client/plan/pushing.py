@@ -158,15 +158,36 @@ class Push(Effect[tuple[PushRef, ...]]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> Generator[None]:
         remote, atomic = cast(tuple[str, bool], nodes[0].batch_key(plan))
-        updates = dict.fromkeys(
-            PushUpdate(node._ref(), node._ref(), force=node.force.get(), lease=node.lease.get())
-            for node in nodes
-        )
-        with Started(plan.git, *push_arguments(remote, updates, atomic=atomic)) as started:
+        with Started(
+            plan.git, *push_arguments(remote, cls._updates(nodes), atomic=atomic)
+        ) as started:
             yield
             result = push_result(started.result())
+        unreported = cls._outcomes(nodes, remote, result)
+        if not atomic and len(nodes) > 1:
+            # The push failed whole for these (a branch git can't push, a pre-push hook that
+            # refuses one): each alone, as program order pushes them, so the others don't
+            # fail with it. It costs a process each, only then.
+            for node in unreported:
+                with Started(plan.git, *push_arguments(remote, cls._updates([node]))) as alone:
+                    cls._outcomes([node], remote, push_result(alone.result()))
+
+    @staticmethod
+    def _updates(nodes: Sequence[Push]) -> list[PushUpdate]:
+        return list(
+            dict.fromkeys(
+                PushUpdate(node._ref(), node._ref(), force=node.force.get(), lease=node.lease.get())
+                for node in nodes
+            )
+        )
+
+    @staticmethod
+    def _outcomes(nodes: Sequence[Push], remote: str, result: PushResult) -> list[Push]:
+        """Give each node its outcome from `result`; the nodes that failed though git
+        rejected nothing of theirs."""
         # What a GitError shows as the command: push() doesn't say its own.
-        command = ["push", remote, *(update.target for update in updates)]
+        command = ["push", remote, *dict.fromkeys(node._ref() for node in nodes)]
+        unreported: list[Push] = []
         for node in nodes:
             error = push_failure(result, node._ref(), command)
             if error is None:
@@ -174,6 +195,9 @@ class Push(Effect[tuple[PushRef, ...]]):
                 node._set(tuple(ref for ref in refs if ref.target == node._ref()))
             else:
                 node._fail(error(command, result.returncode, result.stderr, result.stdout))
+                if error is not PushRejectedError:
+                    unreported.append(node)
+        return unreported
 
     @override
     def __repr__(self) -> str:

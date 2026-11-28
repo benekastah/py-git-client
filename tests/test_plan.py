@@ -1289,3 +1289,34 @@ def test_a_retry_runs_what_failed_after_what_the_earlier_run_did(
         PushStatus.UP_TO_DATE,
     ]
     assert remote_tip(remotes, "mirror", "c") == remotes.run("rev-parse", "c")
+
+
+def refusing_branch_d(git: Git) -> None:
+    """Make a push of d, and so any push with it, fail in the pre-push hook."""
+    hook = Path(git.directory) / ".git" / "hooks" / "pre-push"
+    hook.write_text(
+        '#!/bin/sh\nwhile read lref lsha rref rsha; do\n  case "$rref" in\n'
+        "    refs/heads/d) exit 1;;\n  esac\ndone\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("bad", ["missing", "refused"])
+def test_a_branch_that_fails_a_push_whole_fails_alone(
+    remotes: Git, reorder: bool, bad: str
+) -> None:
+    remotes.run("branch", "c")
+    remotes.run("branch", "d")
+    if bad == "refused":
+        refusing_branch_d(remotes)
+    plan = Plan(remotes, reorder=reorder)
+    good = plan.add(Push("origin", "c"))
+    failing = plan.add(Push("origin", "nope" if bad == "missing" else "d"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert set(raised.value.failures) == {failing}
+    assert [ref.status for ref in good.get()] == [PushStatus.CREATED]
