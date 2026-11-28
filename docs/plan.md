@@ -151,6 +151,25 @@ The plan's rules stay rule-based (fewest processes); the one decision the costs 
 an optional read pays for itself: the tracking refs are read only if knowing them saves more
 than the read, which depends only on a process start dominating.
 
+## Complexity
+
+For a plan of n nodes, each declaring r resources (few):
+
+- **A round is O(n² · r):** each node left is checked against every earlier node still
+  waiting (`Plan.conflicts`), comparing their resources.
+- **Rounds are usually few**, about one per write barrier, since most nodes batch; but a
+  fully conflicting chain takes one round per node, so the worst case is O(n³ · r): about
+  n³/6 checks against n processes.
+- `order()` is O(n + e) (e the inputs and `after=` edges); `state()` and `report()` are
+  O(n); running a round adds O(n) Python work.
+
+At about 1 µs per check (an estimate, not measured), the checks of a fully conflicting
+serial chain cost more than its process starts on Linux (about 1 ms each) from n ≈ 80, and
+more than the starts plus git's own run time (2 ms or more each) from n ≈ 110. On macOS and
+Windows, where a start costs 5 to 24 times more, that break-even is far higher. Typical plans
+(tens of nodes, most of them batching, so few rounds) are far below it. See the roadmap for
+indexing the waiting nodes by resource, and measuring the per-check cost.
+
 ## Testing
 
 The randomized tests compare `reorder=True` with `reorder=False` on plans that succeed, and
