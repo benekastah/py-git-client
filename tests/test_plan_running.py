@@ -1,0 +1,314 @@
+import time
+from collections.abc import Callable
+
+import pytest
+
+import git_client.client
+from git_client import (
+    Git,
+    GitTimeoutError,
+    PerformanceRecorder,
+    PushStatus,
+)
+from git_client.plan import (
+    ConfigValue,
+    ExecutionException,
+    Map,
+    Plan,
+    Push,
+    TypedConfig,
+    Value,
+    WriteConfig,
+)
+from git_client.plan.config import TrackingRefs
+from git_client.testing import GitCall
+from tests.plan_helpers import (
+    COST_PROFILES,
+    SetConfig,
+    StartingGit,
+    asked_nothing,
+    assert_cost_reduced,
+    collecting,
+    interleaved_pushes,
+    interrupted_plan,
+    pushes,
+    slow_pushes,
+    use_profile,
+)
+
+
+def test_a_config_write_and_read_run_one_at_a_time(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    collecting(events, monkeypatch)
+    plan = Plan(StartingGit(repo.directory, events))
+    plan.add(SetConfig("example.key", "new", events=events))
+    read = plan.add(ConfigValue("example.key"))
+
+    plan.execute()
+
+    assert events == ["start write", "end write", "start --list", "collect"]
+    assert read.get() == "new"
+
+
+def test_a_ready_map_runs_at_once(repo: Git) -> None:
+    ran: list[str] = []
+
+    def record(name: str) -> Callable[[object], str]:
+        def run(value: object) -> str:
+            ran.append(name)
+            return str(value)
+
+        return run
+
+    plan = Plan(repo)
+    plan.add(Map(record("early"), Value(1)))
+    plan.add(Map(record("late"), Map(record("middle"), Map(record("first"), ConfigValue("x.y")))))
+
+    plan.execute()
+
+    assert ran == ["early", "first", "middle", "late"]
+
+
+def test_pushes_to_two_remotes_run_at_once(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    collecting(events, monkeypatch)
+    remotes.run("config", "example.remote", "mirror")
+    plan = Plan(StartingGit(remotes.directory, events))
+    # The second's remote is read first: reads run before the pushes, which then run together.
+    to_origin = plan.add(Push("origin", "a"))
+    to_mirror = plan.add(Push(ConfigValue("example.remote").or_default("origin"), "b"))
+
+    plan.execute()
+
+    assert events[-4:] == ["start origin", "start mirror", "collect", "collect"]
+    assert [ref.status for ref in to_origin.get() + to_mirror.get()] == [PushStatus.UP_TO_DATE] * 2
+
+
+def test_independent_groups_start_together_and_are_collected_in_turn(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    collecting(events, monkeypatch)
+    plan = Plan(StartingGit(remotes.directory, events))
+    plan.add(ConfigValue("x.y"))  # its read tells the plan the remotes' tracking refs
+    to_origin, to_mirror = plan.add(Push("origin", "a")), plan.add(Push("mirror", "b"))
+
+    plan.execute()
+
+    # The remotes' tracking refs first, which tell they may push together.
+    assert events == [
+        "start --list",
+        "collect",
+        "start origin",
+        "start mirror",
+        "collect",
+        "collect",
+    ]
+    assert [ref.status for ref in to_origin.get() + to_mirror.get()] == [PushStatus.UP_TO_DATE] * 2
+
+
+def test_every_started_process_past_its_timeout_fails_its_node(remotes: Git) -> None:
+    slow_pushes(remotes)
+    events: list[str] = []
+    plan = Plan(StartingGit(remotes.directory, events, timeout=0.5))
+    plan.add(ConfigValue("x.y"))  # its read tells the plan the pushes may run together
+    first, second = plan.add(Push("origin", "a")), plan.add(Push("mirror", "b"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert set(raised.value.failures) == {first, second}
+    assert all(isinstance(e, GitTimeoutError) for e in raised.value.failures.values())
+
+
+def test_an_interrupt_stops_every_started_process(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, git = interrupted_plan(remotes, monkeypatch)
+
+    try:
+        plan.execute()
+    except KeyboardInterrupt:
+        # Here, while the plan's frames live: nothing but the plan has stopped them.
+        assert [process.poll() is not None for process in git.started] == [True] * 3
+    else:
+        pytest.fail("no KeyboardInterrupt")
+
+
+def test_an_interrupt_stops_every_started_process_at_once(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Processes that ignore being asked to stop take the whole grace, which they share
+    # when they're stopped together.
+    monkeypatch.setattr(git_client.client, "_GRACE", 0.4)
+    monkeypatch.setattr(git_client.client, "_ask_to_stop", asked_nothing)
+    plan, git = interrupted_plan(remotes, monkeypatch)
+    start = time.monotonic()
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
+    assert time.monotonic() - start < 0.7
+    assert all(process.poll() is not None for process in git.started)
+
+
+def test_a_second_interrupt_kills_every_started_process(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(git_client.client, "_ask_to_stop", asked_nothing)
+    plan, git = interrupted_plan(remotes, monkeypatch)
+
+    def interrupted_again(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(git_client.client.time, "sleep", interrupted_again)
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
+    assert all(process.poll() is not None for process in git.started)
+
+
+def test_a_performance_recorder_sees_each_plan_process_start_and_end(remotes: Git) -> None:
+    recorder = PerformanceRecorder()
+    plan = Plan(Git(remotes.directory, performance=recorder))
+    plan.add(Push("origin", "a"))
+    plan.add(Push("mirror", "b"))
+
+    plan.execute()
+
+    processes = [event for event in recorder.events if "push" in event.args]
+    assert len(processes) == 2
+    assert all(event.end is not None and not event.persistent for event in processes)
+
+
+@pytest.mark.parametrize("safe_hooks", [True, False])
+def test_a_node_that_runs_hooks_is_a_barrier_unless_hooks_are_safe(
+    remotes: Git, git_calls: list[GitCall], safe_hooks: bool
+) -> None:
+    git_calls.clear()
+    plan = Plan(remotes, safe_hooks=safe_hooks)
+    plan.add(Push("origin", "a"))  # its pre-push hook may read or write anything, unless safe
+    plan.add(ConfigValue("x.y"))  # declares nothing a push writes
+
+    plan.execute()
+
+    commands = [call[2] if call[:2] == ["-c", "core.abbrev=no"] else call[0] for call in git_calls]
+    assert commands == (["config", "push"] if safe_hooks else ["push", "config"])
+
+
+@pytest.mark.parametrize("safe_hooks", [True, False])
+def test_pushes_batch_and_commute_among_themselves_whatever_the_hooks(
+    remotes: Git, git_calls: list[GitCall], safe_hooks: bool
+) -> None:
+    # A push runs hooks, but another push is no different from it batched: one git push,
+    # whose pre-push hook runs once.
+    remotes.run("branch", "c")
+    remotes.run("branch", "d")
+    git_calls.clear()
+    plan = Plan(remotes, safe_hooks=safe_hooks)
+    plan.add(ConfigValue("x.y"))  # its read tells the plan the remotes' tracking refs
+    plan.add(Push("origin", "c"))
+    plan.add(Push("mirror", "a"))  # between them, another push: they commute
+    plan.add(Push("origin", "d"))
+
+    plan.execute()
+
+    to_origin = [call for call in pushes(git_calls) if call[5] == "origin"]
+    assert [sorted(call[6:]) for call in to_origin] == [
+        ["refs/heads/c:refs/heads/c", "refs/heads/d:refs/heads/d"]
+    ]
+
+
+def test_which_nodes_run_hooks() -> None:
+    assert Push.runs_hooks
+    assert not (WriteConfig.runs_hooks or ConfigValue.runs_hooks or TypedConfig.runs_hooks)
+    assert not (Map.runs_hooks or Value.runs_hooks)
+
+
+def test_no_tracking_refs_are_read_where_no_push_could_move(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.run("branch", "c")
+    git_calls.clear()
+    plan = Plan(remotes)
+    to_origin = plan.add(Push("origin", "c"))
+    plan.add(Push("origin", "a"))  # one remote: no question
+    plan.add(Push("mirror", "c", after=[to_origin]))  # in turn anyway: no question
+
+    plan.execute()
+
+    assert ["config", "--list", "-z"] not in git_calls
+
+
+@pytest.mark.parametrize("profile", COST_PROFILES)
+def test_the_remotes_tracking_refs_are_read_where_that_saves_processes(
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    # Known apart, the pushes are 2 (origin's 3 in one, mirror's 2 in one), against 5 in
+    # turn: the read pays for itself, on every profile's weights.
+    use_profile(monkeypatch, profile)
+    git_calls.clear()
+
+    interleaved_pushes(remotes).execute()
+
+    assert git_calls.count(GitCall(["config", "--list", "-z"], "")) == 1
+    assert len(pushes(git_calls)) == 2
+
+
+@pytest.mark.parametrize("profile", COST_PROFILES)
+def test_the_remotes_tracking_refs_arent_read_where_that_saves_at_most_a_process(
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    use_profile(monkeypatch, profile)
+    for branch in "cdx":
+        remotes.run("branch", branch)
+    git_calls.clear()
+    plan = Plan(remotes)
+    plan.add(Push("origin", "c"))
+    plan.add(Push("mirror", "x"))
+    plan.add(Push("origin", "d"))  # known apart: 2 pushes and a read, against 3
+
+    plan.execute()
+
+    assert ["config", "--list", "-z"] not in git_calls
+    assert len(pushes(git_calls)) == 3
+
+
+def test_pushes_to_remotes_that_share_tracking_refs_stay_in_turn(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.run("config", "remote.mirror.fetch", "+refs/heads/*:refs/remotes/origin/*")
+    git_calls.clear()
+
+    plan = interleaved_pushes(remotes)
+    plan.execute()
+
+    assert git_calls.count(GitCall(["config", "--list", "-z"], "")) == 1
+    assert len(pushes(git_calls)) == 5
+    assert plan.report().probes == TrackingRefs().weight()  # it didn't pay off, this time
+    assert_cost_reduced(plan, 0)
+
+
+def test_pushes_to_two_remotes_run_at_once_once_a_config_read_told_their_tracking_refs(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[str] = []
+    collecting(events, monkeypatch)
+    plan = Plan(StartingGit(remotes.directory, events))
+    plan.add(ConfigValue("x.y"))  # its read tells the remotes' tracking refs too: free
+    plan.add(Push("origin", "a"))
+    plan.add(Push("mirror", "b"))
+
+    plan.execute()
+
+    assert events == [
+        "start --list",
+        "collect",
+        "start origin",
+        "start mirror",
+        "collect",
+        "collect",
+    ]
