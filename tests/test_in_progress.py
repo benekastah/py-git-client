@@ -256,6 +256,18 @@ def test_outside_a_repository(outside_any_repository: Path) -> None:
         no_operation_in_progress(git)
 
 
+@pytest.mark.parametrize("name", ["a", "missing"])
+def test_a_file_or_a_missing_directory_is_no_repository(
+    stopped: Callable[[str], ReadOnlyGit], name: str
+) -> None:
+    # git -C refuses both, where libgit2 would discover the repository from a file's path.
+    git = ReadOnlyGit(Path(stopped("merging").directory) / name)
+    with pytest.raises(NotARepositoryError):
+        repository_state(git)
+    with pytest.raises(NotARepositoryError, match="cannot change to"):
+        operations_in_progress(git)
+
+
 @pytest.mark.parametrize("in_client", [False, True])
 def test_repository_state_refuses_a_repository_the_environment_names(
     stopped: Callable[[str], ReadOnlyGit], monkeypatch: pytest.MonkeyPatch, in_client: bool

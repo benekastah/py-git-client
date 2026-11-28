@@ -145,7 +145,8 @@ def read_repository_state(directory: str, env: Mapping[str, str | bytes]) -> str
     import pygit2  # as in read_local_object
 
     directory = directory or "."
-    # git -C needs a directory, where libgit2 would discover a repository from a file's.
+    # git -C fails for a file (NotARepositoryError), where libgit2 would discover the
+    # repository the file is in. (A missing path discovers nothing either way.)
     if not os.path.isdir(directory):
         return None
     note_backend_read()
