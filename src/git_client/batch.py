@@ -59,16 +59,20 @@ _PATCH_SETTINGS = (
     "--full-index",
 )
 
-# What git gets before `log` and `diff-tree`: each path in a patch as git quotes it by default,
-# not as core.quotePath says, which changes the id of a path's patch.
-_QUOTE_PATHS = ("-c", "core.quotePath=true")
+# What git gets before `log` and `diff-tree`, against config that changes how a patch is
+# printed, and so its id: each path quoted as git quotes it by default (core.quotePath), and a
+# blank line of context as a space (diff.suppressBlankEmpty prints an empty line, which
+# patch-id doesn't count as one of the hunk's, so it hashes the next file's header in).
+_PATCH_CONFIG = ("-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false")
 
 # What `log -p` gets besides: no gpg run on each commit (log.showSignature), each commit's full
 # id at the start of a line, where patch-id looks for it (log.abbrevCommit, format.pretty), a
-# root commit's patch (log.showRoot), and the walk Revisions means, as rev-list walks it: not
+# root commit's patch (log.showRoot), no merge's (which --first-parent would show against its
+# first parent, as diff-tree doesn't), and the walk Revisions means, as rev-list walks it: not
 # following a single path's renames (log.follow), and authors as the commits record them
 # (log.mailmap).
 _LOG_SETTINGS = (
+    "--no-diff-merges",
     "--no-show-signature",
     "--no-abbrev-commit",
     "--pretty=medium",
@@ -606,7 +610,8 @@ def _moved_by_config(name: str) -> bool:
 @dataclass(frozen=True)
 class CommitPatches:
     """The patch of each commit `revisions` walks, newest first, as `git log -p` prints them
-    (none for a merge, as git shows none by default; a root commit's against nothing).
+    (none for a merge, as git shows none by default, even with `first_parent`; a root commit's
+    against nothing).
 
     - `reverse`: each patch undone (`-R`), which has the id of a commit reverting it.
     - `full_diff`: with `revisions.paths`, each commit's whole patch, not only those paths'
@@ -671,12 +676,14 @@ def patch_ids(
     patch-id --stable` gives them: a CommitPatches' commits, a commit's DiffPatch the commit,
     and a pair's all zeros.
 
-    Whatever the user's config says, each patch shows changes in the whole repository and in
-    every submodule (each as the commit it moves from and to), none through a textconv, with
-    git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and none more
-    between hunks) and the myers algorithm: the ids `git log -p | git patch-id --stable` gives
-    with git's default config. A walk is as `commits` walks the Revisions, checking no
-    signatures.
+    Whatever the user's diff and log config says, each patch shows changes in the whole
+    repository and in every submodule (each as the commit it moves from and to), none through a
+    textconv, with git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and
+    none more between hunks) and the myers algorithm: the ids `git log -p | git patch-id
+    --stable` gives with git's default config. A walk is as `commits` walks the Revisions,
+    checking no signatures. Attributes still apply: a file marked `binary` or `-diff` (by
+    `.gitattributes`, `core.attributesFile` or `diff.<driver>.binary`) is hashed by its blobs'
+    ids.
 
     One `git log -p` for each CommitPatches, one `git diff-tree -p --stdin` for the DiffPatches
     (one for each `reverse` and `context` among them), after a CatFile resolves their names
@@ -698,7 +705,7 @@ def patch_ids(
             walk, input, env = walk_arguments(spec.revisions)
             settings = _diff_settings(spec.reverse, spec.context)
             full_diff = ["--full-diff"] if spec.full_diff else []
-            log = (*_QUOTE_PATHS, "log", *settings, *_LOG_SETTINGS, *full_diff, *walk)
+            log = (*_PATCH_CONFIG, "log", *settings, *_LOG_SETTINGS, *full_diff, *walk)
             pieces.append(read_output(git, *log, input=input, env=env, timeout=timeout))
         pieces.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}".encode())
     args = ("patch-id", "--stable")
@@ -729,7 +736,7 @@ def _diff_patches(
         groups.setdefault((spec.reverse, spec.context), []).append(i)
     patches = [b""] * len(specs)
     for (reverse, context), group in groups.items():
-        args = (*_QUOTE_PATHS, "diff-tree", "--stdin", "--root", "--always")
+        args = (*_PATCH_CONFIG, "diff-tree", "--stdin", "--root", "--always")
         args += _diff_settings(reverse, context)
         input = b"".join(lines[i] + b"\n" for i in group)
         output = read_output(git, *args, input=input, timeout=timeout)

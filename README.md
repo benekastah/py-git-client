@@ -444,14 +444,16 @@ for patch_id, zeros in squashed:  # a pair's commit is all zeros; [] if it chang
     ...
 ```
 
-Whatever the user's config says, every patch covers the whole repository and every submodule
-(each as the commits it moves between), with git's usual `a/` and `b/` prefixes, renames, the
-context asked for (3 lines by default, and none more between hunks), the myers algorithm and no
-textconv, and a walk is the one `commits` takes: so the ids are those `git log -p | git
-patch-id --stable` gives with git's default config, the same for a commit, a diff of it, and a
-reversed revert of it. A `FakeGit` test of `CommitPatches` responds to `["-c",
-"core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a real
-repository, as `changed_paths` does.
+Whatever the user's diff and log config says, every patch covers the whole repository and every
+submodule (each as the commits it moves between), with git's usual `a/` and `b/` prefixes,
+renames, the context asked for (3 lines by default, and none more between hunks), the myers
+algorithm and no textconv, none for a merge, and a walk is the one `commits` takes: so the ids
+are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
+commit, a diff of it, and a reversed revert of it. Attributes still apply (a file marked
+`binary` or `-diff`, in `.gitattributes` or `core.attributesFile`, is hashed by its blobs' ids).
+A `FakeGit` test of `CommitPatches` responds to `["-c", "core.quotePath=true", "-c",
+"diff.suppressBlankEmpty=false", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
+real repository, as `changed_paths` does.
 
 ### Writing trees and commits
 

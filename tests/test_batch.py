@@ -40,6 +40,9 @@ from git_client.testing import FakeGit, RepoTemplates
 
 ZEROS = "0" * 40
 
+# What git gets before each command printing patches for patch_ids (see FakeGit tests).
+PATCH_CONFIG = ["-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false"]
+
 
 def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
     repo.run("config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
@@ -293,7 +296,9 @@ def test_refs_refuses_a_count_below_one(repo: Git, count: int) -> None:
 
 def command_name(call: list[str]) -> str:
     """The command a call of git ran, after any `-c <setting>`."""
-    return call[2] if call[0] == "-c" else call[0]
+    while call[0] == "-c":
+        call = call[2:]
+    return call[0]
 
 
 def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
@@ -618,6 +623,53 @@ def test_patch_ids_gives_a_file_the_same_id_whatever_the_config_says(
     assert all(expected)
 
 
+def merging(repo: Git) -> None:
+    """Changes for repo_from: on main, a commit, then a merge of topic, which adds a file."""
+    repo.run("switch", "--quiet", "-c", "topic")
+    (Path(repo.directory) / "t").write_bytes(b"t\n")
+    repo.run("add", "t")
+    repo.run("commit", "--quiet", "-m", "t")
+    repo.run("switch", "--quiet", "main")
+    repo.run("commit", "--quiet", "--allow-empty", "-m", "m")
+    repo.run("merge", "--quiet", "--no-edit", "topic")
+
+
+def test_patch_ids_gives_a_merge_no_patch_even_walking_first_parents(
+    repo_from: RepoFrom,
+) -> None:
+    # git 2.31 and newer show each merge's diff against its first parent with --first-parent.
+    repo = repo_from("merging", merging)
+
+    walk, merge = patch_ids(
+        repo, [CommitPatches(Revisions("main", "topic", first_parent=True)), DiffPatch("main")]
+    )
+
+    assert walk == []  # the merge, and "m", which changes nothing
+    assert merge == []
+
+
+def changing_two_with_blank_lines(repo: Git) -> None:
+    """Changes for repo_from: a commit changing two files, the first next to a blank line."""
+    for contents in ((b"1\n2\n\n4\n", b"x\n"), (b"1\nTWO\n\n4\n", b"y\n")):
+        for name, content in zip(("a", "b"), contents, strict=True):
+            (Path(repo.directory) / name).write_bytes(content)
+        repo.run("add", "a", "b")
+        repo.run("commit", "--quiet", "-m", "change")
+
+
+def test_patch_ids_gives_the_same_ids_whatever_diff_suppress_blank_empty_says(
+    repo_from: RepoFrom,
+) -> None:
+    # Which prints a blank line of context as an empty line, which patch-id doesn't count.
+    repo = repo_from("changing-two-with-blank-lines", changing_two_with_blank_lines)
+    specs = [CommitPatches(Revisions("HEAD", "HEAD~1")), DiffPatch("HEAD")]
+    expected = patch_ids(repo, specs)
+    repo.run("config", "diff.suppressBlankEmpty", "true")
+
+    assert patch_ids(repo, specs) == expected
+    assert all(expected)
+
+
 def test_patch_ids_takes_paths_from_the_top_as_they_are(repo_from: RepoFrom) -> None:
     repo = topic_changing(repo_from, "top")
     (Path(repo.directory) / "sub").mkdir()
@@ -719,7 +771,7 @@ def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
 
     monkeypatch.setattr(git_client.diffs, "_resolve", resolve)
     git = FakeGit(object_id_length=40)
-    git.respond(["-c", "core.quotePath=true", "diff-tree"], output)
+    git.respond(PATCH_CONFIG + ["diff-tree"], output)
 
     with pytest.raises(GitError, match="diff-tree printed"):
         patch_ids(git, [DiffPatch(("a", "b")), DiffPatch("c")])
@@ -735,7 +787,7 @@ def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
 )
 def test_patch_ids_raises_for_patch_id_output_git_doesnt_document(output: bytes) -> None:
     git = FakeGit(object_id_length=40)
-    git.respond(["-c", "core.quotePath=true", "log"], b"")
+    git.respond(PATCH_CONFIG + ["log"], b"")
     git.respond(["patch-id"], output)
 
     with pytest.raises(GitError, match="patch-id"):

@@ -45,8 +45,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `patch_ids` takes typed specs, not command lines: `patch_ids(git, *commands,
   paths_from_top=...)` becomes `patch_ids(git, [spec, ...])`, each spec a `CommitPatches` (a
   `Revisions` walked by `git log -p`, with `reverse`, `full_diff` and `context`) or a
-  `DiffPatch` (a `Diff`: a commit or a pair (old, new), with `reverse` and `context`). It takes
-  a `ReadOnlyGit` again, as it runs only the commands it builds. git-stack's
+  `DiffPatch` (a `Diff`: a commit or a pair (old, new), with `reverse` and `context`). It still
+  takes a `ReadOnlyGit`, as it runs only the commands it builds. git-stack's
   `GitClient.commit_patch_ids` (`git_stack/git.py:1328`, called from
   `git_stack/adapters/git.py:130` and `:197`) passes `["log", "-p", "--no-merges",
   "--full-diff", tip, "--not", branch, "--", *files]` as
@@ -57,9 +57,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   new]` as `DiffPatch((old, new), reverse=True, context=0)`. It drops `--no-prefix`: `reverse`
   gives a reversed patch the id of a revert. The diffs take one `git diff-tree -p --stdin` (and
   a `CatFile`) for all, not a `git diff` each. Ids differ from the old ones where git-stack
-  passed `--no-prefix` (now always `a/` and `b/`), for binary files (`--full-index`) and, under
-  `core.quotePath=false`, for the paths git quotes: a tool that kept ids from an earlier version
-  computes them again. A `FakeGit` test responds to `["-c", "core.quotePath=true", "log"]`.
+  passed `--no-prefix` (now always `a/` and `b/`), for binary files (`--full-index`), under
+  `core.quotePath=false` for the paths git quotes, under `diff.suppressBlankEmpty=true`, and
+  for a merge in a `first_parent` walk (which has no patch now): a tool that kept ids from an
+  earlier version computes them again. A `FakeGit` test responds to `["-c",
+  "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "log"]`.
 - `patch_ids` gives every patch `-M --inter-hunk-context=0 --diff-algorithm=myers
   --submodule=short` and 3 lines of context (unless a spec asks for others), and a root
   commit's patch too, so `diff.renames`, `diff.context`, `diff.interHunkContext`,
