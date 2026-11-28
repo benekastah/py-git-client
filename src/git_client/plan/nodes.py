@@ -37,7 +37,8 @@ class ExecutionException(PlanError):
     `group` the nodes it ran with; the exception is chained from its error. `failures` has
     every node that failed and its error. The results of the nodes that ran stay readable;
     the nodes that depend on a failed one didn't run (their `get()` raises Skipped). A
-    node's `batch_key`, `reads` or `writes` that raises fails that node."""
+    node's `batch_key`, `reads` or `writes` that raises fails that node; what its `check`
+    or `settle` raises propagates out of `Plan.execute` as it is."""
 
     def __init__(
         self,
@@ -87,17 +88,18 @@ class Node[T]:
         return None
 
     def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
-        """Raise a PlanError, before anything runs, if the plan is wrong as written, given
-        the nodes before this one in program order (`before`; see `Plan.access`). Asked of
-        a node whose inputs are done then. Nothing, by default."""
+        """Raise (a PlanError, say), before anything runs, if the plan is wrong as written,
+        given the nodes before this one in program order (`before`; see `Plan.access`).
+        Asked of a node whose inputs are done then. What it raises propagates out of
+        `Plan.execute` as it is. Nothing, by default."""
         del plan, before
 
     def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
         """Give the node its outcome without running it (`_set`, `_fail` or
         `_copy_outcome`), if the nodes before it in program order (`before`, which have all
         run or won't: see `Plan.access`) tell it, and say whether it did. Asked once the node
-        may run, in both modes, so what it gives is part of the class's meaning. False, by
-        default."""
+        may run, in both modes, so what it gives is part of the class's meaning. What it
+        raises propagates out of `Plan.execute` as it is. False, by default."""
         del plan, before
         return False
 

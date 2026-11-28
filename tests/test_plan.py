@@ -1431,3 +1431,45 @@ def test_a_node_that_declares_nothing_between_two_pushes_makes_them_two(
     plan.execute()
 
     assert len(pushes(git_calls)) == 2
+
+
+class SwitchHead(Effect[None]):
+    """Points HEAD at another branch (as a switch does, but for the index and worktree):
+    declares that it writes HEAD."""
+
+    def __init__(self, branch: str) -> None:
+        self.branch, self.after = branch, []
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef("HEAD"),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            plan.git.run("symbolic-ref", "HEAD", f"refs/heads/{node.branch}")
+            node._set(None)
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
+    repo: Git, tmp_path: Path, reorder: bool
+) -> None:
+    included = tmp_path / "on-other"
+    included.write_text("[x]\n\ty = other\n", encoding="utf-8")
+    repo.run("config", "x.y", "main")
+    repo.run("config", "includeIf.onbranch:other.path", included.as_posix())
+    repo.run("branch", "other")
+    plan = Plan(repo, reorder=reorder)
+    plan.add(SwitchHead("other"))
+    read = plan.add(ConfigValue("x.y"))
+    flag = plan.add(ConfigValue("x.y").as_type("bool-or-str"))
+
+    plan.execute()
+
+    assert (read.get(), flag.get()) == ("other", "other")

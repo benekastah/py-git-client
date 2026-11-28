@@ -19,7 +19,7 @@ from git_client.client import stdout_of
 from git_client.config_file import ConfigChange, ConfigResult
 from git_client.errors import GitError
 from git_client.plan.nodes import Effect, Map, Node, lift
-from git_client.plan.resources import CONFIG, Resource
+from git_client.plan.resources import CONFIG, LocalRef, Resource
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -47,7 +47,8 @@ class ConfigValue(Node[str | None]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        return (CONFIG,)
+        # Config depends on HEAD's branch, through includeIf "onbranch:".
+        return CONFIG, LocalRef("HEAD")
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -110,7 +111,8 @@ class TypedConfig[T](Node[T]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        return (CONFIG,)
+        # Config depends on HEAD's branch, through includeIf "onbranch:".
+        return CONFIG, LocalRef("HEAD")
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:

@@ -49,19 +49,21 @@ class RemoteRef(Resource):
 @dataclass(frozen=True)
 class TrackingRef(Resource):
     """The remote-tracking ref git updates as it pushes `ref` to `remote`, which the remote's
-    fetch refspecs say. It may be any local ref but a branch or tag: a plan assumes no
-    fetch refspec maps a ref onto a branch or tag but one of the same name (a mirror's maps
-    each onto itself), which a push leaves where it was. Pushes are taken not to conflict
-    through it: two whose refspecs map onto one remote-tracking ref may leave either's
-    value there."""
+    fetch refspecs say. It may be any local ref under refs/ but a branch or tag: a plan
+    assumes no fetch refspec maps a ref onto a branch or tag but one of the same name (a
+    mirror's maps each onto itself), which a push leaves where it was. Pushes are taken not
+    to conflict through it: two whose refspecs map onto one remote-tracking ref may leave
+    either's value there."""
 
     remote: str
     ref: str
 
     @override
     def overlaps(self, other: Resource) -> bool:
-        return isinstance(other, LocalRef) and not other.ref.startswith(
-            ("refs/heads/", "refs/tags/")
+        return (
+            isinstance(other, LocalRef)
+            and other.ref.startswith("refs/")  # not HEAD, which a fetch refspec can't name
+            and not other.ref.startswith(("refs/heads/", "refs/tags/"))
         )
 
 

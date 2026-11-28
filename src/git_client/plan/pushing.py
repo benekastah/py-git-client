@@ -62,6 +62,11 @@ class Push(Effect[tuple[PushRef, ...]]):
     one push (see Plan for which of those run). A branch fails if git rejected it
     (PushRejectedError), if a destination's report of it isn't done, or if git didn't
     report it, or failed with nothing rejected (as git's message says).
+
+    It declares what git itself reads and writes for it, not what it may run or push
+    besides: the pre-push hook (any program), and the tags `push.followTags` and the
+    submodules `push.recurseSubmodules` push. A plan assumes those touch nothing its other
+    nodes read or write.
     """
 
     def __init__(
@@ -91,8 +96,9 @@ class Push(Effect[tuple[PushRef, ...]]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        # The remote's config, and the local branch.
-        return CONFIG, LocalRef(self._ref())
+        # The remote's config (and HEAD: config depends on its branch, through includeIf
+        # "onbranch:"), and the local branch.
+        return CONFIG, LocalRef("HEAD"), LocalRef(self._ref())
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:

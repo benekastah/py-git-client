@@ -36,9 +36,11 @@ class Plan:
 
     Every process starts through `git` (its `popen`, see Started), so its timeout,
     `stopping` and process groups apply as to any of its commands; its `performance`
-    recorder times them. On Ctrl-C, execute()
-    stops every git process the round started (as an interrupted command is stopped: see
-    ReadOnlyGit), then raises KeyboardInterrupt.
+    recorder times them. On Ctrl-C, execute() stops every git process the round started,
+    together (as an interrupted command is stopped: see ReadOnlyGit), then raises
+    KeyboardInterrupt. Processes that run at once (pushes to two remotes, say) may each ask
+    for credentials on the terminal, their prompts mixed: give a tool's plan a credential
+    helper, or GIT_TERMINAL_PROMPT=0 in the client's `env`.
     """
 
     def __init__(
