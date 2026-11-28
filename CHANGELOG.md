@@ -228,8 +228,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `passthrough("revert", "--no-edit", *commits)` (`stack.py:1025`) with `revert(git,
     *commits, inherit_output=True, stdout=...)`: catching `ConflictError`, and on any other
     `GitError` still checking `operation_in_progress()`, as now. Stops that aren't
-    conflicts (a commit that's become empty; a pick of several commits stopped partway by
-    an untracked file) raise a plain `GitError` with the operation still in progress.
+    conflicts (a commit that's become empty, which raises `EmptyCherryPickError` with
+    captured output; a pick of several commits stopped partway by an untracked file) raise a
+    plain `GitError` with the operation still in progress.
   - The integration worktree's `run("merge", "--no-ff", "--no-edit", "-m", m, tip)`,
     `run("cherry-pick", "-x", "--allow-empty", c)` and `run("cherry-pick", "--skip")`
     (`integrations.py:882, 892, 898`) with `merge(git, tip, ff="no", message=m)`,
@@ -499,6 +500,12 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   whether it stopped (`core.py:675, 864, 1049`, `integrations.py:897, 917, 972`): a stop that
   is no conflict still raises a plain `GitError`, and git has no command that says whether an
   operation is in progress, so git-stack keeps its own check there.
+- `EmptyCherryPickError`, a `GitError` for a cherry-pick stopped by a commit that makes no
+  change (empty, or its change already in HEAD, even with `allow_empty`), from git's message,
+  so with captured output. It replaces the check in git-stack's `pick_step`
+  (`integrations.py:897`, `operation_in_progress()` and `diff --cached --quiet HEAD` after a
+  failed `cherry-pick -x --allow-empty`): catch `EmptyCherryPickError` and `skip(git,
+  "cherry-pick")`.
 
 ### Changed
 

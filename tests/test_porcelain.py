@@ -12,6 +12,7 @@ import pytest
 from git_client import (
     CommandOutput,
     ConflictError,
+    EmptyCherryPickError,
     Git,
     GitError,
     OperationInProgressError,
@@ -344,13 +345,24 @@ def test_cherry_pick_allow_empty_keeps_an_empty_commit(repo: Git) -> None:
     empty = repo.run("rev-parse", "HEAD")
     repo.run("reset", "--quiet", "--hard", "HEAD^")
 
-    with pytest.raises(GitError):
+    with pytest.raises(EmptyCherryPickError):
         cherry_pick(repo, empty)
     skip(repo, "cherry-pick")
     assert repo.run("rev-parse", "HEAD") == repo.run("rev-parse", "main")
 
     cherry_pick(repo, empty, allow_empty=True)
     assert repo.run("log", "-1", "--format=%s") == "empty"
+
+
+def test_cherry_pick_of_a_change_already_made_stops_and_skip_goes_on(repo: Git) -> None:
+    cherry_pick(repo, "c")
+
+    with pytest.raises(EmptyCherryPickError) as raised:
+        cherry_pick(repo, "c", "ahead")
+
+    assert raised.value.returncode == 1
+    skip(repo, "cherry-pick")
+    assert repo.run("log", "--format=%s", "-3") == "e\nc\nm"
 
 
 def test_cherry_pick_conflict_raises_and_skip_goes_on(repo: Git) -> None:

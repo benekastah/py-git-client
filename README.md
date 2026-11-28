@@ -791,8 +791,10 @@ from exit status 1 and unmerged paths in the index, asked with one more git afte
 raises it too), and every other failure is a plain `GitError` with no `stderr`. So with
 `inherit_output`, a conflict `rerere.autoUpdate` resolved and staged (git still stops, but
 leaves no unmerged path) is a plain `GitError`, where captured output raises `ConflictError`. A
-stop that isn't a conflict (e.g. a cherry-picked commit that's become empty, or one stopped
-partway by an untracked file) is a plain `GitError` too, the operation still in progress.
+cherry-pick stopped by a commit that makes no change (it was empty, without `allow_empty`, or
+HEAD has its change already) raises `EmptyCherryPickError`, with captured output. Any other stop
+that isn't a conflict (e.g. a revert that makes no change, or a pick of several commits stopped
+partway by an untracked file) is a plain `GitError`, the operation still in progress.
 `abort` and `skip` with nothing to abort or skip raise a plain `GitError`.
 
 A write git refuses to start because an earlier merge, cherry-pick, revert, rebase or `git am`
@@ -977,6 +979,7 @@ said and raises a subclass:
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
 | `PushRejectedError` | A push was (or, with `--dry-run`, would be) rejected, e.g. not a fast-forward. |
 | `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
+| `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished, or of unmerged paths (its `operation`, or None if git doesn't say). |
 
 Any other failure is a plain `GitError`. `ok` raises them too, for any exit status but 0

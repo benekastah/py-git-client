@@ -253,10 +253,11 @@ def cherry_pick(
     """Apply each commit onto HEAD, in order, with one `git cherry-pick`. `ff` fast-forwards
     to a commit whose parent is HEAD rather than make a new one (`--ff`); `record_origin`
     adds "(cherry picked from commit <id>)" to each message (`-x`); `allow_empty` keeps a
-    commit that makes no change (`--allow-empty`), which otherwise stops the cherry-pick
-    (a GitError: `skip` or `abort` it). A conflict stops it, the rest left for `skip`,
-    `abort`, or the user (`git cherry-pick --continue`): see `merge` for that, and for
-    `inherit_output`, `stdout` and what's raised. Raises ValueError without a commit, and for
+    commit that was empty (`--allow-empty`), which otherwise stops the cherry-pick, as one
+    whose change HEAD already has does even with it: EmptyCherryPickError (with captured
+    output), the cherry-pick left to `skip` or `abort`. A conflict stops it, the rest left
+    for `skip`, `abort`, or the user (`git cherry-pick --continue`): see `merge` for that, and
+    for `inherit_output`, `stdout` and what's raised. Raises ValueError without a commit, and for
     one starting with `-` (see `reset`)."""
     _refuse_options("cherry_pick", commits)
     switches = {"--ff": ff, "-x": record_origin, "--allow-empty": allow_empty}

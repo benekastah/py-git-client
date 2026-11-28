@@ -169,6 +169,12 @@ class ConflictError(GitError):
     """A rebase, merge, cherry-pick or revert stopped on a conflict."""
 
 
+class EmptyCherryPickError(GitError):
+    """A cherry-pick stopped because the commit it applies makes no change (it was empty, or
+    HEAD already has its change), for the user to skip it or commit it anyway (`git commit
+    --allow-empty`); or a commit refused in such a stopped cherry-pick, git saying the same."""
+
+
 type Operation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
 """An operation that can stop and wait for the user, as OperationInProgressError names it."""
 
@@ -351,6 +357,7 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
     (OperationInProgressError, _IN_PROGRESS),
+    (EmptyCherryPickError, re.compile(r"^The previous cherry-pick is now empty,", re.MULTILINE)),
     (
         UnknownRevisionError,
         # "ambiguous argument 'x': unknown revision or path not in the working tree", but not
