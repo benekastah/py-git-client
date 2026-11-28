@@ -1,21 +1,27 @@
-"""What a plan's nodes cost, in process equivalents: a git process is 1.
+"""What a plan's nodes weigh, for its cost reports and the tests that check them: about a
+microsecond for work in memory (1), plus what starting a process and disk I/O add.
 
-Heuristic placeholders, not measurements of this machine: starting git costs about 1 ms on
-Linux, 4-7 ms on macOS and about 24 ms on GitHub's Windows runners (see AGENTS.md), and a
-Python operation in memory about 0.0001 ms. Only their order of magnitude matters to the
-plan (a process dwarfs the rest); measured durations of each kind of node (from a
-PerformanceRecorder) could calibrate them later.
+Placeholders, to calibrate from measured durations of each kind of node (from a
+PerformanceRecorder): starting git takes about 1 ms on Linux, 4-7 ms on macOS and about
+24 ms on GitHub's Windows runners (see AGENTS.md); disk I/O in-process (pygit2) is
+unmeasured. Only a process dominating matters to the plan's own decisions.
 """
 
-PROCESS = 1.0
-"""A git process."""
+import sys
 
-IN_PROCESS_IO = 0.05
-"""Work in-process that reads or writes the disk (pygit2): unmeasured."""
+PROCESS_START: dict[str, float] = {"linux": 1000.0, "darwin": 5000.0, "win32": 24000.0}
+"""Starting a process, by `sys.platform`."""
 
-MEMORY = 0.001
-"""Work in memory, with no process and no I/O (a Map, a Value, an answer the plan knew)."""
+DISK_IO = 100.0
+"""Disk I/O in-process (pygit2): unmeasured."""
 
-BATCH_MEMBER = 0.01
-"""What each node adds to a group's one process: so a batch is cheaper than a process each,
-but not free."""
+MEMORY = 1.0
+"""Work in memory, with no process and no I/O: what every node adds."""
+
+platform = sys.platform
+"""The system whose weights apply (tests set it to compare systems)."""
+
+
+def process_start() -> float:
+    """What starting a process weighs on `platform` (Linux's, elsewhere)."""
+    return PROCESS_START.get(platform, PROCESS_START["linux"])

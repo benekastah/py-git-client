@@ -109,22 +109,44 @@ inputs haven't run (its resources aren't known yet).
 
 ## Costs
 
-Each node has an estimated cost (`Node.cost`), in process equivalents, named in `plan/cost.py`:
-a git process is 1, work in-process with disk I/O (pygit2) 0.05, work in memory (a `Map`, a
-`Value`, an answer the plan knew) 0.001; a group costs one process and 0.01 a member
-(`Node.group_cost`), so batching shows its savings. `Plan.cost` (and `PlanState.cost`) sums
-the groups that ran; `Plan.estimate()` gives, before running, the cost of each node alone in
-program order, an upper bound (batch keys may depend on what nodes read).
+Costs are for reports and tests. A node weighs its disk I/O (if any), plus its process start
+(if any), plus 1 (`Node.weight`); a group weighs one process start plus each member's I/O and
+1 (`Node.group_cost`). The units are about a microsecond (a node in memory weighs 1); the
+weights are named in `plan/cost.py`, by `sys.platform`:
 
-The weights are placeholders, and depend on the system: starting git takes about 1 ms on
-Linux (measured here: `rev-parse` 1.0 ms, `for-each-ref` 2.1 ms), 4-7 ms on macOS and about
-24 ms on GitHub's Windows runners; a Python operation in memory about 0.0001 ms (so a process
-is some 10,000 times a memory operation, not 1,000); pygit2 I/O is unmeasured. A plan's cost
-is a sum: starting a process is CPU-bound, so starting several at once doesn't make it free.
-Only the order of magnitude matters to the plan: its rules stay rule-based (fewest
-processes), and the one decision the costs make is that an optional read must pay for
-itself: the remotes' fetch refspecs are read only if knowing them saves more than the read
-(e.g. pushes interleaved between two remotes, two processes saved against one).
+- a process start: 1000 on Linux (measured here: `rev-parse` 1.0 ms, `for-each-ref` 2.1 ms),
+  5000 on macOS (4-7 ms), 24000 on Windows (about 24 ms on GitHub's runners);
+- disk I/O in-process (pygit2): 100, unmeasured;
+- work in memory: 1 (a Python operation takes about 0.0001 ms: a process is some 10,000).
+
+They are placeholders, to calibrate from measured durations of each kind of node
+(`PerformanceRecorder`). A plan's cost is a sum: starting a process is CPU-bound, so starting
+several at once doesn't make it free. `Plan.report()` (and `PlanState`) gives:
+
+- `initial`: the nodes each alone, in program order (no batching, hoisting or settling);
+- `optimized`: the groups the plan ran (a settled node weighs 1), and an estimate for the
+  nodes not run yet (grouped where their batch keys are known); a retry adds what it runs
+  again;
+- `probes`: reads made only to find out whether an optimization applies (the remotes'
+  tracking refs), kept apart, as they may not pay off;
+- `ratio` (optimized / initial) and `saved`, and `suspicious`: a plan of a process start or
+  more, with nodes that could share a group, optimized to more than 9/10ths of its cost.
+
+They catch bugs: `optimized <= initial` always holds for a plan that didn't fail (else a
+`PlanCostWarning`, the plan's bug); `suspicious` is logged (debug) for a human to look at.
+The plan's rules stay rule-based (fewest processes); the one decision the costs make is that
+an optional read pays for itself: the tracking refs are read only if knowing them saves more
+than the read, which depends only on a process start dominating.
+
+## Testing
+
+The randomized tests compare `reorder=True` with `reorder=False` on plans that succeed, and
+check `optimized <= initial` for each. `tests/test_plan.py`'s `COST_REDUCTIONS` names the
+representative scenarios and the least share of their initial cost the optimizer must save,
+on each system's weights (`assert_cost_reduced`): what it saves now less a margin of about a
+tenth. One scenario saves nothing (threshold 0, ratio exactly 1), so a false optimization
+fails too. Each new node family adds a scenario at least; a change that lowers a threshold
+says why.
 
 ## Assumptions
 
@@ -168,7 +190,8 @@ itself: the remotes' fetch refspecs are read only if knowing them saves more tha
   it), never for symrefs (`HEAD`) or replace refs, nor for fields the write doesn't set
   (upstream, track, dates).
 - **The cost estimate in the performance record**, next to the plan's wall time, and weights
-  calibrated from measured per-node-type durations (`PerformanceRecorder`).
+  calibrated from measured per-node-type durations (`PerformanceRecorder`). Scenarios for
+  refs, reflogs and changed-paths reads and for write batches come with those node families.
 - Not needed: choosing a backend per node by cost (pygit2 or a process): the project's rule
   already takes pygit2 where the behaviour is identical.
 - Not planned: **config-read elision** (reads are cheap; includes and other scopes would

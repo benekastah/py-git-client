@@ -5,7 +5,10 @@
 
 import graphlib
 import itertools
+import logging
+import warnings
 from collections.abc import Generator, Hashable, Mapping
+from dataclasses import dataclass
 
 from git_client.client import Arg, Git, Started, stop_together
 from git_client.plan import cost as plan_cost
@@ -19,6 +22,43 @@ from git_client.plan.resources import (
     overlap,
     tracking_prefixes,
 )
+
+_log = logging.getLogger(__name__)
+
+
+class PlanCostWarning(RuntimeWarning):
+    """A plan optimized to a higher cost than running its nodes in program order: a bug."""
+
+
+@dataclass(frozen=True)
+class CostReport:
+    """What a plan weighs (see plan.cost): its nodes each alone in program order
+    (`initial`), and as it ran them, or as it would where they haven't run (`optimized`);
+    and the reads it made only to find out whether an optimization applied (`probes`: the
+    remotes' tracking refs), which may not pay off, and so are kept apart. `suspicious`
+    flags a plan worth a human's look: a large one (a process start at least,
+    on Linux's weights) with nodes that could share a group, optimized to little less (more
+    than 9/10ths)."""
+
+    initial: float
+    optimized: float
+    probes: float
+    batchable: bool
+
+    @property
+    def ratio(self) -> float:
+        """optimized / initial (1 for a plan that weighs nothing)."""
+        return self.optimized / self.initial if self.initial else 1.0
+
+    @property
+    def saved(self) -> float:
+        """initial - optimized."""
+        return self.initial - self.optimized
+
+    @property
+    def suspicious(self) -> bool:
+        """See the class."""
+        return self.batchable and self.initial >= 1000 and self.ratio > 0.9
 
 
 class Plan:
@@ -84,6 +124,8 @@ class Plan:
         self._tracking: dict[str, frozenset[str]] | None = None
         self._wants_tracking = False
         self._cost = 0.0
+        self._probes = 0.0
+        self._failed = False  # since a retry runs again what failed, costs add up
         self._started: list[Started] = []
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -187,6 +229,18 @@ class Plan:
                 raise PlanError(f"no node of {left!r} could run")
             left = still
         state = self.state()
+        self._failed = self._failed or bool(state.failed)
+        if self.reorder and not self._failed and state.optimized_cost > state.initial_cost:
+            # An optimization that costs more than none is the plan's bug, not the caller's.
+            warnings.warn(
+                f"the plan optimized to {state.optimized_cost}, more than its initial"
+                f" {state.initial_cost}",
+                PlanCostWarning,
+                stacklevel=2,
+            )
+        report = self.report()
+        if report.suspicious:
+            _log.debug("plan cost barely reduced: %s", report)
         if state.failed:
             first = next(iter(state.failed))
             group = groups_of.get(first, [first])
@@ -199,7 +253,8 @@ class Plan:
             ran=tuple(node for node in order if node._done),
             failed={node: node._error for node in order if node._error is not None},
             not_run=tuple(node for node in order if not node._done and node._error is None),
-            cost=self._cost,
+            initial_cost=self.initial_cost,
+            optimized_cost=self.optimized_cost,
         )
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
@@ -234,9 +289,9 @@ class Plan:
 
     def _tracking_pays(self, left: list[Node[object]]) -> bool:
         """Whether reading the remotes' fetch refspecs pays for itself: whether the groups
-        of the nodes left that write TrackingRefs not known yet would cost more in program
+        of the nodes left that write TrackingRefs not known yet would weigh more in program
         order (a group each run of one batch key) than known apart (a group each key), by
-        more than the read. It counts processes: only their order of magnitude matters."""
+        more than the read. It counts process starts, which dwarf the rest."""
         keys = [
             self._key[node]
             for node in left
@@ -245,19 +300,40 @@ class Plan:
             and any(isinstance(r, TrackingRef) and r.unknown for r in access.writes)
         ]
         runs = sum(1 for i, key in enumerate(keys) if i == 0 or key != keys[i - 1])
-        saving = (runs - len(set(keys))) * plan_cost.PROCESS
-        return saving > TrackingRefs.group_cost([TrackingRefs()])
+        saving = (runs - len(set(keys))) * plan_cost.process_start()
+        return saving > TrackingRefs().weight()
 
     @property
-    def cost(self) -> float:
-        """What the groups the plan ran cost, in process equivalents (see plan.cost)."""
-        return self._cost
+    def initial_cost(self) -> float:
+        """What the plan's nodes weigh run each alone, in program order: no batching,
+        hoisting or settling (see plan.cost)."""
+        return sum(node.weight() for node in self.order() if type(node).reported)
 
-    def estimate(self) -> float:
-        """What the nodes not done yet would cost each alone, in program order: an upper
-        bound, which batching lowers (a group's batch key may depend on what its nodes
-        read, known only once that has run)."""
-        return sum(type(node).group_cost([node]) for node in self.order() if not node._done)
+    @property
+    def optimized_cost(self) -> float:
+        """What the groups the plan ran weighed (a node settled without running, 1), and
+        what the nodes not run yet would, grouped where their batch keys are known now
+        (else each alone): an estimate before execute(), what ran after. A retry adds what
+        it runs again."""
+        groups: dict[Hashable, list[Node[object]]] = {}
+        for node in self.order():
+            if not node._done and node._error is None and type(node).reported:
+                known = all(input._done for input in node.inputs()) and self._ask(node)
+                groups.setdefault(self._key[node] if known else id(node), []).append(node)
+        return self._cost + sum(type(group[0]).group_cost(group) for group in groups.values())
+
+    def report(self) -> CostReport:
+        """The plan's costs (see CostReport)."""
+        return CostReport(self.initial_cost, self.optimized_cost, self._probes, self._batchable())
+
+    def _batchable(self) -> bool:
+        """Whether two of the plan's nodes could share a group (one class and batch key)."""
+        keys = [
+            self._key[node]
+            for node in self.order()
+            if type(node).reported and node in self._key and type(node).starts_process
+        ]
+        return len(keys) > len(set(keys))
 
     def _ask(self, node: Node[object]) -> bool:
         """Ask the node what the plan needs (once its inputs are done), or fail it with what
@@ -360,7 +436,12 @@ class Plan:
     def _run(self, groups: list[list[Node[object]]]) -> None:
         """Run the groups: start each one's processes, then collect each (see
         Node.execute_group). On an interrupt, stop every process started."""
-        self._cost += sum(type(group[0]).group_cost(group) for group in groups)
+        for group in groups:
+            weight = type(group[0]).group_cost(group)
+            if type(group[0]).reported:
+                self._cost += weight
+            else:  # a read to find out whether an optimization applies
+                self._probes += weight
         running: list[tuple[list[Node[object]], Generator[None]]] = []
         self._started = []
         try:

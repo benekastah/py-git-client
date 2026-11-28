@@ -50,6 +50,7 @@ from git_client.plan import (
     WriteConfig,
     lift,
 )
+from git_client.plan.config import TrackingRefs
 from git_client.plan.pushing import ConflictingPushes, push_failure
 from git_client.testing import GitCall, RepoTemplates
 from tests.conftest import Changes, make_repo
@@ -834,6 +835,7 @@ def run_random_plan(
         for node in rng.sample(nodes[added:], len(nodes) - added):
             plan.add(node)
         plan.execute()
+        assert plan.optimized_cost <= plan.initial_cost, seed
         runs.append(([outcome(node, nodes) for node in nodes], dict(cells)))
     return runs[0][0], runs[0][1], runs[1][0], runs[1][1]
 
@@ -921,6 +923,8 @@ def run_random_git_plan(
             raised.append(None)
         except (ExecutionException, ConflictingPushes) as error:
             raised.append(type(error).__name__)
+        if not any(raised):
+            assert plan.optimized_cost <= plan.initial_cost, seed
     remotes = [
         Git(Path(git.directory).parent / f"{name}.git").run("for-each-ref")
         for name in ("origin", "mirror")
@@ -1559,13 +1563,13 @@ def interleaved_pushes(git: Git) -> Plan:
     return plan
 
 
-@pytest.mark.parametrize("member", [0.001, 0.01, 0.1])
+@pytest.mark.parametrize("system", ["linux", "darwin", "win32"])
 def test_the_remotes_tracking_refs_are_read_where_that_saves_processes(
-    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, member: float
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, system: str
 ) -> None:
     # Known apart, the pushes are 2 (origin's 3 in one, mirror's 2 in one), against 5 in
-    # turn: the read pays for itself, whatever a member of a batch costs beside a process.
-    monkeypatch.setattr(git_client.plan.cost, "BATCH_MEMBER", member)
+    # turn: the read pays for itself, on every system's weights.
+    monkeypatch.setattr(git_client.plan.cost, "platform", system)
     git_calls.clear()
 
     interleaved_pushes(remotes).execute()
@@ -1574,11 +1578,11 @@ def test_the_remotes_tracking_refs_are_read_where_that_saves_processes(
     assert len(pushes(git_calls)) == 2
 
 
-@pytest.mark.parametrize("member", [0.001, 0.01, 0.1])
+@pytest.mark.parametrize("system", ["linux", "darwin", "win32"])
 def test_the_remotes_tracking_refs_arent_read_where_that_saves_at_most_a_process(
-    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, member: float
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, system: str
 ) -> None:
-    monkeypatch.setattr(git_client.plan.cost, "BATCH_MEMBER", member)
+    monkeypatch.setattr(git_client.plan.cost, "platform", system)
     for branch in "cdx":
         remotes.run("branch", branch)
     git_calls.clear()
@@ -1599,10 +1603,13 @@ def test_pushes_to_remotes_that_share_tracking_refs_stay_in_turn(
     remotes.run("config", "remote.mirror.fetch", "+refs/heads/*:refs/remotes/origin/*")
     git_calls.clear()
 
-    interleaved_pushes(remotes).execute()
+    plan = interleaved_pushes(remotes)
+    plan.execute()
 
     assert git_calls.count(GitCall(["config", "--list", "-z"], "")) == 1
     assert len(pushes(git_calls)) == 5
+    assert plan.report().probes == TrackingRefs().weight()  # it didn't pay off, this time
+    assert_cost_reduced(plan, 0)
 
 
 def test_pushes_to_two_remotes_run_at_once_once_a_config_read_told_their_tracking_refs(
@@ -1627,29 +1634,71 @@ def test_pushes_to_two_remotes_run_at_once_once_a_config_read_told_their_trackin
     ]
 
 
-def test_a_batched_plan_costs_less_than_program_order(remotes: Git) -> None:
-    def costs(plan: Callable[[bool], Plan]) -> tuple[float, float, float]:
-        batched, in_order = plan(True), plan(False)
-        estimate = batched.estimate()
-        batched.execute()
-        in_order.execute()
-        return batched.cost, in_order.cost, estimate
+# Cost reductions the optimizer must keep: scenario -> the least share of a plan's initial
+# cost it saves, on every system's weights. Each is what the optimizer achieves now less a
+# margin of about a tenth of the plan's cost. A node family adds one at least (see
+# docs/plan.md, Testing); lowering one says why.
+COST_REDUCTIONS = {
+    "pushes to one remote": 0.7,  # 5 pushes: 1 process, against 5
+    "config reads": 0.7,  # 5 reads: 1 process, against 5
+    "reads hoisted over pushes": 0.4,  # 2 reads and 2 pushes: 2 processes, against 4
+    "nothing to batch": 0.0,  # a push, a read it needs: 2 processes either way
+}
 
-    def two_pushes(reorder: bool) -> Plan:
-        plan = Plan(Git(remotes.directory), reorder=reorder)
-        plan.add(Push("origin", "a"))
-        plan.add(Push("origin", "b"))
-        return plan
 
-    def one_push(reorder: bool) -> Plan:
-        plan = Plan(Git(remotes.directory), reorder=reorder)
-        plan.add(Push("origin", "a"))
-        return plan
+def assert_cost_reduced(plan: Plan, at_least: float) -> None:
+    """Assert that the plan, once run, cost at most what its nodes do run each alone, and
+    saved at least `at_least` of it: exactly nothing where `at_least` is 0."""
+    report = plan.report()
+    assert report.optimized <= report.initial, report
+    if at_least:
+        assert 1 - report.ratio >= at_least, report
+    else:
+        assert report.ratio == 1, report
 
-    batched, in_order, estimate = costs(two_pushes)
-    assert batched < in_order == estimate  # before running, the estimate is a push each
-    assert in_order == pytest.approx(
-        2 * (git_client.plan.cost.PROCESS + git_client.plan.cost.BATCH_MEMBER)
-    )
-    batched, in_order, estimate = costs(one_push)
-    assert batched == in_order == estimate
+
+def cost_scenario(name: str, git: Git) -> Plan:
+    """The plan of a COST_REDUCTIONS scenario."""
+    for branch in "cdefg":
+        git.run("branch", branch)
+    plan = Plan(git)
+    if name == "pushes to one remote":
+        for branch in "cdefg":
+            plan.add(Push("origin", branch))
+    elif name == "config reads":
+        for key in "abcde":
+            plan.add(ConfigValue(f"x.{key}"))
+    elif name == "reads hoisted over pushes":
+        for branch in "cd":
+            plan.add(Push("origin", branch))
+            plan.add(ConfigValue(f"x.{branch}"))
+    else:
+        plan.add(Push(ConfigValue("x.remote").or_default("origin"), "c"))
+    return plan
+
+
+@pytest.mark.parametrize("system", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("scenario", COST_REDUCTIONS)
+def test_the_optimizer_keeps_its_cost_reductions(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, scenario: str, system: str
+) -> None:
+    monkeypatch.setattr(git_client.plan.cost, "platform", system)
+    plan = cost_scenario(scenario, remotes)
+    estimate = plan.report()
+
+    plan.execute()
+
+    assert_cost_reduced(plan, COST_REDUCTIONS[scenario])
+    assert estimate.initial == plan.initial_cost
+    assert estimate.optimized >= plan.optimized_cost  # known keys only, before running
+
+
+def test_a_plan_that_could_batch_but_didnt_is_flagged(remotes: Git) -> None:
+    batched, in_order = Plan(remotes), Plan(remotes, reorder=False)
+    for plan in (batched, in_order):
+        for branch in "ab":
+            plan.add(Push("origin", branch))
+        plan.execute()
+
+    assert not batched.report().suspicious
+    assert in_order.report().suspicious  # 2 processes, which one could have been

@@ -55,13 +55,14 @@ from git_client.plan.resources import (
     Resource,
     TrackingRef,
 )
-from git_client.plan.running import Plan
+from git_client.plan.running import CostReport, Plan, PlanCostWarning
 
 __all__ = [
     "CONFIG",
     "Access",
     "ConfigValue",
     "ConflictingPushes",
+    "CostReport",
     "Effect",
     "ExecutionException",
     "LocalRef",
@@ -69,6 +70,7 @@ __all__ = [
     "Node",
     "NotExecuted",
     "Plan",
+    "PlanCostWarning",
     "PlanError",
     "PlanState",
     "Push",

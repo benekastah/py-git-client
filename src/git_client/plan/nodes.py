@@ -28,13 +28,14 @@ class PlanState:
     """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
     error) and those that didn't run (`not_run`), each in program order (but Values);
-    `irreversible` are the nodes that ran that can't be undone (e.g. a push); `cost` what
-    the groups that ran cost (see Plan.cost)."""
+    `irreversible` are the nodes that ran that can't be undone (e.g. a push);
+    `initial_cost` and `optimized_cost` are the plan's (see Plan.report)."""
 
     ran: tuple[Node[object], ...]
     failed: Mapping[Node[object], Exception]
     not_run: tuple[Node[object], ...]
-    cost: float = 0.0
+    initial_cost: float = 0.0
+    optimized_cost: float = 0.0
 
     @property
     def irreversible(self) -> tuple[Node[object], ...]:
@@ -70,9 +71,11 @@ class Node[T]:
     compare by identity, frozen ones too.
     """
 
-    cost: float = plan_cost.PROCESS
-    """What running the node alone costs, in process equivalents (see plan.cost): a git
-    process by default. A class (or a node) that runs none says less."""
+    starts_process: ClassVar[bool] = True
+    """Whether running the node starts a git process (see plan.cost)."""
+
+    does_io: ClassVar[bool] = False
+    """Whether running the node reads or writes the disk in-process (pygit2)."""
 
     reported: ClassVar[bool] = True
     """Whether PlanState lists the node (not a Value, done from the start)."""
@@ -132,13 +135,18 @@ class Node[T]:
         del plan, before
         return False
 
+    def weight(self) -> float:
+        """What running the node alone weighs (see plan.cost): its disk I/O and process
+        start, if any, plus 1."""
+        return self.group_cost([self])
+
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]]) -> float:
-        """What running `nodes` as one group costs: one process and a little for each node,
-        for a class whose nodes run one; else each node's own."""
-        if all(node.cost >= plan_cost.PROCESS for node in nodes):
-            return plan_cost.PROCESS + plan_cost.BATCH_MEMBER * len(nodes)
-        return sum(node.cost for node in nodes)
+        """What running `nodes` as one group weighs: one process start, if they start one,
+        and each one's disk I/O and 1."""
+        start = plan_cost.process_start() if cls.starts_process else 0.0
+        io = plan_cost.DISK_IO if cls.does_io else 0.0
+        return start + (io + plan_cost.MEMORY) * len(nodes)
 
     # Its nodes are Any so that a subclass can take Sequence[Self]: basedpyright refuses a
     # Self parameter's override.
@@ -180,7 +188,7 @@ class Value[T](Node[T]):
     """A value known already: done from the start."""
 
     reported = False
-    cost = plan_cost.MEMORY
+    starts_process = False
     value: T
 
     def __post_init__(self) -> None:
@@ -210,7 +218,7 @@ class Map[T](Node[T]):
     against `inputs`: Python can't map each input's type to `Node[...]`. `fn` must be pure:
     it reads and writes nothing but its arguments and result, as Map declares."""
 
-    cost = plan_cost.MEMORY
+    starts_process = False
 
     def __init__(self, fn: Callable[..., T], *inputs: Node[object]) -> None:
         self.fn = fn
