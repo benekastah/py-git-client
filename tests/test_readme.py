@@ -31,7 +31,8 @@ def runs_on(block: str, version: tuple[int, ...]) -> bool:
 
 def make_readme_repository(directory: Path) -> None:
     """What the README's examples name: path/to/repo, a clone of origin.git, on main with a
-    README.md and an upstream, and branches a, b and old."""
+    README.md and an upstream, a second remote, upstream (origin.git too), and branches a, b
+    and old."""
     Git(directory).run("init", "--quiet", "--bare", "origin.git")
     Git(directory).run("clone", "--quiet", "origin.git", str(Path("path", "to", "repo")))
     repo = Git(directory / "path" / "to" / "repo")
@@ -39,6 +40,7 @@ def make_readme_repository(directory: Path) -> None:
     repo.run("add", "README.md")
     repo.run("commit", "--quiet", "-m", "first")
     repo.run("push", "--quiet", "--set-upstream", "origin", "main")
+    repo.run("remote", "add", "upstream", "../../../origin.git")
     for branch in ("a", "b", "old"):
         repo.run("branch", branch)
 
