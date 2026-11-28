@@ -202,7 +202,8 @@ def push(
     prompt (e.g. for a password); `stderr` is then None. Its stdout is still captured, for the
     report: there is no `stdout` to send it elsewhere, as the porcelain writes have. A pre-push
     hook's stdout is git's, so what it prints is in `stdout` too (before the report), for the
-    tool to print.
+    tool to print once git is done: unlike `Git.passthrough`, it doesn't show as the hook runs
+    (the hook's stderr does).
     """
     updates = list(updates)
     if not updates:

@@ -512,7 +512,8 @@ and the push URLs after it have no report. Git's push config still applies (e.g.
 `Git.passthrough` does, so the user sees its progress, hints and the remote's messages, and can
 answer a prompt (e.g. for a password); its stdout is still captured, for the report, and
 `stderr` is None. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
-the report, for the tool to print.
+the report, for the tool to print once git is done: unlike with `Git.passthrough`, it doesn't
+show as the hook runs (its stderr does).
 
 ### Remotes
 
@@ -523,7 +524,7 @@ each ref, even when some failed:
 git = Git("path/to/repo")
 result = fetch(
     git,
-    ["origin"],  # a remote's name or group, a URL, or a path ("." for this repository)
+    ["origin"],  # a remote's name, a URL, or a path ("." for this repository)
     [
         # origin's main into origin/main, only if that's a fast-forward.
         FetchRefspec("refs/heads/main", "refs/remotes/origin/main"),
@@ -539,10 +540,11 @@ for ref in result.refs or ():  # None before git 2.41
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
 ```
 
-Given several remotes, `fetch` fetches each one's configured refspecs with one `git fetch
---multiple` (git fetches them one after another), and takes no refspecs (ValueError: git
-takes them for one remote only); `refs` then holds every remote's, together, as git reports
-the local ref each went to, not the remote it came from:
+Given several remotes, or a group (`remotes.<group>`), `fetch` fetches each one's configured
+refspecs with one `git fetch --multiple` (git fetches them one after another), and takes no
+refspecs (ValueError for several; git exits 128 for a group); `refs` then holds every
+remote's, together, as git reports the local ref each went to, not the remote it came from.
+An empty remote name raises ValueError (git would fetch the default remote):
 
 ```python
 git = Git("path/to/repo")
@@ -552,15 +554,16 @@ result.returncode  # 1 if one of them couldn't be fetched (stderr says why), the
 
 A `FetchRefspec` whose source is empty, starts with `+` or `^`, or holds a `:`, or whose
 destination is `""`, raises ValueError: only `force` forces, and only None leaves out the
-destination. Fetching from a remote's name, git also updates (and reports) the
-remote-tracking refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain
-[options] -- <remote> <refspecs>` (with `--multiple` and no refspecs for several remotes), so
-a `FakeGit` test responds to `["fetch", "--porcelain"]`
-with porcelain output; lines of other shapes (git prints some messages to stdout) are
-skipped. Git before 2.41 has no `--porcelain`: fetch runs again without it, and `refs` is None.
-A ref already up to date isn't in `refs` (git lists those only with `--verbose`). Its output
-is captured, so nothing shows while git fetches; with `--porcelain` git prints no summary
-(`From ...`, `[new branch]`), and older git's goes to `stderr`.
+destination. Fetching from a remote's name, git also updates (and reports) the remote-tracking
+refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain --jobs=1 [options]
+-- <remote> <refspecs>` (with `--multiple` and no refspecs for several remotes; `--jobs=1` as
+git prints the porcelain lines of child fetches run in parallel, as `fetch.parallel` can ask, on
+stderr), so a `FakeGit` test responds to `["fetch", "--porcelain"]` with porcelain output; lines
+of other shapes (git prints some messages to stdout) are skipped. Git before 2.41 has no
+`--porcelain`: fetch runs again without it, and `refs` is None. A ref already up to date isn't
+in `refs` (git lists those only with `--verbose`). Its output is captured, so nothing shows
+while git fetches; with `--porcelain` git prints no summary (`From ...`, `[new branch]`), and
+older git's goes to `stderr`.
 
 `fetch(..., inherit_output=True)` leaves git's input and output to the tool (its stdout to
 `stdout=`, if given, e.g. `sys.stderr` when the tool's stdout is for JSON), as
@@ -573,8 +576,9 @@ result.returncode  # all it says: stdout, stderr and refs are None, git printed 
 ```
 
 It runs once, without `--porcelain`, whose refusal by a git older than 2.41 would reach the
-user, so a `FakeGit` test responds to `["fetch", "--no-recurse-submodules"]`. Neither `fetch`
-nor `push` raises when git fails, with `inherit_output` or without: `returncode` says.
+user, and fetches several remotes as many at once as `fetch.parallel` says, so a `FakeGit` test
+responds to `["fetch", "--no-recurse-submodules"]`. Neither `fetch` nor `push` raises when git
+fails, with `inherit_output` or without: `returncode` says.
 
 `fetch` fetches no submodules, on any git: git takes no `--recurse-submodules` with
 `--porcelain`, so it ignores `fetch.recurseSubmodules` (whose default fetches the submodule

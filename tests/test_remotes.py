@@ -187,8 +187,8 @@ def test_several_remotes_are_fetched_by_one_git(
 
     result = fetch(git, ["origin", "second"], prune=True, tags=False)
 
-    assert git_calls == [["fetch", "--porcelain", "--multiple", "--prune", "--no-tags", "--",
-                          "origin", "second"]]  # fmt: skip
+    assert git_calls == [["fetch", "--porcelain", "--jobs=1", "--multiple", "--prune",
+                          "--no-tags", "--", "origin", "second"]]  # fmt: skip
     assert result.returncode == 0
     assert result.refs is not None
     assert sorted(result.refs, key=lambda ref: ref.ref) == [
@@ -201,6 +201,22 @@ def test_several_remotes_are_fetched_by_one_git(
         FetchRef("refs/remotes/second/moved", FetchStatus.NEW, None, next_),
         FetchRef("refs/remotes/second/new", FetchStatus.NEW, None, next_),
     ]
+
+
+@NEEDS_PORCELAIN
+def test_several_remotes_are_reported_whatever_fetch_parallel_says(
+    remote: tuple[Git, dict[str, str]],
+) -> None:
+    git, ids = remote
+    add_second(git)
+    # In parallel, git would print each child fetch's porcelain lines on stderr.
+    git.run("config", "fetch.parallel", "0")
+
+    result = fetch(git, ["origin", "second"], tags=False)
+
+    assert result.refs is not None
+    assert FetchRef("refs/remotes/second/kept", FetchStatus.NEW, None, ids["first"]) in result.refs
+    assert len(result.refs) == 7  # origin's moved, forced and new; second's four
 
 
 def test_several_remotes_before_git_2_41(
@@ -246,6 +262,8 @@ def test_a_remote_that_fails_among_several_leaves_the_others_fetched(
     [
         ("origin", (), TypeError, "a sequence of remotes"),
         ([], (), ValueError, "no remote"),
+        # git would fetch the default remote, without a word.
+        (["origin", ""], (), ValueError, "empty"),
         (["origin", "second"], [FetchRefspec("refs/heads/a")], ValueError, "one remote"),
     ],
 )
@@ -396,6 +414,22 @@ def test_an_inherited_fetch_leaves_its_output_to_the_tool(
                           "origin"]]  # fmt: skip
     assert "origin/new" in capfd.readouterr().err  # git's summary, for the user
     assert tracking(git)["refs/remotes/origin/new"] == ids["next"]
+
+
+def test_an_inherited_fetch_of_several_remotes_is_one_git(
+    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+) -> None:
+    git, ids = remote
+    add_second(git)
+    git_calls.clear()
+
+    result = fetch(git, ["origin", "second"], tags=False, inherit_output=True)
+
+    assert result == FetchResult(0, None, None, None)
+    assert git_calls == [["fetch", "--no-recurse-submodules", "--multiple", "--no-tags", "--",
+                          "origin", "second"]]  # fmt: skip
+    fetched = tracking(git)
+    assert fetched["refs/remotes/origin/new"] == fetched["refs/remotes/second/new"] == ids["next"]
 
 
 def test_an_inherited_fetch_that_fails_says_so_by_its_exit_status(
