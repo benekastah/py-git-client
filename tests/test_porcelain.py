@@ -14,6 +14,7 @@ from git_client import (
     ConflictError,
     Git,
     GitError,
+    OperationInProgressError,
     UnknownRevisionError,
     abort,
     cherry_pick,
@@ -371,8 +372,9 @@ def test_abort_puts_back_what_a_cherry_pick_changed(repo: Git) -> None:
 
 
 def test_abort_with_nothing_to_abort_raises(repo: Git) -> None:
-    with pytest.raises(GitError, match="no cherry-pick or revert in progress"):
+    with pytest.raises(GitError, match="no cherry-pick or revert in progress") as raised:
         abort(repo, "cherry-pick")
+    assert type(raised.value) is GitError
 
 
 @pytest.mark.parametrize("write", [cherry_pick, revert])
@@ -779,3 +781,124 @@ def test_rebase_argv(git_calls: list[GitCall], chained: Git) -> None:
             chained.program,
         )
     ]
+
+
+# Another operation in progress: git refuses to start, saying so (exit status 128)
+
+
+def merging(git: Git) -> None:
+    with pytest.raises(ConflictError):
+        merge(git, "b")
+
+
+def merged(git: Git) -> None:
+    """A merge whose conflict is resolved and staged, but not committed."""
+    merging(git)
+    git.run("add", "a")
+
+
+def cherry_picking(git: Git) -> None:
+    with pytest.raises(ConflictError):
+        cherry_pick(git, "b")
+
+
+def cherry_picked(git: Git) -> None:
+    cherry_picking(git)
+    git.run("add", "a")
+
+
+def picking_several(git: Git) -> None:
+    with pytest.raises(ConflictError):
+        cherry_pick(git, "b", "c")
+
+
+def reverting(git: Git, *commits: str) -> None:
+    switch(git, "b2", create=True, start_point="b")
+    (Path(git.directory) / "a").write_bytes(b"b2\n")
+    git.run("commit", "--quiet", "-am", "b2")
+    with pytest.raises(ConflictError):
+        revert(git, "b", *commits)
+
+
+def reverting_several(git: Git) -> None:
+    reverting(git, "c")
+
+
+def rebasing_b(git: Git) -> None:
+    with pytest.raises(ConflictError):
+        rebase(git, "main", "b")
+
+
+def applying(git: Git) -> None:
+    """A rebase with the apply backend, stopped on a conflict."""
+    with pytest.raises(GitError):
+        git.run("rebase", "--apply", "main", "b")
+
+
+def applying_mail(git: Git) -> None:
+    """A `git am` of b's patch onto main, stopped on a conflict."""
+    patch = git.run("format-patch", "--stdout", "b~..b", strip=False)
+    with pytest.raises(GitError):
+        git.run("am", input=patch)
+
+
+# Each a state, a write git refuses in it, and the operation its message names.
+IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], str | None]] = [
+    # "You have not concluded your merge (MERGE_HEAD exists)." and its cherry-pick's.
+    (merged, lambda git: merge(git, "c"), "merge"),
+    (cherry_picked, lambda git: merge(git, "c"), "cherry-pick"),
+    # "You are in the middle of a merge -- cannot amend." and its cherry-pick's.
+    (merging, lambda git: commit(git, amend=True), "merge"),
+    (cherry_picking, lambda git: commit(git, amend=True), "cherry-pick"),
+    # "cannot switch branch while merging", ... and "in the middle of an am session".
+    (merged, lambda git: switch(git, "c"), "merge"),
+    (cherry_picked, lambda git: switch(git, "c"), "cherry-pick"),
+    (reverting, lambda git: switch(git, "c"), "revert"),
+    (rebasing_b, lambda git: switch(git, "c"), "rebase"),
+    (applying_mail, lambda git: switch(git, "c"), "am"),
+    # "It seems that there is already a rebase-merge directory", and rebase-apply's.
+    (rebasing_b, lambda git: rebase(git, "main", "c"), "rebase"),
+    (applying, lambda git: rebase(git, "main", "c"), "rebase"),
+    # "It looks like 'git am' is in progress. Cannot rebase."
+    (applying_mail, lambda git: rebase(git, "main", "c"), "am"),
+    # "cherry-pick is already in progress", and revert's, for several commits.
+    (picking_several, lambda git: cherry_pick(git, "c", "ahead"), "cherry-pick"),
+    (picking_several, lambda git: revert(git, "c", "ahead"), "cherry-pick"),
+    (reverting_several, lambda git: cherry_pick(git, "c", "ahead"), "revert"),
+    # "Merging is not possible because you have unmerged files.", and the others'.
+    (merging, lambda git: merge(git, "c"), None),
+    (rebasing_b, lambda git: cherry_pick(git, "c"), None),
+    (cherry_picking, lambda git: revert(git, "c"), None),
+    (merging, lambda git: commit(git, "x"), None),
+    # "Cannot do a soft reset in the middle of a merge.", and keep's.
+    (merged, lambda git: reset(git, mode="soft"), None),
+    (cherry_picking, lambda git: reset(git, mode="keep"), None),
+]
+
+
+@pytest.mark.parametrize(("state", "write", "operation"), IN_PROGRESS)
+def test_a_write_during_another_operation_raises_operation_in_progress(
+    repo: Git,
+    state: Callable[[Git], None],
+    write: Callable[[Git], CommandOutput],
+    operation: str | None,
+) -> None:
+    state(repo)
+
+    with pytest.raises(OperationInProgressError) as raised:
+        write(repo)
+
+    assert raised.value.operation == operation
+    assert raised.value.returncode == 128
+
+
+def test_a_write_refused_for_staged_changes_in_another_operation_is_another_failure(
+    repo: Git,
+) -> None:
+    # git says only that the index has changes, as it would with no operation in progress.
+    cherry_picked(repo)
+
+    with pytest.raises(GitError) as raised:
+        cherry_pick(repo, "c")
+
+    assert type(raised.value) is GitError

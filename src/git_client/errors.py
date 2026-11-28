@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 from collections.abc import Iterator, Sequence
-from typing import ClassVar, Self, cast
+from typing import ClassVar, Literal, Self, cast
 
 # How much of a command line a GitError's message shows: a long one (thousands of paths, say)
 # would bury what git said.
@@ -169,6 +169,58 @@ class ConflictError(GitError):
     """A rebase, merge, cherry-pick or revert stopped on a conflict."""
 
 
+type Operation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
+"""An operation that can stop and wait for the user, as OperationInProgressError names it."""
+
+
+class OperationInProgressError(GitError):
+    """git refused to start because an earlier operation hasn't finished: a merge, cherry-pick,
+    revert, rebase or `git am` stopped (on a conflict, say) and waiting for the user to
+    `--continue` or `--abort` it, or an index with unmerged paths, its conflicts unresolved.
+    `operation` is the one git names (git's own word for it), or None where git doesn't say
+    which: of unmerged paths (which something that's no operation can leave too, e.g. `git
+    stash pop`'s conflict), and in "Cannot do a soft reset in the middle of a merge", which
+    git also says of unmerged paths a cherry-pick left.
+
+    Not every write refuses: see the README's "Porcelain writes" for which do, and when."""
+
+    def __init__(
+        self, args: Sequence[str | bytes], returncode: int | None, stderr: str, stdout: str = ""
+    ) -> None:
+        super().__init__(args, returncode, stderr, stdout)
+        said = _IN_PROGRESS.search(stderr)
+        named = None if said is None else next((n for n in said.groups() if n), None)
+        self.operation: Operation | None = None if named is None else _OPERATIONS[named]
+
+
+# What git names an operation in progress by, in the messages of _IN_PROGRESS.
+_OPERATIONS: dict[str, Operation] = {
+    "merge": "merge",
+    "merging": "merge",
+    "cherry-pick": "cherry-pick",
+    "cherry-picking": "cherry-pick",
+    "revert": "revert",
+    "reverting": "revert",
+    "rebase": "rebase",
+    "rebasing": "rebase",
+    "am": "am",
+}
+# What git says as it refuses to start while another operation is in progress, each group
+# naming it: merge's, commit --amend's, switch's, rebase's (of its own directories, then of
+# am's), the sequencer's (cherry-pick and revert of several commits); then, naming none, what
+# merge, cherry-pick, revert and commit say of unmerged paths, and reset's.
+_IN_PROGRESS = re.compile(
+    r"^fatal: You have not concluded your (merge|cherry-pick) \((?:MERGE|CHERRY_PICK)_HEAD exists"
+    r"|^fatal: You are in the middle of a (merge|cherry-pick) -- cannot amend\."
+    r"|^fatal: cannot switch branch (?:while (merging|cherry-picking|reverting|rebasing)"
+    r"|in the middle of an (am) session)"
+    r"|^fatal: It seems that there is already a (rebase)-(?:merge|apply) directory, and"
+    r"|^fatal: It looks like 'git (am)' is in progress\. Cannot rebase\."
+    r"|^error: (cherry-pick|revert) is already in progress"
+    r"|^error: [\w-]+ is not possible because you have unmerged files\."
+    r"|^fatal: Cannot do a \w+ reset in the middle of a merge\.",
+    re.MULTILINE,
+)
 # What git says (on stderr, but for a conflict: on stdout) for each failure, in the order
 # they're tried: a push to a remote that can't be reached is a RemoteError, say, and one that
 # stops a rebase on a conflict a ConflictError.
@@ -298,6 +350,7 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     (CorruptObjectError, CORRUPT_OBJECT),
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
+    (OperationInProgressError, _IN_PROGRESS),
     (
         UnknownRevisionError,
         # "ambiguous argument 'x': unknown revision or path not in the working tree", but not

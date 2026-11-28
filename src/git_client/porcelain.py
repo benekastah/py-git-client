@@ -207,9 +207,10 @@ def merge(
     with `inherit_output`, a conflict that `rerere.autoUpdate` resolved and staged (git still
     stops, exit status 1, leaving no unmerged path) raises a plain GitError, where captured
     output raises ConflictError. Any other failure raises
-    GitError, as `Git.run` does (e.g. UnknownRevisionError for a name that names nothing, or a
-    plain GitError for a hook's refusal); with `inherit_output`, a plain GitError, its stderr
-    empty (git printed it to the tool's)."""
+    GitError, as `Git.run` does (e.g. UnknownRevisionError for a name that names nothing,
+    OperationInProgressError for a refusal to start while another operation is in progress,
+    or a plain GitError for a hook's refusal); with `inherit_output`, a plain GitError, its
+    stderr empty (git printed it to the tool's)."""
     _refuse_edit(edit, inherit_output)
     if message is not None and "\0" in message:
         raise ValueError("a message can't hold a NUL")
@@ -423,8 +424,8 @@ def abort(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Abort the stopped `operation`, putting back what it changed, with one `git <operation>
-    --abort`. Raises GitError if there's none to abort; see `merge` for `inherit_output` and
-    `stdout`."""
+    --abort`. Raises a plain GitError if there's none to abort; see `merge` for
+    `inherit_output` and `stdout`."""
     args = (operation, "--abort")
     return _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env, timeout=timeout)
 
@@ -440,8 +441,8 @@ def skip(
 ) -> CommandOutput:
     """Skip the commit the stopped `operation` stopped at, and go on with the rest, with one
     `git <operation> --skip`. The next commit can stop it again: see `merge` for the
-    ConflictError that raises, and for `inherit_output` and `stdout`. Raises GitError if
-    there's none to skip."""
+    ConflictError that raises, and for `inherit_output` and `stdout`. Raises a plain GitError
+    if there's none to skip."""
     args = (operation, "--skip")
     return _write(
         git,

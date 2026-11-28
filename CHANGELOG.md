@@ -485,6 +485,20 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `ObjectInfo.warnings`, from `CatFile.info`: what git warned of the name, e.g. "warning:
   refname 'main' is ambiguous." (#53).
 - `ObjectType`, the types `CatFile.read` takes, exported from `git_client` (#50).
+- `OperationInProgressError`, a `GitError` for a command git refuses to start because a merge,
+  cherry-pick, revert, rebase or `git am` hasn't finished, or because of unmerged paths, its
+  `operation` the one git names (`"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"`, `"am"`),
+  or None. Raised from what git says, so not with `inherit_output` (a plain `GitError`). git
+  doesn't refuse every write during another operation (the README's "Porcelain writes" says
+  which it does), so it replaces git-stack's `operation_in_progress()` (`git_stack/git.py:906`,
+  which looks in the git directory itself) only before a write git refuses, e.g. a `switch`
+  or a `rebase`, with captured output: attempt it and catch `OperationInProgressError`. It
+  doesn't replace the checks before commands that write only git-stack's config
+  (`ensure_no_operation_in_progress`, `core.py:392`, from `stack.py:430, 504, 614, 815`;
+  `settle_waiting`, `core.py:575`), nor those after a failed rebase or cherry-pick that ask
+  whether it stopped (`core.py:675, 864, 1049`, `integrations.py:897, 917, 972`): a stop that
+  is no conflict still raises a plain `GitError`, and git has no command that says whether an
+  operation is in progress, so git-stack keeps its own check there.
 
 ### Changed
 
