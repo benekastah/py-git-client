@@ -82,8 +82,9 @@ class Revisions:
     each once, and none of their ancestors (`--no-walk`). Without a walk, an exclude or a
     range would drop only the commits it names, not their history (git would list a range's
     tip alone), so it takes no `exclude` (nor `cherry_pick`, which needs one), and no include
-    that is a range or excludes: one with ".." or "...", "^!" or "^-", or starting with "^"
-    (ValueError). Then, of those:
+    that holds "..", "^!" or "^-" anywhere, or starts with "^" (ValueError): ranges and
+    excludes, but also a revision that searches messages for them (e.g. "HEAD^{/fix..bar}",
+    ":/a..b"), which a caller resolves to an id first. Then, of those:
 
     - `merges`: True, only merges (`--merges`); False, none (`--no-merges`).
     - `first_parent`: follow only each merge's first parent (`--first-parent`).
@@ -262,7 +263,9 @@ def walk_arguments(
         "--merges": revisions.merges is True,
         "--no-merges": revisions.merges is False,
         "--first-parent": revisions.first_parent,
-        # After --stdin: git turns --no-walk off for an excluded revision read after it.
+        # After --stdin: git turns --no-walk off for an excluded revision read after it, so
+        # before it, a range the check above missed would walk every include's history; after
+        # it, git cuts only that range to its tip.
         "--no-walk": revisions.no_walk,
     }
     options += tuple(switch for switch, on in switches.items() if on)

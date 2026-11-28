@@ -162,8 +162,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `Revisions(..., no_walk=True)` lists only the commits it includes, each once, none of their
   ancestors (`--no-walk`), still filtered by `merges`, `paths`, `author` and `since`, for
   `commits`, `count`, `any_commit` and `CommitPatches`. It raises ValueError with an
-  `exclude`, or an include that is a range or excludes (`..`, `...`, `^!`, `^-`, a leading
-  `^`), which without a walk would drop only the commits named. git-stack's
+  `exclude`, or an include holding `..`, `^!` or `^-` anywhere or starting with `^`, which
+  without a walk would drop only the commits named (a message search holding them, e.g.
+  `HEAD^{/fix..bar}`, is refused too: resolve it to an id first). git-stack's
   `identity_counts("--no-walk", *commits)`
   (`git_stack/core.py:1042`, run as `log --format=%an <%ae> %ad %s` at `git_stack/git.py:1332`)
   becomes `commits(git, Revisions(commits, no_walk=True))`, each identity from its `author`
@@ -176,7 +177,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `f"{commit.short_id} {commit.subject}"`. For ids without a walk, `Revisions(ids,
   no_walk=True)`: `rev-parse --short` takes one id per process.
 - `refs(..., short_names=True)` gives each `Ref` a `short_name` and an `upstream_short_name`
-  ("" only where no upstream is configured), as git shortens them for showing
+  ("" with no upstream configured, or one git can't map to a remote-tracking ref; a gone one
+  is still named), as git shortens them for showing
   (`%(refname:short)`, `%(upstream:short)`: "heads/v1" where a tag is named v1 too), in the
   same process. git-stack's `rev-parse --abbrev-ref <branch>@{upstream}`
   (`git_stack/core.py:991`, `1153`, `1275`, `git_stack/stack.py:931`) becomes `refs(git,

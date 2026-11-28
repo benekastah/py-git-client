@@ -263,8 +263,9 @@ class Ref:
     where it has none). With `dates`: its commit's committer date (None for a ref to another
     object, e.g. an annotated tag). With `ahead_behind`: how many commits it has that the base
     hasn't and the base has that it hasn't (None for a ref to no commit, e.g. a tree). With
-    `short_names`: its name and its upstream's ("" with none configured; a gone one is still
-    named) as git shortens them for showing
+    `short_names`: its name and its upstream's ("" with no upstream configured, or one git
+    can't map to a remote-tracking ref; a gone one is still named) as git shortens them for
+    showing
     (`%(refname:short)`, `%(upstream:short)`: "main", "origin/main", or "heads/v1" where a tag
     is named v1 too, as git's rules for what a short name names decide)."""
 

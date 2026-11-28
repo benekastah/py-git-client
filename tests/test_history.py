@@ -315,9 +315,18 @@ def test_no_walk_refuses_a_range_or_an_excluded_revision(name: str) -> None:
     Revisions(name)  # a walk takes it
 
 
+# Matched anywhere in a name, as documented: a message search holding them is refused too,
+# and is resolved to an id first.
+@pytest.mark.parametrize("name", ["HEAD^{/fix..bar}", ":/a..b"])
+def test_no_walk_refuses_a_search_that_looks_like_a_range(name: str) -> None:
+    with pytest.raises(ValueError, match="no_walk"):
+        Revisions(name, no_walk=True)
+
+
 def test_no_walk_follows_the_revisions_git_reads_from_stdin() -> None:
-    # git turns --no-walk off when it reads an excluded revision after it, so it comes after
-    # --stdin: then git lists a range's tip alone, as a refused one would be.
+    # git turns --no-walk off when it reads an excluded revision after it: before --stdin, a
+    # range the check misses would walk every include's history; after it, git cuts only
+    # that range to its tip.
     options, _, _ = walk_arguments(Revisions("main", no_walk=True))
 
     assert options.index("--stdin") < options.index("--no-walk")
