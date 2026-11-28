@@ -611,6 +611,50 @@ status` show it as new (` A`) and not as untracked. Neither runs a hook. A `Fake
 responds to `["rev-parse", "--path-format=absolute", "--git-path", "index"]` with a path,
 `["add"]` and `["write-tree"]` with an id.
 
+### Repositories, tags, remotes and the index
+
+`init` and `clone` make repositories, `create_tag` a tag, `add_remote` and `set_remote_head` a
+remote and its HEAD, and `set_symbolic_ref` a symbolic ref; `move`, `update_index`,
+`read_tree` and `write_tree` change an index or write its tree:
+
+```python
+from pathlib import Path
+
+from git_client import (
+    Git,
+    IndexEntry,
+    add_remote,
+    clone,
+    create_tag,
+    hash_blobs,
+    init,
+    read_tree,
+    set_symbolic_ref,
+    update_index,
+    write_tree,
+)
+
+git = Git("path/to/repo")
+init(git, "../made", initial_branch="main")  # from the client's directory; bare=True, ...
+clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
+create_tag(git, "v1")  # lightweight, at HEAD; or create_tag(git, "v1.0", "main", message=...)
+add_remote(git, "cloned", "../cloned.git")  # nothing fetched; then set_remote_head(...)
+set_symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
+# A tree made in a temporary index, leaving the real one as it is:
+index = {"GIT_INDEX_FILE": str(Path(git.directory, "..", "temporary-index").resolve())}
+[blob] = hash_blobs(git, [b"print('hi')\n"])
+read_tree(git, "HEAD", env=index)  # None: an empty index
+update_index(git, [IndexEntry("100755", blob, "tool.py")], env=index)  # mode "0" removes
+tree = write_tree(git, env=index)
+```
+
+Each is one git process: `move(git, sources, destination)` (`git mv`) and `update_index` take
+many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
+the others for many. `init`, `clone`, `create_tag` and `add_remote` take names and paths after
+`--end-of-options` or `--`, so one that starts with `-` isn't read as an option. An annotated
+tag's message is stored as it is, ending with a newline. `clone` runs the post-checkout hook,
+as git does; the others run none but the reference-transaction hook, for ref changes.
+
 ### Push results
 
 `push` makes many changes to a remote's refs with one `git push`, and reads what git says

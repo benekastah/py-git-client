@@ -48,15 +48,19 @@ the shape of the code or a rule here changes.
   and `prune_worktrees`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
-  `remotes`.
+  `remotes`; `add_remote` and `set_remote_head`.
+- `src/git_client/repository.py`: `init` and `clone`, one git each.
+- `src/git_client/tags.py`: `create_tag`, one `git tag` each.
 - `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
   `write_commit` (`git commit-tree`, one process each).
 - `src/git_client/index.py`: `snapshot_tree` (the working tree as a tree, in a temporary copy
-  of the real index: the one place the library copies a file in a git directory) and
-  `add` (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`).
+  of the real index: the one place the library copies a file in a git directory) ; `add`
+  (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`), `move`
+  (`git mv`) and `update_index` (`--index-info`), each one process for many; and
+  `read_tree` and `write_tree`.
 - `src/git_client/branches.py`: `Git`'s typed branch writes, each one `git branch`
-  (`delete_branches`, `create_branch`, `rename_branch`, `set_upstream`), and
-  `valid_branch_name`, a `git check-ref-format --branch`.
+  (`delete_branches`, `create_branch`, `rename_branch`, `set_upstream`), `set_symbolic_ref`
+  (`git symbolic-ref`), and `valid_branch_name`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,

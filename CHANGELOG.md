@@ -171,9 +171,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   A tool that writes a tree of the worktree through its own `GIT_INDEX_FILE` and `git add`
   can call `snapshot_tree` instead (git-recommit's `worktree_commit`), and one that runs `git
   add` through the raw runners, `add` (git-recommit's `git add --intent-to-add`).
-  git-recommit's session index (`read-tree`, `update-index --index-info`, `write-tree` for
-  each new commit) isn't covered: `write_trees` builds those trees without an index.
 - `git_paths` takes a `timeout`, each of its git processes'.
+- `init` and `clone` (`bare`, `initial_branch`, `object_format`, `separate_git_dir`;
+  `no_checkout`, `filter`), `create_tag` (lightweight, or annotated with `message`),
+  `add_remote` and `set_remote_head`, `set_symbolic_ref`, `move` (`git mv`, many in one
+  process), `update_index` (many `IndexEntry`s in one `update-index --index-info`), and
+  `read_tree` and `write_tree` (each with `env=`, e.g. for a temporary GIT_INDEX_FILE). With
+  them the library's tests run no command of their own for these; git-recommit's session
+  index (`read-tree`, `update-index --index-info`, `write-tree`, `git_recommit/session.py:433`)
+  can use the last three.
 - Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
   README's "Operations in progress" has a table of what each says of each stopped state).
   `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,

@@ -34,6 +34,7 @@ from git_client.branches import (
     create_branch,
     delete_branches,
     rename_branch,
+    set_symbolic_ref,
     set_upstream,
     valid_branch_name,
 )
@@ -94,7 +95,15 @@ from git_client.history import (
     reflogs,
 )
 from git_client.hooks import HookResult, run_hook, stripspace
-from git_client.index import add, snapshot_tree
+from git_client.index import (
+    IndexEntry,
+    add,
+    move,
+    read_tree,
+    snapshot_tree,
+    update_index,
+    write_tree,
+)
 from git_client.merging import Merge, MergeResult, merge_trees
 from git_client.objects import write_commit, write_trees
 from git_client.performance import PerformanceEvent, PerformanceRecorder
@@ -125,10 +134,14 @@ from git_client.remote import (
     FetchStatus,
     RemoteRefs,
     RemoteUrls,
+    add_remote,
     fetch,
     remote_refs,
     remotes,
+    set_remote_head,
 )
+from git_client.repository import clone, init
+from git_client.tags import create_tag
 from git_client.transaction import RefTransaction, ref_transaction
 from git_client.worktree import (
     Changed,
@@ -191,6 +204,7 @@ __all__ = [
     "HookResult",
     "Ignored",
     "InProgress",
+    "IndexEntry",
     "LineChange",
     "Merge",
     "MergeResult",
@@ -239,11 +253,13 @@ __all__ = [
     "WrongTypeError",
     "abort",
     "add",
+    "add_remote",
     "add_worktree",
     "any_commit",
     "blame",
     "changed_paths",
     "cherry_pick",
+    "clone",
     "color_enabled",
     "commit",
     "commits",
@@ -251,6 +267,7 @@ __all__ = [
     "config_values",
     "count",
     "create_branch",
+    "create_tag",
     "decode",
     "delete_branches",
     "encode",
@@ -264,12 +281,14 @@ __all__ = [
     "hash_blob_at",
     "hash_blobs",
     "independent",
+    "init",
     "is_ancestor",
     "line_changes",
     "merge",
     "merge_bases",
     "merge_file",
     "merge_trees",
+    "move",
     "no_operation_in_progress",
     "operations_in_progress",
     "patch_ids",
@@ -277,6 +296,7 @@ __all__ = [
     "printable",
     "prune_worktrees",
     "push",
+    "read_tree",
     "rebase",
     "ref_transaction",
     "reflogs",
@@ -290,6 +310,8 @@ __all__ = [
     "resolve",
     "revert",
     "run_hook",
+    "set_remote_head",
+    "set_symbolic_ref",
     "set_upstream",
     "skip",
     "snapshot_tree",
@@ -298,9 +320,11 @@ __all__ = [
     "switch",
     "toplevel",
     "tree_entries",
+    "update_index",
     "update_refs",
     "valid_branch_name",
     "worktrees",
     "write_commit",
+    "write_tree",
     "write_trees",
 ]
