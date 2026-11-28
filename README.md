@@ -258,13 +258,6 @@ exchange each command starts faster without a terminal: by about 50 µs on Linux
 macOS, where a group of its own keeps Python from using posix_spawn. It suits a tool that runs
 many short commands, whose git starts nothing that could outlive it.
 
-`Git(..., env=...)` adds variables to every process, fixed at construction. For variables that
-change while clients are alive (e.g. what a tool's hooks read, set for one command and shared
-by its clients for other worktrees and its threads), pass `env_source=`, a function returning
-the variables to add: it's called for each process, in the thread that starts it, so each
-process gets the variables as they are then. They go after `env` and before a command's own
-`env`, and a `read_only()` client shares the function.
-
 Git processes start with only their standard streams. Launches close extra inheritable file
 descriptors or handles.
 

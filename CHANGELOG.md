@@ -164,12 +164,6 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
-- `Git(env_source=...)` and `ReadOnlyGit(env_source=...)` take a function returning variables
-  to add to each git process, called for each one (after `env`, before a command's own `env`),
-  and `FakeGit` takes it too. It replaces a subclass that overrides `environment()` to add
-  variables as they change (git-stack's `StackGit`, `git_stack/git_command.py:48`, which
-  reads its `ProcessEnv`): pass `env_source=lambda: process_env.variables`. It's what lets
-  `environment` become private with the other raw runners.
 - `snapshot_tree(git, include_untracked=False)` writes a tree of the working tree as `git
   stash` records it (in a temporary index copied from the real one) and returns its id, and
   `add_intent_to_add(git, paths)` is `git add --intent-to-add` for many paths in one process.

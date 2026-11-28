@@ -790,53 +790,6 @@ def test_env_is_added_to_each_commands_environment(repo: Git) -> None:
     assert client.run("log", "-2", "--format=%an") == "Command\nClient"
 
 
-def test_env_source_is_asked_for_each_process_between_env_and_the_commands_env(repo: Git) -> None:
-    variables = {"GIT_AUTHOR_NAME": "Source", "GIT_COMMITTER_NAME": "Source"}
-    asked: list[None] = []
-
-    def source() -> dict[str, str]:
-        asked.append(None)
-        return dict(variables)
-
-    client = Git(
-        repo.directory,
-        env={"GIT_AUTHOR_NAME": "Client", "GIT_AUTHOR_EMAIL": "client@example.com"},
-        env_source=source,
-    )
-
-    client.run("commit", "--quiet", "--allow-empty", "-m", "first")
-    variables["GIT_AUTHOR_NAME"] = "Later"  # read afresh by the next process
-    client.run("commit", "--quiet", "--allow-empty", "-m", "second")
-    client.run(
-        "commit", "--quiet", "--allow-empty", "-m", "third", env={"GIT_AUTHOR_NAME": "Command"}
-    )
-
-    assert client.run("log", "-3", "--format=%an <%ae>") == (
-        "Command <client@example.com>\nLater <client@example.com>\nSource <client@example.com>"
-    )
-    assert len(asked) >= 3
-
-
-def test_env_source_reaches_reads_and_a_read_only_client(repo: Git) -> None:
-    client = Git(repo.directory, env_source=lambda: {"GIT_AUTHOR_NAME": "Source"})
-    for reader in (
-        client,
-        client.read_only(),
-        ReadOnlyGit(repo.directory, env_source=client.env_source),
-    ):
-        ident = reader.var("GIT_AUTHOR_IDENT")
-        assert ident is not None
-        assert ident.startswith("Source ")
-
-
-def test_env_source_is_not_cached_across_changes_of_what_it_returns(repo: Git) -> None:
-    value = {"GIT_AUTHOR_NAME": "One"}
-    client = Git(repo.directory, env_source=lambda: value)
-    assert client.run("var", "GIT_AUTHOR_IDENT").startswith("One ")
-    value = {"GIT_AUTHOR_NAME": "Two"}
-    assert client.run("var", "GIT_AUTHOR_IDENT").startswith("Two ")
-
-
 def test_each_command_gets_the_environment_as_it_is_then(
     repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
