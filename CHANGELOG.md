@@ -142,6 +142,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   tip`) and its `_split_diff` and `_patch_parts` parsers (`diff.py:198-253`) become
   `patches(git, [(base, tip)], renames=...)`, each `FilePatch` giving its entry, whether it's
   binary (`added is None`) and the lines its hunk parser reads.
+- `blame(git, requests)` says which commit each line of a file came from: for each
+  `BlameRequest(path, end, start=None, *, reverse=False, ignore_revs_file=None)`, a
+  `BlameLine` per line (its number, commit, number and path in that commit, content as bytes,
+  `boundary`, and the commit and path before it), from one `git blame --porcelain --root` each
+  (git blames one file per process), after `cdup()`, the path being from the top. Only
+  `ignore_revs_file`'s commits are passed over, never `blame.ignoreRevsFile`'s. git-recommit's
+  `_blame` (`git_recommit/oldcommits.py:204-209`: `blame --porcelain --ignore-revs-file=
+  [--reverse] span -- cdup+path` and its `BLAME_ENTRY` regex, twice per touched text file)
+  becomes `blame(git, [BlameRequest(path, tip, start=None if root else base,
+  reverse=reverse)])`, mapping `line.line` to `line.commit`; both of a file's requests can go
+  in one call. `--root` changes only `boundary` (a root commit isn't one), which it doesn't read.
 - `write_trees(git, trees, *, missing=False)` writes many trees, each a list of `TreeEntry`s
   (one name each, in any order), with one `git mktree -z --batch`, and `write_commit(git, tree,
   parents, message, *, author=None, committer=None, sign=False)` a commit with one `git

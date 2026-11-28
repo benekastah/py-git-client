@@ -429,6 +429,40 @@ tree_entries(reader, "main", ["README.md", "src/"])
 A name that names nothing raises `UnknownRevisionError`, and one of a blob `WrongTypeError`. A
 `FakeGit` test responds to `["ls-tree", "-z", "--full-tree"]` with git's output.
 
+### Blame
+
+`blame` says which commit each line of a file came from, with `git blame --porcelain`, one
+process for each file (git blames one at a time), after `cdup()`:
+
+```python
+from git_client import BlameRequest, ReadOnlyGit, blame
+
+reader = ReadOnlyGit("path/to/repo")
+lines, since = blame(
+    reader,
+    [
+        BlameRequest("README.md", "main"),  # a path from the top, in a revision
+        # In a range, start..end; a line older than start is start's, a boundary.
+        BlameRequest("README.md", "main", start="a"),
+    ],
+)
+for line in lines:  # one for each line of the file, in order
+    line.line, line.commit, line.boundary  # 1 for the first; the commit it's blamed on
+    line.original_line, line.path  # its number and path in that commit (renames followed)
+    line.previous_commit, line.previous_path  # the commit before it git looked in, or None
+    line.content  # bytes, without its newline
+# With reverse=True (which needs a start, an ancestor of end), each line of the file in start
+# is blamed on the last commit up to end that has it.
+```
+
+Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
+client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
+boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
+for. A revision that's empty or starts with "-" (blame has no `--end-of-options`), an empty
+path, or `reverse` with no start raise ValueError; a revision that names nothing,
+`UnknownRevisionError`. A `FakeGit` test responds to `["blame", "--porcelain"]` with git's
+output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass can override `cdup`.
+
 ### Writing trees and commits
 
 `write_trees` writes many trees from their entries with one `git mktree -z --batch`, and

@@ -24,6 +24,7 @@ from git_client.batch import (
     refs,
     update_refs,
 )
+from git_client.blame import BlameLine, BlameRequest, blame
 from git_client.branches import (
     DeletedBranches,
     create_branch,
@@ -140,6 +141,8 @@ from git_client.worktree import (
 __all__ = [
     "CLIENT_TIMEOUT",
     "Arg",
+    "BlameLine",
+    "BlameRequest",
     "CatFile",
     "ChangeStatus",
     "Changed",
@@ -213,6 +216,7 @@ __all__ = [
     "abort",
     "add_worktree",
     "any_commit",
+    "blame",
     "changed_paths",
     "cherry_pick",
     "color_enabled",
