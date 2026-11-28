@@ -210,7 +210,7 @@ class OperationInProgressError(GitError):
     `--continue` or `--abort` it. `operation` is the one git names. A refusal for unmerged
     paths alone is an UnmergedPathsError. Also raised by `no_operation_in_progress`, from
     what `git status` says: `operation` given, no exit status, and a message of its own
-    ("a rebase is in progress"), not a failure's.
+    ("a rebase is in progress", "an am is in progress"), not a failure's.
 
     Not every write refuses: see the README's "Porcelain writes" for which do, and when."""
 
@@ -223,7 +223,9 @@ class OperationInProgressError(GitError):
         *,
         operation: Operation | None = None,
     ) -> None:
-        message = None if operation is None or stderr else f"a {operation} is in progress"
+        message = None
+        if operation is not None and not stderr:
+            message = f"{'an' if operation == 'am' else 'a'} {operation} is in progress"
         super().__init__(args, returncode, stderr, stdout, message=message)
         if operation is None:
             said = _IN_PROGRESS.search(stderr)

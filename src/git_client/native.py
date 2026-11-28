@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from git_client.errors import GitError
 from git_client.performance import note_backend_read
 
 _OBJECT_NAME = re.compile(r"([0-9a-fA-F]{40})(?:\^\{(blob|commit|tag|tree)\})?")
@@ -130,16 +131,20 @@ def read_local_object(
         return None
 
 
-# What makes git -C <directory> find another repository (or worktree) than libgit2 would
-# discover from the directory: repository_state refuses them rather than answer for another.
-_DISCOVERY_OVERRIDES = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"}
+# What makes git -C <directory> find another worktree's state than libgit2 would discover from
+# the directory (GIT_DIR, which names the repository, is read instead): repository_state
+# refuses them rather than answer for another.
+_DISCOVERY_OVERRIDES = {"GIT_COMMON_DIR", "GIT_WORK_TREE"}
 
 
 def read_repository_state(directory: str, env: Mapping[str, str | bytes]) -> str | None:
     """The name of libgit2's `git_repository_state` (pygit2's `RepositoryState`, e.g.
-    "MERGE") for the repository git -C `directory` finds (a linked worktree's own), or None if
-    there's none. Raises ValueError if the environment names a repository (GIT_DIR, ...), which
-    git would read and libgit2 wouldn't."""
+    "MERGE") for the repository git -C `directory` finds (a linked worktree's own), or the
+    one GIT_DIR names (a relative one from `directory`, as git reads it), or None if there's
+    none. Raises ValueError if the environment names a common directory or work tree
+    (GIT_COMMON_DIR, GIT_WORK_TREE), which git would read and libgit2 wouldn't, and GitError
+    if libgit2 can't open the repository (a reftable or SHA-256 one, which it doesn't
+    support)."""
     if overrides := sorted(_DISCOVERY_OVERRIDES & {*os.environ, *env}):
         raise ValueError(f"libgit2 can't read the repository {', '.join(overrides)} names")
     import pygit2  # as in read_local_object
@@ -151,8 +156,22 @@ def read_repository_state(directory: str, env: Mapping[str, str | bytes]) -> str
         return None
     note_backend_read()
     # The client's own environment first, as git gets it.
-    ceilings = env.get("GIT_CEILING_DIRECTORIES", os.environ.get("GIT_CEILING_DIRECTORIES", ""))
-    path = pygit2.discover_repository(directory, False, os.fsdecode(ceilings))
-    if path is None:
-        return None
-    return pygit2.Repository(path).state().name
+    git_dir = env.get("GIT_DIR", os.environ.get("GIT_DIR"))
+    try:
+        if git_dir is not None:
+            path = os.path.join(directory, os.fsdecode(git_dir))
+        else:
+            ceilings = env.get(
+                "GIT_CEILING_DIRECTORIES", os.environ.get("GIT_CEILING_DIRECTORIES", "")
+            )
+            path = pygit2.discover_repository(directory, False, os.fsdecode(ceilings))
+            if path is None:
+                return None
+        return pygit2.Repository(path).state().name
+    except (pygit2.GitError, pygit2.InvalidError) as error:
+        raise GitError(
+            ("repository_state",),
+            None,
+            str(error),
+            message=f"libgit2 can't read this repository: {error}",
+        ) from error

@@ -1052,8 +1052,12 @@ continue).
 
 So where those gaps don't matter, `repository_state` costs nothing; where they do (e.g. after a
 cherry-pick of several commits that failed), `operations_in_progress` is the one git agrees
-with. `repository_state` raises ValueError if GIT_DIR, GIT_COMMON_DIR or GIT_WORK_TREE is set
-(in the environment, or the client's), which would point git elsewhere than libgit2.
+with. `repository_state` reads the repository GIT_DIR names, as git does (a relative one from the
+client's directory), and raises ValueError if GIT_COMMON_DIR or GIT_WORK_TREE is set (in the
+environment, or the client's), which would point git elsewhere than libgit2. It raises
+`GitError` for a repository libgit2 can't open (reftable or SHA-256), where `operations_in_progress`
+works. It reads the repository on disk even for a `FakeGit`, which fakes git's output alone:
+give the `FakeGit` the directory of a real one.
 `operations_in_progress` raises `GitError` for a line of git's that says something is in
 progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to `["-c",
 "status.displayCommentPrefix=false"]` (the start of its arguments) with git's output, e.g. `"On

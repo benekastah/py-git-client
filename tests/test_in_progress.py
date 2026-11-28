@@ -197,7 +197,8 @@ def test_no_operation_in_progress_names_the_first(
     with pytest.raises(OperationInProgressError) as raised:
         no_operation_in_progress(stopped(worktree))
     assert raised.value.operation == operation
-    assert str(raised.value) == f"a {operation} is in progress"
+    article = "an" if operation == "am" else "a"
+    assert str(raised.value) == f"{article} {operation} is in progress"
     copied = pickle.loads(pickle.dumps(raised.value))  # as from a worker process
     assert (copied.operation, str(copied)) == (operation, str(raised.value))
 
@@ -269,17 +270,89 @@ def test_a_file_or_a_missing_directory_is_no_repository(
 
 
 @pytest.mark.parametrize("in_client", [False, True])
-def test_repository_state_refuses_a_repository_the_environment_names(
-    stopped: Callable[[str], ReadOnlyGit], monkeypatch: pytest.MonkeyPatch, in_client: bool
+@pytest.mark.parametrize("relative", [False, True])
+def test_repository_state_reads_the_git_dir_the_environment_names(
+    stopped: Callable[[str], ReadOnlyGit],
+    monkeypatch: pytest.MonkeyPatch,
+    in_client: bool,
+    relative: bool,
 ) -> None:
-    other = os.path.join(stopped("merging").directory, ".git")
+    # As in a hook or a `!` alias run from a linked worktree: git exports GIT_DIR, and a
+    # relative one is relative to the directory git -C changed to.
+    repo = Path(stopped("repo").directory)
+    other = repo / ".git" / "worktrees" / "merging"
+    value = os.path.relpath(other, repo) if relative else str(other)
     if in_client:
-        git = ReadOnlyGit(stopped("repo").directory, env={"GIT_DIR": other})
+        git = ReadOnlyGit(repo, env={"GIT_DIR": value})
     else:
-        monkeypatch.setenv("GIT_DIR", other)
+        monkeypatch.setenv("GIT_DIR", value)
         git = stopped("repo")
-    with pytest.raises(ValueError, match="GIT_DIR"):
+    assert operations_in_progress(git) == {"merge"}
+    assert repository_state(git) == State.MERGE
+
+
+@pytest.mark.parametrize("name", ["GIT_COMMON_DIR", "GIT_WORK_TREE"])
+def test_repository_state_refuses_a_repository_the_environment_otherwise_names(
+    stopped: Callable[[str], ReadOnlyGit], name: str
+) -> None:
+    git = ReadOnlyGit(stopped("repo").directory, env={name: stopped("merging").directory})
+    with pytest.raises(ValueError, match=name):
         repository_state(git)
+
+
+@pytest.mark.parametrize(
+    "init",
+    [
+        pytest.param(["--object-format=sha256"], id="sha256"),
+        pytest.param(["--ref-format=reftable"], marks=pytest.mark.needs_git(2, 45), id="reftable"),
+    ],
+)
+def test_a_repository_libgit2_cannot_open_raises_a_git_error(
+    tmp_path: Path, init: list[str]
+) -> None:
+    Git(tmp_path).run("init", "--quiet", *init, "other")
+    git = ReadOnlyGit(tmp_path / "other")
+    assert operations_in_progress(git) == set()
+    with pytest.raises(GitError, match="libgit2 can't read this repository") as raised:
+        repository_state(git)
+    assert type(raised.value) is GitError
+
+
+def test_status_short_and_branch_do_not_change_what_git_status_says(
+    stopped: Callable[[str], ReadOnlyGit],
+) -> None:
+    env = {
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "status.short",
+        "GIT_CONFIG_VALUE_0": "true",
+        "GIT_CONFIG_KEY_1": "status.branch",
+        "GIT_CONFIG_VALUE_1": "true",
+    }
+    for worktree, _, operations in STATES:
+        git = ReadOnlyGit(stopped(worktree).directory, env=env)
+        assert operations_in_progress(git) == operations, worktree
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("HEAD detached at 1234abc\nnothing to commit\n", set[InProgress]()),
+        (
+            "HEAD detached from 1234abc\nYou are currently splitting a commit during a rebase.\n",
+            {"rebase"},
+        ),
+        (
+            "Not currently on any branch.\nYou are currently editing a commit while rebasing.\n",
+            {"rebase"},
+        ),
+    ],
+)
+def test_git_status_of_a_detached_head_and_a_stopped_rebase(
+    stdout: str, expected: set[InProgress]
+) -> None:
+    git = FakeGit()
+    git.respond(["-c", "status.displayCommentPrefix=false"], stdout=stdout)
+    assert operations_in_progress(git) == expected
 
 
 def test_fake_git_answers_with_git_statuss_lines() -> None:

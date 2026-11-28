@@ -286,9 +286,11 @@ class RepositoryState(Enum):
 @record_read("git")
 def repository_state(git: ReadOnlyGit) -> RepositoryState:
     """What the client's worktree (a linked worktree's own; NONE in a bare repository) is in
-    the middle of, as libgit2 reads it, in-process: no git starts. Raises ValueError if the
-    environment names a repository (GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE), and
-    NotARepositoryError if there's none.
+    the middle of, as libgit2 reads it, in-process: no git starts. Reads the repository
+    GIT_DIR names, if the environment does; raises ValueError if it names a common directory
+    or work tree (GIT_COMMON_DIR, GIT_WORK_TREE), GitError if libgit2 can't open the
+    repository (reftable or SHA-256), and NotARepositoryError if there's none. Not faked by
+    FakeGit: it reads the repository on disk, so give the FakeGit a real one's directory.
 
     libgit2 sees a cherry-pick or revert only while CHERRY_PICK_HEAD or REVERT_HEAD exists, so
     it says NONE for one of several commits that stopped before changing anything (a file in
@@ -326,6 +328,7 @@ _STATUS = (
     "status.submoduleSummary=false",
     "--no-optional-locks",
     "status",
+    "--long",
     "--untracked-files=no",
     "--no-renames",
     "--ignore-submodules=all",
@@ -375,7 +378,10 @@ def operations_in_progress(
     lines = decode(read_output(git, *_STATUS, timeout=timeout)).splitlines()
     if not lines or not _STATUS_HEAD.match(lines[0]):
         raise GitError(
-            _STATUS, 0, f"git status began {lines[0] if lines else ''!r}, not with where HEAD is"
+            _STATUS,
+            0,
+            "",
+            message=f"git status began {lines[0] if lines else ''!r}, not with where HEAD is",
         )
     found: set[InProgress] = set()
     # Paths and commit subjects are indented: only git's own lines start a line.
@@ -386,7 +392,9 @@ def operations_in_progress(
         if said:
             found |= said
         elif _SAYS_IN_PROGRESS.search(line) and not line[:1].isspace():
-            raise GitError(_STATUS, 0, f"git status said {line!r}, of no operation it knows")
+            raise GitError(
+                _STATUS, 0, "", message=f"git status said {line!r}, of no operation it knows"
+            )
     return frozenset(found)
 
 
