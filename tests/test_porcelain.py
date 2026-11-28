@@ -15,6 +15,7 @@ from git_client import (
     EmptyCherryPickError,
     Git,
     GitError,
+    Operation,
     OperationInProgressError,
     UnknownRevisionError,
     UnmergedPathsError,
@@ -888,7 +889,7 @@ def applying_mail(git: Git) -> None:
 
 
 # Each a state, a write git refuses in it, and the operation its message names.
-IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], str]] = [
+IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], Operation]] = [
     # "You have not concluded your merge (MERGE_HEAD exists)." and its cherry-pick's.
     (merged, lambda git: merge(git, "c"), "merge"),
     (cherry_picked, lambda git: merge(git, "c"), "cherry-pick"),
@@ -918,7 +919,7 @@ def test_a_write_during_another_operation_raises_operation_in_progress(
     repo: Git,
     state: Callable[[Git], None],
     write: Callable[[Git], CommandOutput],
-    operation: str,
+    operation: Operation,
 ) -> None:
     state(repo)
 

@@ -800,9 +800,9 @@ partway by an untracked file) is a plain `GitError`, the operation still in prog
 `abort` and `skip` with nothing to abort or skip raise a plain `GitError`.
 
 A write git refuses to start because an earlier merge, cherry-pick, revert, rebase or `git am`
-hasn't finished (exit status 128) raises `OperationInProgressError`, whose `operation` is the
-one git names: `"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"` or `"am"`,
-for the tool to tell the user to `--continue` or `--abort` it. A write refused for unmerged
+hasn't finished (exit status 128) raises `OperationInProgressError`, whose `operation` (an
+`Operation`) is the one git names: `"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"` or
+`"am"`, for the tool to tell the user to `--continue` or `--abort` it. A write refused for unmerged
 paths (exit status 128) raises `UnmergedPathsError` instead: a stopped operation leaves them,
 but so does something that's no operation (e.g. `git stash pop`'s conflict), so there may be
 nothing to continue or abort, only paths to resolve and add, or reset. A tool can attempt the

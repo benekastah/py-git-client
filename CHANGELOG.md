@@ -487,8 +487,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   refname 'main' is ambiguous." (#53).
 - `ObjectType`, the types `CatFile.read` takes, exported from `git_client` (#50).
 - `OperationInProgressError`, a `GitError` for a command git refuses to start because a merge,
-  cherry-pick, revert, rebase or `git am` hasn't finished, its `operation` the one
-  git names (`"merge"`, `"cherry-pick"`, `"revert"`, `"rebase"` or `"am"`); and
+  cherry-pick, revert, rebase or `git am` hasn't finished, its `operation` (an `Operation`,
+  exported from `git_client`) the one git names (`"merge"`, `"cherry-pick"`, `"revert"`,
+  `"rebase"` or `"am"`); and
   `UnmergedPathsError`, a `GitError` for one git refuses because the index has unmerged paths,
   which `git stash pop`'s conflict leaves too, with no operation to continue or abort: a tool
   doesn't tell the user to `--continue` or `--abort` for it. Raised from what git says, so not
