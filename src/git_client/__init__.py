@@ -3,8 +3,10 @@ cat-file, and batched reads and writes."""
 
 from git_client.ancestry import fork_point, independent, is_ancestor, merge_base, merge_bases
 from git_client.batch import (
+    CommitPatches,
     ConfigType,
     ConfigValue,
+    DiffPatch,
     Head,
     Ref,
     RefUpdate,
@@ -147,6 +149,7 @@ __all__ = [
     "Changed",
     "CommandOutput",
     "Commit",
+    "CommitPatches",
     "ConfigChange",
     "ConfigLockedError",
     "ConfigResult",
@@ -158,6 +161,7 @@ __all__ = [
     "CorruptObjectError",
     "DeletedBranches",
     "Diff",
+    "DiffPatch",
     "EmptyCherryPickError",
     "EnvValue",
     "FetchRef",

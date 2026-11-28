@@ -12,10 +12,10 @@ from git_client.client import (
     CLIENT_TIMEOUT,
     DIR_QUESTIONS,
     Arg,
-    EnvValue,
     Git,
     LinesUnfit,
     ReadOnlyGit,
+    Timeout,
     ask_where,
     ask_where_alone,
     asking,
@@ -34,35 +34,48 @@ from git_client.client import (
     where_command,
     where_questions,
 )
+from git_client.diffs import Diff, diff_tree_lines
 from git_client.errors import GitError, UnknownRevisionError, WrongTypeError
+from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
 
-# What patch_ids gives every command, against the user's config, which would drop patches
-# (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color, an external
-# diff, textconv, diff.noprefix, diff.submodule, diff.renames, diff.context,
-# diff.interHunkContext, diff.algorithm), and so that `diff-tree -p`, which reads none of that
-# config, gives what `log -p` and `diff` give by default.
+# What patch_ids gives each `log -p` and `diff-tree -p`, against the user's config, which would
+# drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
+# textconv, diff.submodule, diff.renames, diff.interHunkContext, diff.algorithm), and so that
+# diff-tree, which reads none of that config, gives what `log -p` gives by default. Each spec's
+# context and prefixes come after.
 _PATCH_SETTINGS = (
+    "-p",
     "-M",
-    "-U3",
     "--inter-hunk-context=0",
     "--diff-algorithm=myers",
     "--no-color",
-    "--no-ext-diff",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
     "--no-relative",
     "--ignore-submodules=none",
     "--submodule=short",
     "--no-textconv",
+    # Each binary file's whole ids, which patch-id reads for its change, not as many digits
+    # as core.abbrev (or the repository's size) says.
+    "--full-index",
 )
 
-# The commands that print commits, and what patch_ids gives them besides: no gpg run on each
-# (log.showSignature), each commit's full id at the start of a line, where patch-id looks for
-# it (log.abbrevCommit, format.pretty), and a root commit's patch (log.showRoot). `git diff`
-# takes none of these.
-_SHOWING_COMMITS = {"log", "show"}
-_COMMIT_SETTINGS = ("--no-show-signature", "--no-abbrev-commit", "--pretty=medium", "--root")
+# What git gets before `log` and `diff-tree`: each path in a patch as git quotes it by default,
+# not as core.quotePath says, which changes the id of a path's patch.
+_QUOTE_PATHS = ("-c", "core.quotePath=true")
+
+# What `log -p` gets besides: no gpg run on each commit (log.showSignature), each commit's full
+# id at the start of a line, where patch-id looks for it (log.abbrevCommit, format.pretty), a
+# root commit's patch (log.showRoot), and the walk Revisions means, as rev-list walks it: not
+# following a single path's renames (log.follow), and authors as the commits record them
+# (log.mailmap).
+_LOG_SETTINGS = (
+    "--no-show-signature",
+    "--no-abbrev-commit",
+    "--pretty=medium",
+    "--root",
+    "--no-follow",
+    "--no-use-mailmap",
+)
 
 # The highest exit status of `git merge-file` that counts conflicts (git holds the count to
 # it); above it, git failed.
@@ -590,74 +603,162 @@ def _moved_by_config(name: str) -> bool:
     return name == "hooks" or name.startswith("hooks/")
 
 
-def patch_ids(
-    git: Git, *commands: Sequence[str], paths_from_top: bool = False
-) -> list[list[tuple[str, str]]]:
-    """For each command (git's arguments for one that prints patches, e.g. `["log", "-p",
-    "main..topic"]`, `["diff-tree", "-p", "a", "b"]` or `["diff", "a", "b"]`), the (patch id,
-    commit) of each patch it prints, in order, as `git patch-id --stable` gives them. A diff's
-    commit is all zeros. Each command runs as it's given, with the options below added: so
-    patch_ids takes a Git, and raises TypeError, running nothing, for a ReadOnlyGit (e.g. a
-    Git's `read_only()`), which has no public way to run a command of the caller's. Whatever
-    the user's config says, each command shows changes in the whole repository (not only
-    under `git.directory`, as diff.relative would) and in every submodule (each as the commit
-    it moves from and to, as diff.submodule's default shows it), none through a textconv,
-    with git's usual a/ and b/ prefixes, renames, 3 lines of context (and none more between
-    hunks) and the myers algorithm, and checks no signatures; and `log` and `show` print each
-    commit's full id, as patch-id needs (a command's own `--format` still wins), and a root
-    commit's patch too.
+@dataclass(frozen=True)
+class CommitPatches:
+    """The patch of each commit `revisions` walks, newest first, as `git log -p` prints them
+    (none for a merge, as git shows none by default; a root commit's against nothing).
 
-    Paths after `--` are pathspecs, relative to `git.directory`. With `paths_from_top`, each
-    is instead a path from the top of the worktree, as git reports one (e.g. `git diff
-    --name-only`), taken as it is, even if it holds `*` or `:`: patch_ids marks each
-    `:(top,literal)`, and runs that command with GIT_LITERAL_PATHSPECS=0, which would
-    otherwise take the mark as part of the name, and GIT_ICASE_PATHSPECS=0, which would
-    otherwise have a path also match one that differs from it only in case.
-
-    Each command runs, but one `git patch-id` reads them all: after each command's output
-    comes a patch of ours, whose commit (1, 2, ...) can't be a real one's, marking its end.
+    - `reverse`: each patch undone (`-R`), which has the id of a commit reverting it.
+    - `full_diff`: with `revisions.paths`, each commit's whole patch, not only those paths'
+      (`--full-diff`).
+    - `context`: lines of context around each change (`-U`), which are part of the id: with
+      0, a revert made after another commit changed the lines around has the id of the
+      reversed patch all the same. Raises ValueError below 0.
     """
-    # Clearer than the AttributeError for run, after object_id_length() may have run git.
-    if not isinstance(git, Git):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError("patch_ids takes a Git, not a ReadOnlyGit")
-    if not commands:
+
+    revisions: Revisions
+    reverse: bool = False
+    full_diff: bool = False
+    context: int = 3
+
+    def __post_init__(self) -> None:
+        _check_context(self.context)
+
+
+@dataclass(frozen=True)
+class DiffPatch:
+    """The patch of a diff (see `Diff`: a commit, against its parent, or a pair, (old, new),
+    of commits or trees), as `git diff-tree -p` prints it (none for a merge, or a diff that
+    changes nothing). `reverse` and `context` are CommitPatches'; a pair's reverse is the
+    pair swapped. Raises ValueError below 0."""
+
+    diff: Diff
+    reverse: bool = False
+    context: int = 3
+
+    def __post_init__(self) -> None:
+        _check_context(self.context)
+
+
+def _check_context(context: int) -> None:
+    """Raises ValueError for a count of context lines git can't take."""
+    if context < 0:
+        raise ValueError(f"context is a count of lines, not {context}")
+
+
+def _diff_settings(reverse: bool, context: int) -> tuple[str, ...]:
+    """What each patch_ids command gets for a spec's `reverse` and `context`. With -R, git
+    swaps the prefixes too: given swapped, a reversed patch names its files as a revert's
+    does, so the two have the same id."""
+    prefixes = ("b/", "a/") if reverse else ("a/", "b/")
+    return (
+        *_PATCH_SETTINGS,
+        f"-U{context}",
+        f"--src-prefix={prefixes[0]}",
+        f"--dst-prefix={prefixes[1]}",
+        *(["-R"] if reverse else []),
+    )
+
+
+@record_read("git")
+def patch_ids(
+    git: ReadOnlyGit,
+    specs: Sequence[CommitPatches | DiffPatch],
+    *,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[list[tuple[str, str]]]:
+    """For each of `specs`, the (patch id, commit) of each of its patches, in order, as `git
+    patch-id --stable` gives them: a CommitPatches' commits, a commit's DiffPatch the commit,
+    and a pair's all zeros.
+
+    Whatever the user's config says, each patch shows changes in the whole repository and in
+    every submodule (each as the commit it moves from and to), none through a textconv, with
+    git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and none more
+    between hunks) and the myers algorithm: the ids `git log -p | git patch-id --stable` gives
+    with git's default config. A walk is as `commits` walks the Revisions, checking no
+    signatures.
+
+    One `git log -p` for each CommitPatches, one `git diff-tree -p --stdin` for the DiffPatches
+    (one for each `reverse` and `context` among them), after a CatFile resolves their names
+    (raising as `changed_paths` does), and one `git patch-id` for all, each within `timeout`.
+    After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
+    one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
+    """
+    if not specs:
         return []
     length = git.object_id_length()
-    patches: list[str] = []
-    for i, (command, *rest) in enumerate(commands, 1):
-        if command == "diff":
-            # Without a commit line, patch-id would take the diff as part of the marker
-            # before it.
-            patches.append(f"commit {'0' * length}")
-        settings = (
-            (*_PATCH_SETTINGS, *_COMMIT_SETTINGS)
-            if command in _SHOWING_COMMITS
-            else _PATCH_SETTINGS
-        )
-        env: dict[str, EnvValue] = {}
-        if paths_from_top and "--" in rest:
-            paths = rest.index("--") + 1
-            rest = [*rest[:paths], *(f":(top,literal){path}" for path in rest[paths:])]
-            # Which would take the marks as part of each name; `literal` does its work.
-            env["GIT_LITERAL_PATHSPECS"] = "0"
-            # Which would make `literal` match case-insensitively, taking in other files.
-            env["GIT_ICASE_PATHSPECS"] = "0"
-        patches.append(git.run(command, *settings, *rest, env=env))
-        patches.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}")
+    diffs = [spec for spec in specs if isinstance(spec, DiffPatch)]
+    # Each DiffPatch's patches, in order, after a line naming its commit.
+    diff_patches = iter(_diff_patches(git, diffs, length, timeout))
+    pieces: list[bytes] = []
+    for i, spec in enumerate(specs, 1):
+        if isinstance(spec, DiffPatch):
+            pieces.append(next(diff_patches))
+        else:
+            walk, input, env = walk_arguments(spec.revisions)
+            settings = _diff_settings(spec.reverse, spec.context)
+            full_diff = ["--full-diff"] if spec.full_diff else []
+            log = (*_QUOTE_PATHS, "log", *settings, *_LOG_SETTINGS, *full_diff, *walk)
+            pieces.append(read_output(git, *log, input=input, env=env, timeout=timeout))
+        pieces.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}".encode())
+    args = ("patch-id", "--stable")
+    output = decode(read_output(git, *args, input=b"".join(pieces), timeout=timeout))
     results: list[list[tuple[str, str]]] = [[]]
-    for line in git.run("patch-id", "--stable", input="\n".join(patches) + "\n").splitlines():
-        patch_id, commit = line.split()
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            raise GitError(args, 0, f"printed what it doesn't document: {line!r}")
+        patch_id, commit = fields
         if commit == f"{len(results):0{length}x}":
             results.append([])
         else:
             results[-1].append((patch_id, commit))
-    if len(results) != len(commands) + 1:
-        raise GitError(
-            ["patch-id", "--stable"],
-            0,
-            f"printed {len(results) - 1} end markers for {len(commands)}",
-        )
+    if len(results) != len(specs) + 1:
+        raise GitError(args, 0, f"printed {len(results) - 1} end markers for {len(specs)}")
     return results[:-1]
+
+
+def _diff_patches(
+    git: ReadOnlyGit, specs: list[DiffPatch], length: int, timeout: Timeout
+) -> list[bytes]:
+    """Each spec's patches, as patch_ids reads them: after a line naming the commit (a pair's
+    all zeros), what diff-tree printed for it."""
+    lines = diff_tree_lines(git, [spec.diff for spec in specs]) if specs else []
+    groups: dict[tuple[bool, int], list[int]] = {}
+    for i, spec in enumerate(specs):
+        groups.setdefault((spec.reverse, spec.context), []).append(i)
+    patches = [b""] * len(specs)
+    for (reverse, context), group in groups.items():
+        args = (*_QUOTE_PATHS, "diff-tree", "--stdin", "--root", "--always")
+        args += _diff_settings(reverse, context)
+        input = b"".join(lines[i] + b"\n" for i in group)
+        output = read_output(git, *args, input=input, timeout=timeout)
+        # Each diff's header is its line (see diff_tree_lines), with a newline.
+        headers = [lines[i] + b"\n" for i in group]
+        for i, patch in zip(group, _split_at(output, headers, args), strict=True):
+            commit = decode(lines[i]) if isinstance(specs[i].diff, str) else "0" * length
+            patches[i] = f"commit {commit}\n".encode() + patch
+    return patches
+
+
+def _split_at(output: bytes, headers: list[bytes], args: Sequence[str]) -> list[bytes]:
+    """What comes after each of `headers` in `output`, up to the next, where each starts a line
+    (as no line of a patch can be one: each starts with a space, a +, a -, or a word). Raises
+    GitError where one isn't."""
+    found: list[bytes] = []
+    at = 0
+    for i, header in enumerate(headers):
+        if not output.startswith(header, at):
+            raise GitError(args, 0, f"diff-tree printed no {header!r} at {output[at:][:100]!r}")
+        start = at + len(header)
+        if i + 1 == len(headers):
+            at = len(output)
+        else:
+            # The next header's line, looked for from the newline ending this one, for a diff
+            # that printed nothing. If it isn't there, the next check fails, at the end.
+            at = output.find(b"\n" + headers[i + 1], start - 1) + 1 or len(output)
+        found.append(output[start:at])
+    return found
 
 
 def hash_blobs(git: Git, contents: Sequence[bytes]) -> list[str]:

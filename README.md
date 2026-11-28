@@ -13,10 +13,10 @@ what git-stack, git-recommit and move-forward share for that:
   upstream).
 - **Batched reads and writes**, each one process: every config entry (`config`), refs with
   their upstreams, symbolic refs, HEAD and typed tracking fields (`refs`), patch ids for many
-  commands (`patch_ids`), where git keeps many files in the git directory (`git_paths`), the
-  git directory and the common one (`git_dir`, `git_common_dir`), blobs as they are
-  (`hash_blobs`), and ref updates in one transaction (`update_refs`; `ref_transaction` to
-  prepare them, then commit or abort).
+  walks and diffs (`patch_ids`, one `git patch-id` for all), where git keeps many files in the
+  git directory (`git_paths`), the git directory and the common one (`git_dir`,
+  `git_common_dir`), blobs as they are (`hash_blobs`), and ref updates in one transaction
+  (`update_refs`; `ref_transaction` to prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
   (`remote_refs`), and the URLs git fetches it from and pushes it to (`remote_urls`).
 - **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
@@ -413,6 +413,45 @@ tree_entries(reader, "main", ["README.md", "src/"])
 
 A name that names nothing raises `UnknownRevisionError`, and one of a blob `WrongTypeError`. A
 `FakeGit` test responds to `["ls-tree", "-z", "--full-tree"]` with git's output.
+
+### Patch ids
+
+`patch_ids` gives the patch id (`git patch-id --stable`) of each patch of many specs, a
+`CommitPatches` (each commit a `Revisions` walks, from one `git log -p` each) or a `DiffPatch`
+(a `Diff`, all of them from one `git diff-tree -p --stdin`, after a `CatFile` resolves their
+names), with one `git patch-id` for all. Two patches with the same id make the same change, as
+`git cherry` sees it:
+
+```python
+from git_client import CommitPatches, DiffPatch, ReadOnlyGit, Revisions, patch_ids
+
+reader = ReadOnlyGit("path/to/repo")
+landed, squashed, reverted = patch_ids(
+    reader,
+    [
+        # main's commits that branch a doesn't have, newest first, only those changing these
+        # paths (from the top, literally), but each with its whole patch.
+        CommitPatches(Revisions("main", "a", merges=False, paths=["src"]), full_diff=True),
+        DiffPatch(("main", "a")),  # a pair (old, new) of commits or trees; or a commit
+        # Each of a's commits undone, with the id of a commit reverting it; with no context,
+        # even one made after the lines around it changed.
+        CommitPatches(Revisions("a", "main"), reverse=True, context=0),
+    ],
+)
+for patch_id, commit in landed:  # a CommitPatches' commits; a commit's DiffPatch the commit
+    ...
+for patch_id, zeros in squashed:  # a pair's commit is all zeros; [] if it changes nothing
+    ...
+```
+
+Whatever the user's config says, every patch covers the whole repository and every submodule
+(each as the commits it moves between), with git's usual `a/` and `b/` prefixes, renames, the
+context asked for (3 lines by default, and none more between hunks), the myers algorithm and no
+textconv, and a walk is the one `commits` takes: so the ids are those `git log -p | git
+patch-id --stable` gives with git's default config, the same for a commit, a diff of it, and a
+reversed revert of it. A `FakeGit` test of `CommitPatches` responds to `["-c",
+"core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a real
+repository, as `changed_paths` does.
 
 ### Writing trees and commits
 
@@ -871,14 +910,13 @@ arguments as `Git` and offers the library's fixed read operations: `resolve`, `v
 `cdup()` and `object_id_length()`, and the functions that take one: `refs`, `config`,
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`, `line_changes`,
-`tree_entries`, `status`, `worktrees` and `CatFile`. It has no public way to run a command of
-the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process` or `popen`,
-which are `Git`'s. So it can't be asked to write: the library doesn't try to tell from a command
-line whether git would write (that's git's to decide, and it has no read-only mode to ask), it
-just doesn't take one. `Git` extends it, so a function that only reads takes a `ReadOnlyGit` and
-is given either; a type checker flags a call of `run` on one. A tool that reads with other
-commands (`log`, `diff`, ...) runs them with a `Git`. `patch_ids` runs the commands it's given,
-so it takes a `Git`, and raises `TypeError` for a `ReadOnlyGit`.
+`patch_ids`, `tree_entries`, `status`, `worktrees` and `CatFile`. It has no public way to run a
+command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process` or
+`popen`, which are `Git`'s. So it can't be asked to write: the library doesn't try to tell from a
+command line whether git would write (that's git's to decide, and it has no read-only mode to
+ask), it just doesn't take one. `Git` extends it, so a function that only reads takes a
+`ReadOnlyGit` and is given either; a type checker flags a call of `run` on one. A tool that
+reads with other commands (`log`, `diff`, ...) runs them with a `Git`.
 
 ```python
 reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
