@@ -58,8 +58,11 @@ class Commit:
     """A commit, as git reads it: its full id, its parents' (in order: the first is the one
     a merge was made on), its author and committer, its subject (git's: the first paragraph
     of its message, on one line), and its whole message, as written, if `commits` was asked
-    for it (else None). Text is UTF-8, which git reencodes each message to; bytes that
-    aren't are kept as surrogates (see `decode`)."""
+    for it (else None). `short_id`, if `commits` was asked for it (else None), is the id as
+    git abbreviates it (`%h`): as long as `core.abbrev` says, or longer, to be unique in the
+    repository, as git decides; for showing, not keeping. `==` leaves it out. Text is UTF-8,
+    which git reencodes each message to; bytes that aren't are kept as surrogates (see
+    `decode`)."""
 
     id: str
     parents: tuple[str, ...]
@@ -67,6 +70,7 @@ class Commit:
     committer: Signature
     subject: str
     message: str | None = None
+    short_id: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, init=False)
@@ -74,7 +78,13 @@ class Revisions:
     """Which commits a revision walk lists, as `git rev-list` reads its arguments: those
     reachable from any of `include` and from none of `exclude` (each a revision git resolves,
     e.g. a ref, an object id, "main~2"; one string or several). So `Revisions("topic",
-    exclude="main")` is git's `main..topic`. Then, of those:
+    exclude="main")` is git's `main..topic`. With `no_walk`, only the commits `include` names,
+    each once, and none of their ancestors (`--no-walk`). Without a walk, an exclude or a
+    range would drop only the commits it names, not their history (git would list a range's
+    tip alone), so it takes no `exclude` (nor `cherry_pick`, which needs one), and no include
+    that holds "..", "^!" or "^-" anywhere, or starts with "^" (ValueError): ranges and
+    excludes, but also a revision that searches messages for them (e.g. "HEAD^{/fix..bar}",
+    ":/a..b"), which a caller resolves to an id first. Then, of those:
 
     - `merges`: True, only merges (`--merges`); False, none (`--no-merges`).
     - `first_parent`: follow only each merge's first parent (`--first-parent`).
@@ -106,6 +116,7 @@ class Revisions:
     since: datetime | None
     author: str | None
     paths: tuple[str, ...]
+    no_walk: bool
 
     def __init__(
         self,
@@ -118,11 +129,17 @@ class Revisions:
         since: datetime | None = None,
         author: str | None = None,
         paths: Sequence[str] = (),
+        no_walk: bool = False,
     ) -> None:
         include = (include,) if isinstance(include, str) else tuple(include)
         exclude = (exclude,) if isinstance(exclude, str) else tuple(exclude)
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
             raise ValueError("cherry_pick takes one include and one exclude")
+        if no_walk and exclude:
+            raise ValueError("no_walk lists the commits given, so it takes no exclude")
+        for name in include if no_walk else ():
+            if name.startswith("^") or any(part in name for part in ("..", "^!", "^-")):
+                raise ValueError(f"no_walk lists the commits given, not a range: {name!r}")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
         # Given to git a line each, where an empty one ends the revisions (dropping the rest),
@@ -140,6 +157,7 @@ class Revisions:
             "since": since,
             "author": author,
             "paths": tuple(paths),
+            "no_walk": no_walk,
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
@@ -154,13 +172,15 @@ def commits(
     reverse: bool = False,
     topo_order: bool = False,
     messages: bool = False,
+    short_ids: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[Commit]:
     """The commits `revisions` describes, newest first (by committer date, as git walks them),
     or, with `topo_order`, with no line of history's commits shown between another's, and
     never a parent before its children (`--topo-order`). `max_count` keeps the first so many;
     `reverse` then gives them oldest first, as git does (so with both, the newest
-    `max_count`, oldest first). `messages` reads each commit's whole message too.
+    `max_count`, oldest first). `messages` reads each commit's whole message too, and
+    `short_ids` its abbreviated id (`Commit.short_id`).
 
     One `git rev-list`, given the revisions on its stdin, so there can be as many as git
     takes. Raises UnknownRevisionError for a revision git can't resolve."""
@@ -168,7 +188,8 @@ def commits(
     options += [
         switch for switch, on in (("--reverse", reverse), ("--topo-order", topo_order)) if on
     ]
-    format = _FORMAT + ("%B%x00" if messages else "")
+    # In the order they're read below.
+    format = _FORMAT + ("%B%x00" if messages else "") + ("%h%x00" if short_ids else "")
     output = _rev_list(
         git,
         revisions,
@@ -180,10 +201,11 @@ def commits(
         timeout=timeout,
     )
     fields = decode(output).split("\0")
-    per_commit = len(_FIELDS) + messages
+    per_commit = len(_FIELDS) + short_ids + messages
     found: list[Commit] = []
     for start in range(0, len(fields) - 1, per_commit):
         commit_id, parents, *signatures, subject = fields[start : start + len(_FIELDS)]
+        extra = iter(fields[start + len(_FIELDS) : start + per_commit])
         found.append(
             Commit(
                 commit_id.removeprefix("\n"),  # ending the commit before
@@ -191,7 +213,8 @@ def commits(
                 _signature(*signatures[:3]),
                 _signature(*signatures[3:]),
                 subject,
-                fields[start + len(_FIELDS)] if messages else None,
+                message=next(extra) if messages else None,
+                short_id=next(extra, None),
             )
         )
     return found
@@ -240,6 +263,10 @@ def walk_arguments(
         "--merges": revisions.merges is True,
         "--no-merges": revisions.merges is False,
         "--first-parent": revisions.first_parent,
+        # After --stdin: git turns --no-walk off for an excluded revision read after it, so
+        # before it, a range the check above missed would walk every include's history; after
+        # it, git cuts only that range to its tip.
+        "--no-walk": revisions.no_walk,
     }
     options += tuple(switch for switch, on in switches.items() if on)
     if revisions.since is not None:

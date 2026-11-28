@@ -126,6 +126,9 @@ for ref in refs(git, "refs/heads/").values():
 both = refs(git, "refs/heads/", track=True, push_track=True, remotes=True, dates=True)
 counted = refs(git, "refs/heads/", ahead_behind="refs/heads/main")
 print(both["refs/heads/main"].track, counted["refs/heads/a"].ahead_behind)  # Track(), (0, 0)
+# For showing, each name and its upstream's ("" if none) as git shortens them: "main",
+# "origin/main", or "heads/v1" where a tag is named v1 too.
+shown = refs(git, "refs/heads/", short_names=True)["refs/heads/main"].short_name  # "main"
 # for-each-ref's filters (contains, no_contains, merged, no_merged, points_at) and order:
 # the branches main has, newest first, then by name; the first 10.
 done = refs(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
@@ -157,8 +160,10 @@ cleaned = hash_blob_at(git, "notes.txt", b"one\r\n", write=True)
 
 # A three-way merge of contents, writing nothing to the repository: the result, with conflict
 # markers, and how many conflicts it has (at most 127). GitError if git can't merge them.
+# style: "merge", "diff3" or "zdiff3" (None: as merge.conflictStyle says); favor: "ours",
+# "theirs" or "union" resolves every conflict; marker_size: 7 by default.
 merged, conflicts = merge_file(
-    git, ours=b"ours\n", base=b"base\n", theirs=b"theirs\n", options=["--diff3"]
+    git, ours=b"ours\n", base=b"base\n", theirs=b"theirs\n", style="zdiff3", marker_size=10
 )
 ```
 
@@ -301,6 +306,11 @@ count(git, mine)  # how many
 any_commit(git, Revisions("a", exclude="main", merges=True))  # whether any: stops at the first
 # Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
 commits(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
+# Only the commits given, each once, and none of their ancestors (--no-walk; no name
+# holding "..", "^!" or "^-" or starting with "^": resolve a message search to an id),
+# each with its id as git abbreviates it (%h: core.abbrev, longer where needed to be unique).
+for commit in commits(git, Revisions(["a", "main"], no_walk=True), short_ids=True):
+    print(commit.short_id, commit.subject)
 ```
 
 The revisions reach git on its stdin, as many as it takes, so none is read as an option: a
