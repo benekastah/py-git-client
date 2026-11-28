@@ -1,7 +1,7 @@
 """Run git from Python with as few processes as possible: one way to start git, a long-lived
 cat-file, and batched reads and writes."""
 
-from git_client.ancestry import fork_point, independent, is_ancestor, merge_base, merge_bases
+from git_client.ancestry import fork_point, independent, is_ancestor, merge_bases
 from git_client.batch import (
     ConfigType,
     ConfigValue,
@@ -22,6 +22,8 @@ from git_client.batch import (
     merge_file,
     patch_ids,
     refs,
+    resolve,
+    toplevel,
     update_refs,
 )
 from git_client.blame import BlameLine, BlameRequest, blame
@@ -113,15 +115,16 @@ from git_client.pushing import (
     PushUpdate,
     push,
 )
-from git_client.remotes import (
+from git_client.remote import (
     FetchRef,
     FetchRefspec,
     FetchResult,
     FetchStatus,
     RemoteRefs,
+    RemoteUrls,
     fetch,
     remote_refs,
-    remote_urls,
+    remotes,
 )
 from git_client.transaction import RefTransaction, ref_transaction
 from git_client.worktree import (
@@ -203,6 +206,7 @@ __all__ = [
     "ReflogEntry",
     "RemoteError",
     "RemoteRefs",
+    "RemoteUrls",
     "Renamed",
     "Revisions",
     "Signature",
@@ -250,7 +254,6 @@ __all__ = [
     "is_ancestor",
     "line_changes",
     "merge",
-    "merge_base",
     "merge_bases",
     "merge_file",
     "merge_trees",
@@ -264,10 +267,11 @@ __all__ = [
     "reflogs",
     "refs",
     "remote_refs",
-    "remote_urls",
+    "remotes",
     "remove_worktree",
     "rename_branch",
     "reset",
+    "resolve",
     "revert",
     "run_hook",
     "set_upstream",
@@ -275,6 +279,7 @@ __all__ = [
     "status",
     "stripspace",
     "switch",
+    "toplevel",
     "tree_entries",
     "update_refs",
     "valid_branch_name",

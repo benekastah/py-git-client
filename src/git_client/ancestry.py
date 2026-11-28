@@ -55,27 +55,27 @@ def is_ancestor(
 
 
 @record_read("git")
-def merge_base(
-    git: ReadOnlyGit, a: str, b: str, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> str | None:
-    """A best common ancestor of the commits `a` and `b` name, as `git merge-base` picks one
-    (where there are several, see `merge_bases`), or None if they have no history in common.
-    Raises as `is_ancestor` does."""
-    return _one(*_merge_base(git, revisions=(a, b), timeout=timeout))
-
-
-@record_read("git")
 def merge_bases(
-    git: ReadOnlyGit, a: str, b: str, *, timeout: Timeout = CLIENT_TIMEOUT
+    git: ReadOnlyGit,
+    a: str,
+    b: str,
+    *more: str,
+    all: bool = False,
+    octopus: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[str]:
-    """Every best common ancestor of the commits `a` and `b` name (`git merge-base --all`):
-    one, more after criss-cross merges, or none if they have no history in common. Raises as
-    `is_ancestor` does."""
-    args, lines = _merge_base(git, "--all", revisions=(a, b), timeout=timeout)
+    """The best common ancestors of the commits named, from one `git merge-base`: one, as git
+    picks it where there are several (after criss-cross merges), or with `all`, every one
+    (`--all`); [] if they have no history in common. With `more`, it's one answer, not one
+    per pair: as git takes them, the best common ancestors of `a` and a merge of all the others
+    (made up, not made), or with `octopus` (`--octopus`), those all of them have in common, as
+    for a merge of them all. Raises as `is_ancestor` does."""
+    options = [option for option, on in (("--all", all), ("--octopus", octopus)) if on]
+    args, lines = _merge_base(git, *options, revisions=(a, b, *more), timeout=timeout)
     if lines is None:
         return []
-    if not lines:
-        raise GitError(args, 0, "merge-base printed no commit, and said it found one")
+    if not lines or (not all and len(lines) != 1):
+        raise GitError(args, 0, f"merge-base printed {len(lines)} commits, not one: {lines!r}")
     return lines
 
 

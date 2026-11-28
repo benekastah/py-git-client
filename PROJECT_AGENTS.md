@@ -24,11 +24,12 @@ the shape of the code or a rule here changes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
-- `src/git_client/batch.py`: reads and writes that each take one git process.
+- `src/git_client/batch.py`: reads and writes that each take one git process, but `resolve`,
+  which takes one more after each name cat-file exits on.
 - `src/git_client/history.py`: `commits`, `count` and `any_commit`, a `git rev-list` each for
   the commits a `Revisions` describes, parsed into `Commit`s; and `reflogs`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s.
-- `src/git_client/ancestry.py`: `is_ancestor`, `merge_base`, `merge_bases`, `independent` and
+- `src/git_client/ancestry.py`: `is_ancestor`, `merge_bases`, `independent` and
   `fork_point`, each one `git merge-base`.
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
   --stdin` for many diffs, after a CatFile resolves their names; and `tree_entries`, a `git
@@ -42,8 +43,8 @@ the shape of the code or a rule here changes.
   and `worktrees`, the repository's (`git worktree list --porcelain -z`); `add_worktree`,
   `remove_worktree` and `prune_worktrees`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
-- `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `remote_refs` and
-  `remote_urls`.
+- `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
+  `remotes`.
 - `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
   `write_commit` (`git commit-tree`, one process each).
 - `src/git_client/branches.py`: `Git`'s typed branch writes, each one `git branch`

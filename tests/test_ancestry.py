@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 
@@ -11,7 +12,6 @@ from git_client import (
     fork_point,
     independent,
     is_ancestor,
-    merge_base,
     merge_bases,
 )
 from git_client.testing import FakeGit, GitCall
@@ -64,13 +64,39 @@ def test_is_ancestor_asks_one_merge_base_per_pair(graph: Git, git_calls: list[Gi
     assert [call[:2] for call in git_calls] == [["merge-base", "--is-ancestor"]] * 4
 
 
-def test_merge_base_and_merge_bases(graph: Git) -> None:
-    assert message(graph, merge_base(graph.read_only(), "a", "b") or "") == "first"
-    assert message(graph, merge_base(graph, "a", "p") or "") == "a1"
-    assert merge_base(graph, "a", "o") is None  # nothing in common
-    assert sorted(message(graph, found) for found in merge_bases(graph, "p", "q")) == ["a1", "b1"]
-    assert [message(graph, found) for found in merge_bases(graph, "a", "p")] == ["a1"]
-    assert merge_bases(graph, "a", "o") == []
+def messages(git: Git, commits: list[str]) -> list[str]:
+    """The subjects of `commits`, sorted."""
+    return sorted(message(git, commit) for commit in commits)
+
+
+def test_merge_bases_gives_one_best_common_ancestor_or_all(graph: Git) -> None:
+    assert messages(graph, merge_bases(graph.read_only(), "a", "b")) == ["first"]
+    assert messages(graph, merge_bases(graph, "a", "p", all=True)) == ["a1"]
+    assert merge_bases(graph, "a", "o") == []  # nothing in common
+    assert merge_bases(graph, "a", "o", all=True) == []
+    # A criss-cross: git picks one of the two, or gives both.
+    assert messages(graph, merge_bases(graph, "p", "q")) in (["a1"], ["b1"])
+    assert messages(graph, merge_bases(graph, "p", "q", all=True)) == ["a1", "b1"]
+
+
+def test_merge_bases_of_more_commits_is_one_answer_from_one_process(
+    graph: Git, git_calls: list[GitCall]
+) -> None:
+    # The first against a merge of the others, as git merge-base takes them...
+    assert messages(graph, merge_bases(graph, "a", "b", "p")) == ["a1"]
+    assert messages(graph, merge_bases(graph, "b", "a", "p")) == ["b1"]
+    # ...or what all of them have in common.
+    assert messages(graph, merge_bases(graph, "a", "b", "p", octopus=True)) == ["first"]
+    assert messages(graph, merge_bases(graph, "p", "q", "p", octopus=True, all=True)) == [
+        "a1",
+        "b1",
+    ]
+    assert [call[:2] for call in git_calls if call[0] == "merge-base"] == [
+        ["merge-base", "--end-of-options"],
+        ["merge-base", "--end-of-options"],
+        ["merge-base", "--octopus"],
+        ["merge-base", "--all"],
+    ]
 
 
 def test_independent_keeps_what_no_other_reaches_with_one_process(
@@ -90,13 +116,13 @@ def test_independent_of_none_starts_no_git(git_calls: list[GitCall]) -> None:
 def test_fork_point_reads_the_upstreams_reflog(graph: Git) -> None:
     # Where topic forked from up, before up moved, not their merge base.
     assert message(graph, fork_point(graph.read_only(), "up", "topic") or "") == "u1"
-    assert message(graph, merge_base(graph, "up", "topic") or "") == "first"
+    assert messages(graph, merge_bases(graph, "up", "topic")) == ["first"]
     assert fork_point(graph, "refs/heads/up", "o") is None  # nothing in common
 
 
 # Each function, given a client and two revisions.
 type Ask = Callable[[ReadOnlyGit, str, str], object]
-ASKS: list[Ask] = [is_ancestor, merge_base, merge_bases, independent, fork_point]
+ASKS: list[Ask] = [is_ancestor, merge_bases, independent, fork_point]
 
 
 @pytest.mark.parametrize(
@@ -104,7 +130,7 @@ ASKS: list[Ask] = [is_ancestor, merge_base, merge_bases, independent, fork_point
     [
         (is_ancestor, "nothing", "a"),
         (is_ancestor, "a", "nothing"),
-        (merge_base, "a", "nothing"),
+        (merge_bases, "a", "nothing"),
         (merge_bases, "nothing", "a"),
         (independent, "a", "nothing"),
         (fork_point, "nothing", "a"),  # No such ref
@@ -139,8 +165,7 @@ def test_a_name_starting_with_a_dash_is_a_revision(graph: Git) -> None:
     graph.run("update-ref", "refs/heads/-x", "a")
 
     assert is_ancestor(graph, "main", "-x")
-    assert message(graph, merge_base(graph, "-x", "b") or "") == "first"
-    assert len(merge_bases(graph, "-x", "b")) == 1
+    assert messages(graph, merge_bases(graph, "-x", "b")) == ["first"]
     assert len(independent(graph, "-x", "main")) == 1
     assert fork_point(graph, "-x", "a") == graph.run("rev-parse", "a")
 
@@ -170,11 +195,11 @@ TWO = b"1" * 40 + b"\n" + b"2" * 40 + b"\n"
 @pytest.mark.parametrize(
     ("ask", "output"),
     [
-        (merge_base, b""),
-        (merge_base, TWO),
+        (merge_bases, b""),
+        (merge_bases, TWO),  # one, unless asked for all
+        (partial(merge_bases, all=True), b""),
         (fork_point, b""),
         (fork_point, TWO),
-        (merge_bases, b""),
         (independent, b""),
     ],
 )
