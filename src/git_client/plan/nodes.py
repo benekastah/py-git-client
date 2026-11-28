@@ -3,7 +3,7 @@
 # The plan and its nodes share their outcomes (_done, _error, _set...), private to the package.
 # pyright: reportPrivateUsage=false
 
-from collections.abc import Callable, Generator, Hashable, Iterable, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
@@ -19,37 +19,43 @@ class PlanError(Exception):
 
 class NotExecuted(PlanError):
     """`get()` on a node that has no result: it hasn't run, or it failed (chained from its
-    error), or it wasn't run because a node it reads failed (Skipped)."""
+    error)."""
 
 
-class Skipped(NotExecuted):
-    """`get()` on a node that didn't run because `failed`, a node it reads (directly or
-    not), failed: of its inputs, the first that failed or was skipped, once all of them had
-    finished; chained from that node's error."""
+@dataclass(frozen=True)
+class PlanState:
+    """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
+    ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
+    error) and those that didn't run (`not_run`), each in program order (but Values);
+    `irreversible` are the nodes that ran that can't be undone (e.g. a push)."""
 
-    def __init__(self, node: Node[object], failed: Node[object]) -> None:
-        super().__init__(f"{node!r} wasn't run: {failed!r} failed")
-        self.failed = failed
+    ran: tuple[Node[object], ...]
+    failed: Mapping[Node[object], Exception]
+    not_run: tuple[Node[object], ...]
+
+    @property
+    def irreversible(self) -> tuple[Node[object], ...]:
+        """The nodes that ran whose class says they can't be undone (Node.irreversible)."""
+        return tuple(node for node in self.ran if type(node).irreversible)
 
 
 class ExecutionException(PlanError):
-    """A node failed: `node` is the first that did in program order (see Plan.order), and
-    `group` the nodes it ran with; the exception is chained from its error. `failures` has
-    every node that failed and its error. The results of the nodes that ran stay readable;
-    the nodes that depend on a failed one didn't run (their `get()` raises Skipped). A
+    """A node failed, and the plan halted (see Plan): `node` is the first that failed in
+    program order, and `group` the nodes it ran with; the exception is chained from its
+    error. `state` says what ran, failed and didn't run (`failures` is its `failed`). A
     node's `batch_key`, `reads` or `writes` that raises fails that node; what its `check`
     or `settle` raises propagates out of `Plan.execute` as it is."""
 
-    def __init__(
-        self,
-        node: Node[object],
-        group: Sequence[Node[object]],
-        failures: dict[Node[object], Exception],
-    ) -> None:
-        super().__init__(f"{node!r} failed: {failures[node]}")
+    def __init__(self, node: Node[object], group: Sequence[Node[object]], state: PlanState) -> None:
+        super().__init__(f"{node!r} failed: {state.failed[node]}")
         self.node = node
         self.group = tuple(group)
-        self.failures = failures
+        self.state = state
+
+    @property
+    def failures(self) -> Mapping[Node[object], Exception]:
+        """Each node that failed, and its error."""
+        return self.state.failed
 
 
 class Node[T]:
@@ -60,6 +66,12 @@ class Node[T]:
     different classes never share a group), and how a group runs (`execute_group`). Nodes
     compare by identity, frozen ones too.
     """
+
+    reported: ClassVar[bool] = True
+    """Whether PlanState lists the node (not a Value, done from the start)."""
+
+    irreversible: ClassVar[bool] = False
+    """Whether the node's operation can't be undone (e.g. a push): see PlanState."""
 
     hooks: ClassVar[frozenset[str]] = frozenset()
     """The hooks the node's git operation can run (see githooks): with
@@ -120,8 +132,6 @@ class Node[T]:
 
     def get(self) -> T:
         """The result. Raises NotExecuted if there's none (see NotExecuted)."""
-        if isinstance(self._error, Skipped):
-            raise Skipped(self, self._error.failed) from self._error.__cause__
         if self._error is not None:
             raise NotExecuted(f"{self!r} failed") from self._error
         if not self._done:
@@ -143,19 +153,12 @@ class Node[T]:
         for name in ("_done", "_result", "_error"):
             object.__setattr__(self, name, getattr(other, name))
 
-    def _skip(self, input: Node[object]) -> None:
-        """Mark the node as not run because `input` failed or was skipped."""
-        error = input._error
-        failed = error.failed if isinstance(error, Skipped) else input
-        skipped = Skipped(self, failed)
-        skipped.__cause__ = failed._error
-        self._fail(skipped)
-
 
 @dataclass(frozen=True, eq=False)
 class Value[T](Node[T]):
     """A value known already: done from the start."""
 
+    reported = False
     value: T
 
     def __post_init__(self) -> None:

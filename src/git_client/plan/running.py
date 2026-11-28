@@ -8,7 +8,7 @@ import itertools
 from collections.abc import Generator, Hashable
 
 from git_client.client import Arg, Git, Started, stop_together
-from git_client.plan.nodes import Effect, ExecutionException, Node, PlanError, Skipped
+from git_client.plan.nodes import Effect, ExecutionException, Node, PlanError, PlanState
 from git_client.plan.resources import Access
 
 
@@ -33,8 +33,7 @@ class Plan:
     With failures, batching changes which nodes fail: a group fails as a whole (a batched
     push git refuses whole, a typed config read with one value git can't type), where
     running its nodes one at a time would fail only some. So results equal program
-    order's only for plans that succeed; a failed node's dependents are skipped, and the
-    nodes independent of it still run.
+    order's only for plans that succeed. The first failure halts the plan (see execute).
 
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
@@ -127,16 +126,21 @@ class Plan:
         return order
 
     def execute(self) -> None:
-        """Run every node not done yet, in program order among themselves (see Plan), and
-        so, after a failure, those that failed or were skipped, and nodes added since.
-        Raises graphlib.CycleError, running nothing, if nodes read each other;
-        ExecutionException once the nodes that could run did, if one failed.
+        """Run every node not done yet, in program order among themselves (see Plan). Raises
+        graphlib.CycleError, running nothing, if nodes read each other.
 
-        A retry isn't program order: it runs what's left after everything the earlier run
-        did, so a failed node runs after nodes that followed it and ran. A push that failed
-        before a later change of its remote's URL, which succeeded, is retried to the new
-        URL. A node done earlier still counts where it is in program order for what it
-        wrote (see `access`)."""
+        The first failure halts the plan: the processes the round started together are
+        collected, nothing more starts, and ExecutionException says where the plan stands
+        (`state`: what ran, failed and didn't run; see `state()`).
+
+        Run again, it resumes: it runs what failed (each failed group again, whole) and what
+        didn't run, and nodes added since; what succeeded isn't repeated. That isn't program
+        order: what's left runs after everything the earlier run did, so a push that failed
+        before a later change of its remote's URL, which succeeded, goes to the new URL. A
+        group that partly applied before it failed runs again whole: a push of a branch
+        already up to date is harmless, but a ref update that checks the old value fails, as
+        the ref has changed. A node done earlier still counts where it is in program order
+        for what it wrote (see `access`)."""
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
@@ -153,21 +157,28 @@ class Plan:
             for group in groups:
                 groups_of.update((node, group) for node in group)
             self._run(groups)
+            if any(node._error is not None for node in left):
+                break  # the first failure halts the plan
             still = [node for node in left if not node._done and node._error is None]
             # Each round finishes at least one node: the first left (all before it have
             # finished), or the reads that run before it. So this is a bug's, never a plan's.
             if len(still) == len(left):
                 raise PlanError(f"no node of {left!r} could run")
             left = still
-        failures = {
-            node: node._error
-            for node in order
-            if node._error is not None and not isinstance(node._error, Skipped)
-        }
-        if failures:
-            first = next(iter(failures))
+        state = self.state()
+        if state.failed:
+            first = next(iter(state.failed))
             group = groups_of.get(first, [first])
-            raise ExecutionException(first, group, failures) from failures[first]
+            raise ExecutionException(first, group, state) from state.failed[first]
+
+    def state(self) -> PlanState:
+        """Where the plan stands: what ran, failed and didn't run (see PlanState)."""
+        order = [node for node in self.order() if type(node).reported]
+        return PlanState(
+            ran=tuple(node for node in order if node._done),
+            failed={node: node._error for node in order if node._error is not None},
+            not_run=tuple(node for node in order if not node._done and node._error is None),
+        )
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
         """The groups to run now, of the nodes `left` (in program order): see Plan. Skips
@@ -175,11 +186,6 @@ class Plan:
         may_run: list[Node[object]] = []
         before: list[Node[object]] = []  # the nodes left before this one
         for node in left:
-            inputs = list(node.inputs())
-            failed = next((input for input in inputs if input._error is not None), None)
-            if failed is not None and all(i._done or i._error is not None for i in inputs):
-                node._skip(failed)  # once all have finished: the first that failed
-                continue
             if all(input._done for input in node.inputs()):
                 if not self._ask(node):
                     continue

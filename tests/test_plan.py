@@ -43,7 +43,6 @@ from git_client.plan import (
     Push,
     RemoteRef,
     Resource,
-    Skipped,
     TrackingRef,
     Value,
     WriteConfig,
@@ -140,47 +139,51 @@ def test_a_cycle_runs_nothing(repo: Git, git_calls: list[GitCall]) -> None:
     assert git_calls == []
 
 
-def test_a_failure_names_its_node_and_stops_its_dependents(repo: Git) -> None:
-    def fail() -> int:
-        raise ZeroDivisionError
+def fail() -> int:
+    raise ZeroDivisionError
 
-    failing = Map(fail)
-    dependent = Map(str, failing)
-    independent = Map(str, Value(2))
-    plan = Plan(repo)
-    plan.add(dependent)
-    plan.add(independent)
+
+def test_the_first_failure_halts_the_plan(remotes: Git, git_calls: list[GitCall]) -> None:
+    # The failing Map and the read run in the first round, started together: the read is
+    # collected. The push, which would run after the reads, never starts.
+    git_calls.clear()
+    plan = Plan(remotes)
+    failing = plan.add(Map(fail))
+    read = plan.add(ConfigValue("remote.origin.url"))
+    pushed = plan.add(Push("origin", "a"))
+    later = plan.add(Map(str, failing))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
+
     assert raised.value.node is failing
     assert raised.value.group == (failing,)
     assert isinstance(raised.value.__cause__, ZeroDivisionError)
+    state = raised.value.state
+    assert (state.ran, state.not_run) == ((read,), (pushed, later))
+    assert dict(state.failed) == {failing: raised.value.__cause__}
+    assert read.get() == "../origin.git"
     with pytest.raises(NotExecuted, match="failed"):
         failing.get()
-    with pytest.raises(Skipped) as skipped:
-        dependent.get()
-    assert skipped.value.failed is failing
-    assert isinstance(skipped.value.__cause__, ZeroDivisionError)
-    assert independent.get() == "2"
+    with pytest.raises(NotExecuted, match="hasn't run"):
+        pushed.get()
+    assert pushes(git_calls) == []
 
 
-def test_a_node_skipped_further_down_names_the_node_that_failed(repo: Git) -> None:
-    def fail() -> int:
-        raise ZeroDivisionError
-
-    failing = Map(fail)
-    further = Map(str, Map(str, failing))
-    plan = Plan(repo)
-    plan.add(further)
+def test_the_state_says_which_nodes_that_ran_cant_be_undone(remotes: Git) -> None:
+    remotes.run("branch", "c")
+    plan = Plan(remotes)
+    pushed = plan.add(Push("origin", "c"))
+    written = plan.add(WriteConfig(ConfigSet("x.y", "1")))
+    failing = plan.add(Map(int, pushed, written))  # int() of two arguments fails
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
 
-    assert set(raised.value.failures) == {failing}
-    with pytest.raises(Skipped, match="failed") as skipped:
-        further.get()
-    assert skipped.value.failed is failing
+    state = raised.value.state
+    assert (state.ran, list(state.failed), state.not_run) == ((pushed, written), [failing], ())
+    assert state.irreversible == (pushed,)
+    assert plan.state() == state
 
 
 def test_a_plan_runs_again_what_failed(repo: Git) -> None:
@@ -363,7 +366,7 @@ def test_pushes_to_a_remote_are_one_push_each_branch_alone_and_forced_as_asked(
     assert isinstance(raised.value.__cause__, PushRejectedError)
     assert [ref.status for ref in forced.get()] == [PushStatus.FORCED]
     assert [ref.status for ref in created.get()] == [PushStatus.CREATED]
-    with pytest.raises(Skipped):
+    with pytest.raises(NotExecuted, match="hasn't run"):
         dependent.get()
     assert remote_tip(remotes, "origin", "a") == remotes.run("rev-parse", "HEAD~1")
     assert remote_tip(remotes, "origin", "b") == remotes.run("rev-parse", "HEAD")
@@ -834,13 +837,11 @@ def run_random_plan(
 
 
 def outcome(node: Node[object], nodes: Sequence[Node[object]]) -> str:
-    """What became of a node: its result, the node whose failure skipped it, or its error."""
+    """What became of a node: its result, its error, or that it didn't run."""
     try:
         result = node.get()
-    except Skipped as skipped:
-        return f"skipped for {nodes.index(skipped.failed)}"
     except NotExecuted as failed:
-        return f"failed: {type(failed.__cause__).__name__}"
+        return f"failed: {type(failed.__cause__).__name__}" if failed.__cause__ else "not run"
     if isinstance(node, Push):
         return repr([ref.status for ref in cast(tuple[PushRef, ...], result)])
     return repr(result)
@@ -927,7 +928,7 @@ def run_random_git_plan(
 
 def kind_of(outcome: str) -> str:
     """Whether an outcome() is a result, a failure or a skip."""
-    return next((kind for kind in ("failed", "skipped") if outcome.startswith(kind)), "result")
+    return next((kind for kind in ("failed", "not run") if outcome.startswith(kind)), "result")
 
 
 def never_settles(node: Node[object], plan: Plan, before: Sequence[Node[object]]) -> bool:
@@ -1339,30 +1340,29 @@ def test_a_push_added_after_a_run_that_moved_its_remote_is_pushed_there(
     assert remote_tip(remotes, "mirror", "c") == remotes.run("rev-parse", "c")
 
 
-def test_a_retry_runs_what_failed_after_what_the_earlier_run_did(
-    remotes: Git, git_calls: list[GitCall]
-) -> None:
-    # Both pushes fail, the URL write between them doesn't: retried, both run after it, so
-    # both go to mirror, a push each (the write between them stops the repeat rule).
+def test_a_retry_resumes_where_the_plan_halted(remotes: Git, git_calls: list[GitCall]) -> None:
     remotes.run("branch", "c")
     hook = refusing_pushes(remotes)
     plan = Plan(remotes)
+    read = plan.add(ConfigValue("remote.origin.url"))
     first = plan.add(Push("origin", "c"))
-    plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
+    moving = plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
     again = plan.add(Push("origin", "c"))
-    with pytest.raises(ExecutionException):
+    with pytest.raises(ExecutionException) as raised:
         plan.execute()
+    assert (raised.value.state.ran, raised.value.state.not_run) == ((read,), (moving, again))
     hook.unlink()
     git_calls.clear()
 
     plan.execute()
 
+    # The first push again, then the rest: a push each, as the write between them says;
+    # the read, which succeeded, isn't repeated.
     assert len(pushes(git_calls)) == 2
-    assert [ref.status for ref in first.get() + again.get()] == [
-        PushStatus.CREATED,
-        PushStatus.UP_TO_DATE,
-    ]
-    assert remote_tip(remotes, "mirror", "c") == remotes.run("rev-parse", "c")
+    assert ["config", "--list", "-z"] not in git_calls
+    assert read.get() == "../origin.git"
+    assert [ref.status for ref in first.get() + again.get()] == [PushStatus.CREATED] * 2
+    assert remote_tip(remotes, "mirror", "c") == remote_tip(remotes, "origin", "c")
 
 
 def refusing_branch_d(git: Git) -> None:

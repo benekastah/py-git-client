@@ -71,6 +71,7 @@ class Push(Effect[tuple[PushRef, ...]]):
 
     # pre-push, and reference-transaction as it updates the remote-tracking ref.
     hooks = frozenset({"pre-push", "reference-transaction"})
+    irreversible = True
 
     def __init__(
         self,
