@@ -1,5 +1,5 @@
-"""What changed between trees, with one `git diff-tree --stdin` for many diffs, and what a tree
-holds."""
+"""What changed between trees, and their patches, with one `git diff-tree --stdin` for many
+diffs, and what a tree holds."""
 
 import re
 from collections.abc import Callable, Sequence
@@ -36,6 +36,9 @@ _TREE_ENTRY = re.compile(rb"([0-7]+) (blob|tree|commit) ([0-9a-f]+)\t(.+)", re.D
 _NOT_A_TREE = re.compile(r"^fatal: not a tree object$", re.MULTILINE)
 # A numstat entry's counts, before its path ("-" for a binary file's).
 _NUMSTAT = re.compile(rb"([0-9]+|-)\t([0-9]+|-)\t")
+# Where a file's part of a patch starts: no other line of a patch starts so (each line of a
+# file's content starts with " ", "+", "-" or "\\", and a binary patch's hold no space).
+_PATCH_PART = re.compile(rb"^diff --git ", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -93,7 +96,9 @@ def changed_paths(
     for one that names nothing, and WrongTypeError for one that names what isn't a commit (or
     in a pair, a tree): the first such name's. As it uses a CatFile, a FakeGit can't answer
     it."""
-    output = _diff_tree(git, diffs, "--raw", renames, ignore_submodules, paths, pathspecs, timeout)
+    output = _diff_tree(
+        git, diffs, ["--raw"], renames, ignore_submodules, paths, pathspecs, timeout
+    )
     return output.entries(_raw_entry)
 
 
@@ -124,9 +129,60 @@ def line_changes(
     diff-tree reads no diff config but `diff.renameLimit` (not `diff.renames`, an external
     diff, textconv or `diff.relative`); a submodule's `ignore` is overridden."""
     output = _diff_tree(
-        git, diffs, "--numstat", renames, ignore_submodules, paths, pathspecs, timeout
+        git, diffs, ["--numstat"], renames, ignore_submodules, paths, pathspecs, timeout
     )
     return output.entries(_numstat_entry)
+
+
+@dataclass(frozen=True)
+class FilePatch:
+    """A path a diff changes (as `changed_paths` gives it), how many lines it adds and removes
+    (as `line_changes` counts them), and its part of the diff's patch, as git prints it: from
+    its `diff --git` line, each path quoted as git quotes one, with `a/` and `b/` before
+    them, and full object ids. A type change (status "T") has two parts, the deletion, then
+    the addition, as git prints it. A patch is bytes, as it holds a file's."""
+
+    change: TreeChange
+    added: int | None
+    removed: int | None
+    patch: bytes
+
+
+@record_read("git")
+def patches(
+    git: ReadOnlyGit,
+    diffs: Sequence[Diff],
+    *,
+    renames: bool = True,
+    context: int = 3,
+    binary: bool = False,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[list[FilePatch]]:
+    """Each of `diffs`' patch (`-p`), file by file, as `changed_paths` lists them (and with
+    its switches, processes and errors): git's raw, numstat and patch from the same
+    `git diff-tree --stdin`, with `--full-index`.
+
+    - `context`: how many lines of context each hunk has (`-U<n>`, git's default 3).
+    - `binary`: a binary file's patch as `git apply` takes it (`--binary`), not "Binary files
+      ... differ".
+
+    diff-tree reads no diff config that changes the patch but `diff.renameLimit`; a file's
+    attributes (e.g. `binary`, `-diff`) apply."""
+    switches = ["--raw", "--numstat", "-p", "--full-index", f"-U{context}"]
+    output = _diff_tree(
+        git,
+        diffs,
+        switches + (["--binary"] if binary else []),
+        renames,
+        ignore_submodules,
+        paths,
+        pathspecs,
+        timeout,
+    )
+    return output.parts(output.patches)
 
 
 @dataclass
@@ -139,23 +195,70 @@ class _Output:
     args: tuple[str, ...]
     stderr: str
 
-    def entries[T](self, entry: Callable[[bytes, int], tuple[T, int] | None]) -> list[list[T]]:
-        """Each diff's entries, read with `entry`, which gives the entry at a position and
-        where the next starts, or None where none starts. Raises GitError where a header
-        isn't where it should be, or output is left over."""
-        found: list[list[T]] = []
+    def parts[T](self, read: Callable[[int, bytes | None], tuple[T, int]]) -> list[T]:
+        """Each diff's part, read with `read`, given where it starts, after its header, and
+        the next diff's header (None for the last), which gives what it read and where it
+        ended. Raises GitError where a header isn't where it should be, or output is left
+        over."""
+        found: list[T] = []
         at = 0
-        for header in self.headers:
+        for index, header in enumerate(self.headers):
             if not self.output.startswith(header, at):
                 self.fail(f"no header {header!r} at {self.output[at : at + 100]!r}")
-            at += len(header)
-            found.append([])
-            while (read := entry(self.output, at)) is not None:
-                item, at = read
-                found[-1].append(item)
+            following = self.headers[index + 1] if index + 1 < len(self.headers) else None
+            item, at = read(at + len(header), following)
+            found.append(item)
         if at != len(self.output):
             self.fail(f"what it doesn't document: {self.output[at : at + 100]!r}")
         return found
+
+    def entries[T](self, entry: Callable[[bytes, int], tuple[T, int] | None]) -> list[list[T]]:
+        """Each diff's entries, read with `entry`, which gives the entry at a position and
+        where the next starts, or None where none starts."""
+        return self.parts(lambda at, _: self.read_entries(entry, at))
+
+    def read_entries[T](
+        self, entry: Callable[[bytes, int], tuple[T, int] | None], at: int
+    ) -> tuple[list[T], int]:
+        """The entries from `at`, read with `entry`, and where they end."""
+        found: list[T] = []
+        while (read := entry(self.output, at)) is not None:
+            item, at = read
+            found.append(item)
+        return found, at
+
+    def patches(self, at: int, following: bytes | None) -> tuple[list[FilePatch], int]:
+        """A diff's patches, from its raw and numstat entries, then (if any) an empty field
+        and its patch, which runs to the next diff's header, and where it ends."""
+        changes, at = self.read_entries(_raw_entry, at)
+        counts, at = self.read_entries(_numstat_entry, at)
+        if not changes and not counts:
+            return [], at
+        if [(c.path, c.old_path) for c in changes] != [(c.path, c.old_path) for c in counts]:
+            self.fail(f"other paths in its raw and numstat output at {at}")
+        if self.output[at : at + 1] != b"\0":
+            self.fail(f"no empty field before a patch at {at}")
+        at += 1
+        # A patch ends with a newline (git ends each line with one), so the next header
+        # starts a line, as no line of a patch starts so.
+        end = len(self.output) if following is None else self.output.find(b"\n" + following, at) + 1
+        if end == 0:
+            self.fail(f"no next header {following!r} after a patch at {at}")
+        patch = self.output[at:end]
+        starts = [part.start() for part in _PATCH_PART.finditer(patch)]
+        types = sum(change.status == "T" for change in changes)
+        if starts[:1] != [0] or len(starts) != len(changes) + types:
+            self.fail(f"a patch that doesn't match its {len(changes)} paths at {at}")
+        found: list[FilePatch] = []
+        bounds = iter([*starts[1:], len(patch)])
+        start = 0
+        for change, count in zip(changes, counts, strict=True):
+            stop = next(bounds)
+            if change.status == "T":
+                stop = next(bounds)
+            found.append(FilePatch(change, count.added, count.removed, patch[start:stop]))
+            start = stop
+        return found, end
 
     def fail(self, what: str) -> NoReturn:
         raise GitError(self.args, 0, f"diff-tree printed {what}\n{self.stderr}".rstrip())
@@ -164,14 +267,14 @@ class _Output:
 def _diff_tree(
     git: ReadOnlyGit,
     diffs: Sequence[Diff],
-    format: str,
+    formats: list[str],
     renames: bool,
     ignore_submodules: bool,
     paths: Sequence[str],
     pathspecs: Sequence[str],
     timeout: Timeout,
 ) -> _Output:
-    """What `git diff-tree --stdin` printed for `diffs`, in `format`, after resolving them."""
+    """What `git diff-tree --stdin` printed for `diffs`, in `formats`, after resolving them."""
     if isinstance(diffs, str):  # a Sequence[str] too, but of one-letter names
         raise TypeError(f"diffs is a sequence of diffs, not one: [{diffs!r}]")
     if not diffs:
@@ -204,7 +307,7 @@ def _diff_tree(
         "--root",
         "--always",
         "--no-abbrev",
-        format,
+        *formats,
         "-M" if renames else "--no-renames",
         f"--ignore-submodules={'all' if ignore_submodules else 'none'}",
         "--",

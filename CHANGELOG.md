@@ -133,6 +133,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `patches(git, diffs, *, renames=True, context=3, binary=False, ignore_submodules=False,
+  paths=(), pathspecs=())` gives each of many diffs' patch, file by file (`FilePatch`: the
+  `TreeChange`, the line counts `line_changes` gives, and the file's part of the patch, as
+  bytes, from its `diff --git` line), with full object ids, `-U<context>` and `--binary`, from
+  the same two processes as `changed_paths`. git-recommit's `load_diff`
+  (`git_recommit/diff.py:288`: `diff-tree ... --raw --numstat -p -U3 --full-index -z base
+  tip`) and its `_split_diff` and `_patch_parts` parsers (`diff.py:198-253`) become
+  `patches(git, [(base, tip)], renames=...)`, each `FilePatch` giving its entry, whether it's
+  binary (`added is None`) and the lines its hunk parser reads.
 - `write_trees(git, trees, *, missing=False)` writes many trees, each a list of `TreeEntry`s
   (one name each, in any order), with one `git mktree -z --batch`, and `write_commit(git, tree,
   parents, message, *, author=None, committer=None, sign=False)` a commit with one `git

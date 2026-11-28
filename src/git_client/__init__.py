@@ -50,11 +50,13 @@ from git_client.config_file import ConfigChange, ConfigResult, ConfigSet, Config
 from git_client.diffs import (
     ChangeStatus,
     Diff,
+    FilePatch,
     LineChange,
     TreeChange,
     TreeEntry,
     changed_paths,
     line_changes,
+    patches,
     tree_entries,
 )
 from git_client.errors import (
@@ -159,6 +161,7 @@ __all__ = [
     "FetchRefspec",
     "FetchResult",
     "FetchStatus",
+    "FilePatch",
     "Git",
     "GitCache",
     "GitError",
@@ -240,6 +243,7 @@ __all__ = [
     "merge_file",
     "merge_trees",
     "patch_ids",
+    "patches",
     "printable",
     "prune_worktrees",
     "push",
