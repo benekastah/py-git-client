@@ -354,14 +354,14 @@ def test_cherry_pick_allow_empty_keeps_an_empty_commit(repo: Git) -> None:
     assert repo.run("log", "-1", "--format=%s") == "empty"
 
 
-@pytest.mark.parametrize("switches", [{}, {"allow_empty": True, "record_origin": True}])
+@pytest.mark.parametrize("git_stacks", [False, True])  # its `cherry-pick -x --allow-empty`
 def test_cherry_pick_of_a_change_already_made_stops_and_skip_goes_on(
-    repo: Git, switches: dict[str, bool]
+    repo: Git, git_stacks: bool
 ) -> None:
     cherry_pick(repo, "c")
 
     with pytest.raises(EmptyCherryPickError) as raised:
-        cherry_pick(repo, "c", "ahead", **switches)
+        cherry_pick(repo, "c", "ahead", allow_empty=git_stacks, record_origin=git_stacks)
 
     assert raised.value.returncode == 1
     skip(repo, "cherry-pick")
