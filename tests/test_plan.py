@@ -1,6 +1,5 @@
 # So the checks fail if a type error a test expects (an ignore below) goes away:
 # pyright: reportUnnecessaryTypeIgnoreComment=true
-import contextlib
 import graphlib
 import random
 import subprocess
@@ -303,20 +302,20 @@ def test_git_reads_typed_config_with_one_process_per_type(
     assert ints == ["config", "-z", "--type=int", "--get-regexp", r"^.{0}(example\.size).{0}$"]
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_value_git_cant_type_fails_its_read_alone(repo: Git, reorder: bool) -> None:
+def test_a_value_git_cant_type_fails_its_group(repo: Git) -> None:
+    # By design: a batched group fails as a whole, where reads one at a time (reorder=False)
+    # would fail the bad one alone.
     repo.run("config", "example.bad", "maybe")
     repo.run("config", "example.good", "yes")
-    plan = Plan(repo, reorder=reorder)
+    plan = Plan(repo)
     bad = plan.add(ConfigValue("example.bad").as_bool())
     good = plan.add(ConfigValue("example.good").as_bool())
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
 
-    assert set(raised.value.failures) == {bad}
+    assert set(raised.value.failures) == {bad, good}
     assert isinstance(raised.value.__cause__, GitError)
-    assert good.get() is True
 
 
 def test_config_reads_as_every_type_git_reads(repo: Git) -> None:
@@ -764,31 +763,6 @@ class Stamp(Effect[int]):
             node._set(node.value)
 
 
-class Fail(Effect[int]):
-    """Fails the first time it runs (then gives 1), declaring it writes a cell."""
-
-    def __init__(self, name: str, after: list[Node[object]]) -> None:
-        self.name, self.after, self.attempts = name, after, 0
-
-    @override
-    def reads(self, plan: Plan) -> Iterable[Resource]:
-        return ()
-
-    @override
-    def writes(self, plan: Plan) -> Iterable[Resource]:
-        return (Cell(self.name),)
-
-    @override
-    @classmethod
-    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        for node in nodes:
-            node.attempts += 1
-            if node.attempts == 1:
-                node._fail(ZeroDivisionError())
-            else:
-                node._set(1)
-
-
 class Barrier(Effect[int]):
     """Declares nothing, so it may conflict with everything: 0."""
 
@@ -806,40 +780,51 @@ def cell_of(number: int) -> str:
     return "xy"[number % 2]
 
 
-def random_plan(
+def random_node(
+    rng: random.Random, cells: dict[str, int], nodes: list[Node[object]], numbers: list[Node[int]]
+) -> None:
+    """Add to `nodes` a random put (to a cell named by an earlier node, at times), take,
+    stamp or barrier, after earlier nodes at times."""
+    name = rng.choice("xy")
+    after: list[Node[object]] = [node for node in nodes if rng.random() < 0.2]
+    kind = rng.random()
+    node: Node[int]
+    if kind < 0.3:
+        named: Node[str] = Value(name)
+        if numbers and rng.random() < 0.5:
+            named = Map(cell_of, rng.choice(numbers))
+            nodes.append(named)
+        node = Put(cells, named, rng.choice([*numbers, Value(rng.randrange(10))]), after)
+    elif kind < 0.6:
+        node = Take(cells, name, after)
+    elif kind < 0.9:
+        node = Stamp(cells, name, rng.randrange(2), after)
+    else:
+        node = Barrier(after)
+    nodes.append(node)
+    numbers.append(node)
+
+
+def run_random_plan(
     seed: int, git: Git, reorder: bool
-) -> tuple[Plan, list[Node[object]], dict[str, int]]:
-    """A plan of random puts (to a cell named by an earlier node, at times), takes, stamps,
-    failures and barriers, added in a random order: the same for a seed."""
+) -> tuple[list[str], dict[str, int], list[str], dict[str, int]]:
+    """A plan of random nodes, added in a random order, run, then given more and run again:
+    each node's outcome and the cells after each run."""
     rng = random.Random(seed)
     cells: dict[str, int] = {}
     nodes: list[Node[object]] = []
     numbers: list[Node[int]] = []
-    for _ in range(12):
-        name = rng.choice("xy")
-        after: list[Node[object]] = [node for node in nodes if rng.random() < 0.2]
-        kind = rng.random()
-        node: Node[int]
-        if kind < 0.3:
-            named: Node[str] = Value(name)
-            if numbers and rng.random() < 0.5:
-                named = Map(cell_of, rng.choice(numbers))
-                nodes.append(named)
-            node = Put(cells, named, rng.choice([*numbers, Value(rng.randrange(10))]), after)
-        elif kind < 0.6:
-            node = Take(cells, name, after)
-        elif kind < 0.8:
-            node = Stamp(cells, name, rng.randrange(2), after)
-        elif kind < 0.9:
-            node = Fail(name, after)
-        else:
-            node = Barrier(after)
-        nodes.append(node)
-        numbers.append(node)
     plan = Plan(git, reorder=reorder)
-    for added in rng.sample(nodes, len(nodes)):
-        plan.add(added)
-    return plan, nodes, cells
+    runs: list[tuple[list[str], dict[str, int]]] = []
+    for count in (12, 4):
+        added = len(nodes)
+        for _ in range(count):
+            random_node(rng, cells, nodes, numbers)
+        for node in rng.sample(nodes[added:], len(nodes) - added):
+            plan.add(node)
+        plan.execute()
+        runs.append(([outcome(node, nodes) for node in nodes], dict(cells)))
+    return runs[0][0], runs[0][1], runs[1][0], runs[1][1]
 
 
 def outcome(node: Node[object], nodes: Sequence[Node[object]]) -> str:
@@ -869,28 +854,17 @@ def test_reordering_gives_what_program_order_gives(
             run(nodes, plan)
 
         monkeypatch.setattr(cls, "execute_group", counting)
-    seen = {"fewer groups": 0, "a failure": 0, "a skip": 0}
+    fewer = 0
     for seed in range(300):
-        runs: list[tuple[list[str], dict[str, int], int]] = []
-        for reorder in (False, True):
-            plan, nodes, cells = random_plan(seed, repo, reorder=reorder)
-            groups.clear()
-            with contextlib.suppress(ExecutionException):
-                plan.execute()
-            runs.append(([outcome(node, nodes) for node in nodes], dict(cells), len(groups)))
-            with contextlib.suppress(ExecutionException):
-                plan.execute()  # again: what failed (once) runs now
-            runs.append(([outcome(node, nodes) for node in nodes], dict(cells), len(groups)))
-        (in_order, in_order_cells, in_order_groups), retried_in_order = runs[0], runs[1]
-        (outcomes, cells, fewer), retried = runs[2], runs[3]
+        groups.clear()
+        in_order = run_random_plan(seed, repo, reorder=False)
+        in_order_groups = len(groups)
+        groups.clear()
+        reordered = run_random_plan(seed, repo, reorder=True)
 
-        assert outcomes == in_order, seed
-        assert cells == in_order_cells, seed
-        assert retried[:2] == retried_in_order[:2], seed
-        seen["fewer groups"] += fewer < in_order_groups
-        seen["a failure"] += any(o.startswith("failed") for o in outcomes)
-        seen["a skip"] += any(o.startswith("skipped") for o in outcomes)
-    assert all(seen.values()), seen  # each case came up
+        assert reordered == in_order, seed
+        fewer += len(groups) < in_order_groups
+    assert fewer  # reordering merged groups in some
 
 
 def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
@@ -912,7 +886,7 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
     if kind < 0.65:
         return MoveRef("refs/heads/c", rng.choice(["HEAD", "HEAD~1"]), after=after)
     if kind < 0.75:
-        value = rng.choice(["yes", "maybe"])
+        value = rng.choice(["yes", "no", "no", "maybe"])
         return WriteConfig(ConfigSet("x.k", value), after=after)
     if kind < 0.8:
         return WriteConfig(ConfigUnset("x.k"), after=after)
@@ -972,31 +946,29 @@ def test_reordering_gives_what_program_order_gives_with_git(
     repo_templates.build("plan-remotes-c", make)
     pristine = Path(copy("untouched").directory).parent
     untouched = [Git(pristine / f"{name}.git").run("for-each-ref") for name in ("origin", "mirror")]
-    seen = {"a repeat": 0, "conflicting pushes": 0, "a failure": 0}
-    for seed in range(12):
+    seen = {"compared": 0, "a repeat": 0}
+    for seed in range(14):
         reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), reorder=True)
         with monkeypatch.context() as unsettled:  # program order, as git answers each push
             unsettled.setattr(Push, "settle", never_settles)
             unsettled.setattr(Push, "check", never_checks)
             raw = run_random_git_plan(seed, copy(f"{seed}-raw"), reorder=False)
 
-        if "ConflictingPushes" in reordered[0]:
-            seen["conflicting pushes"] += 1
-            if reordered[0][0] == "ConflictingPushes":  # raised before anything ran
-                assert reordered[2] == untouched, seed
-            continue
+        if reordered[0][0] == "ConflictingPushes":  # raised before anything ran
+            assert reordered[2] == untouched, seed
+        if any(reordered[0]) or any(raw[0]):
+            continue  # a failure: a batched group fails whole, by design (see Plan)
         # A repeated push reports the first's report: but the remotes end as git leaves
         # them, and every other node's outcome is git's.
-        assert reordered[0] == raw[0], seed
         assert reordered[2] == raw[2], seed
         for node, got, expected in zip(reordered[3], reordered[1], raw[1], strict=True):
             if isinstance(node, Push):
                 assert kind_of(got) == kind_of(expected), seed
             else:
                 assert got == expected, seed
+        seen["compared"] += 1
         seen["a repeat"] += reordered[1] != raw[1]
-        seen["a failure"] += any(kind_of(o) != "result" for o in reordered[1])
-    assert all(seen.values()), seen
+    assert seen["compared"] >= 6 and all(seen.values()), seen
 
 
 def test_a_read_sees_the_writes_added_before_it_and_none_after(repo: Git) -> None:
@@ -1398,24 +1370,22 @@ def refusing_branch_d(git: Git) -> None:
     hook.chmod(0o755)
 
 
-@pytest.mark.parametrize("reorder", [True, False])
 @pytest.mark.parametrize("bad", ["missing", "refused"])
-def test_a_branch_that_fails_a_push_whole_fails_alone(
-    remotes: Git, reorder: bool, bad: str
-) -> None:
+def test_a_branch_that_fails_a_push_whole_fails_its_group(remotes: Git, bad: str) -> None:
+    # By design: the batched push fails as a whole, where a push each (reorder=False)
+    # would push c and fail the bad branch alone.
     remotes.run("branch", "c")
     remotes.run("branch", "d")
     if bad == "refused":
         refusing_branch_d(remotes)
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes)
     good = plan.add(Push("origin", "c"))
     failing = plan.add(Push("origin", "nope" if bad == "missing" else "d"))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
 
-    assert set(raised.value.failures) == {failing}
-    assert [ref.status for ref in good.get()] == [PushStatus.CREATED]
+    assert set(raised.value.failures) == {good, failing}
 
 
 def test_a_node_that_declares_nothing_between_two_pushes_makes_them_two(

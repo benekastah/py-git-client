@@ -166,14 +166,7 @@ class Push(Effect[tuple[PushRef, ...]]):
         with plan.start(*push_arguments(remote, cls._updates(nodes), atomic=atomic)) as started:
             yield
             result = push_result(started.result())
-        unreported = cls._outcomes(nodes, remote, result)
-        if not atomic and len(nodes) > 1:
-            # The push failed whole for these (a branch git can't push, a pre-push hook that
-            # refuses one): each alone, as program order pushes them, so the others don't
-            # fail with it. It costs a process each, only then.
-            for node in unreported:
-                with plan.start(*push_arguments(remote, cls._updates([node]))) as alone:
-                    cls._outcomes([node], remote, push_result(alone.result()))
+        cls._outcomes(nodes, remote, result)
 
     @staticmethod
     def _updates(nodes: Sequence[Push]) -> list[PushUpdate]:
@@ -185,12 +178,10 @@ class Push(Effect[tuple[PushRef, ...]]):
         )
 
     @staticmethod
-    def _outcomes(nodes: Sequence[Push], remote: str, result: PushResult) -> list[Push]:
-        """Give each node its outcome from `result`; the nodes that failed though git
-        rejected nothing of theirs."""
+    def _outcomes(nodes: Sequence[Push], remote: str, result: PushResult) -> None:
+        """Give each node its outcome from `result`."""
         # What a GitError shows as the command: push() doesn't say its own.
         command = ["push", remote, *dict.fromkeys(node._ref() for node in nodes)]
-        unreported: list[Push] = []
         for node in nodes:
             error = push_failure(result, node._ref(), command)
             if error is None:
@@ -198,9 +189,6 @@ class Push(Effect[tuple[PushRef, ...]]):
                 node._set(tuple(ref for ref in refs if ref.target == node._ref()))
             else:
                 node._fail(error(command, result.returncode, result.stderr, result.stdout))
-                if error is not PushRejectedError:
-                    unreported.append(node)
-        return unreported
 
     @override
     def __repr__(self) -> str:

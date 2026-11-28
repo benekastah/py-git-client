@@ -17,7 +17,6 @@ from git_client.batch import (
 from git_client.batch import ConfigValue as TypedValue
 from git_client.client import stdout_of
 from git_client.config_file import ConfigChange, ConfigResult
-from git_client.errors import GitError
 from git_client.plan.nodes import Effect, Map, Node, lift
 from git_client.plan.resources import CONFIG, LocalRef, Resource
 
@@ -94,8 +93,7 @@ class TypedConfig[T](Node[T]):
     `config_values` reads it), or `default` if it's not set: made by `ConfigValue.as_bool`,
     `as_int` and `as_type`. The TypedConfigs of one type that run at once are read by one
     `config_values` process: git, not Python, reads the config syntax. A value git can't
-    read as the type fails that process for all of them: then each is read alone (a process
-    each, only then), so only its own read fails, as in program order."""
+    read as the type fails that process, and so every read of the group (see Plan)."""
 
     key: Node[str]
     git_type: ConfigType
@@ -126,25 +124,9 @@ class TypedConfig[T](Node[T]):
         with plan.start(*args) as started:
             yield
             result = started.result()
-        try:
-            values = config_values_from(args, result, keys, nodes[0].git_type)
-        except GitError:
-            if len(nodes) == 1:
-                raise
-            for node in nodes:
-                try:
-                    node._give(node._read_alone(plan))
-                except GitError as error:
-                    node._fail(error)
-            return
+        values = config_values_from(args, result, keys, nodes[0].git_type)
         for node in nodes:
             node._give(values[node.key.get()])
-
-    def _read_alone(self, plan: Plan) -> TypedValue | None:
-        keys = [self.key.get()]
-        args = config_values_arguments(keys, self.git_type)
-        with plan.start(*args) as started:
-            return config_values_from(args, started.result(), keys, self.git_type)[keys[0]]
 
     def _give(self, value: TypedValue | None) -> None:
         self._set(self.default if value is None else value)

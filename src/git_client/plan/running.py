@@ -30,9 +30,18 @@ class Plan:
     came before it without running (Node.settle: a repeated Push), and say before anything
     runs that the plan is wrong (Node.check: ConflictingPushes).
 
-    Each round checks each node left against every one left before it, so a round costs
-    O(n²) for n nodes, and a plan O(n³) at worst over its rounds: fine for the hundreds of
-    nodes a tool's plan has, not for millions.
+    With failures, batching changes which nodes fail: a group fails as a whole (a batched
+    push git refuses whole, a typed config read with one value git can't type), where
+    running its nodes one at a time would fail only some. So results equal program
+    order's only for plans that succeed; a failed node's dependents are skipped, and the
+    nodes independent of it still run.
+
+    Finding the order that runs the fewest git processes is a combinatorial optimization
+    (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
+    wins (reads hoisted into one batch, a remote's pushes in one), not the minimum. Each
+    round checks each node left against every one left before it, so a round costs O(n²)
+    for n nodes, and a plan O(n³) at worst over its rounds: fine for the hundreds of nodes
+    a tool's plan has, not for millions.
 
     Every process starts through `git` (its `popen`, see Started), so its timeout,
     `stopping` and process groups apply as to any of its commands; its `performance`
