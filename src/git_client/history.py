@@ -58,8 +58,11 @@ class Commit:
     """A commit, as git reads it: its full id, its parents' (in order: the first is the one
     a merge was made on), its author and committer, its subject (git's: the first paragraph
     of its message, on one line), and its whole message, as written, if `commits` was asked
-    for it (else None). Text is UTF-8, which git reencodes each message to; bytes that
-    aren't are kept as surrogates (see `decode`)."""
+    for it (else None). `short_id`, if `commits` was asked for it (else None), is the id as
+    git abbreviates it (`%h`): as long as `core.abbrev` says, or longer, to be unique in the
+    repository, as git decides; for showing, not keeping. `==` leaves it out. Text is UTF-8,
+    which git reencodes each message to; bytes that aren't are kept as surrogates (see
+    `decode`)."""
 
     id: str
     parents: tuple[str, ...]
@@ -67,6 +70,7 @@ class Commit:
     committer: Signature
     subject: str
     message: str | None = None
+    short_id: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, init=False)
@@ -162,13 +166,15 @@ def commits(
     reverse: bool = False,
     topo_order: bool = False,
     messages: bool = False,
+    short_ids: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[Commit]:
     """The commits `revisions` describes, newest first (by committer date, as git walks them),
     or, with `topo_order`, with no line of history's commits shown between another's, and
     never a parent before its children (`--topo-order`). `max_count` keeps the first so many;
     `reverse` then gives them oldest first, as git does (so with both, the newest
-    `max_count`, oldest first). `messages` reads each commit's whole message too.
+    `max_count`, oldest first). `messages` reads each commit's whole message too, and
+    `short_ids` its abbreviated id (`Commit.short_id`).
 
     One `git rev-list`, given the revisions on its stdin, so there can be as many as git
     takes. Raises UnknownRevisionError for a revision git can't resolve."""
@@ -176,7 +182,8 @@ def commits(
     options += [
         switch for switch, on in (("--reverse", reverse), ("--topo-order", topo_order)) if on
     ]
-    format = _FORMAT + ("%B%x00" if messages else "")
+    # In the order they're read below.
+    format = _FORMAT + ("%B%x00" if messages else "") + ("%h%x00" if short_ids else "")
     output = _rev_list(
         git,
         revisions,
@@ -188,10 +195,11 @@ def commits(
         timeout=timeout,
     )
     fields = decode(output).split("\0")
-    per_commit = len(_FIELDS) + messages
+    per_commit = len(_FIELDS) + short_ids + messages
     found: list[Commit] = []
     for start in range(0, len(fields) - 1, per_commit):
         commit_id, parents, *signatures, subject = fields[start : start + len(_FIELDS)]
+        extra = iter(fields[start + len(_FIELDS) : start + per_commit])
         found.append(
             Commit(
                 commit_id.removeprefix("\n"),  # ending the commit before
@@ -199,7 +207,8 @@ def commits(
                 _signature(*signatures[:3]),
                 _signature(*signatures[3:]),
                 subject,
-                fields[start + len(_FIELDS)] if messages else None,
+                message=next(extra) if messages else None,
+                short_id=next(extra, None),
             )
         )
     return found

@@ -161,6 +161,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (`git_stack/core.py:1042`, run as `log --format=%an <%ae> %ad %s` at `git_stack/git.py:1332`)
   becomes `commits(git, Revisions(commits, no_walk=True))`, each identity from its `author`
   (`raw_date` for `%ad`) and `subject`.
+- `commits(..., short_ids=True)` gives each `Commit` a `short_id`, its id as git abbreviates it
+  (`%h`: `core.abbrev`, made longer where needed to be unique), from the same process.
+  git-recommit's `_old_commits` (`git_recommit/session.py:106`, `rev-list --format=%h %s`) and
+  git-stack's `Integrations.preflight` (`git_stack/integrations.py:462`, `log --format=%h %s
+  recorded..current`) become `commits(git, Revisions(...), short_ids=True)`, each line
+  `f"{commit.short_id} {commit.subject}"`. For ids without a walk, `Revisions(ids,
+  no_walk=True)`: `rev-parse --short` takes one id per process.
 - `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
   it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
   process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`

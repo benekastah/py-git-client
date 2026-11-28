@@ -130,6 +130,20 @@ def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) ->
     assert (second.subject, second.message) == ("second", "second\n\nbody ü\n")
 
 
+def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) -> None:
+    history.run("config", "core.abbrev", "9")
+    tips = Revisions(["main", "main~"], no_walk=True)
+
+    merge, second = commits(history, tips, short_ids=True, messages=True)
+
+    assert (merge.short_id, second.short_id) == tuple(
+        history.run("rev-parse", "--short", tip) for tip in ("main", "main~")
+    )
+    assert len(second.short_id or "") == 9
+    assert second.message == "second\n\nbody ü\n"
+    assert commits(history, tips)[0].short_id is None
+
+
 def test_commits_filters_merges_and_first_parents(history: Git) -> None:
     since_first = Revisions("main", exclude="first")
     assert subjects(commits(history, since_first)) == ["Merge branch 'side'", "s3", "second", "s1"]
