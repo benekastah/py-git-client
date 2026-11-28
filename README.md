@@ -338,12 +338,15 @@ email and message, each ended by a NUL.
 How commits are related, as `git merge-base` answers, each a typed function:
 
 ```python
-from git_client import Git, fork_point, independent, is_ancestor, merge_base, merge_bases
+from git_client import Git, fork_point, independent, is_ancestor, merge_bases
 
 git = Git("path/to/repo")
 is_ancestor(git, "main", "a")  # whether main is in a's history (or is a)
-merge_base(git, "main", "a")  # a best common ancestor's id, or None with no history in common
-merge_bases(git, "main", "a")  # all of them (more than one after criss-cross merges), or []
+merge_bases(git, "main", "a")  # [a best common ancestor's id], or [] with no history in common
+merge_bases(git, "main", "a", all=True)  # all of them (several after criss-cross merges)
+# One answer for more commits: main's against a merge of a and b, as git merge-base takes
+# them, or with octopus=True, what all three have in common.
+merge_bases(git, "main", "a", "b", octopus=True)
 independent(git, "main", "a", "b")  # the ids of those none of the others reaches
 # Where a forked from main, looking in main's reflog too, for a commit main was rewritten
 # from; None if git finds none. main must be a ref: a name that names none raises.
@@ -356,9 +359,9 @@ many pairs (to test many refs against one commit, `refs(git, merged=...)` asks o
 raises `UnknownRevisionError`, and one that names no commit (e.g. a tree) `WrongTypeError`.
 `fork_point` gives None for a full id the repository lacks, as git says nothing of it, as when
 it finds no fork point.
-In a `FakeGit` test, respond to `["merge-base", "--is-ancestor"]` (or `--all`,
-`--independent`, `--fork-point`; `["merge-base", "--end-of-options"]` for `merge_base`) with
-exit status 0 and the ids, one a line, or 1 for git's no.
+In a `FakeGit` test, respond to `["merge-base", "--is-ancestor"]` (or `--all`, `--octopus`,
+`--independent`, `--fork-point`; `["merge-base", "--end-of-options"]` for `merge_bases`
+without `all` or `octopus`) with exit status 0 and the ids, one a line, or 1 for git's no.
 
 ### Diffs and trees
 

@@ -317,13 +317,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   all its branches' reflogs at once. Unlike those, run with `check=False`, a ref that names
   nothing raises `UnknownRevisionError`, failing the whole call: a tool passes only refs
   that exist, or catches it.
-- `is_ancestor(git, ancestor, descendant)`, `merge_base(git, a, b)`, `merge_bases(git, a, b)`,
-  `independent(git, *commits)` and `fork_point(git, upstream, commit)` ask `git merge-base`
-  (`--is-ancestor`, plain, `--all`, `--independent`, `--fork-point`) with typed results: a
-  bool, an id or None, a list of ids, a list of ids, an id or None. git's no (exit 1) is
-  False, None or []; any other failure raises (`UnknownRevisionError` for a name that names
-  nothing, `WrongTypeError` for one that names no commit). They replace a tool's
-  `ok`/`succeeds("merge-base", "--is-ancestor", ...)` (git-stack `git_stack/git.py:679`,
+- `is_ancestor(git, ancestor, descendant)`, `merge_bases(git, a, b, *more, all=False,
+  octopus=False)`, `independent(git, *commits)` and `fork_point(git, upstream, commit)` ask
+  `git merge-base` (`--is-ancestor`, plain or `--all` and `--octopus`, `--independent`,
+  `--fork-point`) with typed results: a bool, a list of ids (one, unless `all`), a list of
+  ids, an id or None. `merge_bases` of more than two commits is one answer, as git gives it.
+  git's no (exit 1) is False, [] or None; any other failure raises (`UnknownRevisionError`
+  for a name that names nothing, `WrongTypeError` for one that names no commit). They replace
+  a tool's `ok`/`succeeds("merge-base", "--is-ancestor", ...)` (git-stack `git_stack/git.py:679`,
   `700`, `705`; git-recommit `git_recommit/git.py:141`; move-forward
   `src/move_forward/plugins/git/actions.py:275`), `run("merge-base", ...)` (git-stack
   `core.py:1087`, `stack.py:3915`; git-recommit `revisions.py:35`), `--all` (git-stack
