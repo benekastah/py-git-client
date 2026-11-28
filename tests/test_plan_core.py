@@ -1,8 +1,8 @@
 # So the checks fail if a type error a test expects (an ignore below) goes away:
 # pyright: reportUnnecessaryTypeIgnoreComment=true
 import graphlib
-from collections.abc import Callable
-from typing import assert_type
+from collections.abc import Callable, Sequence
+from typing import Any, assert_type, override
 
 import pytest
 
@@ -18,6 +18,7 @@ from git_client.plan import (
     Node,
     NotExecuted,
     Plan,
+    PlanError,
     Push,
     Value,
     WriteConfig,
@@ -279,3 +280,36 @@ def test_a_node_whose_question_fails_runs_nothing_after_it(
     assert raised.value.node is broken
     assert raised.value.state.not_run == (pushed,)
     assert pushes(git_calls) == []
+
+
+class SetTwice(Map[int]):
+    """A Map whose group gives each member a result twice."""
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        for node in nodes:
+            plan.set_result(node, 1)
+            plan.set_result(node, 2)
+
+
+def test_only_a_running_node_without_an_outcome_is_given_one(repo: Git) -> None:
+    plan, other = Plan(repo), Plan(repo)
+    node = plan.add(Map(int, Value("1")))
+    waiting = plan.add(Map(int, Value("2")))
+    with pytest.raises(PlanError, match="isn't running"):
+        plan.set_result(waiting, 2)  # not running: no run yet
+    plan.execute()
+
+    with pytest.raises(PlanError, match="isn't running"):
+        other.fail(node, ValueError())  # another plan's
+    with pytest.raises(PlanError, match="isn't running"):
+        plan.fail(node, ValueError())  # done, and not running
+    twice = plan.add(SetTwice(int, Value("3")))
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert node.get() == 1
+    assert raised.value.node is twice
+    assert isinstance(raised.value.__cause__, PlanError)
+    assert "outcome already" in str(raised.value.__cause__)

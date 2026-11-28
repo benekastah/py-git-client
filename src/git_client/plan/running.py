@@ -132,6 +132,7 @@ class Plan:
         self._cost = 0.0
         self._done_before: set[Node[object]] = set()
         self._interrupted: set[Node[object]] = set()  # by the last run's Ctrl-C
+        self._giving: set[Node[object]] = set()  # the nodes it's running, or settling, now
         self._probes = 0.0
         self._failed = False  # since a retry runs again what failed, costs add up
         self._started: list[Started] = []
@@ -289,7 +290,12 @@ class Plan:
                 if not self._ask(node):
                     break  # it failed: the first failure halts the plan
                 if not any(self._conflict(earlier, node) for earlier in before):
-                    if node.settle(self, self._order[: self._position[node]]):
+                    self._giving = {node}
+                    try:
+                        settled = node.settle(self, self._order[: self._position[node]])
+                    finally:
+                        self._giving = set()
+                    if settled:
                         if node.error is not None:
                             break  # settled as failed: likewise
                         self._cost += plan_cost.node_base_cost
@@ -381,7 +387,7 @@ class Plan:
             reads, writes = node.reads(self), node.writes(self)
         # Whatever it raises is its failure.
         except Exception as error:  # noqa: BLE001
-            self.fail(node, error)
+            set_outcome(node, done=False, error=error)
             return False
         self._key[node] = key
         self._access[node] = (
@@ -450,17 +456,32 @@ class Plan:
         )
 
     def set_result(self, node: Node[object], result: object) -> None:
-        """Give the node its result (from its class's execute_group, or settle)."""
+        """Give the node its result (from its class's execute_group, or settle). Raises
+        PlanError unless this plan is running the node (or settling it) now, and the node
+        has no outcome yet."""
+        self._check_giving(node)
         set_outcome(node, done=True, result=result)
 
     def fail(self, node: Node[object], error: Exception) -> None:
-        """Fail the node with `error` (from its class's execute_group, or settle)."""
+        """Fail the node with `error` (from its class's execute_group, or settle). Raises
+        PlanError as set_result does."""
+        self._check_giving(node)
         set_outcome(node, done=False, error=error)
 
     def copy_outcome(self, node: Node[object], other: Node[object]) -> None:
-        """Give the node `other`'s outcome, its result or error (from settle)."""
+        """Give the node `other`'s outcome, its result or error (from settle). Raises
+        PlanError as set_result does."""
+        self._check_giving(node)
         result = other.get() if other.done and other.error is None else None
         set_outcome(node, done=other.done, result=result, error=other.error)
+
+    def _check_giving(self, node: Node[object]) -> None:
+        if node not in self._giving:
+            raise PlanError(f"{node!r} isn't running in this plan")
+        if node.done or node.error is not None:
+            error = PlanError(f"{node!r} has its outcome already")
+            set_outcome(node, done=False, error=error)  # its class's bug: it fails
+            raise error
 
     def ran_before(self, node: Node[object]) -> bool:
         """Whether the node was done before this run (or this run hasn't started): what the
@@ -521,6 +542,7 @@ class Plan:
                 if any(node.error is not None for node in (n for g in started for n in g)):
                     break  # the first failure halts the plan: nothing more starts
                 started.append(group)
+                self._giving.update(group)
                 try:
                     steps = type(group[0]).execute_group(group, self)
                     if steps is not None:
@@ -543,10 +565,12 @@ class Plan:
                 for _, steps in running:
                     steps.close()  # which stops any process left
             raise
+        finally:
+            self._giving = set()
         for group in started:
             for node in group:
                 if not node.done and node.error is None:
-                    self.fail(node, PlanError(f"{node!r} was given no result"))
+                    set_outcome(node, done=False, error=PlanError(f"{node!r} was given no result"))
 
 
 def _fail_group(group: list[Node[object]], error: Exception) -> None:

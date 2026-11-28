@@ -229,7 +229,8 @@ family adds a scenario at least; a change that lowers a threshold says why.
 
 - **The public API:** which of `git_client.plan`'s names `git_client` exports, and whether
   node classes outside the library are supported (they give results through `Plan.set_result`,
-  `fail` and `copy_outcome`, and read outcomes with `Node.done` and `error`).
+  `fail` and `copy_outcome`, which refuse a node the plan isn't running or settling now, or
+  one with an outcome already, and read outcomes with `Node.done` and `error`).
 - **A README section** with a runnable example (`tests/test_readme.py` runs it).
 - **A CHANGELOG entry** under the version `main` carries.
 - **`PROJECT_AGENTS.md`:** "Shape of the code" entries for `plan/` (`running`, `nodes`,
