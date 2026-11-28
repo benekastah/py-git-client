@@ -24,10 +24,11 @@ class BlameRequest:
     """A file to blame: its `path`, from the top of the worktree, in `end`, a revision (e.g.
     a commit id, "main"), or with `start`, in the range `start..end`, where a line older than
     `start` is blamed on `start`'s commit, a boundary. With `reverse` (git's `--reverse`,
-    which needs `start`, an ancestor of `end`), each line of the file in `start` is blamed on the last commit up to
-    `end` that has it. Commits listed in `ignore_revs_file` (a path from the client's
-    directory, as git's `--ignore-revs-file` reads it) are passed over, and only those: not
-    `blame.ignoreRevsFile`'s."""
+    which needs `start`, an ancestor of `end`), each line of the file in `start` is blamed on
+    the last commit up to `end` that has it. Commits listed in `ignore_revs_file` (a path
+    from the client's directory, as git's `--ignore-revs-file` reads it) are passed over, and
+    only those: not `blame.ignoreRevsFile`'s. `start` and `end` each name one commit: not a
+    range (with a leading "^", or ".."), which blame would read as another."""
 
     path: str
     end: str
@@ -64,12 +65,15 @@ def blame(
     default; moved and copied lines (`-M`, `-C`) aren't looked for.
 
     Raises ValueError for a request git would read otherwise: an empty path, an empty
-    revision or one starting with "-" (an option: blame has no `--end-of-options`), or
-    `reverse` with no `start`. Raises UnknownRevisionError for a revision that names
-    nothing, and GitError for another failure (e.g. a path the revision doesn't have)."""
+    revision, one starting with "-" (an option: blame has no `--end-of-options`), or one
+    that is a range (starting with "^", or with ".." in it), or `reverse` with no `start`.
+    Raises UnknownRevisionError for a revision that names nothing, and GitError for another
+    failure (e.g. a path the revision doesn't have)."""
     for request in requests:
         revisions = [request.end] if request.start is None else [request.end, request.start]
-        if not request.path or any(not r or r.startswith("-") for r in revisions):
+        # A leading "^" or a ".." would make a revision a range.
+        refused = ("-", "^")
+        if not request.path or any(not r or r.startswith(refused) or ".." in r for r in revisions):
             raise ValueError(f"not a request git reads as it is: {request!r}")
         if request.reverse and request.start is None:
             raise ValueError(f"reverse needs a start: {request!r}")

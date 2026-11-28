@@ -460,10 +460,11 @@ for line in lines:  # one for each line of the file, in order
 Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
 client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
 boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
-for. A revision that's empty or starts with "-" (blame has no `--end-of-options`), an empty
-path, or `reverse` with no start raise ValueError; a revision that names nothing,
-`UnknownRevisionError`. A `FakeGit` test responds to `["blame", "--porcelain"]` with git's
-output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass can override `cdup`.
+for. A revision that's empty, starts with "-" (blame has no `--end-of-options`) or is a range
+(a leading "^", or ".."), an empty path, or `reverse` with no start raise ValueError; a
+revision that names nothing, `UnknownRevisionError`. A `FakeGit` test responds to `["blame",
+"--porcelain"]` with git's output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass
+can override `cdup`.
 
 ### Writing trees and commits
 

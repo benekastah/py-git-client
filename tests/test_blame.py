@@ -129,6 +129,11 @@ def test_blame_raises_for_what_git_cant_blame(history: Git) -> None:
         BlameRequest("f", "c1", start=""),
         BlameRequest("f", "c1", start="-c1"),
         BlameRequest("f", "c1", reverse=True),  # with no start, which reverse needs
+        # Ranges, which git would read as another, not one commit.
+        BlameRequest("f", "^c1"),
+        BlameRequest("f", "c1..c2"),
+        BlameRequest("f", "c2", start="c1...c2"),
+        BlameRequest("f", "c2", start="^c1"),
     ],
 )
 def test_blame_refuses_what_git_would_read_as_another(request_: BlameRequest) -> None:
@@ -173,6 +178,23 @@ def test_blame_raises_for_output_git_doesnt_document(output: bytes) -> None:
 
     with pytest.raises(GitError, match="blame printed"):
         blame(git, [BlameRequest("f", "c1")])
+
+
+def test_blame_reads_each_path_of_a_commit_with_lines_from_more_than_one() -> None:
+    git = TopFakeGit()
+    # git names a commit's path again for each group when it has lines from two paths.
+    output = (
+        ID.encode() + b" 1 1 1\n" + DETAILS + b"\ta\n"
+        + ID.encode() + b" 5 2 2\nprevious " + ID.encode() + b" h\nfilename g\n\tb\n"
+        + ID.encode() + b" 6 3\n\tc\n"
+    )  # fmt: skip
+    git.respond(["blame"], output)
+
+    [lines] = blame(git, [BlameRequest("f", "c1")])
+
+    assert [(line.path, line.previous_path) for line in lines] == [
+        ("f", None), ("g", "h"), ("g", "h"),
+    ]  # fmt: skip
 
 
 def test_blame_reads_git_quoting_and_skips_headers_it_doesnt_know() -> None:
