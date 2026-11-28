@@ -277,18 +277,21 @@ class Plan:
         )
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
-        """The groups to run now, of the nodes `left` (in program order): see Plan. Fails a
-        node whose questions raise (which halts the plan after this round), and settles one
-        that settle() gives an outcome."""
+        """The groups to run now, of the nodes `left` (in program order): see Plan. Settles
+        a node that settle() gives an outcome. A node whose questions raise fails, as may one
+        settle() fails: nothing after it in program order is chosen, and the plan halts after
+        running what's before it."""
         may_run: list[Node[object]] = []
         before: list[Node[object]] = []  # the nodes left before this one
         self._wants_tracking = False
         for node in left:
             if all(input.done for input in node.inputs()):
                 if not self._ask(node):
-                    continue
+                    break  # it failed: the first failure halts the plan
                 if not any(self._conflict(earlier, node) for earlier in before):
                     if node.settle(self, self._order[: self._position[node]]):
+                        if node.error is not None:
+                            break  # settled as failed: likewise
                         self._cost += plan_cost.node_base_cost
                         continue  # given its outcome: finished
                     may_run.append(node)

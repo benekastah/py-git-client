@@ -402,6 +402,7 @@ def test_a_ref_pushed_twice_otherwise_as_config_says_fails_the_second(
     plan = Plan(remotes)
     first = plan.add(Push("origin", "a"))
     forced = plan.add(Push("origin", "a", force=ConfigValue("x.y").as_bool(default=True)))
+    later = plan.add(Push("mirror", "b"))  # after the failure: never runs
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
@@ -410,6 +411,7 @@ def test_a_ref_pushed_twice_otherwise_as_config_says_fails_the_second(
     assert isinstance(raised.value.__cause__, ConflictingPushes)
     assert raised.value.__cause__.first is first
     assert [ref.status for ref in first.get()] == [PushStatus.UP_TO_DATE]
+    assert raised.value.state.not_run == (later,)
     assert len(pushes(git_calls)) == 1
 
 

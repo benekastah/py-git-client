@@ -171,7 +171,7 @@ def test_a_node_whose_question_fails_fails_itself(repo: Git, hook: str) -> None:
 
     assert raised.value.node is broken
     assert isinstance(raised.value.__cause__, ZeroDivisionError)
-    assert fine.get() == "1"
+    assert raised.value.state.not_run == (fine,)  # after it, so it halts first
 
 
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
@@ -259,5 +259,23 @@ def test_a_group_failing_as_it_starts_starts_no_later_group_of_its_round(
         plan.execute()
 
     assert raised.value.node is failing
+    assert raised.value.state.not_run == (pushed,)
+    assert pushes(git_calls) == []
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_a_node_whose_question_fails_runs_nothing_after_it(
+    remotes: Git, git_calls: list[GitCall], hook: str
+) -> None:
+    remotes.run("branch", "c")
+    git_calls.clear()
+    plan = Plan(remotes)
+    broken = plan.add(Broken(hook))
+    pushed = plan.add(Push("mirror", "c"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is broken
     assert raised.value.state.not_run == (pushed,)
     assert pushes(git_calls) == []
