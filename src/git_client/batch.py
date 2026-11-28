@@ -262,7 +262,12 @@ class Ref:
     `track` and `push_track`: how it stands against its upstream, or what it pushes to (None
     where it has none). With `dates`: its commit's committer date (None for a ref to another
     object, e.g. an annotated tag). With `ahead_behind`: how many commits it has that the base
-    hasn't and the base has that it hasn't (None for a ref to no commit, e.g. a tree)."""
+    hasn't and the base has that it hasn't (None for a ref to no commit, e.g. a tree). With
+    `short_names`: its name and its upstream's ("" with no upstream configured, or one git
+    can't map to a remote-tracking ref; a gone one is still named) as git shortens them for
+    showing
+    (`%(refname:short)`, `%(upstream:short)`: "main", "origin/main", or "heads/v1" where a tag
+    is named v1 too, as git's rules for what a short name names decide)."""
 
     name: str
     object: str
@@ -277,6 +282,8 @@ class Ref:
     push_track: Track | None = None
     committer_date: datetime | None = None
     ahead_behind: tuple[int, int] | None = None
+    short_name: str | None = None
+    upstream_short_name: str | None = None
 
 
 # What git before 2.41 says of %(ahead-behind:...), which it doesn't know.
@@ -301,6 +308,7 @@ def refs(
     push_track: bool = False,
     dates: bool = False,
     ahead_behind: str | None = None,
+    short_names: bool = False,
 ) -> dict[str, Ref]:
     """The refs matching patterns (as `git for-each-ref` takes them, e.g. "refs/heads/"; all
     refs if none), by full name, in git's order, from one `git for-each-ref`.
@@ -311,10 +319,10 @@ def refs(
     deciding (git's `--sort`, whose last decides), and `count` keeps the first so many (at
     least 1: ValueError otherwise, as git would take 0 for all).
 
-    `remotes`, `track`, `push_track`, `dates` and `ahead_behind` (a base: a commit, or a
-    name for one) fill in the `Ref` attributes they name (see Ref). With git before 2.41,
-    which can't count against a base, `ahead_behind` runs one `git rev-list` per ref
-    (and one `git rev-parse` for the base), so that every count is against the same commit.
+    `remotes`, `track`, `push_track`, `dates`, `short_names` and `ahead_behind` (a base: a
+    commit, or a name for one) fill in the `Ref` attributes they name (see Ref). With git
+    before 2.41, which can't count against a base, `ahead_behind` runs one `git rev-list` per
+    ref (and one `git rev-parse` for the base), so that every count is against the same commit.
     Raises ValueError for a base with ")", which a format can't hold, UnknownRevisionError
     for a base that names nothing, and GitError if git fails otherwise.
 
@@ -350,6 +358,9 @@ def refs(
     typed += [("track", "upstream:track,nobracket")] if track else []
     typed += [("push_track", "push:track,nobracket")] if push_track else []
     typed += [("committer_date", "committerdate:iso-strict")] if dates else []
+    if short_names:
+        typed += [("short_name", "refname:short"), ("upstream_short_name", "upstream:short")]
+    # Last, as git before 2.41 can't read it: then it's popped, and counted otherwise.
     typed += [("ahead_behind", f"ahead-behind:{ahead_behind}")] if ahead_behind is not None else []
 
     def listing(typed: list[tuple[str, str]]) -> str:
@@ -392,6 +403,8 @@ def refs(
             push_track=_track(said["push_track"], said["push"]) if push_track else None,
             committer_date=datetime.fromisoformat(date) if date else None,
             ahead_behind=_counts(said.get("ahead_behind", "")),
+            short_name=said.get("short_name"),
+            upstream_short_name=said.get("upstream_short_name"),
         )
     if counted_alone and ahead_behind is not None:
         alone = _ahead_behind_alone(git, ahead_behind, found.values())
@@ -897,18 +910,33 @@ def merge_file(
     base: bytes,
     theirs: bytes,
     labels: tuple[str, str, str] = ("ours", "base", "theirs"),
-    options: Sequence[str] = (),
+    style: Literal["merge", "diff3", "zdiff3"] | None = None,
+    favor: Literal["ours", "theirs", "union"] | None = None,
+    marker_size: int | None = None,
 ) -> tuple[bytes, int]:
     """Merge the changes from base to ours and from base to theirs, as `git merge-file`
     does, and return the result and how many conflicts it has (at most 127, as git counts
     them), each between conflict markers that name it by `labels` (ours, base, theirs).
-    `options` are merge-file's own, e.g. "--diff3" or "--zdiff3" (otherwise, in a repository,
-    its config's merge.conflictStyle says how conflicts look; outside one, git's default),
-    "--union", "--marker-size=10". The three contents are keyword-only, as orders differ
-    (git's is ours, base, theirs), and a swap would merge silently wrong. Nothing is
-    written to the repository: the three are put in temporary files for git, which merge-file
-    needs. Raises GitError if git can't merge them (e.g. binary content). It takes a Git, as
-    a ReadOnlyGit doesn't run merge-file."""
+
+    `style` says how a conflict looks: "merge" (both sides), "diff3" (the base's lines too)
+    or "zdiff3" (diff3, with the lines both sides change alike moved out of the conflict);
+    None, as the repository's merge.conflictStyle says (outside one, git's default, "merge").
+    `favor` resolves each conflict, so that none is left: with ours, theirs, or both
+    ("union", ours first). `marker_size` is how many characters a marker has (git's default:
+    7); ValueError below 1, which git would take for the default.
+
+    The three contents are keyword-only, as orders differ (git's is ours, base, theirs), and
+    a swap would merge silently wrong. Nothing is written to the repository: the three are put
+    in temporary files for git, which merge-file needs, one merge per process, as git takes
+    one. Raises GitError if git can't merge them (e.g. binary content). It takes a Git, as a
+    ReadOnlyGit doesn't run merge-file."""
+    if marker_size is not None and marker_size < 1:
+        raise ValueError(f"merge_file can't mark conflicts with fewer than 1: {marker_size=}")
+    # --no-diff3 for "merge", whatever merge.conflictStyle says.
+    styles = {"merge": "--no-diff3", "diff3": "--diff3", "zdiff3": "--zdiff3"}
+    options = [styles[style]] if style is not None else []
+    options += [f"--{favor}"] if favor is not None else []
+    options += [f"--marker-size={marker_size}"] if marker_size is not None else []
     import tempfile  # here: at the top, it slows every tool's start
 
     with tempfile.TemporaryDirectory() as scratch:

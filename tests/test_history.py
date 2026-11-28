@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +19,7 @@ from git_client import (
     count,
     reflogs,
 )
+from git_client.history import walk_arguments
 from git_client.testing import FakeGit, GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -127,6 +129,21 @@ def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) ->
     [second] = commits(history, Revisions("main^", exclude="first"), messages=True)
 
     assert (second.subject, second.message) == ("second", "second\n\nbody ü\n")
+
+
+def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) -> None:
+    history.run("config", "core.abbrev", "9")
+    tips = Revisions(["main", "main~"], no_walk=True)
+
+    merge, second = commits(history, tips, short_ids=True, messages=True)
+
+    assert (merge.short_id, second.short_id) == tuple(
+        history.run("rev-parse", "--short", tip) for tip in ("main", "main~")
+    )
+    assert len(second.short_id or "") == 9
+    assert second.message == "second\n\nbody ü\n"
+    assert commits(history, tips)[0].short_id is None
+    assert commits(history, tips, short_ids=True) == commits(history, tips)
 
 
 def test_commits_filters_merges_and_first_parents(history: Git) -> None:
@@ -253,6 +270,66 @@ def test_count_and_any_commit(history: Git) -> None:
     assert count(history, Revisions("side", exclude="main")) == 0
     assert any_commit(history.read_only(), Revisions("main", exclude="first", merges=True))
     assert not any_commit(history, Revisions("side", exclude="first", merges=True))
+
+
+def test_no_walk_lists_only_the_commits_given_in_one_process(
+    history: Git, git_calls: list[GitCall]
+) -> None:
+    given = Revisions(["side~", "main~", "main~"], no_walk=True)
+
+    # Newest first, each once, and none of their parents.
+    assert subjects(commits(history, given)) == ["second", "s1"]
+    assert subjects(commits(history, given, reverse=True)) == ["s1", "second"]
+    assert count(history.read_only(), given) == 2
+    assert [call[0] for call in git_calls] == ["rev-list"] * 3
+
+
+def test_no_walk_still_filters_the_commits_given(history: Git) -> None:
+    def found(**filters: Any) -> list[str]:
+        tips = ["main", "main~", "side", "side~"]
+        return subjects(commits(history, Revisions(tips, no_walk=True, **filters)))
+
+    assert found(merges=True) == ["Merge branch 'side'"]
+    assert found(merges=False) == ["s3", "second", "s1"]
+    assert found(paths=["src"]) == ["s3", "s1"]
+    assert found(author="<o@e>") == ["second"]
+    assert found(since=datetime.fromtimestamp(EPOCH + 2000, UTC)) == [
+        "Merge branch 'side'",
+        "s3",
+        "second",
+    ]
+
+
+# Without a walk, an exclude or a range would only drop the commits it names, not their
+# history: git would quietly list a range's tip alone.
+@pytest.mark.parametrize("walk", [{"exclude": "first"}, {"exclude": "copy", "cherry_pick": True}])
+def test_no_walk_refuses_an_exclude(walk: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="no_walk"):
+        Revisions("side", no_walk=True, **walk)
+
+
+@pytest.mark.parametrize("name", ["first..side", "copy...side", "^first", "side^!", "side^-"])
+def test_no_walk_refuses_a_range_or_an_excluded_revision(name: str) -> None:
+    with pytest.raises(ValueError, match="no_walk"):
+        Revisions(["main", name], no_walk=True)
+    Revisions(name)  # a walk takes it
+
+
+# Matched anywhere in a name, as documented: a message search holding them is refused too,
+# and is resolved to an id first.
+@pytest.mark.parametrize("name", ["HEAD^{/fix..bar}", ":/a..b"])
+def test_no_walk_refuses_a_search_that_looks_like_a_range(name: str) -> None:
+    with pytest.raises(ValueError, match="no_walk"):
+        Revisions(name, no_walk=True)
+
+
+def test_no_walk_follows_the_revisions_git_reads_from_stdin() -> None:
+    # git turns --no-walk off when it reads an excluded revision after it: before --stdin, a
+    # range the check misses would walk every include's history; after it, git cuts only
+    # that range to its tip.
+    options, _, _ = walk_arguments(Revisions("main", no_walk=True))
+
+    assert options.index("--stdin") < options.index("--no-walk")
 
 
 def make_moves(git: Git) -> None:

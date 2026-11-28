@@ -3,6 +3,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -226,6 +227,31 @@ def test_refs_reads_where_each_branch_fetches_from_and_pushes_to(tracking: Git) 
     main = found["refs/heads/main"]
     assert (main.push, main.push_remote) == ("refs/remotes/origin/main", "")
     assert (tag.upstream_remote, tag.push, tag.push_track) == ("", "", None)
+
+
+def test_refs_reads_each_refs_and_upstreams_short_name_as_git_shortens_it(
+    tracking: Git,
+) -> None:
+    tracking.run("branch", "--quiet", "--track", "v1", "topic")  # named like a tag
+    tracking.run("branch", "--quiet", "--set-upstream-to", "refs/heads/v1", "main")
+
+    found = refs(tracking, short_names=True)
+
+    shortened = {ref.short_name: ref.upstream_short_name for ref in found.values()}
+    assert shortened == {
+        "main": "heads/v1",  # unambiguous, unlike "v1"
+        "synced": "main",
+        "ahead": "main",
+        "behind": "main",
+        "topic": "main",
+        "gone": "origin/gone",
+        "heads/v1": "topic",
+        "origin/topic": "",
+        "tags/v1": "",
+        "tree": "",
+    }
+    unasked = refs(tracking, "refs/heads/main")["refs/heads/main"]
+    assert (unasked.short_name, unasked.upstream_short_name) == (None, None)
 
 
 def test_refs_reads_each_commits_committer_date(tracking: Git) -> None:
@@ -972,7 +998,7 @@ def test_merge_file_counts_conflicts_and_marks_them_with_its_labels(repo: Git) -
         base=b"base\nsame\nbase\n",
         theirs=b"theirs\nsame\ntheirs\n",
         labels=("mine", "original", "yours"),
-        options=["--diff3"],
+        style="diff3",
     )
 
     assert conflicts == 2
@@ -991,6 +1017,39 @@ def test_merge_file_shows_conflicts_as_the_repositorys_config_says(repo: Git) ->
     content, _ = merge_file(repo, ours=b"ours\n", base=b"base\n", theirs=b"theirs\n")
 
     assert b"||||||| base\nbase\n" in content
+
+
+def test_merge_file_shows_conflicts_in_the_style_asked_whatever_the_config(repo: Git) -> None:
+    repo.run("config", "merge.conflictStyle", "diff3")
+    ours, base, theirs = b"same\nours\n", b"base\n", b"same\ntheirs\n"
+
+    merged, _ = merge_file(repo, ours=ours, base=base, theirs=theirs, style="merge", marker_size=3)
+    zealous, _ = merge_file(repo, ours=ours, base=base, theirs=theirs, style="zdiff3")
+
+    assert merged == b"same\n<<< ours\nours\n===\ntheirs\n>>> theirs\n"
+    # Lines both sides add alike are taken out of the conflict, as "merge" does, not "diff3".
+    assert zealous.startswith(b"same\n<<<<<<< ours\nours\n||||||| base\nbase\n")
+
+
+@pytest.mark.parametrize(
+    ("favor", "expected"),
+    [("ours", b"a\nours\n"), ("theirs", b"a\ntheirs\n"), ("union", b"a\nours\ntheirs\n")],
+)
+def test_merge_file_resolves_conflicts_as_favor_says(
+    repo: Git, favor: Literal["ours", "theirs", "union"], expected: bytes
+) -> None:
+    merged = merge_file(
+        repo, ours=b"a\nours\n", base=b"a\nbase\n", theirs=b"a\ntheirs\n", favor=favor
+    )
+
+    assert merged == (expected, 0)
+
+
+# git would take a marker size below 1 for its default, 7.
+@pytest.mark.parametrize("size", [0, -1])
+def test_merge_file_refuses_a_marker_size_below_one(repo: Git, size: int) -> None:
+    with pytest.raises(ValueError, match="marker_size"):
+        merge_file(repo, ours=b"o\n", base=b"b\n", theirs=b"t\n", marker_size=size)
 
 
 def test_merge_file_counts_at_most_127_conflicts(repo: Git) -> None:
