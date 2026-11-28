@@ -24,6 +24,7 @@ from git_client import (
     UnmergedPathsError,
     Untracked,
     abort,
+    add,
     cherry_pick,
     commit,
     commits,
@@ -32,6 +33,7 @@ from git_client import (
     create_branch,
     decode,
     git_paths,
+    git_paths_and_head,
     merge,
     porcelain,
     rebase,
@@ -53,14 +55,14 @@ def branches(git: Git) -> None:
     for branch, path, text in (("b", "a", "b\n"), ("c", "c", "c\n")):
         switch(git, branch, quiet=True, create=True, start_point="main")
         (root / path).write_bytes(text.encode())
-        git.run("add", path)
+        add(git, [path])
         commit(git, branch, quiet=True)
     switch(git, "main", quiet=True)
     (root / "a").write_bytes(b"m\n")
     commit(git, "m", quiet=True, all=True)
     switch(git, "ahead", quiet=True, create=True)
     (root / "e").write_bytes(b"e\n")
-    git.run("add", "e")
+    add(git, ["e"])
     commit(git, "e", quiet=True)
     switch(git, "main", quiet=True)
 
@@ -72,8 +74,10 @@ def repo(repo_from: RepoFrom) -> Git:
 
 def head(git: Git) -> str:
     """HEAD's branch, or its commit when detached."""
-    result = git.process("symbolic-ref", "-q", "HEAD", capture_output=True)
-    return rev(git, "HEAD") if result.returncode else result.stdout.decode().strip()
+    _, found = git_paths_and_head(git)
+    if found.branch is not None:
+        return found.branch
+    return rev(git, "HEAD")
 
 
 def text(git: Git, path: str) -> str:
@@ -193,7 +197,7 @@ def test_reset_modes_move_the_index_and_worktree(
 
 def test_reset_defaults_to_mixed_at_head(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
-    repo.run("add", "a")
+    add(repo, ["a"])
 
     assert reset(repo, quiet=True) == CommandOutput("", "")
 
@@ -215,7 +219,7 @@ def test_reset_keep_refuses_to_lose_a_change(repo: Git) -> None:
 
 def test_reset_merge_keeps_an_unstaged_change(repo: Git) -> None:
     (Path(repo.directory) / "e").write_bytes(b"mine\n")
-    repo.run("add", "e")
+    add(repo, ["e"])
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
 
     reset(repo, "ahead", mode="merge")
@@ -386,7 +390,7 @@ def test_commit_of_a_conflict_resolved_to_nothing_in_a_pick_of_several_is_empty(
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")
     repo.run("checkout", "--ours", "a")
-    repo.run("add", "a")
+    add(repo, ["a"])
 
     with pytest.raises(EmptyCherryPickError):
         commit(repo, "resolved to nothing")
@@ -499,7 +503,7 @@ def test_commit_of_nothing_raises_unless_empty_allowed(repo: Git) -> None:
 
 def test_commit_amend_keeps_or_replaces_the_message(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
-    repo.run("add", "a")
+    add(repo, ["a"])
 
     commit(repo, amend=True, env={"GIT_EDITOR": "false"})  # which would fail it
     assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
@@ -534,7 +538,7 @@ def test_commit_message_like_an_option_is_the_message(repo: Git) -> None:
 def test_commit_on_an_unborn_branch(repo: Git) -> None:
     repo.run("switch", "--quiet", "--orphan", "unborn")
     (Path(repo.directory) / "a").write_bytes(b"root\n")
-    repo.run("add", "a")
+    add(repo, ["a"])
 
     commit(repo, "root")
 
@@ -650,7 +654,7 @@ def chain(git: Git) -> None:
     for branch in ("x", "y"):
         switch(git, branch, quiet=True, create=True)
         (Path(git.directory) / branch).write_bytes(f"{branch}\n".encode())
-        git.run("add", branch)
+        add(git, [branch])
         commit(git, branch, quiet=True)
     switch(git, "main", quiet=True)
 
@@ -868,7 +872,7 @@ def merging(git: Git) -> None:
 def merged(git: Git) -> None:
     """A merge whose conflict is resolved and staged, but not committed."""
     merging(git)
-    git.run("add", "a")
+    add(git, ["a"])
 
 
 def cherry_picking(git: Git) -> None:
@@ -878,7 +882,7 @@ def cherry_picking(git: Git) -> None:
 
 def cherry_picked(git: Git) -> None:
     cherry_picking(git)
-    git.run("add", "a")
+    add(git, ["a"])
 
 
 def picking_several(git: Git) -> None:

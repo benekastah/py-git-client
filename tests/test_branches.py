@@ -8,6 +8,7 @@ from git_client import (
     Git,
     GitError,
     RefUpdate,
+    add_remote,
     config_values,
     create_branch,
     delete_branches,
@@ -35,7 +36,7 @@ def make_branches(git: Git) -> None:
     create_branch(git, "ahead", ahead)
     switch(git, "previous", quiet=True, create=True)
     switch(git, "main", quiet=True)
-    git.run("remote", "add", "origin", "../nowhere")
+    add_remote(git, "origin", "../nowhere")
     update_refs(git, [RefUpdate("refs/remotes/origin/topic", "main")])
 
 

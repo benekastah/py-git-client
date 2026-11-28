@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import git_client.client
-from git_client import Arg, Git, GitCache, ReadOnlyGit, git_dir, git_paths
+from git_client import Arg, Git, GitCache, ReadOnlyGit, git_dir, git_paths, init
 from git_client.testing import FakeGit, GitCall
 
 
@@ -35,7 +35,7 @@ def test_discarding_a_cache_reads_a_replaced_repository_afresh(
 
     # Replace the checkout with a bare repository at the same pathname.
     directory.rename(tmp_path / "old")
-    Git(tmp_path).run("init", "--bare", "--quiet", str(directory))
+    init(Git(tmp_path), str(directory), bare=True)
     git_calls.clear()
 
     assert git_dir(Git(directory, cache=cache)) == directory / ".git"

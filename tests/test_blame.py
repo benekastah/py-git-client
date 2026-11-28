@@ -13,6 +13,7 @@ from git_client import (
     TreeEntry,
     UnknownRevisionError,
     blame,
+    create_tag,
     decode,
     hash_blobs,
     write_commit,
@@ -39,7 +40,7 @@ def make_history(git: Git) -> None:
             git,
             [[TreeEntry("100644", "blob", id.decode(), decode(path)) for path, id in entries]],
         )
-        git.run("tag", name, write_commit(git, tree, [parent] if parent else [], f"{name}\n"))
+        create_tag(git, name, write_commit(git, tree, [parent] if parent else [], f"{name}\n"))
 
     commit("c1", (b"f", f1), (b"bin", binary))
     commit("c2", (b"f", f2), (b"bin", binary), parent="c1")

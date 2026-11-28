@@ -17,10 +17,12 @@ from git_client import (
     Revisions,
     Signature,
     UnknownRevisionError,
+    add,
     any_commit,
     cherry_pick,
     commits,
     count,
+    create_tag,
     merge,
     reflogs,
     switch,
@@ -57,16 +59,16 @@ def make_history(git: Git) -> None:
     first, with s1's change picked. Side's are authored in a zone west of UTC. Each committed so
     many thousand seconds after EPOCH as its subject names (the merge 4, the pick 5), so the two
     lines' dates interleave."""
-    git.run("tag", "first")
+    create_tag(git, "first")
     switch(git, "side", quiet=True, create=True)
     (Path(git.directory) / "src").mkdir()
     for when, name in ((1000, "c"), (3000, "d")):
         (Path(git.directory) / "src" / name).write_bytes(b"x\n")
-        git.run("add", "src")
+        add(git, ["src"])
         _commit(git, f"s{when // 1000}\n".encode(), when, GIT_AUTHOR_DATE="1700000000 -0730")
     switch(git, "main", quiet=True)
     (Path(git.directory) / "b").write_bytes(b"b\n")
-    git.run("add", "b")
+    add(git, ["b"])
     author = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "o@e"}
     _commit(git, "second\n\nbody ü\n".encode(), 2000, GIT_AUTHOR_DATE="1700000000 +0130", **author)
     merge(git, "side", quiet=True, env=_at(4000))

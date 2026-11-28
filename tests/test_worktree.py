@@ -21,11 +21,15 @@ from git_client import (
     UnknownRevisionError,
     Unmerged,
     Untracked,
+    add,
     add_worktree,
+    clone,
     commit,
     create_branch,
     delete_branches,
+    init,
     merge,
+    move,
     prune_worktrees,
     remove_worktree,
     set_upstream,
@@ -43,12 +47,12 @@ def change_each_kind(git: Git) -> None:
     """A staged rename, an unstaged change, a staged new file, untracked and ignored files."""
     top = Path(git.directory)
     (top / "b").write_bytes(b"b\n" * 10)
-    git.run("add", "b")
+    add(git, ["b"])
     commit(git, "b", quiet=True)
-    git.run("mv", "b", "moved")
+    move(git, ["b"], "moved")
     (top / "a").write_bytes(b"changed\n")
     (top / "café").write_bytes(b"new\n")
-    git.run("add", "café")
+    add(git, ["café"])
     (top / ".gitignore").write_bytes(b"*.log\n")
     (top / "dir").mkdir()
     (top / "dir" / "x").write_bytes(b"x\n")
@@ -113,11 +117,11 @@ def test_status_keeps_a_path_that_isnt_utf_8(repo: Git) -> None:
 def add_a_submodule(git: Git) -> None:
     """A submodule, `s`, at a commit of its own, committed in the repository."""
     sub = Path(git.directory) / "s"
-    Git(git.directory).run("init", "--quiet", str(sub))
+    init(Git(git.directory), str(sub))
     (sub / "f").write_bytes(b"f\n")
-    Git(sub).run("add", "f")
+    add(Git(sub), ["f"])
     commit(Git(sub), "s", quiet=True)
-    git.run("add", "s")
+    add(git, ["s"])
     commit(git, "submodule", quiet=True)
 
 
@@ -189,7 +193,7 @@ def test_status_doesnt_refresh_the_index(repo: Git) -> None:
 
 
 def test_status_raises_where_git_fails(repo: Git, tmp_path: Path) -> None:
-    repo.run("clone", "--quiet", "--bare", ".", str(tmp_path / "bare"))
+    clone(repo, ".", str(tmp_path / "bare"), bare=True)
 
     with pytest.raises(GitError):
         status(Git(tmp_path / "bare"))
@@ -234,7 +238,7 @@ def test_worktrees_says_why_one_is_prunable(repo: Git, tmp_path: Path) -> None:
 
 
 def test_worktrees_lists_a_bare_repository(repo: Git, tmp_path: Path) -> None:
-    repo.run("clone", "--quiet", "--bare", ".", str(tmp_path / "bare"))
+    clone(repo, ".", str(tmp_path / "bare"), bare=True)
 
     (bare,) = worktrees(Git(tmp_path / "bare"))
 
@@ -248,7 +252,7 @@ def test_worktrees_lists_a_bare_repository(repo: Git, tmp_path: Path) -> None:
 
 
 def test_worktrees_has_no_head_on_an_unborn_branch(tmp_path: Path) -> None:
-    Git(tmp_path).run("init", "--quiet", "-b", "new", "unborn")
+    init(Git(tmp_path), "unborn", initial_branch="new")
 
     (unborn,) = worktrees(Git(tmp_path / "unborn"))
 
@@ -256,9 +260,9 @@ def test_worktrees_has_no_head_on_an_unborn_branch(tmp_path: Path) -> None:
 
 
 def test_status_reads_a_renamed_path_that_looks_like_a_header(repo: Git) -> None:
-    repo.run("mv", "a", "# branch.head x")
+    move(repo, ["a"], "# branch.head x")
     commit(repo, "odd name", quiet=True)
-    repo.run("mv", "# branch.head x", "b")
+    move(repo, ["# branch.head x"], "b")
 
     found = status(repo, branch=True)
 

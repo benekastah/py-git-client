@@ -11,6 +11,7 @@ from git_client import (
     CorruptObjectError,
     Git,
     GitError,
+    IndexEntry,
     Merge,
     MergeResult,
     MissingObjectError,
@@ -18,12 +19,17 @@ from git_client import (
     RefUpdate,
     UnknownRevisionError,
     WrongTypeError,
+    decode,
     hash_blobs,
     merge_trees,
+    read_tree,
     refs,
+    update_index,
     update_refs,
     write_commit,
+    write_tree,
 )
+from git_client import clone as clone_repo
 from git_client.testing import FakeGit, GitCall
 
 Changes = Callable[[Git], None]
@@ -40,18 +46,17 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
     one), made without the worktree, so a path can hold what no filesystem takes."""
     index = Path(git.directory) / ".git" / "scratch-index"
     env = {"GIT_INDEX_FILE": str(index)}
-    git.run("read-tree", *([parent] if parent else ["--empty"]), env=env)
+    read_tree(git, parent, env=env)
     contents = [content for content in changes.values() if content is not None]
     blobs = iter(hash_blobs(git, contents))
-    entries = b"".join(
-        (b"0 " + b"0" * 40 if content is None else b"100644 " + next(blobs).encode())
-        + b"\t"
-        + path
-        + b"\0"
+    entries = [
+        IndexEntry("0", "0" * 40, decode(path))
+        if content is None
+        else IndexEntry("100644", next(blobs), decode(path))
         for path, content in changes.items()
-    )
-    git.run_bytes("update-index", "-z", "--index-info", input=entries, env=env)
-    tree = git.run("write-tree", env=env)
+    ]
+    update_index(git, entries, env=env)
+    tree = write_tree(git, env=env)
     index.unlink()
     return write_commit(git, tree, [parent] if parent else [], "c\n")
 
@@ -349,7 +354,7 @@ def test_an_object_a_partial_clone_cant_fetch_is_raised_at_once(
     repo.write_configs(ConfigSet("uploadpack.allowFilter", "true"))
     git, origin = repo, Path(repo.directory)
     clone = tmp_path / "clone"
-    git.run("clone", "--quiet", "--filter=blob:none", origin.as_uri(), str(clone))
+    clone_repo(git, origin.as_uri(), str(clone), filter="blob:none")
     origin.rename(tmp_path / "gone")  # as a remote that can't be reached
     git_calls.clear()
     # The second pair's merge reads blobs the clone doesn't have.

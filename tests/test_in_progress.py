@@ -19,8 +19,10 @@ from git_client import (
     OperationInProgressError,
     ReadOnlyGit,
     RepositoryState,
+    add,
     add_worktree,
     commit,
+    init,
     no_operation_in_progress,
     operations_in_progress,
     rebase,
@@ -35,7 +37,7 @@ State = RepositoryState
 
 def _commit(git: Git, path: str, text: str, message: str) -> None:
     (Path(git.directory) / path).write_text(text, encoding="utf-8")
-    git.run("add", path)
+    add(git, [path])
     commit(git, message, quiet=True)
 
 
@@ -244,7 +246,7 @@ def test_git_status_is_in_english_whatever_the_users_language(
 
 
 def test_a_bare_repository(tmp_path: Path) -> None:
-    Git(tmp_path).run("init", "--quiet", "--bare", "bare.git")
+    init(Git(tmp_path), "bare.git", bare=True)
     git = ReadOnlyGit(tmp_path / "bare.git")
     assert repository_state(git) == State.NONE
     # git status needs a worktree.

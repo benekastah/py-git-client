@@ -18,6 +18,7 @@ from git_client import (
     UnknownRevisionError,
     WrongTypeError,
     changed_paths,
+    create_tag,
     decode,
     hash_blobs,
     line_changes,
@@ -96,8 +97,8 @@ def make_diffs(git: Git) -> None:
     p1 = commit(t1, p0, message="add dir")
     m = commit(t1, p1, p0)
     for name, id in (("p0", p0), ("p1", p1), ("m", m)):
-        git.run("tag", name, id)
-    git.run("tag", "--annotate", "--message=x", "ann", p1)
+        create_tag(git, name, id)
+    create_tag(git, "ann", p1, message="x")
 
 
 @pytest.fixture

@@ -14,13 +14,18 @@ from git_client import (
     Git,
     PushUpdate,
     Revisions,
+    add,
     commit,
     commits,
     create_branch,
+    create_tag,
+    init,
+    refs,
     resolve,
     switch,
     worktrees,
 )
+from git_client import clone as clone_repo
 from git_client.testing import RepoTemplates
 
 PYPROJECT = """\
@@ -149,13 +154,13 @@ def test_changelog_notes_refuse_an_empty_section() -> None:
 def make_origin_and_clone(directory: Path) -> None:
     """origin.git, a bare repository whose main has pyproject.toml (version 0.0.1) and uv.lock,
     and clone, a clone of it."""
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "origin.git"))
-    Git(directory).run("clone", "--quiet", str(directory / "origin.git"), str(directory / "clone"))
+    init(Git(directory), str(directory / "origin.git"), bare=True)
+    clone_repo(Git(directory), str(directory / "origin.git"), str(directory / "clone"))
     clone = Git(directory / "clone")
     (directory / "clone" / "pyproject.toml").write_bytes(PYPROJECT.encode())
     (directory / "clone" / "uv.lock").write_bytes(b'version = "0.0.1"\n')
     (directory / "clone" / "CHANGELOG.md").write_bytes(CHANGELOG.encode())
-    clone.run("add", "pyproject.toml", "uv.lock", "CHANGELOG.md")
+    add(clone, ["pyproject.toml", "uv.lock", "CHANGELOG.md"])
     commit(clone, "first", quiet=True)
     pushed(clone, "origin", [PushUpdate("refs/heads/main", "main")])
 
@@ -361,7 +366,7 @@ def repos(repo_templates: RepoTemplates, tmp_path: Path) -> Path:
     directory = repo_templates.copy("release-origin-and-clone", tmp_path / "repos")
     clone = Git(directory / "clone")
     (directory / "clone" / "local").write_bytes(b"local\n")
-    clone.run("add", "local")
+    add(clone, ["local"])
     commit(clone, "not pushed", quiet=True)
     return directory
 
@@ -402,24 +407,29 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     assert resolve(clone, "refs/heads/start-0.0.2") == [None]
 
 
+def tag_names(git: Git) -> str:
+    """The repository's tags' names, a line each, sorted, as `git tag` lists them."""
+    return "\n".join(name.removeprefix("refs/tags/") for name in refs(git, "refs/tags/"))
+
+
 def test_release_refuses_another_version(repos: Path, github: FakeGitHub) -> None:
     with pytest.raises(ReleaseError, match=r"pyproject\.toml's version is 0\.0\.1"):
         dev_project.publish(repos / "clone", "0.0.2")
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
 
 
 def test_release_refuses_a_tag_on_origin(repos: Path, github: FakeGitHub) -> None:
-    Git(repos / "origin.git").run("tag", "v0.0.1", "main")
+    create_tag(Git(repos / "origin.git"), "v0.0.1", "main")
     with pytest.raises(ReleaseError, match="v0.0.1 exists on origin"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert github.prs == []
 
 
 def test_release_refuses_a_local_tag(repos: Path, github: FakeGitHub) -> None:
-    Git(repos / "clone").run("tag", "v0.0.1")
+    create_tag(Git(repos / "clone"), "v0.0.1")
     with pytest.raises(ReleaseError, match="v0.0.1 exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
 
 
 @pytest.mark.parametrize(
@@ -436,7 +446,7 @@ def test_release_refuses_until_ci_passed(
     github.status = status
     with pytest.raises(ReleaseError, match=message):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
     assert resolve(Git(repos / "clone"), "refs/tags/v0.0.1") == [None]
 
 
@@ -451,7 +461,7 @@ def test_release_refuses_an_undated_changelog_before_tagging(
     pushed(clone, "origin", [PushUpdate("refs/heads/main", "undated")])
     with pytest.raises(ReleaseError, match="unreleased"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
     assert github.releases == []
 
 
@@ -527,14 +537,14 @@ def test_release_refuses_and_keeps_a_local_next_version_branch(
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert rev(clone, "start-0.0.2") == mine
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
 
 
 def test_release_refuses_a_next_version_branch_on_origin(repos: Path, github: FakeGitHub) -> None:
     create_branch(Git(repos / "origin.git"), "start-0.0.2", "main")
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists on origin"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
 
 
 def test_release_refuses_an_origin_not_on_github(repos: Path, github: FakeGitHub) -> None:
@@ -542,7 +552,7 @@ def test_release_refuses_an_origin_not_on_github(repos: Path, github: FakeGitHub
     with pytest.raises(ReleaseError, match="only github.com is supported"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert github.asked == []
-    assert Git(repos / "origin.git").run("tag") == ""
+    assert tag_names(Git(repos / "origin.git")) == ""
 
 
 def test_release_says_how_to_finish_when_interrupted_after_the_tag(
@@ -566,7 +576,7 @@ def test_release_drops_the_tag_it_couldnt_push(repos: Path, github: FakeGitHub) 
     clone.write_configs(ConfigSet("remote.origin.pushurl", (repos / "missing.git").as_posix()))
     with pytest.raises(ReleaseError, match="push"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert clone.run("tag") == ""
+    assert tag_names(clone) == ""
 
 
 @pytest.mark.parametrize(

@@ -11,11 +11,13 @@ from git_client import (
     NotARepositoryError,
     ReadOnlyGit,
     add_worktree,
+    clone,
     commit,
     git_common_dir,
     git_dir,
     git_paths,
     git_paths_and_head,
+    init,
 )
 from git_client.testing import GitCall
 
@@ -78,7 +80,7 @@ def test_git_dir_in_the_clients_env_wins_as_for_git(repo: Git, tmp_path: Path) -
 
 def test_a_bare_repository(repo: Git, tmp_path: Path) -> None:
     bare = tmp_path / "bare.git"
-    repo.run("clone", "--quiet", "--bare", repo.directory, str(bare))
+    clone(repo, repo.directory, str(bare), bare=True)
 
     assert_as_git_says(Git(bare))
 
@@ -86,7 +88,7 @@ def test_a_bare_repository(repo: Git, tmp_path: Path) -> None:
 def add_submodule(repo: Git) -> None:
     """Make a repository beside repo, and add it to repo as a submodule, `mod`."""
     module = Path(repo.directory).parent / "module"
-    repo.run("clone", "--quiet", repo.directory, str(module))
+    clone(repo, repo.directory, str(module))
     repo.run("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(module), "mod")
     commit(repo, "add mod", quiet=True)
 
@@ -101,7 +103,7 @@ SEPARATE = "separate" if sys.platform == "win32" else "separate "
 
 def test_a_checkout_with_a_separate_git_directory(repo: Git, tmp_path: Path) -> None:
     checkout = Git(tmp_path / "checkout")
-    repo.run("init", "--quiet", "--separate-git-dir", str(tmp_path / SEPARATE), checkout.directory)
+    init(repo, checkout.directory, separate_git_dir=str(tmp_path / SEPARATE))
 
     assert_as_git_says(checkout)
     assert git_dir(checkout).name == SEPARATE
@@ -167,7 +169,7 @@ def test_a_git_directory_whose_path_holds_a_newline(
 ) -> None:
     checkout = Git(tmp_path / "checkout")
     separate = tmp_path / "g\ntrue"
-    repo.run("init", "--quiet", "--separate-git-dir", str(separate), checkout.directory)
+    init(repo, checkout.directory, separate_git_dir=str(separate))
 
     first(checkout)
     assert (git_dir(checkout), git_common_dir(checkout)) == (separate, separate)

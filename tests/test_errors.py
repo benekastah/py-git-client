@@ -26,6 +26,8 @@ from git_client import (
     RemoteError,
     UnknownRevisionError,
     WrongTypeError,
+    add_remote,
+    clone,
     commit,
     create_branch,
     fetch,
@@ -366,11 +368,11 @@ def fall_behind(repo: Git) -> None:
         Path(repo.directory).parent / "origin.git",
         Path(repo.directory).parent / "other",
     )
-    repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
-    repo.run("clone", "--quiet", str(origin), str(other))
+    clone(repo, repo.directory, str(origin), bare=True)
+    clone(repo, str(origin), str(other))
     commit(Git(other), "theirs", quiet=True, allow_empty=True)
     pushed(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
-    repo.run("remote", "add", "origin", str(origin))
+    add_remote(repo, "origin", str(origin))
     commit(repo, "ours", quiet=True, allow_empty=True)
 
 
@@ -395,7 +397,7 @@ def test_a_push_that_isnt_a_fast_forward(behind: Git) -> None:
 def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
     # A push to the branch checked out in a repository with a worktree: " ! [remote rejected]".
     other = Git(tmp_path / "other")
-    repo.run("clone", "--quiet", repo.directory, other.directory)
+    clone(repo, repo.directory, other.directory)
     commit(other, "theirs", quiet=True, allow_empty=True)
 
     with pytest.raises(PushRejectedError):
@@ -433,9 +435,7 @@ def make_partial_clone(origin: Git) -> None:
     (Path(origin.directory) / "a").write_bytes(b"b\n")
     commit(origin, "second", quiet=True, all=True)
     url = Path(origin.directory).as_uri()
-    Git(Path(origin.directory).parent).run(
-        "clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone"
-    )
+    clone(Git(Path(origin.directory).parent), url, "clone", no_checkout=True, filter="blob:none")
 
 
 @pytest.fixture

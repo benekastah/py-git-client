@@ -24,13 +24,17 @@ from git_client import (
     ReadOnlyGit,
     Revisions,
     Timeout,
+    add,
+    add_remote,
     commit,
     commits,
     config,
     find_git,
+    init,
     resolve,
     status,
 )
+from git_client import clone as clone_repo
 from git_client.testing import FakeGit, GitCall, RepoTemplates, UnexpectedCommand, real_git
 
 pytest_plugins = ["pytester"]
@@ -101,7 +105,7 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
     askpass = tmp_path / "askpass"
     askpass.write_text(f"#!{sys.executable}\nprint('secret')\n", encoding="utf-8")
     askpass.chmod(0o755)
-    Git(tmp_path).run("init", "--quiet", "hooks-repository")
+    init(Git(tmp_path), "hooks-repository")
     for name, value in {
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home / ".config"),
@@ -231,7 +235,7 @@ def test_outside_any_repository_runs_a_test_where_git_finds_none(
         """
     )
     # Its temporary directories in a repository, as they are with --basetemp in a project.
-    Git(pytester.path).run("init", "--quiet", "project")
+    init(Git(pytester.path), "project")
 
     result = pytester.runpytest_subprocess(
         "-p",
@@ -273,7 +277,7 @@ def test_git_finds_no_repository_above_any_temporary_directory(
         """
     )
     # Both kinds of temporary directory in a repository, as a project's tooling may put them.
-    Git(pytester.path).run("init", "--quiet", "project")
+    init(Git(pytester.path), "project")
     (pytester.path / "project" / "tmp").mkdir()
     monkeypatch.setenv("TMPDIR", str(pytester.path / "project" / "tmp"))
     # A ceiling of the user's own, outside both, which the tests' git keeps.
@@ -295,7 +299,7 @@ def test_templates_build_under_the_sessions_config(
     repo_templates: RepoTemplates, tmp_path: Path
 ) -> None:
     def make(directory: Path) -> None:
-        Git(directory).run("init", "--quiet", "repo")
+        init(Git(directory), "repo")
         commit(Git(directory / "repo"), "first", quiet=True, allow_empty=True)
 
     Git(tmp_path).run("config", "--global", "user.name", "Only This Test")
@@ -413,8 +417,8 @@ def test_real_git_is_the_git_in_gits_exec_path() -> None:
 
 
 def make_origin_and_clone(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "origin.git"))
-    Git(directory).run("clone", "--quiet", str(directory / "origin.git"), str(directory / "clone"))
+    init(Git(directory), str(directory / "origin.git"), bare=True)
+    clone_repo(Git(directory), str(directory / "origin.git"), str(directory / "clone"))
     clone = Git(directory / "clone")
     commit(clone, "first", quiet=True, allow_empty=True)
     pushed(clone, "origin", [PushUpdate("refs/heads/main", "HEAD")])
@@ -498,12 +502,12 @@ def test_a_copy_runs_the_real_git_whatever_git_is_on_path(
 
 def make_nested(directory: Path) -> None:
     # A name git quotes in its config file, for its "#".
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "up #1.git"))
-    Git(directory).run("init", "--quiet", str(directory / "deep" / "down" / "work"))
+    init(Git(directory), str(directory / "up #1.git"), bare=True)
+    init(Git(directory), str(directory / "deep" / "down" / "work"))
     work = Git(directory / "deep" / "down" / "work")
-    work.run("remote", "add", "origin", str(directory / "up #1.git"))
+    add_remote(work, "origin", str(directory / "up #1.git"))
     work.run("config", "--add", "remote.origin.url", str(directory / "up #1.git"))
-    work.run("remote", "add", "elsewhere", "https://example.org/x.git")
+    add_remote(work, "elsewhere", "https://example.org/x.git")
     # As a person might write it: the old form of section, and a comment.
     upstream = (directory / "up #1.git").as_posix()
     with (directory / "deep" / "down" / "work" / ".git" / "config").open(
@@ -527,7 +531,7 @@ def test_repoints_every_url_of_a_repository_however_deep(
 
 
 def make_hand_written_urls(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "work")
+    init(Git(directory), "work")
     top = directory.as_posix()
     # What git reads, though it writes none of it so: an entry on its section's line, a value
     # continued on the next line, a backslash, quotes, "#" and spaces in a quoted value.
@@ -555,7 +559,7 @@ def make_unreadable_repositories(directory: Path) -> None:
     (directory / "fake.git" / "HEAD").write_bytes(b"garbage\n")
     (directory / "fake.git" / "config").write_bytes(b'[remote "o"]\n\turl = x\n')
     # A repository whose config git can't parse.
-    Git(directory).run("init", "--quiet", "broken")
+    init(Git(directory), "broken")
     with (directory / "broken" / ".git" / "config").open("ab") as config:
         config.write(b'[remote "o"]\n\turl = ' + directory.as_posix().encode() + b"\n[bad\n")
 
@@ -581,11 +585,11 @@ def test_a_build_raises_where_git_fails_on_a_repository_it_reads(
 
 
 def make_file_url_remotes(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "--bare", str(directory / "origin.git"))
-    Git(directory).run("init", "--quiet", str(directory / "work"))
+    init(Git(directory), str(directory / "origin.git"), bare=True)
+    init(Git(directory), str(directory / "work"))
     work = Git(directory / "work")
-    work.run("remote", "add", "origin", (directory / "origin.git").as_uri())
-    work.run("remote", "add", "outside", (directory.parent / "elsewhere.git").as_uri())
+    add_remote(work, "origin", (directory / "origin.git").as_uri())
+    add_remote(work, "outside", (directory.parent / "elsewhere.git").as_uri())
 
 
 def test_repoints_a_file_url_into_the_template(
@@ -614,7 +618,7 @@ def test_copying_a_repository_without_remotes_starts_no_git(
     repo_templates: RepoTemplates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def make_plain(directory: Path) -> None:
-        Git(directory).run("init", "--quiet", "repo")
+        init(Git(directory), "repo")
 
     repo_templates.build("plain", make_plain)
     monkeypatch.setenv("GIT_TRACE", str(tmp_path / "trace"))
@@ -624,11 +628,11 @@ def test_copying_a_repository_without_remotes_starts_no_git(
 
 
 def make_symlink(directory: Path) -> None:
-    Git(directory).run("init", "--quiet", "repo")
+    init(Git(directory), "repo")
     (directory / "repo" / "a").write_bytes(b"a\n")
     (directory / "repo" / "link").symlink_to("a")
     (directory / "repo" / "dangling").symlink_to("no-such-file")
-    Git(directory / "repo").run("add", ".")
+    add(Git(directory / "repo"), all=True)
     commit(Git(directory / "repo"), "links", quiet=True)
 
 
@@ -657,7 +661,7 @@ def test_a_template_is_built_once(repo_templates: RepoTemplates) -> None:
 def test_a_build_that_fails_leaves_nothing_behind(repo_templates: RepoTemplates) -> None:
     def fails(directory: Path) -> None:
         # A commit, so there are read-only objects to delete, which on Windows takes more.
-        Git(directory).run("init", "--quiet", "repo")
+        init(Git(directory), "repo")
         commit(Git(directory / "repo"), "first", quiet=True, allow_empty=True)
         raise RuntimeError("couldn't make it")
 

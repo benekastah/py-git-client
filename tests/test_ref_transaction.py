@@ -18,9 +18,11 @@ from git_client import (
     ref_transaction,
     reflogs,
     resolve,
+    set_symbolic_ref,
     update_refs,
     write_commit,
 )
+from git_client import refs as refs_of
 from git_client.client import Arg
 from git_client.testing import GitCall
 
@@ -33,7 +35,7 @@ def make_refs(git: Git) -> None:
     `a`."""
     create_branch(git, "a")
     create_branch(git, "b", write_commit(git, "main^{tree}", ["main"], "b\n"))
-    git.run("symbolic-ref", "refs/heads/sym", "refs/heads/a")
+    set_symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
 
 
 @pytest.fixture
@@ -118,7 +120,7 @@ def test_deref_false_changes_a_symbolic_ref_itself(refs: Git) -> None:
         transaction.commit()
 
     assert tip(refs, "sym") == b and tip(refs, "a") == a
-    assert not refs.succeeds("symbolic-ref", "refs/heads/sym")
+    assert refs_of(refs, "refs/heads/sym")["refs/heads/sym"].symref == ""  # not symbolic
 
 
 def test_deref_moves_where_a_symbolic_ref_points(refs: Git) -> None:
@@ -130,7 +132,7 @@ def test_deref_moves_where_a_symbolic_ref_points(refs: Git) -> None:
         transaction.commit()
 
     assert tip(refs, "a") == b
-    assert refs.run("symbolic-ref", "refs/heads/sym") == "refs/heads/a"
+    assert refs_of(refs, "refs/heads/sym")["refs/heads/sym"].symref == "refs/heads/a"
 
 
 @pytest.mark.parametrize(

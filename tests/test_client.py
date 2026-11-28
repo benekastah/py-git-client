@@ -26,6 +26,7 @@ from git_client import (
     GitError,
     GitTimeoutError,
     Head,
+    IndexEntry,
     NoAnswerError,
     NotARepositoryError,
     NotStartedError,
@@ -34,6 +35,7 @@ from git_client import (
     Revisions,
     UnknownRevisionError,
     add_worktree,
+    clone,
     commit,
     commits,
     create_branch,
@@ -41,9 +43,11 @@ from git_client import (
     find_git,
     git_paths,
     git_paths_and_head,
+    init,
     printable,
     resolve,
     toplevel,
+    update_index,
     update_refs,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
@@ -178,7 +182,7 @@ def add_places(repo: Git) -> None:
     (top.parent / "linked" / "sub").mkdir()
     repo.run("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "./", "mod")
     (top / "mod" / "sub").mkdir()
-    Git(top.parent).run("clone", "--quiet", "--bare", "repo", "bare.git")
+    clone(Git(top.parent), "repo", "bare.git", bare=True)
 
 
 @pytest.mark.parametrize(
@@ -222,7 +226,7 @@ def test_cdup_outside_the_worktree_is_its_top(repo: Git, tmp_path: Path) -> None
 def test_prefix_tells_the_object_id_length_in_the_same_process(
     tmp_path: Path, git_calls: list[list[str]]
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", "sha256")
+    init(Git(tmp_path), "sha256", object_format="sha256")
     git = Git(tmp_path / "sha256", cache=GitCache())
     started = len(git_calls)
 
@@ -255,7 +259,7 @@ def test_where_answers_take_a_path_with_a_newline(
 def test_git_paths_and_head_takes_a_path_with_a_newline_on_an_unborn_branch(
     tmp_path: Path,
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", " a\nb")
+    init(Git(tmp_path), " a\nb")
     git = Git(tmp_path / " a\nb")
 
     assert git_paths_and_head(git, "HEAD") == ([tmp_path / " a\nb" / ".git" / "HEAD"], Head())
@@ -285,12 +289,12 @@ def test_a_failed_prefix_is_not_remembered(tmp_path: Path) -> None:
     with pytest.raises(GitError):
         git.prefix()
 
-    Git(tmp_path).run("init", "--quiet", "later")
+    init(Git(tmp_path), "later")
     assert git.prefix() == ""
 
 
 def test_object_id_length_follows_a_change_of_directory(repo: Git, tmp_path: Path) -> None:
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", "sha256")
+    init(Git(tmp_path), "sha256", object_format="sha256")
     git = Git(repo.directory, cache=GitCache())
     assert git.object_id_length() == 40
 
@@ -443,7 +447,7 @@ def test_resolve_of_no_names_starts_no_git(git_calls: list[GitCall]) -> None:
 
 def test_resolve_gives_none_for_an_object_the_repository_lacks(repo: Git) -> None:
     # A submodule's commit, which is in the submodule's repository, not this one.
-    repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
+    update_index(repo, [IndexEntry("160000", f"{'1' * 40}", "mod")])
     commit(repo, "add mod", quiet=True)
 
     blob = rev(repo, "HEAD:a")
@@ -1139,7 +1143,7 @@ def test_object_id_length_asks_git_once_for_threads_asking_at_once(
 def make_sha256_repo_with_sha1_ids(directory: Path) -> None:
     """A SHA-256 repository, `repo`, with one commit, that also knows each object's SHA-1 id
     (extensions.compatObjectFormat)."""
-    Git(directory).run("init", "--quiet", "--object-format=sha256", "repo")
+    init(Git(directory), "repo", object_format="sha256")
     git = Git(directory / "repo")
     git.write_configs(ConfigSet("extensions.compatObjectFormat", "sha1"))
     commit(git, "first", quiet=True, allow_empty=True)
@@ -1179,7 +1183,7 @@ def test_a_failed_object_id_length_is_not_remembered(tmp_path: Path) -> None:
     with pytest.raises(GitError):
         git.object_id_length()
 
-    Git(tmp_path).run("init", "--quiet", "later")
+    init(Git(tmp_path), "later")
     assert git.object_id_length() == 40
 
 
