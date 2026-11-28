@@ -488,6 +488,7 @@ class FakeGit(Git):
         program: str | None = None,
         env_var: str | None = None,
         env: Mapping[str, EnvValue] | None = None,
+        env_source: Callable[[], Mapping[str, EnvValue]] | None = None,
         timeout: float | None = None,
         stopping: Callable[[], bool] | None = None,
         object_id_length: int | None = None,
@@ -500,6 +501,7 @@ class FakeGit(Git):
             program=program or "git",
             env_var=env_var,
             env=env,
+            env_source=env_source,
             timeout=timeout,
             stopping=stopping,
             object_id_length=object_id_length,
@@ -543,7 +545,13 @@ class FakeGit(Git):
     ) -> subprocess.CompletedProcess[bytes]:
         refuse_if_stopping(self, args)  # as a git process would
         command = [os.fsdecode(arg) for arg in args]
-        self.calls.append(Call(command, input, {**self.env, **(env or {})}))
+        self.calls.append(
+            Call(
+                command,
+                input,
+                {**self.env, **(self.env_source() if self.env_source else {}), **(env or {})},
+            )
+        )
         for prefix, completed in self._responses:
             if command[: len(prefix)] == prefix:
                 return completed

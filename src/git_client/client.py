@@ -382,7 +382,7 @@ def environment_for(
     """git's environment (see Git.environment), and, if `read_only`, _READ_ONLY_ENVIRONMENT
     last. What it builds is kept, for the next command given the same, until os.environ
     changes."""
-    added = {**git.env, **(env or {})}
+    added = {**git.env, **(git.env_source() if git.env_source else {}), **(env or {})}
 
     def build() -> dict[str, str]:
         return {
@@ -885,6 +885,14 @@ class ReadOnlyGit:
     With `native=True`, this reader can use the opt-in pygit2 backend for local SHA-1
     objects addressed by their full ids. Git itself uses subprocesses for all operations.
 
+    `env_source` is called for each process (a command's, a read's, a long-lived one's) and
+    gives variables for that process alone: a tool that adds variables to every git it starts
+    (e.g. ones its hooks read) passes one that returns its current ones, instead of
+    overriding a method. They go after `env` and before a command's own `env`, so they
+    override the client's and are overridden by the command's. A `read_only()` client
+    shares it. It runs in whatever thread starts the process, so it must be safe to call from
+    any, and cheap.
+
     Give `performance` a PerformanceRecorder to time the client's public reads and
     subprocesses. A Git and its `read_only()` share the recorder.
 
@@ -899,6 +907,7 @@ class ReadOnlyGit:
         program: str | None = None,
         env_var: str | None = None,
         env: Mapping[str, EnvValue] | None = None,
+        env_source: Callable[[], Mapping[str, EnvValue]] | None = None,
         timeout: float | None = None,
         stopping: Callable[[], bool] | None = None,
         object_id_length: int | None = None,
@@ -912,6 +921,7 @@ class ReadOnlyGit:
         self.directory = os.fspath(directory)
         self.program = program or find_git(env_var)
         self.env: dict[str, EnvValue] = dict(env or {})
+        self.env_source = env_source
         self.timeout = timeout
         self.stopping = stopping
         self.process_groups = process_groups
@@ -1052,6 +1062,7 @@ class Git(ReadOnlyGit):
             self.directory,
             program=self.program,
             env=self.env,
+            env_source=self.env_source,
             timeout=self.timeout,
             stopping=self.stopping,
             object_id_length=self._object_id_length,
