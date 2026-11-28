@@ -33,7 +33,8 @@ the shape of the code or a rule here changes.
   `fork_point`, each one `git merge-base`.
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
   --stdin` for many diffs, after a CatFile resolves their names; and `tree_entries`, a `git
-  ls-tree -z`.
+  ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
+  splitting at headers) are `patch_ids`' too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
 - `src/git_client/merging.py`: `merge_trees`, many `git merge-tree --write-tree` in one
   process.

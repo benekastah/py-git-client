@@ -4,12 +4,13 @@ What's wrong with what's built: bugs, and gaps against the rules in `AGENTS.md` 
 `PROJECT_AGENTS.md`, most severe first. New work is in [roadmap.md](roadmap.md). When a change
 fixes one, remove it in the same change; when a change leaves something wrong, add it.
 
-- **`patch_ids` ids still change with attributes outside the repository.** A file marked
-  `binary` or `-diff` by `core.attributesFile`, `.git/info/attributes` or
-  `diff.<driver>.binary` is hashed by its blobs' ids, not its lines, so the same change gets
-  another id than under git's defaults. The repository's own `.gitattributes` rightly applies;
-  the others could be overridden (e.g. `-c core.attributesFile=` and a private info directory),
-  if a tool needs ids that match across users.
+- **`patch_ids` ids change with the attributes git reads.** git reads them from the worktree's
+  `.gitattributes` (uncommitted edits too, not the diffed commits'), `info/attributes` and
+  `core.attributesFile`, so a file marked `binary` or `-diff` there (or with a
+  `diff.<driver>.binary` driver) is hashed by its blobs' ids, not its lines: the same change
+  gets another id than under git's defaults, and another in another checkout. The ones from
+  outside the repository could be overridden (e.g. `-c core.attributesFile=`), if a tool needs
+  ids that match across users.
 - **`RepoTemplates.build` reuses a template of the same name silently.** Two test modules
   that each build a template `name` with a different `make` share whichever ran first in that
   worker, so a test fails only under some orders (it happened with two "submodule"s). Fix:

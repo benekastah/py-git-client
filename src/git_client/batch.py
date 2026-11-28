@@ -783,9 +783,10 @@ def patch_ids(
     textconv, with git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and
     none more between hunks) and the myers algorithm: the ids `git log -p | git patch-id
     --stable` gives with git's default config. A walk is as `commits` walks the Revisions,
-    checking no signatures. Attributes still apply: a file marked `binary` or `-diff` (by
-    `.gitattributes`, `core.attributesFile` or `diff.<driver>.binary`) is hashed by its blobs'
-    ids.
+    checking no signatures. The attributes git reads still apply (the worktree's
+    `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes` and
+    `core.attributesFile`): a file marked `binary` or `-diff` there, or with a
+    `diff.<driver>.binary` driver, is hashed by its blobs' ids.
 
     One `git log -p` for each CommitPatches, one `git diff-tree -p --stdin` for the DiffPatches
     (one for each `reverse` and `context` among them), after a CatFile resolves their names

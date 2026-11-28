@@ -476,8 +476,9 @@ submodule (each as the commits it moves between), with git's usual `a/` and `b/`
 renames, the context asked for (3 lines by default, and none more between hunks), the myers
 algorithm and no textconv, none for a merge, and a walk is the one `commits` takes: so the ids
 are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
-commit, a diff of it, and a reversed revert of it. Attributes still apply (a file marked
-`binary` or `-diff`, in `.gitattributes` or `core.attributesFile`, is hashed by its blobs' ids).
+commit, a diff of it, and a reversed revert of it. The attributes git reads still apply (the
+worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes`
+and `core.attributesFile`): a file marked `binary` or `-diff` there is hashed by its blobs' ids.
 A `FakeGit` test of `CommitPatches` responds to `["-c", "diff.suppressBlankEmpty=false", "-c",
 "core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
 real repository, as `changed_paths` does.
