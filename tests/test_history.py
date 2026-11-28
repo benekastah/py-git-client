@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -253,6 +254,41 @@ def test_count_and_any_commit(history: Git) -> None:
     assert count(history, Revisions("side", exclude="main")) == 0
     assert any_commit(history.read_only(), Revisions("main", exclude="first", merges=True))
     assert not any_commit(history, Revisions("side", exclude="first", merges=True))
+
+
+def test_no_walk_lists_only_the_commits_given_in_one_process(
+    history: Git, git_calls: list[GitCall]
+) -> None:
+    given = Revisions(["side~", "main~", "main~"], no_walk=True)
+
+    # Newest first, each once, and none of their parents.
+    assert subjects(commits(history, given)) == ["second", "s1"]
+    assert subjects(commits(history, given, reverse=True)) == ["s1", "second"]
+    assert count(history.read_only(), given) == 2
+    assert [call[0] for call in git_calls] == ["rev-list"] * 3
+
+
+def test_no_walk_still_filters_the_commits_given(history: Git) -> None:
+    def found(**filters: Any) -> list[str]:
+        tips = ["main", "main~", "side", "side~"]
+        return subjects(commits(history, Revisions(tips, no_walk=True, **filters)))
+
+    assert found(merges=True) == ["Merge branch 'side'"]
+    assert found(merges=False) == ["s3", "second", "s1"]
+    assert found(paths=["src"]) == ["s3", "s1"]
+    assert found(author="<o@e>") == ["second"]
+    assert found(since=datetime.fromtimestamp(EPOCH + 2000, UTC)) == [
+        "Merge branch 'side'",
+        "s3",
+        "second",
+    ]
+
+
+# git walks a range even with --no-walk, so no_walk would mean nothing with these.
+@pytest.mark.parametrize("walk", [{"exclude": "first"}, {"exclude": "copy", "cherry_pick": True}])
+def test_no_walk_refuses_a_range(walk: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="no_walk"):
+        Revisions("side", no_walk=True, **walk)
 
 
 def make_moves(git: Git) -> None:

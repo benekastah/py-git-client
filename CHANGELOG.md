@@ -154,6 +154,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `Revisions(..., no_walk=True)` lists only the commits it includes, each once, none of their
+  ancestors (`--no-walk`), still filtered by `merges`, `paths`, `author` and `since`, for
+  `commits`, `count`, `any_commit` and `CommitPatches`; with an `exclude` (a range, which git
+  walks regardless) it raises ValueError. git-stack's `identity_counts("--no-walk", *commits)`
+  (`git_stack/core.py:1042`, run as `log --format=%an <%ae> %ad %s` at `git_stack/git.py:1332`)
+  becomes `commits(git, Revisions(commits, no_walk=True))`, each identity from its `author`
+  (`raw_date` for `%ad`) and `subject`.
 - `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
   it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
   process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`

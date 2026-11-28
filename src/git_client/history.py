@@ -74,7 +74,10 @@ class Revisions:
     """Which commits a revision walk lists, as `git rev-list` reads its arguments: those
     reachable from any of `include` and from none of `exclude` (each a revision git resolves,
     e.g. a ref, an object id, "main~2"; one string or several). So `Revisions("topic",
-    exclude="main")` is git's `main..topic`. Then, of those:
+    exclude="main")` is git's `main..topic`. With `no_walk`, only the commits `include` names,
+    each once, and none of their ancestors (`--no-walk`): git walks a range regardless, so it
+    takes no `exclude` (nor `cherry_pick`, which needs one; ValueError otherwise). Then, of
+    those:
 
     - `merges`: True, only merges (`--merges`); False, none (`--no-merges`).
     - `first_parent`: follow only each merge's first parent (`--first-parent`).
@@ -106,6 +109,7 @@ class Revisions:
     since: datetime | None
     author: str | None
     paths: tuple[str, ...]
+    no_walk: bool
 
     def __init__(
         self,
@@ -118,11 +122,14 @@ class Revisions:
         since: datetime | None = None,
         author: str | None = None,
         paths: Sequence[str] = (),
+        no_walk: bool = False,
     ) -> None:
         include = (include,) if isinstance(include, str) else tuple(include)
         exclude = (exclude,) if isinstance(exclude, str) else tuple(exclude)
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
             raise ValueError("cherry_pick takes one include and one exclude")
+        if no_walk and exclude:
+            raise ValueError("no_walk lists the commits given, so it takes no exclude")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
         # Given to git a line each, where an empty one ends the revisions (dropping the rest),
@@ -140,6 +147,7 @@ class Revisions:
             "since": since,
             "author": author,
             "paths": tuple(paths),
+            "no_walk": no_walk,
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
@@ -240,6 +248,7 @@ def walk_arguments(
         "--merges": revisions.merges is True,
         "--no-merges": revisions.merges is False,
         "--first-parent": revisions.first_parent,
+        "--no-walk": revisions.no_walk,
     }
     options += tuple(switch for switch, on in switches.items() if on)
     if revisions.since is not None:
