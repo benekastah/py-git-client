@@ -385,9 +385,16 @@ def a_read_of_a_tracking_ref_after_a_push(git: Git, reorder: bool, setup: str) -
         )
         nodes.append(Push("mirror", "z"))
         nodes.append(ReadRef("refs/remotes/origin/z"))
-    else:  # a push by the remote's URL updates its tracking refs
+    elif setup == "a push by URL":  # a push by the remote's URL updates its tracking refs
         nodes.append(ConfigValue("x.y"))  # tells the plan the remotes' refspecs
         nodes.append(Push("../origin.git", "c"))
+        nodes.append(ReadRef("refs/remotes/origin/c"))
+    else:  # as does one by a URL that url.<base>.insteadOf rewrites to it
+        parent = Path(git.directory).parent.as_posix()
+        git.run("config", "remote.origin.url", "x:origin.git")
+        git.run("config", f"url.{parent}/.insteadOf", "x:")
+        nodes.append(ConfigValue("x.y"))
+        nodes.append(Push(f"{parent}/origin.git", "c"))
         nodes.append(ReadRef("refs/remotes/origin/c"))
     for node in nodes:
         plan.add(node)
@@ -396,7 +403,9 @@ def a_read_of_a_tracking_ref_after_a_push(git: Git, reorder: bool, setup: str) -
     return [outcome(node, nodes) for node in nodes]
 
 
-@pytest.mark.parametrize("setup", ["a config write forgets", "a push by URL"])
+@pytest.mark.parametrize(
+    "setup", ["a config write forgets", "a push by URL", "a push by a rewritten URL"]
+)
 def test_a_read_of_a_tracking_ref_isnt_hoisted_past_a_push_that_may_write_it(
     repo_templates: RepoTemplates, tmp_path: Path, setup: str
 ) -> None:

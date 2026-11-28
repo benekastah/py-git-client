@@ -52,8 +52,8 @@ class TrackingRef(Resource):
     fetch refspecs say: somewhere under `prefixes`, the literal starts of their
     destinations (`refs/remotes/origin/` for `+refs/heads/*:refs/remotes/origin/*`), once
     the plan has read them and while no node before the push that hasn't run may write
-    config (Plan.tracking_prefixes), or None. A push by a URL that is literally a remote's
-    url or pushurl updates that remote's, as git does.
+    config (Plan.tracking_prefixes), or None. A push by a URL keeps them unknown: git
+    updates the tracking refs of the remotes whose URL matches it after rewriting.
 
     Pushes to one remote don't conflict through it (git refuses to fetch two refs into one
     remote-tracking ref). Those to two remotes do while their prefixes aren't known, or if
@@ -93,30 +93,25 @@ class TrackingRef(Resource):
 
 
 def tracking_prefixes(entries: Mapping[str, list[str | None]]) -> dict[str, frozenset[str]]:
-    """Where a push to each remote updates remote-tracking refs (TrackingRef's prefixes),
-    from config()'s entries: for a remote's name, the literal start (before any `*`) of each
-    of its fetch refspecs' destinations (remote.<name>.fetch, all of them), but negative
-    ones (`^`), which fetch nothing; for a URL that is literally a remote's url or pushurl,
-    that remote's too (git updates them for a push by it), of every remote it names."""
+    """Where a push to each configured remote, by its name, updates remote-tracking refs
+    (TrackingRef's prefixes), from config()'s entries: the literal start (before any `*`)
+    of each of its fetch refspecs' destinations (remote.<name>.fetch, all of them), but
+    negative ones (`^`), which fetch nothing. A push by a URL isn't here: git updates the
+    tracking refs of the remotes whose URL it matches after rewriting both (insteadOf), which
+    the plan doesn't reimplement."""
     found: dict[str, set[str]] = {}
-    urls: dict[str, set[str]] = {}
     for key, values in entries.items():
         section, _, rest = key.partition(".")
         name, _, variable = rest.rpartition(".")
         if section != "remote" or not name:
             continue
-        if variable in ("url", "pushurl"):
-            for value in values:
-                urls.setdefault(value or "", set()).add(name)
+        prefixes = found.setdefault(name, set())
         if variable != "fetch":
             continue
-        prefixes = found.setdefault(name, set())
         for value in values:
             source, colon, destination = (value or "").removeprefix("+").partition(":")
             if colon and destination and not source.startswith("^"):
                 prefixes.add(destination.split("*", 1)[0])
-    for url, names in urls.items():
-        found.setdefault(url, set()).update(*(found.get(name, set()) for name in names))
     return {name: frozenset(prefixes) for name, prefixes in found.items()}
 
 

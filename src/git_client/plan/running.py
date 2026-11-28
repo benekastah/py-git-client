@@ -470,16 +470,17 @@ class Plan:
         return access is None or overlap(access.writes, (CONFIG,))
 
     def tracking_prefixes(self, remote: str, node: Node[object]) -> frozenset[str] | None:
-        """Where `node`'s push to `remote` (a name, or a URL: a remote's own url updates that
-        remote's) updates remote-tracking refs (see TrackingRef), once the plan has read the
-        remotes' fetch refspecs, since the last config write, and if no node before it that
-        hasn't run may write config (and so change them); else None."""
+        """Where `node`'s push to `remote` updates remote-tracking refs (see TrackingRef),
+        once the plan has read the remotes' fetch refspecs, since the last config write, if
+        no node before it that hasn't run may write config (and so change them), and if
+        `remote` is a configured remote's name; else None (a URL's are never known: git
+        matches it to remotes' URLs after rewriting them, url.<base>.insteadOf)."""
         if self._tracking is None:
             return None
         before = self._order[: self._position.get(node, 0)]
         if any(not other.done and self._may_write_config(other) for other in before):
             return None
-        return self._tracking.get(remote, frozenset())
+        return self._tracking.get(remote)
 
     def _may_write_config(self, node: Node[object]) -> bool:
         """Whether the node may write config: so declared, declaring nothing, or not asked

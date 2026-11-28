@@ -46,13 +46,15 @@ inputs haven't run (its resources aren't known yet).
 - `TrackingRef(remote, ref, prefixes)` is where a push updates the remote's tracking ref,
   under the literal starts of the remote's fetch destinations (`refs/remotes/origin/` for
   `+refs/heads/*:refs/remotes/origin/*`), once read, and while no node before the push
-  that hasn't run may write config. A push by a URL that is literally a remote's `url` or
-  `pushurl` updates that remote's tracking refs, as git does. Pushes to one remote never
+  that hasn't run may write config. A push by a URL keeps them unknown: git updates the
+  tracking refs of every remote whose URL matches it after rewriting both
+  (`url.<base>.insteadOf`), which the plan doesn't reimplement. Pushes to one remote never
   overlap through it (git refuses to fetch two refs into one tracking ref). Pushes to two
   remotes do while their prefixes aren't known, or if they're prefix-related: a conservative
   bound, not git's refspec matching, whose false positives cost only reordering. While
-  unknown, it may be any local ref under `refs/` but a branch or tag. A failed read of the
-  refspecs leaves them unknown for the rest of the run.
+  unknown, it may be any local ref under `refs/` but a branch or tag. If the plan's own read
+  of the refspecs fails, it doesn't read them again that run (a config read's may still
+  tell them).
 
 ## The rules, as implemented
 
