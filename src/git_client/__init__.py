@@ -26,6 +26,7 @@ from git_client.batch import (
     toplevel,
     update_refs,
 )
+from git_client.blame import BlameLine, BlameRequest, blame
 from git_client.branches import (
     DeletedBranches,
     create_branch,
@@ -52,11 +53,13 @@ from git_client.config_file import ConfigChange, ConfigResult, ConfigSet, Config
 from git_client.diffs import (
     ChangeStatus,
     Diff,
+    FilePatch,
     LineChange,
     TreeChange,
     TreeEntry,
     changed_paths,
     line_changes,
+    patches,
     tree_entries,
 )
 from git_client.errors import (
@@ -145,6 +148,8 @@ from git_client.worktree import (
 __all__ = [
     "CLIENT_TIMEOUT",
     "Arg",
+    "BlameLine",
+    "BlameRequest",
     "CatFile",
     "ChangeStatus",
     "Changed",
@@ -167,6 +172,7 @@ __all__ = [
     "FetchRefspec",
     "FetchResult",
     "FetchStatus",
+    "FilePatch",
     "Git",
     "GitCache",
     "GitError",
@@ -222,6 +228,7 @@ __all__ = [
     "abort",
     "add_worktree",
     "any_commit",
+    "blame",
     "changed_paths",
     "cherry_pick",
     "color_enabled",
@@ -251,6 +258,7 @@ __all__ = [
     "merge_file",
     "merge_trees",
     "patch_ids",
+    "patches",
     "printable",
     "prune_worktrees",
     "push",

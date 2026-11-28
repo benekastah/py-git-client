@@ -5,6 +5,7 @@ import pytest
 
 import git_client.diffs
 from git_client import (
+    FilePatch,
     Git,
     GitError,
     LineChange,
@@ -16,6 +17,7 @@ from git_client import (
     changed_paths,
     hash_blobs,
     line_changes,
+    patches,
     tree_entries,
 )
 from git_client.testing import FakeGit, GitCall
@@ -92,6 +94,11 @@ def diffs(repo_from: RepoFrom) -> Git:
     return repo_from("diffs", make_diffs)
 
 
+def commands(calls: list[GitCall]) -> list[str]:
+    """Each call's git command, after diff-tree's two `-c` options."""
+    return [call[4] if call[0] == "-c" else call[0] for call in calls]
+
+
 def statuses(changes: list[TreeChange]) -> list[tuple[str, str]]:
     return [(change.status, change.path) for change in changes]
 
@@ -146,7 +153,7 @@ def test_changed_paths_answers_each_diff_in_order(diffs: Git, git_calls: list[Gi
     assert (a.old_id, a.new_id) == tuple(diffs.run("rev-parse", "p1:a", "p0:a").split())
     assert same == []
     assert merge == []  # as git diffs a merge by default: not at all
-    assert [call[0] for call in git_calls[:2]] == ["cat-file", "diff-tree"]
+    assert commands(git_calls[:2]) == ["cat-file", "diff-tree"]
 
 
 def test_changed_paths_takes_only_the_paths_asked_for(
@@ -211,7 +218,7 @@ def fake_diff(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes], FakeGit]:
 
     def fake(output: bytes) -> FakeGit:
         git = FakeGit()
-        git.respond(["diff-tree"], output)
+        git.respond(["-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true"], output)
         return git
 
     return fake
@@ -252,7 +259,7 @@ def test_line_changes_counts_each_files_lines(diffs: Git, git_calls: list[GitCal
     assert by_path["new\nline"] == LineChange("new\nline", 1, 0)
     assert by_path["link"] == LineChange("link", 1, 1)  # a type change: one entry
     assert [change.path for change in changes].count("gitl") == 1
-    assert [call[0] for call in git_calls] == ["cat-file", "diff-tree"]
+    assert commands(git_calls) == ["cat-file", "diff-tree"]
 
 
 @pytest.mark.parametrize(
@@ -270,9 +277,116 @@ def test_line_changes_raises_for_output_git_doesnt_document(
         line_changes(fake_diff(output), ["p0"])
 
 
+def test_patches_gives_each_files_patch_with_its_change_and_counts(
+    diffs: Git, git_calls: list[GitCall]
+) -> None:
+    [found] = patches(diffs.read_only(), [("p0", "p1")])
+    assert commands(git_calls) == ["cat-file", "diff-tree"]
+
+    [changes] = changed_paths(diffs, [("p0", "p1")])
+    [counts] = line_changes(diffs, [("p0", "p1")])
+    assert [file.change for file in found] == changes
+    assert [(file.added, file.removed) for file in found] == [(c.added, c.removed) for c in counts]
+    by_path = {file.change.path: file.patch for file in found}
+    a0, a1 = diffs.run("rev-parse", "p0:a", "p1:a").split()
+    assert by_path["a"] == (
+        f"diff --git a/a b/a\nindex {a0}..{a1} 100644\n--- a/a\n+++ b/a\n".encode()
+        + b"@@ -1 +1,3 @@\n-a\n+x\n+y\n+z\n"
+    )  # the full index, with no config's prefixes or context
+    assert by_path["kept"].startswith(b"diff --git a/keep b/kept\nsimilarity index 86%\n")
+    assert b"@@ -7,4 +7,4 @@ line 5\n line 6\n" in by_path["kept"]
+    assert by_path["bin"].endswith(b"\nBinary files /dev/null and b/bin differ\n")
+    # A type change: the deletion, then the addition, as git prints it.
+    assert by_path["link"].count(b"diff --git a/link b/link\n") == 2
+    assert b'\n+++ "b/caf\\351"\n' in by_path["caf\udce9"]  # git's quoting, as it prints it
+
+
+def test_patches_answers_each_diff_in_order(diffs: Git) -> None:
+    first, same, root, merge, last = patches(
+        diffs, [("p0", "p1"), ("p1", "m"), "p0", "m", ("p1", "p0")]
+    )
+
+    assert [file.change.path for file in first] == P1_PATHS
+    assert same == []
+    a0 = diffs.run("rev-parse", "p0:a")
+    assert root[0] == FilePatch(
+        TreeChange("A", "a", "000000", "100644", ZEROS, a0),
+        1,
+        0,
+        f"diff --git a/a b/a\nnew file mode 100644\nindex {ZEROS}..{a0}\n".encode()
+        + b"--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+a\n",
+    )
+    assert root[1].change.path == "df/x"
+    assert merge == []
+    assert last[0].patch.startswith(b"diff --git a/* b/*\ndeleted file mode 100644\n")
+    assert last[-1].change.path == "sub"
+
+
+def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
+    # A blank line of context, and one that would start a file's part if it started a line.
+    old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
+    trees = [
+        diffs.run_bytes("mktree", "-z", input=b"100644 blob %s\tcaf\xc3\xa9\0" % blob.encode())
+        .decode()
+        .strip()
+        for blob in (old, new)
+    ]
+    diffs.run("config", "diff.suppressBlankEmpty", "true")  # " " before a blank line: none
+    diffs.run("config", "core.quotePath", "false")  # "café" unquoted
+
+    [[found]] = patches(diffs, [(trees[0], trees[1])])
+
+    assert found.patch == (
+        f'diff --git "a/caf\\303\\251" "b/caf\\303\\251"\nindex {old}..{new} 100644\n'.encode()
+        + b'--- "a/caf\\303\\251"\n+++ "b/caf\\303\\251"\n'
+        + b"@@ -1,4 +1,4 @@\n a\n \n-b\n+B\n diff --git a/x b/x\n"
+    )
+
+
+def test_patches_takes_its_switches(diffs: Git) -> None:
+    [found] = patches(diffs, [("p0", "p1")], context=0, binary=True)
+    [unrenamed] = patches(diffs, [("p0", "p1")], renames=False, paths=["keep", "kept"])
+
+    by_path = {file.change.path: file.patch for file in found}
+    assert b"@@ -10 +10 @@ line 8\n-line 9\n+line nine\n" in by_path["kept"]
+    assert b"\nGIT binary patch\n" in by_path["bin"]
+    assert [file.change.status for file in unrenamed] == ["D", "A"]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        b"",
+        HEADER + b":100644 100644 0 1 M\0p\0",  # no counts
+        HEADER + b":100644 100644 0 1 M\0p\0" + b"1\t1\tq\0\0diff --git a/p b/p\n",  # not p's
+        HEADER + b":100644 100644 0 1 M\0p\0" + b"1\t1\tp\0diff --git a/p b/p\n",  # no NUL
+        HEADER + b":100644 100644 0 1 M\0p\0" + b"1\t1\tp\0\0index 0..1\n",  # no diff line
+        HEADER + b":100644 100644 0 1 M\0p\0" + b"1\t1\tp\0\0x\ndiff --git a/p b/p\n",
+        HEADER + b":100644 100644 0 1 M\0p\0" + b"1\t1\tp\0\0diff --git a\ndiff --git b\n",
+        HEADER + b":100644 120000 0 1 T\0p\0" + b"1\t1\tp\0\0diff --git a/p b/p\n",
+    ],
+)
+def test_patches_raises_for_output_git_doesnt_document(
+    fake_diff: Callable[[bytes], FakeGit], output: bytes
+) -> None:
+    with pytest.raises(GitError, match="diff-tree printed"):
+        patches(fake_diff(output), ["p0"])
+
+
+def test_patches_raises_where_the_next_diff_doesnt_start(
+    fake_diff: Callable[[bytes], FakeGit],
+) -> None:
+    one = b":100644 100644 0 1 M\0p\0" + b"1\t1\tp\0\0diff --git a/p b/p\n"
+    git = fake_diff(HEADER + one + HEADER)
+    assert len(patches(git, ["p0", "p0"])) == 2
+    with pytest.raises(GitError, match="diff-tree printed"):
+        patches(fake_diff(HEADER + one + b"x" + HEADER), ["p0", "p0"])
+
+
 def test_no_diffs_take_no_process() -> None:
     assert changed_paths(FakeGit(), []) == []  # which fails the test on any command
     assert line_changes(FakeGit(), [], renames=True) == []
+    assert patches(FakeGit(), []) == []
 
 
 def test_changed_paths_refuses_one_diff_for_many() -> None:
