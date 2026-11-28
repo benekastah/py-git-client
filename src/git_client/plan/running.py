@@ -125,6 +125,7 @@ class Plan:
         self._tracking: dict[str, frozenset[str]] | None = None
         self._wants_tracking = False
         self._cost = 0.0
+        self._done_before: set[Node[object]] = set()
         self._probes = 0.0
         self._failed = False  # since a retry runs again what failed, costs add up
         self._started: list[Started] = []
@@ -200,6 +201,8 @@ class Plan:
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
         left = [node for node in order if not node._done]
+        # What ran in earlier runs (not a Value, done from the start).
+        self._done_before = {node for node in order if node._done and type(node).reported}
         for node in left:
             object.__setattr__(node, "_error", None)
         for node in left:  # asked again, once their inputs are done: they may change
@@ -377,13 +380,13 @@ class Plan:
         """Whether the order of two nodes may matter: as they declared (see `access`), a
         node that declared nothing, or whose inputs haven't run, conflicting with every
         other. Without `safe_hooks`, so does a node that runs hooks (Node.runs_hooks), but
-        with one of its own commute class (pushes), as declared. Without `tracking`, as if
-        the TrackingRefs whose prefixes aren't known were known not to overlap."""
+        with one of its own commute class (pushes), as declared. Without `tracking`, leaving
+        out the TrackingRefs they write."""
         a, b = self.access(first), self.access(then)
         if a is None or b is None:
             return True
-        if not tracking:  # as if unknown TrackingRefs were known to be apart
-            a, b = _known_tracking(a), _known_tracking(b)
+        if not tracking:
+            a, b = _without_tracking(a), _without_tracking(b)
         kinds = type(first), type(then)
         hooked = not self.safe_hooks and any(kind.runs_hooks for kind in kinds)
         commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
@@ -410,6 +413,11 @@ class Plan:
             for tracking in mine.writes
             for other in theirs.reads | theirs.writes
         )
+
+    def ran_before(self, node: Node[object]) -> bool:
+        """Whether the node was done before this run (or this run hasn't started): what the
+        caller did since, the plan can't see."""
+        return node in self._done_before
 
     def conflicts_with_config(self, node: Node[object]) -> bool:
         """Whether the node may have written config (declared, or declaring nothing)."""
@@ -481,9 +489,8 @@ def _fail(group: list[Node[object]], error: Exception) -> None:
             node._fail(error)
 
 
-def _known_tracking(access: Access) -> Access:
-    """`access` without its TrackingRefs whose prefixes aren't known."""
+def _without_tracking(access: Access) -> Access:
+    """`access` without the TrackingRefs it writes."""
     return Access(
-        access.reads,
-        frozenset(r for r in access.writes if not (isinstance(r, TrackingRef) and r.unknown)),
+        access.reads, frozenset(r for r in access.writes if not isinstance(r, TrackingRef))
     )

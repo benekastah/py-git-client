@@ -410,3 +410,42 @@ def test_a_ref_pushed_twice_otherwise_as_config_says_fails_the_second(
     assert raised.value.__cause__.first is first
     assert [ref.status for ref in first.get()] == [PushStatus.UP_TO_DATE]
     assert len(pushes(git_calls)) == 1
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_a_push_added_after_a_run_pushes_what_the_branch_is_now(remotes: Git, force: bool) -> None:
+    # Between two runs, the caller may change the branch: the plan can't see it, so it
+    # takes nothing done before this run for a repeat (nor two pushes for conflicting).
+    remotes.run("branch", "c")
+    plan = Plan(remotes)
+    plan.add(Push("origin", "c"))
+    plan.execute()
+    remotes.run("commit", "--allow-empty", "-qm", "more")
+    remotes.run("branch", "-f", "c", "HEAD")
+    again = plan.add(Push("origin", "c", force=force))
+
+    plan.execute()
+
+    assert [ref.status for ref in again.get()] == [PushStatus.FAST_FORWARD]
+    assert remote_tip(remotes, "origin", "c") == remotes.run("rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_whether_a_push_repeats_doesnt_depend_on_what_the_plan_read(
+    remotes: Git, reorder: bool
+) -> None:
+    # Pushes to mirror between two pushes of c: their remote-tracking refs don't change
+    # what c's push pushes, whether the plan read them (reordering, which reads the remotes'
+    # refspecs here) or not.
+    for branch in "cdxyb":
+        remotes.run("branch", "-f", branch, "HEAD")
+    plan = Plan(remotes, reorder=reorder)
+    first = plan.add(Push("origin", "c"))
+    for remote, branch in zip("mom", "xdy", strict=True):
+        plan.add(Push("origin" if remote == "o" else "mirror", branch))
+    plan.add(Push("origin", "b"))
+    again = plan.add(Push("origin", "c"))
+
+    plan.execute()
+
+    assert again.get() == first.get()  # a repeat in both modes
