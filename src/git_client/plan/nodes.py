@@ -27,20 +27,25 @@ class NotExecuted(PlanError):
 class PlanState:
     """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
-    error) and those that didn't run (`not_run`), each in program order (but Values);
-    `irreversible` are the nodes that ran that can't be undone (e.g. a push);
-    `initial_cost` and `optimized_cost` are the plan's (see Plan.report)."""
+    error), those that didn't run (`not_run`), and those a Ctrl-C stopped as they ran
+    (`interrupted`: what they did is unknown; a push may have updated the remote, or some
+    of its branches), each in program order (but Values); `irreversible` are the nodes
+    that ran, or may have, that can't be undone (e.g. a push); `initial_cost` and
+    `optimized_cost` are the plan's (see Plan.report). A retry runs the interrupted nodes
+    again, as it does the ones that failed."""
 
     ran: tuple[Node[object], ...]
     failed: Mapping[Node[object], Exception]
     not_run: tuple[Node[object], ...]
     initial_cost: float = 0.0
     optimized_cost: float = 0.0
+    interrupted: tuple[Node[object], ...] = ()
 
     @property
     def irreversible(self) -> tuple[Node[object], ...]:
-        """The nodes that ran whose class says they can't be undone (Node.irreversible)."""
-        return tuple(node for node in self.ran if type(node).irreversible)
+        """The nodes that ran, or were interrupted as they ran, whose class says they can't
+        be undone (Node.irreversible)."""
+        return tuple(node for node in self.ran + self.interrupted if type(node).irreversible)
 
 
 class ExecutionException(PlanError):

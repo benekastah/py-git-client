@@ -127,6 +127,7 @@ class Plan:
         self._wants_tracking = False
         self._cost = 0.0
         self._done_before: set[Node[object]] = set()
+        self._interrupted: set[Node[object]] = set()  # by the last run's Ctrl-C
         self._probes = 0.0
         self._failed = False  # since a retry runs again what failed, costs add up
         self._started: list[Started] = []
@@ -204,6 +205,7 @@ class Plan:
         self._order = order
         left = [node for node in order if not node._done]
         # What ran in earlier runs (not a Value, done from the start).
+        self._interrupted.clear()
         self._done_before = {node for node in order if node._done and type(node).reported}
         for node in left:
             object.__setattr__(node, "_error", None)
@@ -260,12 +262,14 @@ class Plan:
     def state(self) -> PlanState:
         """Where the plan stands: what ran, failed and didn't run (see PlanState)."""
         order = [node for node in self.order() if type(node).reported]
+        left = [node for node in order if not node._done and node._error is None]
         return PlanState(
             ran=tuple(node for node in order if node._done),
             failed={node: node._error for node in order if node._error is not None},
-            not_run=tuple(node for node in order if not node._done and node._error is None),
+            not_run=tuple(node for node in left if node not in self._interrupted),
             initial_cost=self.initial_cost,
             optimized_cost=self.optimized_cost,
+            interrupted=tuple(node for node in left if node in self._interrupted),
         )
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
@@ -507,6 +511,7 @@ class Plan:
                 except Exception as error:  # noqa: BLE001
                     _fail(group, error)
         except BaseException:
+            self._interrupted.update(node for group in started for node in group)
             try:
                 stop_together([process.stopping for process in self._started])
             finally:

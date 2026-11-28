@@ -1,4 +1,5 @@
 import contextlib
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import git_client.client
+import git_client.plan.running
 from git_client import (
     ConfigSet,
     Git,
@@ -13,6 +15,7 @@ from git_client import (
     PerformanceRecorder,
     PushStatus,
 )
+from git_client.client import stop_together
 from git_client.plan import (
     ConfigValue,
     ExecutionException,
@@ -150,16 +153,40 @@ def test_an_interrupt_stops_every_started_process_at_once(
 ) -> None:
     # Processes that ignore being asked to stop take the whole grace, which they share
     # when they're stopped together.
-    monkeypatch.setattr(git_client.client, "_GRACE", 0.4)
+    grace = 0.5
+    monkeypatch.setattr(git_client.client, "_GRACE", grace)
     monkeypatch.setattr(git_client.client, "_ask_to_stop", asked_nothing)
     plan, git = interrupted_plan(remotes, monkeypatch)
-    start = time.monotonic()
+    took: list[float] = []
+
+    def timed(processes: Sequence[tuple[subprocess.Popen[bytes], bool]]) -> None:
+        start = time.monotonic()
+        try:
+            stop_together(processes)
+        finally:
+            took.append(time.monotonic() - start)
+
+    monkeypatch.setattr(git_client.plan.running, "stop_together", timed)
 
     with pytest.raises(KeyboardInterrupt):
         plan.execute()
 
-    assert time.monotonic() - start < 0.7
+    # Both pushes in one grace, and the kills: one at a time would take two.
+    assert took[0] < 1.6 * grace
     assert all(process.poll() is not None for process in git.started)
+
+
+def test_an_interrupted_rounds_nodes_have_no_known_outcome(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan, _ = interrupted_plan(remotes, monkeypatch)
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
+    state = plan.state()
+    pushed = tuple(node for node in plan.ops if isinstance(node, Push))
+    assert (state.interrupted, state.not_run, state.irreversible) == (pushed, (), pushed)
 
 
 def test_a_second_interrupt_kills_every_started_process(
