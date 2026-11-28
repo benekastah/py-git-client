@@ -73,9 +73,15 @@ class Node[T]:
     irreversible: ClassVar[bool] = False
     """Whether the node's operation can't be undone (e.g. a push): see PlanState."""
 
-    hooks: ClassVar[frozenset[str]] = frozenset()
-    """The hooks the node's git operation can run (see githooks): with
-    `Plan(safe_hooks=False)`, a node whose class names any declares nothing."""
+    runs_hooks: ClassVar[bool] = False
+    """Whether any hook can run as part of the node's operation (see githooks): with
+    `Plan(safe_hooks=False)`, such a node conflicts with every node, but those of its own
+    `commute_class`."""
+
+    commute_class: ClassVar[str | None] = None
+    """Nodes that run hooks but still commute among themselves with
+    `Plan(safe_hooks=False)` (pushes: a batched push runs its pre-push hook once, which is
+    accepted), as their declared resources say."""
 
     _done: bool = False
     _error: Exception | None = None

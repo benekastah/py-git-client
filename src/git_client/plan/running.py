@@ -47,8 +47,9 @@ class Plan:
     or fail it (a formatter in pre-commit, tests in pre-push), but makes no surprise commit
     and touches no unrelated ref or config; a batched command runs each hook as the commands
     one by one would. A tool that wants hooks out of the way passes `no_verify` to the
-    operations that take it. Without, every node whose operation can run a hook (Node.hooks)
-    declares nothing, and so is a barrier.
+    operations that take it. Without, every node whose operation can run a hook
+    (Node.runs_hooks) is a barrier, conflicting with every node but those of its own
+    commute class: pushes still batch and commute among themselves.
 
     Every process starts through `git` (its `popen`, see Started), so its timeout,
     `stopping` and process groups apply as to any of its commands; its `performance`
@@ -215,11 +216,8 @@ class Plan:
             node._fail(error)
             return False
         self._key[node] = key
-        unsafe = not self.safe_hooks and type(node).hooks
         self._access[node] = (
-            None
-            if reads is None or writes is None or unsafe
-            else Access(frozenset(reads), frozenset(writes))
+            None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
         )
         return True
 
@@ -242,9 +240,21 @@ class Plan:
             if node in self._key:
                 node.check(self, self._order[: self._position[node]])
 
+    def conflicts(self, first: Node[object], then: Node[object]) -> bool:
+        """Whether the order of two nodes may matter: as they declared (see `access`), a
+        node that declared nothing, or whose inputs haven't run, conflicting with every
+        other. Without `safe_hooks`, so does a node that runs hooks (Node.runs_hooks), but
+        with one of its own commute class (pushes), as declared."""
+        a, b = self.access(first), self.access(then)
+        if a is None or b is None:
+            return True
+        kinds = type(first), type(then)
+        hooked = not self.safe_hooks and any(kind.runs_hooks for kind in kinds)
+        commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
+        return (hooked and not commute) or a.conflicts(b)
+
     def _conflict(self, earlier: Node[object], node: Node[object]) -> bool:
-        a, b = self._access.get(earlier), self._access[node]
-        return a is None or b is None or a.conflicts(b)
+        return self.conflicts(earlier, node)
 
     def start(self, *args: Arg) -> Started:
         """Start git with `args` for a node's execute_group, to collect later (Started),

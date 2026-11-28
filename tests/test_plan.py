@@ -44,6 +44,7 @@ from git_client.plan import (
     RemoteRef,
     Resource,
     TrackingRef,
+    TypedConfig,
     Value,
     WriteConfig,
     lift,
@@ -1467,16 +1468,29 @@ def test_a_node_that_runs_hooks_is_a_barrier_unless_hooks_are_safe(
     assert commands == (["config", "push"] if safe_hooks else ["push", "config"])
 
 
-def test_a_node_whose_operation_runs_no_hook_stays_declared(
-    repo: Git, git_calls: list[GitCall]
+@pytest.mark.parametrize("safe_hooks", [True, False])
+def test_pushes_batch_and_commute_among_themselves_whatever_the_hooks(
+    remotes: Git, git_calls: list[GitCall], safe_hooks: bool
 ) -> None:
+    # A push runs hooks, but another push is no different from it batched: one git push,
+    # whose pre-push hook runs once.
+    remotes.run("branch", "c")
+    remotes.run("branch", "d")
     git_calls.clear()
-    plan = Plan(repo, safe_hooks=False)
-    plan.add(WriteConfig(ConfigSet("x.other", "1")))
-    plan.add(ConfigValue("x.y").as_bool())  # git config runs no hook: no barrier, but CONFIG
-    plan.add(Map(str, Value(1)))
+    plan = Plan(remotes, safe_hooks=safe_hooks)
+    plan.add(Push("origin", "c"))
+    plan.add(Push("mirror", "a"))  # between them, another push: they commute
+    plan.add(Push("origin", "d"))
 
     plan.execute()
 
-    assert Push.hooks == {"pre-push", "reference-transaction"}
-    assert WriteConfig.hooks == ConfigValue.hooks == frozenset()
+    to_origin = [call for call in pushes(git_calls) if call[5] == "origin"]
+    assert [sorted(call[6:]) for call in to_origin] == [
+        ["refs/heads/c:refs/heads/c", "refs/heads/d:refs/heads/d"]
+    ]
+
+
+def test_which_nodes_run_hooks() -> None:
+    assert Push.runs_hooks
+    assert not (WriteConfig.runs_hooks or ConfigValue.runs_hooks or TypedConfig.runs_hooks)
+    assert not (Map.runs_hooks or Value.runs_hooks)

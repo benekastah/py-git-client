@@ -14,7 +14,6 @@ from git_client.plan.resources import (
     RemoteRef,
     Resource,
     TrackingRef,
-    overlap,
 )
 from git_client.pushing import (
     PushRef,
@@ -70,7 +69,8 @@ class Push(Effect[tuple[PushRef, ...]]):
     """
 
     # pre-push, and reference-transaction as it updates the remote-tracking ref.
-    hooks = frozenset({"pre-push", "reference-transaction"})
+    runs_hooks = True
+    commute_class = "push"
     irreversible = True
 
     def __init__(
@@ -128,23 +128,18 @@ class Push(Effect[tuple[PushRef, ...]]):
 
     def _repeats(self, plan: Plan, before: Sequence[Node[object]]) -> tuple[Push] | None:
         """The nearest earlier Push of this ref of this remote, if nothing between them may
-        have changed what they push, or where: no node that writes anything a push reads or
-        writes (the branch, the remote's ref, config such as the remote's URL), nor one
-        whose resources aren't known."""
-        access = plan.access(self)
-        if access is None:  # hooks taken to touch anything (Plan's safe_hooks)
-            return None
-        pushed = access.reads | access.writes
+        have changed what they push, or where: no node that may conflict with this one
+        (Plan.conflicts: one that writes the branch, the remote's ref, or config such as the
+        remote's URL, or whose resources aren't known)."""
         here = (self.remote.get(), self._ref())
         for earlier in reversed(before):
-            between = plan.access(earlier)
             if (
                 isinstance(earlier, Push)
-                and between is not None
+                and plan.access(earlier) is not None
                 and (earlier.remote.get(), earlier._ref()) == here
             ):
                 return (earlier,)
-            if between is None or overlap(between.writes, pushed):
+            if plan.conflicts(earlier, self):
                 return None
         return None
 
