@@ -1,5 +1,5 @@
 """Writes that go through an index: the working tree as a tree (`snapshot_tree`, in a
-temporary index) and `add_intent_to_add` (in the real one)."""
+temporary index) and `add` (in the real one)."""
 
 import contextlib
 import shutil
@@ -45,20 +45,48 @@ def snapshot_tree(
     return decode(written).strip()
 
 
-def add_intent_to_add(git: Git, paths: Sequence[str], *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
-    """Tell git of each untracked file in `paths` (from the top of the worktree, each exactly,
-    not as a pattern: `a[1].txt` doesn't match `a1.txt`), as `git add --intent-to-add` does:
-    the real index gets an empty entry for it, so it shows as a new file in `git diff` and
-    `git status` (` A`) and not as untracked, and nothing of its content is staged. One `git
-    add` for them all, with their names on stdin (so no number of them is too long for a
-    command line); none for no paths. Runs no hook. Raises ValueError for an empty path or
-    one with a NUL, and GitError for what git refuses (e.g. a path that matches no file)."""
+def add(
+    git: Git,
+    paths: Sequence[str] = (),
+    *,
+    update: bool = False,
+    all: bool = False,
+    intent_to_add: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> None:
+    """Stage `paths` in the real index, as `git add` does: each from the top of the worktree,
+    exactly, not as a pattern (`a[1].txt` doesn't match `a1.txt`); a directory's files too.
+    One `git add` for them all, with their names on stdin (so no number of them is too long
+    for a command line).
+
+    At most one of: `update` stages only what changed in tracked files, a deleted one's
+    removal too, and no new file (`--update`); `all` stages new files as well, but not ignored
+    ones (`--all`); and `intent_to_add` stages no content, but gives each untracked file an
+    empty entry (`--intent-to-add`), so it shows as a new file in `git diff` and `git status`
+    and not as untracked. With `update` or `all` and no paths, the whole worktree; with
+    neither, no paths start no process. Runs no hook. Raises ValueError for more than one of
+    them, and for an empty path or one with a NUL; GitError for what git refuses (e.g. a path
+    that matches no file)."""
+    if update + all + intent_to_add > 1:
+        raise ValueError("add takes one of update, all and intent_to_add")
+    switch = (
+        ["--update"]
+        if update
+        else ["--all"]
+        if all
+        else ["--intent-to-add"]
+        if intent_to_add
+        else []
+    )
     if not paths:
+        if update or all:
+            args = ("add", *switch)
+            stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
         return
     specs: list[bytes] = []
     for path in paths:
         if not path or "\0" in path:
             raise ValueError(f"path {path!r} is empty or holds a NUL")
         specs.append(b":(top,literal)" + encode(path) + b"\0")
-    args = ("add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul")
+    args = ("add", *switch, "--pathspec-from-file=-", "--pathspec-file-nul")
     stdout_of(args, git.process(*args, capture_output=True, input=b"".join(specs), timeout=timeout))

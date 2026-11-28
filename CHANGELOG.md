@@ -166,7 +166,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 - `snapshot_tree(git, include_untracked=False)` writes a tree of the working tree as `git
   stash` records it (in a temporary index copied from the real one) and returns its id, and
-  `add_intent_to_add(git, paths)` is `git add --intent-to-add` for many paths in one process.
+  `add(git, paths, update=False, all=False, intent_to_add=False)` is `git add` for many paths
+  (each literal, from the top) in one process.
   They replace what git-recommit does with `GIT_INDEX_FILE` and `git add` in
   `worktree_commit` (`git_recommit/revisions.py:148`) and `git add --intent-to-add` after
   `update-ref` (`git_recommit/session.py:532`). Its session's index (`read-tree`,

@@ -1,4 +1,4 @@
-"""snapshot_tree (the working tree as a tree, made in a temporary index) and add_intent_to_add,
+"""snapshot_tree (the working tree as a tree, made in a temporary index) and add,
 against real git."""
 
 import os
@@ -8,7 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from git_client import Git, GitError, add_intent_to_add, snapshot_tree, tree_entries
+from git_client import (
+    Changed,
+    Git,
+    GitError,
+    Untracked,
+    add,
+    commit,
+    snapshot_tree,
+    status,
+    tree_entries,
+)
 from git_client.testing import FakeGit, GitCall
 
 
@@ -169,54 +179,123 @@ def test_fake_git_responds_to_the_three_commands() -> None:
     assert git.commands[1] == ["add", "--update"]
 
 
-# add_intent_to_add
+# add
+
+
+def _entries(git: Git) -> set[tuple[str, str, str]]:
+    """Each path git status lists: (path, index, worktree), "?" for an untracked one."""
+    found: set[tuple[str, str, str]] = set()
+    for entry in status(git, untracked="all").entries:
+        if isinstance(entry, Changed):
+            found.add((entry.path, entry.index, entry.worktree))
+        elif isinstance(entry, Untracked):
+            found.add((entry.path, "?", "?"))
+    return found
+
+
+def test_add_stages_each_path(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    _write(repo, "new", "new\n")
+    _write(repo, "left", "left\n")
+
+    add(repo, ["a", "new"])
+
+    assert _entries(repo) == {("a", "M", "."), ("new", "A", "."), ("left", "?", "?")}
+
+
+def test_add_update_stages_every_tracked_change_but_no_new_file(repo: Git) -> None:
+    _write(repo, "b", "b\n")
+    add(repo, ["b"])
+    commit(repo, "b", quiet=True)
+    _write(repo, "a", "changed\n")
+    (Path(repo.directory) / "b").unlink()
+    _write(repo, "new", "new\n")
+
+    add(repo, update=True)
+
+    assert _entries(repo) == {("a", "M", "."), ("b", "D", "."), ("new", "?", "?")}
+
+
+def test_add_update_of_paths_stages_only_theirs(repo: Git) -> None:
+    _write(repo, "b", "b\n")
+    add(repo, ["b"])
+    commit(repo, "b", quiet=True)
+    _write(repo, "a", "changed\n")
+    _write(repo, "b", "changed\n")
+
+    add(repo, ["b"], update=True)
+
+    assert _entries(repo) == {("a", ".", "M"), ("b", "M", ".")}
+
+
+def test_add_all_stages_new_files_too_but_not_ignored_ones(repo: Git) -> None:
+    _write(repo, ".gitignore", "ignored\n")
+    _write(repo, "new", "new\n")
+    _write(repo, "ignored", "i\n")
+
+    add(repo, all=True)
+
+    assert _entries(repo) == {(".gitignore", "A", "."), ("new", "A", ".")}
 
 
 def test_intent_to_add_makes_an_untracked_file_a_new_one(repo: Git) -> None:
     _write(repo, "new", "new\n")
     _write(repo, "dir/other", "other\n")
 
-    add_intent_to_add(repo, ["new", "dir/other"])
+    add(repo, ["new", "dir/other"], intent_to_add=True)
 
-    status = repo.run_bytes("status", "--porcelain").decode().splitlines()
-    assert sorted(status) == [" A dir/other", " A new"]
-    assert "+new" in repo.run("diff")
+    # Known to git, with nothing of its content staged.
+    assert _entries(repo) == {("new", ".", "A"), ("dir/other", ".", "A")}
 
 
-def test_intent_to_add_takes_paths_literally_from_the_top(repo: Git) -> None:
+def test_add_takes_paths_literally_from_the_top(repo: Git) -> None:
     _write(repo, "a1.txt", "1\n")
     _write(repo, "a[1].txt", "bracket\n")
     _write(repo, "dir/x", "x\n")
 
-    add_intent_to_add(Git(Path(repo.directory) / "dir"), ["a[1].txt"])
+    add(Git(Path(repo.directory) / "dir"), ["a[1].txt"], intent_to_add=True)
 
-    status = repo.run_bytes("status", "--porcelain", "--untracked-files=all").decode()
-    assert status.splitlines() == [
-        " A a[1].txt",
-        "?? a1.txt",
-        "?? dir/x",
-    ]
+    assert _entries(repo) == {("a[1].txt", ".", "A"), ("a1.txt", "?", "?"), ("dir/x", "?", "?")}
 
 
-def test_intent_to_add_is_one_process_for_many_and_none_for_none(
+def test_add_is_one_process_for_many_paths_and_none_for_none(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     for name in "xyz":
         _write(repo, name, name)
     git_calls.clear()
 
-    add_intent_to_add(repo, [])
+    add(repo, [])
+    add(repo, [], intent_to_add=True)
     assert git_calls == []
-    add_intent_to_add(repo, ["x", "y", "z"])
+    add(repo, ["x", "y", "z"])
     assert len(git_calls) == 1
 
 
-def test_intent_to_add_takes_a_name_with_a_newline(repo: Git) -> None:
+def test_add_takes_a_name_with_a_newline(repo: Git) -> None:
     _write(repo, "new\nline", "x\n")
-    add_intent_to_add(repo, ["new\nline"])
-    assert repo.run("ls-files", "-z").split("\0")[:2] == ["a", "new\nline"]
+    add(repo, ["new\nline"])
+    assert ("new\nline", "A", ".") in _entries(repo)
 
 
-def test_intent_to_add_of_a_missing_path_raises(repo: Git) -> None:
+def test_add_of_a_missing_path_raises(repo: Git) -> None:
     with pytest.raises(GitError, match="did not match any files"):
-        add_intent_to_add(repo, ["missing"])
+        add(repo, ["missing"])
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [{"update": True, "all": True}, {"update": True, "intent_to_add": True},
+     {"all": True, "intent_to_add": True}],
+)  # fmt: skip
+def test_add_takes_one_of_update_all_and_intent_to_add(
+    repo: Git, switches: dict[str, bool]
+) -> None:
+    with pytest.raises(ValueError, match="one of"):
+        add(repo, ["a"], **switches)
+
+
+@pytest.mark.parametrize("path", ["", "a\0b"])
+def test_add_refuses_a_path_git_cant_take(repo: Git, path: str) -> None:
+    with pytest.raises(ValueError, match="empty or holds a NUL"):
+        add(repo, [path])
