@@ -193,7 +193,8 @@ class Push(Effect[tuple[PushRef, ...]]):
                 refs = (ref for d in result.destinations for ref in d.refs)
                 node._set(tuple(ref for ref in refs if ref.target == node._ref()))
             else:
-                node._fail(error(command, result.returncode, result.stderr, result.stdout))
+                stderr = result.stderr or ""  # the plan captures it: never None
+                node._fail(error(command, result.returncode, stderr, result.stdout))
 
     @override
     def __repr__(self) -> str:
@@ -216,4 +217,4 @@ def push_failure(result: PushResult, target: str, command: list[str]) -> type[Gi
     explained = result.returncode == 0 or any(ref.status not in _PUSHED for ref in reported)
     if every_destination and explained:
         return None
-    return error_for(result.stderr, result.stdout, command=command)
+    return error_for(result.stderr or "", result.stdout, command=command)

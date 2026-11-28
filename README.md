@@ -381,20 +381,37 @@ for count in counts:
     count.path, count.added, count.removed  # both None for a binary file
 ```
 
-Both find renames, as `git diff` and `git log` do by default (so a rename is one path, its new
-one); `renames=False` gives a deletion and an addition, as diff-tree, git's plumbing, does by
-default. Past `diff.renameLimit`, git finds only exact renames, warning only on its stderr,
-which is dropped. Both also take `ignore_submodules=True`, to leave out submodules' changes, and
-`pathspecs`, git's pathspecs as a user types them (from the client's directory, with wildcards
-and magic). A file that becomes a symlink or a submodule, or the reverse, has status `T`; one
-that becomes a directory, or the reverse, is deleted and its new form added. No other diff
-config changes what git reports. A name that is empty or holds a newline, a carriage return or a
-NUL raises ValueError; one that names nothing, `UnknownRevisionError`; one that names what isn't
-a commit (in a pair, a tree), `WrongTypeError`. As they use a `CatFile`, a `FakeGit` can't
-answer them (it raises `UnexpectedCommand`): a project tests the code that calls them on a real
-repository (e.g. one of the plugin's repository templates), and checks the processes it starts
-with `git_calls`. Merges' combined diffs (`-c`, `--cc`, `-m`), copies (`-C`) and patches aren't
-supported.
+`patches` gives each diff's patch, file by file, with the same processes and arguments, from
+the same `diff-tree` that gives its raw and numstat output, with full object ids:
+
+```python
+from git_client import ReadOnlyGit, patches
+
+reader = ReadOnlyGit("path/to/repo")
+[files] = patches(reader, [("a", "main")], context=3, binary=False)  # git's -U3; --binary
+for file in files:  # one for each change changed_paths lists
+    file.change.path, file.change.status  # its TreeChange
+    file.added, file.removed  # as line_changes counts them
+    file.patch  # bytes, from its "diff --git" line; a type change's has two such parts
+```
+
+All three find renames, as `git diff` and `git log` do by default (so a rename is one path, its
+new one); `renames=False` gives a deletion and an addition, as diff-tree, git's plumbing, does
+by default. Past `diff.renameLimit`, git finds only exact renames, warning only on its stderr,
+which is dropped. All three also take `ignore_submodules=True`, to leave out submodules'
+changes, and `pathspecs`, git's pathspecs as a user types them (from the client's directory,
+with wildcards and magic). A file that becomes a symlink or a submodule, or the reverse, has
+status `T`; one that becomes a directory, or the reverse, is deleted and its new form added. No
+other diff config changes what git reports (not `diff.noprefix` or `diff.context`; the library
+overrides `diff.suppressBlankEmpty` and `core.quotePath`), but the attributes git reads (the
+worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not the diffed trees'),
+e.g. `binary` or `-diff`, apply to a file's patch. A name that is empty or holds a
+newline, a carriage return or a NUL raises ValueError; one that names nothing,
+`UnknownRevisionError`; one that names what isn't a commit (in a pair, a tree),
+`WrongTypeError`. As they use a `CatFile`, a `FakeGit` can't answer them (it raises
+`UnexpectedCommand`): a project tests the code that calls them on a real repository (e.g. one of
+the plugin's repository templates), and checks the processes it starts with `git_calls`. Merges'
+combined diffs (`-c`, `--cc`, `-m`) and copies (`-C`) aren't supported.
 
 `tree_entries` lists a tree's entries, from one `git ls-tree -z` (which takes one tree, so it's
 one process for each):
@@ -413,6 +430,41 @@ tree_entries(reader, "main", ["README.md", "src/"])
 
 A name that names nothing raises `UnknownRevisionError`, and one of a blob `WrongTypeError`. A
 `FakeGit` test responds to `["ls-tree", "-z", "--full-tree"]` with git's output.
+
+### Blame
+
+`blame` says which commit each line of a file came from, with `git blame --porcelain`, one
+process for each file (git blames one at a time), after `cdup()`:
+
+```python
+from git_client import BlameRequest, ReadOnlyGit, blame
+
+reader = ReadOnlyGit("path/to/repo")
+lines, since = blame(
+    reader,
+    [
+        BlameRequest("README.md", "main"),  # a path from the top, in a revision
+        # In a range, start..end; a line older than start is start's, a boundary.
+        BlameRequest("README.md", "main", start="a"),
+    ],
+)
+for line in lines:  # one for each line of the file, in order
+    line.line, line.commit, line.boundary  # 1 for the first; the commit it's blamed on
+    line.original_line, line.path  # its number and path in that commit (renames followed)
+    line.previous_commit, line.previous_path  # the commit before it git looked in, or None
+    line.content  # bytes, without its newline
+# With reverse=True (which needs a start, an ancestor of end), each line of the file in start
+# is blamed on the last commit up to end that has it.
+```
+
+Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
+client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
+boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
+for. A revision that's empty, starts with "-" (blame has no `--end-of-options`) or is a range
+(a leading "^", or ".."), an empty path, or `reverse` with no start raise ValueError; a
+revision that names nothing, `UnknownRevisionError`. A `FakeGit` test responds to `["blame",
+"--porcelain"]` with git's output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass
+can override `cdup`.
 
 ### Writing trees and commits
 
@@ -508,16 +560,23 @@ and the push URLs after it have no report. Git's push config still applies (e.g.
 <remote> <refspecs>`, so a `FakeGit` test responds to `["-c", "core.abbrev=no", "push",
 "--porcelain"]` with porcelain output.
 
+`push(..., inherit_output=True)` leaves git's stdin and stderr to the tool, as
+`Git.passthrough` does, so the user sees its progress, hints and the remote's messages, and can
+answer a prompt (e.g. for a password); its stdout is still captured, for the report, and
+`stderr` is None. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
+the report, for the tool to print once git is done: unlike with `Git.passthrough`, it doesn't
+show as the hook runs (its stderr does).
+
 ### Remotes
 
-`fetch` fetches with one `git fetch`, and reads what it did to each ref, even when some
-failed:
+`fetch` fetches from one remote or several with one `git fetch`, and reads what it did to
+each ref, even when some failed:
 
 ```python
 git = Git("path/to/repo")
 result = fetch(
     git,
-    "origin",  # a remote's name, a URL, or a path ("." for this repository)
+    ["origin"],  # a remote's name, a URL, or a path ("." for this repository)
     [
         # origin's main into origin/main, only if that's a fast-forward.
         FetchRefspec("refs/heads/main", "refs/remotes/origin/main"),
@@ -533,16 +592,45 @@ for ref in result.refs or ():  # None before git 2.41
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
 ```
 
+Given several remotes, or a group (`remotes.<group>`), `fetch` fetches each one's configured
+refspecs with one `git fetch --multiple` (git fetches them one after another), and takes no
+refspecs (ValueError for several; git exits 128 for a group); `refs` then holds every
+remote's, together, as git reports the local ref each went to, not the remote it came from.
+An empty remote name raises ValueError (git would fetch the default remote):
+
+```python
+git = Git("path/to/repo")
+result = fetch(git, ["origin", "upstream"], prune=True)  # remote names or groups only
+result.returncode  # 1 if one of them couldn't be fetched (stderr says why), the others were
+```
+
 A `FetchRefspec` whose source is empty, starts with `+` or `^`, or holds a `:`, or whose
 destination is `""`, raises ValueError: only `force` forces, and only None leaves out the
-destination. Fetching from a remote's name, git also updates (and reports) the
-remote-tracking refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain
-[options] -- <remote> <refspecs>`, so a `FakeGit` test responds to `["fetch", "--porcelain"]`
-with porcelain output; lines of other shapes (git prints some messages to stdout) are
-skipped. Git before 2.41 has no `--porcelain`: fetch runs again without it, and `refs` is None.
-A ref already up to date isn't in `refs` (git lists those only with `--verbose`). Its output
-is captured, so nothing shows while git fetches; with `--porcelain` git prints no summary
-(`From ...`, `[new branch]`), and older git's goes to `stderr`.
+destination. Fetching from a remote's name, git also updates (and reports) the remote-tracking
+refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain --jobs=1 [options]
+-- <remote> <refspecs>` (with `--multiple` and no refspecs for several remotes; `--jobs=1` as
+git prints the porcelain lines of child fetches run in parallel, as `fetch.parallel` can ask, on
+stderr), so a `FakeGit` test responds to `["fetch", "--porcelain"]` with porcelain output; lines
+of other shapes (git prints some messages to stdout) are skipped. Git before 2.41 has no
+`--porcelain`: fetch runs again without it, and `refs` is None. A ref already up to date isn't
+in `refs` (git lists those only with `--verbose`). Its output is captured, so nothing shows
+while git fetches; with `--porcelain` git prints no summary (`From ...`, `[new branch]`), and
+older git's goes to `stderr`.
+
+`fetch(..., inherit_output=True)` leaves git's input and output to the tool (its stdout to
+`stdout=`, if given, e.g. `sys.stderr` when the tool's stdout is for JSON), as
+`Git.passthrough` does, so the user sees its progress and summary, and can answer a prompt:
+
+```python
+git = Git("path/to/repo")
+result = fetch(git, ["origin", "upstream"], prune=True, inherit_output=True)
+result.returncode  # all it says: stdout, stderr and refs are None, git printed them
+```
+
+It runs once, without `--porcelain`, whose refusal by a git older than 2.41 would reach the
+user, and fetches several remotes as many at once as `fetch.parallel` says, so a `FakeGit` test
+responds to `["fetch", "--no-recurse-submodules"]`. Neither `fetch` nor `push` raises when git
+fails, with `inherit_output` or without: `returncode` says.
 
 `fetch` fetches no submodules, on any git: git takes no `--recurse-submodules` with
 `--porcelain`, so it ignores `fetch.recurseSubmodules` (whose default fetches the submodule

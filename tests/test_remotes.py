@@ -2,6 +2,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import pytest
 
@@ -10,6 +11,7 @@ from git_client import (
     Arg,
     FetchRef,
     FetchRefspec,
+    FetchResult,
     FetchStatus,
     Git,
     GitError,
@@ -82,7 +84,7 @@ def test_fetch_updates_and_prunes_and_reports_each_ref(
     first, next_, loose = ids["first"], ids["next"], ids["loose"]
     git_calls.clear()
 
-    result = fetch(git, "origin", prune=True, tags=False)
+    result = fetch(git, ["origin"], prune=True, tags=False)
 
     assert len(git_calls) == 1
     assert result.returncode == 0
@@ -109,7 +111,7 @@ def test_refspecs_say_where_each_goes_and_only_force_forces(
 
     result = fetch(
         git,
-        "origin",
+        ["origin"],
         [
             FetchRefspec("refs/heads/forced", "refs/heads/local"),
             FetchRefspec("refs/heads/forced", "refs/heads/local-forced", force=True),
@@ -137,7 +139,7 @@ def test_refspecs_say_where_each_goes_and_only_force_forces(
 def test_tags_and_no_fetch_head(remote: tuple[Git, dict[str, str]]) -> None:
     git, ids = remote
 
-    result = fetch(git, "origin", [FetchRefspec("refs/heads/moved")], tags=True,
+    result = fetch(git, ["origin"], [FetchRefspec("refs/heads/moved")], tags=True,
                    write_fetch_head=False)  # fmt: skip
 
     assert result.refs is not None
@@ -161,7 +163,7 @@ def test_before_git_2_41_it_fetches_and_reports_no_refs(
         monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
     git_calls.clear()
 
-    result = fetch(git, "origin", [FetchRefspec("refs/heads/new", "refs/remotes/origin/new")])
+    result = fetch(git, ["origin"], [FetchRefspec("refs/heads/new", "refs/remotes/origin/new")])
 
     assert len(git_calls) == 2  # refused, then without
     assert result.returncode == 0
@@ -169,10 +171,118 @@ def test_before_git_2_41_it_fetches_and_reports_no_refs(
     assert tracking(git)["refs/remotes/origin/new"] == ids["next"]
 
 
+def add_second(git: Git) -> None:
+    """A second remote of make_remote's repository, `second`, at origin, not fetched yet."""
+    git.run("remote", "add", "second", "../origin.git")
+
+
+@NEEDS_PORCELAIN
+def test_several_remotes_are_fetched_by_one_git(
+    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+) -> None:
+    git, ids = remote
+    first, next_, loose = ids["first"], ids["next"], ids["loose"]
+    add_second(git)
+    git_calls.clear()
+
+    result = fetch(git, ["origin", "second"], prune=True, tags=False)
+
+    assert git_calls == [["fetch", "--porcelain", "--jobs=1", "--multiple", "--prune",
+                          "--no-tags", "--", "origin", "second"]]  # fmt: skip
+    assert result.returncode == 0
+    assert result.refs is not None
+    assert sorted(result.refs, key=lambda ref: ref.ref) == [
+        FetchRef("refs/remotes/origin/forced", FetchStatus.FORCED, first, loose),
+        FetchRef("refs/remotes/origin/gone", FetchStatus.PRUNED, first, None),
+        FetchRef("refs/remotes/origin/moved", FetchStatus.FAST_FORWARD, first, next_),
+        FetchRef("refs/remotes/origin/new", FetchStatus.NEW, None, next_),
+        FetchRef("refs/remotes/second/forced", FetchStatus.NEW, None, loose),
+        FetchRef("refs/remotes/second/kept", FetchStatus.NEW, None, first),
+        FetchRef("refs/remotes/second/moved", FetchStatus.NEW, None, next_),
+        FetchRef("refs/remotes/second/new", FetchStatus.NEW, None, next_),
+    ]
+
+
+@NEEDS_PORCELAIN
+def test_several_remotes_are_reported_whatever_fetch_parallel_says(
+    remote: tuple[Git, dict[str, str]],
+) -> None:
+    git, ids = remote
+    add_second(git)
+    # In parallel, git would print each child fetch's porcelain lines on stderr.
+    git.run("config", "fetch.parallel", "0")
+
+    result = fetch(git, ["origin", "second"], tags=False)
+
+    assert result.refs is not None
+    assert FetchRef("refs/remotes/second/kept", FetchStatus.NEW, None, ids["first"]) in result.refs
+    assert len(result.refs) == 7  # origin's moved, forced and new; second's four
+
+
+def test_several_remotes_before_git_2_41(
+    remote: tuple[Git, dict[str, str]],
+    git_calls: list[GitCall],
+    monkeypatch: pytest.MonkeyPatch,
+    git_version: tuple[int, int, int],
+) -> None:
+    git, ids = remote
+    add_second(git)
+    if git_version >= (2, 41):
+        monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
+    git_calls.clear()
+
+    result = fetch(git, ["origin", "second"], tags=False)
+
+    assert len(git_calls) == 2  # refused, then without
+    assert git_calls[1][:3] == ["fetch", "--no-recurse-submodules", "--multiple"]
+    assert (result.returncode, result.refs) == (0, None)
+    fetched = tracking(git)
+    assert fetched["refs/remotes/origin/new"] == fetched["refs/remotes/second/new"] == ids["next"]
+
+
+def test_a_remote_that_fails_among_several_leaves_the_others_fetched(
+    remote: tuple[Git, dict[str, str]], git_version: tuple[int, int, int]
+) -> None:
+    git, ids = remote
+    git.run("remote", "add", "nowhere", "../no-such-repository")
+
+    result = fetch(git, ["nowhere", "origin"], tags=False)
+
+    assert result.returncode == 1
+    assert tracking(git)["refs/remotes/origin/new"] == ids["next"]
+    if git_version >= (2, 41):
+        assert result.refs is not None
+        assert (
+            FetchRef("refs/remotes/origin/new", FetchStatus.NEW, None, ids["next"]) in result.refs
+        )
+
+
+@pytest.mark.parametrize(
+    ("remotes", "refspecs", "error", "says"),
+    [
+        ("origin", (), TypeError, "a sequence of remotes"),
+        ([], (), ValueError, "no remote"),
+        # git would fetch the default remote, without a word.
+        (["origin", ""], (), ValueError, "empty"),
+        (["origin", "second"], [FetchRefspec("refs/heads/a")], ValueError, "one remote"),
+    ],
+)
+def test_fetch_refuses_what_it_cant_run(
+    remotes: Any, refspecs: list[FetchRefspec], error: type[Exception], says: str
+) -> None:
+    git = FakeGit()  # which starts nothing: each is refused first
+
+    with pytest.raises(error, match=says):
+        fetch(git, remotes, refspecs)
+
+    assert git.calls == []
+
+
 def test_a_fetch_that_fails_says_so(repo: Git, git_version: tuple[int, int, int]) -> None:
-    result = fetch(repo, "no-such-remote", tags=False)
+    result = fetch(repo, ["no-such-remote"], tags=False)
 
     assert result.returncode == 128
+    assert result.stderr is not None
     assert "'no-such-remote' does not appear to be a git repository" in result.stderr
     assert result.refs == (() if git_version >= (2, 41) else None)
 
@@ -211,7 +321,7 @@ def test_a_porcelain_line_git_never_gives_raises(stdout: str) -> None:
     git.respond(["fetch", "--porcelain"], stdout=stdout, stderr="what git said\n")
 
     with pytest.raises(GitError, match="fetch printed what it can't read") as raised:
-        fetch(git, "origin")
+        fetch(git, ["origin"])
 
     assert raised.value.stderr == "what git said\n"
 
@@ -224,7 +334,9 @@ def test_a_line_not_shaped_as_porcelain_is_skipped(line: str) -> None:
     ref = f"* {'0' * 40} {OID} refs/heads/b\n"
     git.respond(["fetch", "--porcelain"], stdout=f"{ref}{line}\n{ref}")
 
-    assert fetch(git, "origin").refs == (FetchRef("refs/heads/b", FetchStatus.NEW, None, OID),) * 2
+    assert (
+        fetch(git, ["origin"]).refs == (FetchRef("refs/heads/b", FetchStatus.NEW, None, OID),) * 2
+    )
 
 
 @pytest.mark.needs_git(2, 48, reason="for followRemoteHEAD")
@@ -238,8 +350,9 @@ def test_gits_warning_among_the_porcelain_lines_is_skipped(
     git.run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/moved")
     git.run("config", "remote.origin.followRemoteHEAD", "warn")
 
-    result = fetch(git, "origin", tags=False)
+    result = fetch(git, ["origin"], tags=False)
 
+    assert result.stdout is not None
     assert "'HEAD' at 'origin' is 'kept', but we have 'moved' locally." in result.stdout
     assert result.returncode == 0
     assert result.refs is not None
@@ -277,12 +390,76 @@ def test_fetch_runs_git_with_the_env_and_timeout_given(
     env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{url}.insteadOf",
            "GIT_CONFIG_VALUE_0": "probe"}  # fmt: skip
 
-    result = fetch(recording, "probe", [FetchRefspec("refs/heads/new", "refs/heads/fetched")],
+    result = fetch(recording, ["probe"], [FetchRefspec("refs/heads/new", "refs/heads/fetched")],
                    env=env, timeout=30.0)  # fmt: skip
 
     assert result.returncode == 0
     assert refs(git, "refs/heads/fetched")["refs/heads/fetched"].object == ids["next"]
     assert recording.seen == [(env, 30.0)] * (1 if porcelain else 2)
+
+
+def test_an_inherited_fetch_leaves_its_output_to_the_tool(
+    remote: tuple[Git, dict[str, str]],
+    git_calls: list[GitCall],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    git, ids = remote
+    git_calls.clear()
+
+    result = fetch(git, ["origin"], prune=True, tags=False, inherit_output=True)
+
+    assert result == FetchResult(0, None, None, None)
+    # One git, without --porcelain, which an older git would refuse on the tool's stderr.
+    assert git_calls == [["fetch", "--no-recurse-submodules", "--prune", "--no-tags", "--",
+                          "origin"]]  # fmt: skip
+    assert "origin/new" in capfd.readouterr().err  # git's summary, for the user
+    assert tracking(git)["refs/remotes/origin/new"] == ids["next"]
+
+
+def test_an_inherited_fetch_of_several_remotes_is_one_git(
+    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+) -> None:
+    git, ids = remote
+    add_second(git)
+    git_calls.clear()
+
+    result = fetch(git, ["origin", "second"], tags=False, inherit_output=True)
+
+    assert result == FetchResult(0, None, None, None)
+    assert git_calls == [["fetch", "--no-recurse-submodules", "--multiple", "--no-tags", "--",
+                          "origin", "second"]]  # fmt: skip
+    fetched = tracking(git)
+    assert fetched["refs/remotes/origin/new"] == fetched["refs/remotes/second/new"] == ids["next"]
+
+
+def test_an_inherited_fetch_that_fails_says_so_by_its_exit_status(
+    repo: Git, capfd: pytest.CaptureFixture[str]
+) -> None:
+    result = fetch(repo, ["no-such-remote"], inherit_output=True)
+
+    assert result == FetchResult(128, None, None, None)
+    assert "'no-such-remote' does not appear to be a git repository" in capfd.readouterr().err
+
+
+def test_an_inherited_fetchs_stdout_goes_where_its_told() -> None:
+    git = FakeGit()
+    git.respond(["fetch"])
+    seen: list[dict[str, Any]] = []
+
+    class Recording(FakeGit):
+        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            seen.append(kwargs)
+            return git.process(*args, **kwargs)
+
+    fetch(Recording(), ["origin"], inherit_output=True, stdout=subprocess.DEVNULL)
+
+    # Not captured: git's stdin and stderr are the tool's.
+    assert seen == [{"stdout": subprocess.DEVNULL, "env": None, "timeout": ANY}]
+
+
+def test_stdout_needs_inherit_output() -> None:
+    with pytest.raises(ValueError, match="inherit_output"):
+        fetch(FakeGit(), ["origin"], stdout=subprocess.DEVNULL)
 
 
 def make_superproject(git: Git) -> None:
@@ -304,22 +481,26 @@ def make_superproject(git: Git) -> None:
 
 
 @pytest.mark.parametrize(
-    "porcelain",
-    [pytest.param(True, marks=NEEDS_PORCELAIN, id="porcelain"), pytest.param(False, id="without")],
+    "how",
+    [
+        pytest.param("porcelain", marks=NEEDS_PORCELAIN),
+        pytest.param("without"),
+        pytest.param("inherited"),
+    ],
 )
 def test_fetch_fetches_no_submodules_on_any_git(
     repo_from: Callable[[str, Changes], Git],
     monkeypatch: pytest.MonkeyPatch,
     git_version: tuple[int, int, int],
-    porcelain: bool,
+    how: str,
 ) -> None:
     sub = repo_from("superproject", make_superproject)
     new = sub.run("rev-parse", "refs/ids/new")
     clone = Path(sub.directory).parent / "clone"
-    if not porcelain and git_version >= (2, 41):
+    if how == "without" and git_version >= (2, 41):
         monkeypatch.setattr(git_client.remotes, "_PORCELAIN", "--no-such-option")
 
-    result = fetch(Git(clone), "origin")
+    result = fetch(Git(clone), ["origin"], inherit_output=how == "inherited")
 
     assert result.returncode == 0
     # `git fetch` would have fetched it, by fetch.recurseSubmodules' on-demand.
@@ -482,7 +663,7 @@ def test_fetch_reports_refs_whose_names_splitlines_would_split(
     add_odd_branches(git, ids["next"])
     specs = [FetchRefspec(f"refs/heads/{name}", f"refs/heads/{name}") for name in ODD]
 
-    result = fetch(git, "origin", specs, tags=False)
+    result = fetch(git, ["origin"], specs, tags=False)
 
     assert result.refs is not None
     assert {ref.ref for ref in result.refs} >= {f"refs/heads/{name}" for name in ODD}
