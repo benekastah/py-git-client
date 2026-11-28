@@ -130,6 +130,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `process(capture_output=True)`) reads nothing from stdin unless given `input`, where it read
   the tool's: a tool that had git read its own stdin (e.g. `hash-object --stdin`) passes
   `input=sys.stdin.buffer.read()`, or runs git with `passthrough` (#52).
+- `fetch` takes a sequence of remotes, and fetches several with one `git fetch --multiple`:
+  `fetch(git, remote, ...)` becomes `fetch(git, [remote], ...)` (a str raises `TypeError`).
+  Refspecs go with one remote only (`ValueError` with several), and `--multiple` takes remote
+  names and groups, not URLs. git-stack's fetch of each remote in turn
+  (`git_stack/stack.py:2155-2156`, `2170-2171`, through `fetch` at `git_stack/git.py:1222`)
+  becomes one `fetch(git, sorted_remotes, prune=True)`: one process for all where it ran one
+  per remote. `refs` then holds every remote's together (git names the local ref, not the
+  remote), and a remote that can't be fetched makes it exit 1, the others fetched, with
+  `stderr` saying which.
 
 ### Added
 
@@ -265,20 +274,21 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     inherit_output=True)`. git-recommit keeps its own checks that `sha` is an ancestor of
     HEAD and that no merge follows it: `rebase` flattens merges without a word, as `git
     rebase -i` does.
-- `fetch(git, remote, refspecs=(), *, prune=False, tags=None, write_fetch_head=True)` fetches
-  with one `git fetch --porcelain`, refspecs typed as `FetchRefspec(source, destination=None,
-  *, force=False)`, and returns a `FetchResult` (exit status, output, and each `FetchRef` git
-  reported, with its `FetchStatus` and old and new ids; `refs` None before git 2.41, where it
-  runs fetch again without `--porcelain`). It fetches no submodules on any git (git takes no
-  `--recurse-submodules` with `--porcelain`; on older git it passes `--no-recurse-submodules`),
-  where `git fetch` by default fetches the commits a fetched superproject commit needs: a tool
-  that wants them runs `git submodule update`. Its output is captured, so it shows no progress,
-  and with `--porcelain` git prints no summary (older git's goes to `stderr`): git-stack's
-  `passthrough("fetch", "--prune", remote)` (`git_stack/git.py:1223`) stays a passthrough,
-  unless git-stack accepts losing them (it can print `refs` itself). git-stack replaces
-  `fetch --quiet --no-write-fetch-head <remote> <refspecs>` (`git_stack/stack.py:3039`,
-  `git_stack/adapters/github.py:580`); move-forward, `fetch --quiet <remote>` and `fetch --quiet
-  . <commit>:refs/heads/<branch>` (`src/move_forward/plugins/git/actions.py:260`, `283`).
+- `fetch(git, remotes, refspecs=(), *, prune=False, tags=None, write_fetch_head=True)` fetches
+  with one `git fetch --porcelain` (`--multiple` for several remotes), refspecs typed as
+  `FetchRefspec(source, destination=None, *, force=False)`, and returns a `FetchResult` (exit
+  status, output, and each `FetchRef` git reported, with its `FetchStatus` and old and new ids;
+  `refs` None before git 2.41, where it runs fetch again without `--porcelain`). It fetches no
+  submodules on any git (git takes no `--recurse-submodules` with `--porcelain`; on older git it
+  passes `--no-recurse-submodules`), where `git fetch` by default fetches the commits a fetched
+  superproject commit needs: a tool that wants them runs `git submodule update`. Its output is
+  captured, so it shows no progress, and with `--porcelain` git prints no summary (older git's
+  goes to `stderr`): git-stack's `passthrough("fetch", "--prune", remote)`
+  (`git_stack/git.py:1223`) stays a passthrough, unless git-stack accepts losing them (it can
+  print `refs` itself). git-stack replaces `fetch --quiet --no-write-fetch-head <remote>
+  <refspecs>` (`git_stack/stack.py:3039`, `git_stack/adapters/github.py:580`); move-forward,
+  `fetch --quiet <remote>` and `fetch --quiet . <commit>:refs/heads/<branch>`
+  (`src/move_forward/plugins/git/actions.py:260`, `283`).
 - `remote_refs(git, remote, patterns=(), *, heads=False, symrefs=False, env=None)`: what a
   remote has, from one `git ls-remote`, as a `RemoteRefs` (each ref's id, and with `symrefs`
   each symbolic ref's target). git-stack replaces `ls-remote --symref <remote> HEAD`

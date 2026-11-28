@@ -510,14 +510,14 @@ and the push URLs after it have no report. Git's push config still applies (e.g.
 
 ### Remotes
 
-`fetch` fetches with one `git fetch`, and reads what it did to each ref, even when some
-failed:
+`fetch` fetches from one remote or several with one `git fetch`, and reads what it did to
+each ref, even when some failed:
 
 ```python
 git = Git("path/to/repo")
 result = fetch(
     git,
-    "origin",  # a remote's name, a URL, or a path ("." for this repository)
+    ["origin"],  # a remote's name or group, a URL, or a path ("." for this repository)
     [
         # origin's main into origin/main, only if that's a fast-forward.
         FetchRefspec("refs/heads/main", "refs/remotes/origin/main"),
@@ -533,11 +533,23 @@ for ref in result.refs or ():  # None before git 2.41
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
 ```
 
+Given several remotes, `fetch` fetches each one's configured refspecs with one `git fetch
+--multiple` (git fetches them one after another), and takes no refspecs (ValueError: git
+takes them for one remote only); `refs` then holds every remote's, together, as git reports
+the local ref each went to, not the remote it came from:
+
+```python
+git = Git("path/to/repo")
+result = fetch(git, ["origin", "upstream"], prune=True)  # remote names or groups only
+result.returncode  # 1 if one of them couldn't be fetched (stderr says why), the others were
+```
+
 A `FetchRefspec` whose source is empty, starts with `+` or `^`, or holds a `:`, or whose
 destination is `""`, raises ValueError: only `force` forces, and only None leaves out the
 destination. Fetching from a remote's name, git also updates (and reports) the
 remote-tracking refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain
-[options] -- <remote> <refspecs>`, so a `FakeGit` test responds to `["fetch", "--porcelain"]`
+[options] -- <remote> <refspecs>` (with `--multiple` and no refspecs for several remotes), so
+a `FakeGit` test responds to `["fetch", "--porcelain"]`
 with porcelain output; lines of other shapes (git prints some messages to stdout) are
 skipped. Git before 2.41 has no `--porcelain`: fetch runs again without it, and `refs` is None.
 A ref already up to date isn't in `refs` (git lists those only with `--verbose`). Its output
