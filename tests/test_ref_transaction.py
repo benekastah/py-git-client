@@ -18,7 +18,7 @@ from git_client import (
     ref_transaction,
     reflogs,
     resolve,
-    set_symbolic_ref,
+    symbolic_ref,
     update_refs,
     write_commit,
 )
@@ -35,7 +35,7 @@ def make_refs(git: Git) -> None:
     `a`."""
     create_branch(git, "a")
     create_branch(git, "b", write_commit(git, "main^{tree}", ["main"], "b\n"))
-    set_symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
+    symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
 
 
 @pytest.fixture

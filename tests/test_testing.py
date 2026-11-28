@@ -25,12 +25,12 @@ from git_client import (
     Revisions,
     Timeout,
     add,
-    add_remote,
     commit,
     commits,
     config,
     find_git,
     init,
+    remote_add,
     resolve,
     status,
 )
@@ -505,9 +505,9 @@ def make_nested(directory: Path) -> None:
     init(Git(directory), str(directory / "up #1.git"), bare=True)
     init(Git(directory), str(directory / "deep" / "down" / "work"))
     work = Git(directory / "deep" / "down" / "work")
-    add_remote(work, "origin", str(directory / "up #1.git"))
+    remote_add(work, "origin", str(directory / "up #1.git"))
     work.run("config", "--add", "remote.origin.url", str(directory / "up #1.git"))
-    add_remote(work, "elsewhere", "https://example.org/x.git")
+    remote_add(work, "elsewhere", "https://example.org/x.git")
     # As a person might write it: the old form of section, and a comment.
     upstream = (directory / "up #1.git").as_posix()
     with (directory / "deep" / "down" / "work" / ".git" / "config").open(
@@ -588,8 +588,8 @@ def make_file_url_remotes(directory: Path) -> None:
     init(Git(directory), str(directory / "origin.git"), bare=True)
     init(Git(directory), str(directory / "work"))
     work = Git(directory / "work")
-    add_remote(work, "origin", (directory / "origin.git").as_uri())
-    add_remote(work, "outside", (directory.parent / "elsewhere.git").as_uri())
+    remote_add(work, "origin", (directory / "origin.git").as_uri())
+    remote_add(work, "outside", (directory.parent / "elsewhere.git").as_uri())
 
 
 def test_repoints_a_file_url_into_the_template(

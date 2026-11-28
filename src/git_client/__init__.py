@@ -34,8 +34,8 @@ from git_client.branches import (
     create_branch,
     delete_branches,
     rename_branch,
-    set_symbolic_ref,
     set_upstream,
+    symbolic_ref,
     valid_branch_name,
 )
 from git_client.cat_file import CatFile, ObjectInfo, ObjectType
@@ -98,7 +98,7 @@ from git_client.hooks import HookResult, run_hook, stripspace
 from git_client.index import (
     IndexEntry,
     add,
-    move,
+    mv,
     read_tree,
     snapshot_tree,
     update_index,
@@ -134,14 +134,14 @@ from git_client.remote import (
     FetchStatus,
     RemoteRefs,
     RemoteUrls,
-    add_remote,
     fetch,
+    remote_add,
     remote_refs,
+    remote_set_head,
     remotes,
-    set_remote_head,
 )
 from git_client.repository import clone, init
-from git_client.tags import create_tag
+from git_client.tags import tag
 from git_client.transaction import RefTransaction, ref_transaction
 from git_client.worktree import (
     Changed,
@@ -253,7 +253,6 @@ __all__ = [
     "WrongTypeError",
     "abort",
     "add",
-    "add_remote",
     "add_worktree",
     "any_commit",
     "blame",
@@ -267,7 +266,6 @@ __all__ = [
     "config_values",
     "count",
     "create_branch",
-    "create_tag",
     "decode",
     "delete_branches",
     "encode",
@@ -288,7 +286,7 @@ __all__ = [
     "merge_bases",
     "merge_file",
     "merge_trees",
-    "move",
+    "mv",
     "no_operation_in_progress",
     "operations_in_progress",
     "patch_ids",
@@ -301,7 +299,9 @@ __all__ = [
     "ref_transaction",
     "reflogs",
     "refs",
+    "remote_add",
     "remote_refs",
+    "remote_set_head",
     "remotes",
     "remove_worktree",
     "rename_branch",
@@ -310,14 +310,14 @@ __all__ = [
     "resolve",
     "revert",
     "run_hook",
-    "set_remote_head",
-    "set_symbolic_ref",
     "set_upstream",
     "skip",
     "snapshot_tree",
     "status",
     "stripspace",
     "switch",
+    "symbolic_ref",
+    "tag",
     "toplevel",
     "tree_entries",
     "update_index",

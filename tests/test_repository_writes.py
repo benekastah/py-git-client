@@ -1,5 +1,5 @@
 """The writes that make repositories, tags, remotes, symbolic refs and index entries (init,
-clone, create_tag, add_remote, set_remote_head, set_symbolic_ref, move, update_index,
+clone, tag, remote_add, remote_set_head, symbolic_ref, mv, update_index,
 read_tree, write_tree), against real git."""
 
 from pathlib import Path
@@ -14,24 +14,24 @@ from git_client import (
     GitError,
     IndexEntry,
     add,
-    add_remote,
     clone,
     commit,
-    create_tag,
     fetch,
     git_dir,
     hash_blobs,
     init,
     merge,
-    move,
+    mv,
     read_tree,
     refs,
+    remote_add,
+    remote_set_head,
     remotes,
     resolve,
-    set_remote_head,
-    set_symbolic_ref,
     status,
     switch,
+    symbolic_ref,
+    tag,
     tree_entries,
     update_index,
     write_tree,
@@ -101,14 +101,14 @@ def test_clone_of_nothing_raises(repo: Git, tmp_path: Path) -> None:
         clone(repo, str(tmp_path / "missing"), tmp_path / "cloned")
 
 
-# create_tag
+# tag
 
 
 def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     head = resolve(repo, "HEAD")[0]
 
-    create_tag(repo, "light")
-    create_tag(repo, "annotated", "main", message="Release")
+    tag(repo, "light")
+    tag(repo, "annotated", "main", message="Release")
 
     found = refs(repo, "refs/tags/")
     assert found["refs/tags/light"].object == head
@@ -122,53 +122,53 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
 
 
 def test_create_tag_of_a_tree(repo: Git) -> None:
-    create_tag(repo, "tree", "main^{tree}")
+    tag(repo, "tree", "main^{tree}")
 
     assert refs(repo, "refs/tags/tree")["refs/tags/tree"].object == resolve(repo, "main^{tree}")[0]
 
 
 def test_create_tag_that_exists_raises(repo: Git) -> None:
-    create_tag(repo, "v1")
+    tag(repo, "v1")
     with pytest.raises(GitError, match="already exists"):
-        create_tag(repo, "v1")
+        tag(repo, "v1")
 
 
-# add_remote and set_remote_head
+# remote_add and remote_set_head
 
 
 def test_add_remote_and_set_its_head(repo: Git, tmp_path: Path) -> None:
     clone(repo, repo.directory, tmp_path / "origin.git", bare=True)
-    add_remote(repo, "origin", str(tmp_path / "origin.git"))
+    remote_add(repo, "origin", str(tmp_path / "origin.git"))
     fetch(repo, ["origin"])
 
-    set_remote_head(repo, "origin", "main")
+    remote_set_head(repo, "origin", "main")
 
     assert "origin" in remotes(repo)
     head = refs(repo, "refs/remotes/origin/HEAD")["refs/remotes/origin/HEAD"]
     assert head.symref == "refs/remotes/origin/main"
 
-    set_remote_head(repo, "origin", None)
+    remote_set_head(repo, "origin", None)
 
     assert refs(repo, "refs/remotes/origin/HEAD") == {}
 
 
 def test_add_remote_that_exists_raises(repo: Git) -> None:
-    add_remote(repo, "origin", "https://example.invalid/repo.git")
+    remote_add(repo, "origin", "https://example.invalid/repo.git")
     with pytest.raises(GitError):
-        add_remote(repo, "origin", "https://example.invalid/other.git")
+        remote_add(repo, "origin", "https://example.invalid/other.git")
 
 
-# set_symbolic_ref
+# symbolic_ref
 
 
 def test_set_symbolic_ref_points_a_ref_at_another(repo: Git) -> None:
-    set_symbolic_ref(repo, "refs/heads/sym", "refs/heads/main", message="pointed")
+    symbolic_ref(repo, "refs/heads/sym", "refs/heads/main", message="pointed")
 
     assert refs(repo, "refs/heads/sym")["refs/heads/sym"].symref == "refs/heads/main"
 
 
 def test_set_symbolic_ref_of_head_switches_without_a_checkout(repo: Git) -> None:
-    set_symbolic_ref(repo, "HEAD", "refs/heads/unborn")
+    symbolic_ref(repo, "HEAD", "refs/heads/unborn")
 
     assert refs(repo, "refs/heads/").keys() == {"refs/heads/main"}
     branch = status(repo, branch=True).branch
@@ -176,11 +176,11 @@ def test_set_symbolic_ref_of_head_switches_without_a_checkout(repo: Git) -> None
     assert (branch.commit, branch.head) == (None, "unborn")
 
 
-# move
+# mv
 
 
 def test_move_renames_files_in_the_worktree_and_the_index(repo: Git) -> None:
-    move(repo, ["a"], "# branch.head x")
+    mv(repo, ["a"], "# branch.head x")
 
     assert not (Path(repo.directory) / "a").exists()
     assert (Path(repo.directory) / "# branch.head x").read_bytes() == b"a\n"
@@ -193,7 +193,7 @@ def test_move_of_many_into_a_directory_is_one_process(repo: Git, git_calls: list
     add(repo, ["b"])
     git_calls.clear()
 
-    move(repo, ["a", "b"], "dir")
+    mv(repo, ["a", "b"], "dir")
 
     assert len(git_calls) == 1
     assert sorted(entry.path for entry in tree_entries(repo, write_tree(repo), recursive=True)) == [
@@ -203,13 +203,13 @@ def test_move_of_many_into_a_directory_is_one_process(repo: Git, git_calls: list
 
 
 def test_move_of_nothing_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
-    move(repo, [], "dir")
+    mv(repo, [], "dir")
     assert git_calls == []
 
 
 def test_move_of_a_missing_file_raises(repo: Git) -> None:
     with pytest.raises(GitError):
-        move(repo, ["missing"], "b")
+        mv(repo, ["missing"], "b")
 
 
 # update_index, read_tree and write_tree

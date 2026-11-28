@@ -27,7 +27,6 @@ from git_client import (
     Track,
     UnknownRevisionError,
     add,
-    add_remote,
     add_worktree,
     cherry_pick,
     clone,
@@ -35,7 +34,6 @@ from git_client import (
     commits,
     config,
     create_branch,
-    create_tag,
     decode,
     fetch,
     git_common_dir,
@@ -47,17 +45,19 @@ from git_client import (
     init,
     merge,
     merge_file,
-    move,
+    mv,
     patch_ids,
     printable,
     reflogs,
     refs,
+    remote_add,
+    remote_set_head,
     resolve,
     revert,
-    set_remote_head,
-    set_symbolic_ref,
     set_upstream,
     switch,
+    symbolic_ref,
+    tag,
     toplevel,
     update_index,
     update_refs,
@@ -129,11 +129,11 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
 ) -> None:
     origin = tmp_path / "origin.git"
     clone(repo, repo.directory, str(origin), bare=True)
-    add_remote(repo, "origin", str(origin))
+    remote_add(repo, "origin", str(origin))
     fetch(repo, ["origin"])
     set_upstream(repo, "main", "origin/main")
     create_branch(repo, "topic")
-    set_remote_head(repo, "origin", "main")
+    remote_set_head(repo, "origin", "main")
 
     found = refs(repo, "refs/heads/", "refs/remotes/")
 
@@ -148,7 +148,7 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
 
 def test_refs_names_a_branch_fully_even_when_a_tag_has_its_name(repo: Git) -> None:
     # %(refname:short) would give the branch as "heads/v1", which names no branch.
-    create_tag(repo, "v1")
+    tag(repo, "v1")
     commit(repo, "second", quiet=True, allow_empty=True)
     create_branch(repo, "v1")
     set_upstream(repo, "v1", "main")
@@ -208,7 +208,7 @@ def _branches_that_track(git: Git) -> None:
     switch(git, "main", quiet=True)
     for branch in ("synced", "ahead", "behind", "topic"):
         set_upstream(git, branch, "main")
-    add_remote(git, "origin", "https://example.invalid/repo.git")
+    remote_add(git, "origin", "https://example.invalid/repo.git")
     git.write_configs(
         ConfigSet("branch.gone.remote", "origin"),
         ConfigSet("branch.gone.merge", "refs/heads/gone"),
@@ -216,8 +216,8 @@ def _branches_that_track(git: Git) -> None:
         ConfigSet("branch.topic.pushRemote", "origin"),
     )
     update_refs(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
-    create_tag(git, "v1", message="v1")
-    create_tag(git, "tree", "main^{tree}")
+    tag(git, "v1", message="v1")
+    tag(git, "tree", "main^{tree}")
 
 
 @pytest.fixture
@@ -600,7 +600,7 @@ def renaming_topic(repo_from: RepoFrom) -> Git:
         add(repo, ["old"])
         commit(repo, "add old", quiet=True)
         switch(repo, "topic", quiet=True, create=True)
-        move(repo, ["old"], "new")
+        mv(repo, ["old"], "new")
         (directory / "new").write_bytes(b"}\nb\na\n{\n}\n}\na\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nQ\n")
         commit(repo, "rename old", quiet=True, all=True)
 
@@ -1319,7 +1319,7 @@ def test_git_paths_and_head_follows_hooks_wherever_config_puts_them(repo: Git) -
 
 def test_git_paths_and_head_names_any_ref_head_points_at(repo: Git) -> None:
     update_refs(repo, [RefUpdate("refs/remotes/origin/x", "HEAD")])
-    set_symbolic_ref(repo, "HEAD", "refs/remotes/origin/x")
+    symbolic_ref(repo, "HEAD", "refs/remotes/origin/x")
 
     assert git_paths_and_head(repo, "HEAD")[1] == Head(branch="refs/remotes/origin/x")
 

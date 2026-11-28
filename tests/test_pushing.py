@@ -12,7 +12,6 @@ from git_client import (
     PushStatus,
     PushUpdate,
     RefUpdate,
-    add_remote,
     clone,
     commit,
     create_branch,
@@ -20,6 +19,7 @@ from git_client import (
     init,
     push,
     refs,
+    remote_add,
     update_refs,
     write_commit,
 )
@@ -33,7 +33,7 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
     earlier = rev(repo, "HEAD")
     commit(repo, "old", allow_empty=True, quiet=True)
     old = rev(repo, "HEAD")
-    add_remote(repo, "mirrors", str(first))
+    remote_add(repo, "mirrors", str(first))
     for destination in (first, second):
         clone(repo, ".", str(destination), bare=True)
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
@@ -101,7 +101,7 @@ def test_push_reports_a_destination_that_failed_outright(repo: Git, tmp_path: Pa
     # Git ends the report of a destination whose push failed (here its unpacker refused the
     # pack) without "Done", and goes on to the next push URL.
     first, small, last = (tmp_path / name for name in ("first", "small", "last"))
-    add_remote(repo, "mirrors", str(first))
+    remote_add(repo, "mirrors", str(first))
     for destination in (first, small, last):
         clone(repo, ".", str(destination), bare=True)
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
@@ -127,7 +127,7 @@ def test_push_leaves_out_a_destination_refused_before_any_ref(repo: Git, tmp_pat
     # The pre-push hook refuses the middle push URL: git prints nothing for it on stdout, says
     # so on stderr, and goes on to the next. Hooks run in git's sh on every system.
     first, middle, last = (tmp_path / name for name in ("first", "middle", "last"))
-    add_remote(repo, "mirrors", str(first))
+    remote_add(repo, "mirrors", str(first))
     for destination in (first, middle, last):
         clone(repo, ".", str(destination), bare=True)
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
@@ -150,7 +150,7 @@ def test_push_leaves_out_a_destination_refused_before_any_ref(repo: Git, tmp_pat
 def test_push_stops_at_a_destination_it_cannot_reach(repo: Git, tmp_path: Path) -> None:
     # Git stops the whole push there: that destination and the ones after it aren't tried.
     first, last = tmp_path / "first", tmp_path / "last"
-    add_remote(repo, "mirrors", str(first))
+    remote_add(repo, "mirrors", str(first))
     for destination in (first, tmp_path / "missing", last):
         repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
     for destination in (first, last):
@@ -186,7 +186,7 @@ def test_push_reports_full_ids_for_a_forced_update(
     destination = tmp_path / "remote"
     create_branch(repo, "work")
     clone(repo, ".", str(destination), bare=True)
-    add_remote(repo, "origin", str(destination))
+    remote_add(repo, "origin", str(destination))
     commit(repo, "advance", allow_empty=True, quiet=True)
     old = rev(repo, "HEAD")
     new = rev(repo, "work")

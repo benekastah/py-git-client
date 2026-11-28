@@ -22,10 +22,10 @@ from git_client import (
     cherry_pick,
     commits,
     count,
-    create_tag,
     merge,
     reflogs,
     switch,
+    tag,
     update_refs,
     write_commit,
 )
@@ -59,7 +59,7 @@ def make_history(git: Git) -> None:
     first, with s1's change picked. Side's are authored in a zone west of UTC. Each committed so
     many thousand seconds after EPOCH as its subject names (the merge 4, the pick 5), so the two
     lines' dates interleave."""
-    create_tag(git, "first")
+    tag(git, "first")
     switch(git, "side", quiet=True, create=True)
     (Path(git.directory) / "src").mkdir()
     for when, name in ((1000, "c"), (3000, "d")):

@@ -20,16 +20,16 @@ from git_client import (
     RefUpdate,
     RemoteRefs,
     RemoteUrls,
-    add_remote,
     commit,
     create_branch,
     fetch,
     init,
     refs,
+    remote_add,
     remote_refs,
     remotes,
     resolve,
-    set_symbolic_ref,
+    symbolic_ref,
     update_refs,
     write_commit,
 )
@@ -57,7 +57,7 @@ def make_remote(git: Git) -> None:
     update_refs(git, [RefUpdate(f"refs/ids/{name}", object_id) for name, object_id in ids.items()])
     init(git, "../origin.git", bare=True)
     # Relative, so a copy of the template fetches from its own copy of origin.
-    add_remote(git, "origin", "../origin.git")
+    remote_add(git, "origin", "../origin.git")
     branches = ("moved", "forced", "gone", "kept")
     updates = [PushUpdate(f"refs/ids/{name}", f"refs/ids/{name}") for name in ids]
     updates += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
@@ -182,7 +182,7 @@ def test_before_git_2_41_it_fetches_and_reports_no_refs(
 
 def add_second(git: Git) -> None:
     """A second remote of make_remote's repository, `second`, at origin, not fetched yet."""
-    add_remote(git, "second", "../origin.git")
+    remote_add(git, "second", "../origin.git")
 
 
 @NEEDS_PORCELAIN
@@ -253,7 +253,7 @@ def test_a_remote_that_fails_among_several_leaves_the_others_fetched(
     remote: tuple[Git, dict[str, str]], git_version: tuple[int, int, int]
 ) -> None:
     git, ids = remote
-    add_remote(git, "nowhere", "../no-such-repository")
+    remote_add(git, "nowhere", "../no-such-repository")
 
     result = fetch(git, ["nowhere", "origin"], tags=False)
 
@@ -355,8 +355,8 @@ def test_gits_warning_among_the_porcelain_lines_is_skipped(
     git, ids = remote
     # git prints its warning that origin's HEAD isn't what origin/HEAD says to stdout, among
     # the refs, even with --porcelain.
-    set_symbolic_ref(origin(git), "HEAD", "refs/heads/kept")
-    set_symbolic_ref(git, "refs/remotes/origin/HEAD", "refs/remotes/origin/moved")
+    symbolic_ref(origin(git), "HEAD", "refs/heads/kept")
+    symbolic_ref(git, "refs/remotes/origin/HEAD", "refs/remotes/origin/moved")
     git.write_configs(ConfigSet("remote.origin.followRemoteHEAD", "warn"))
 
     result = fetch(git, ["origin"], tags=False)
@@ -525,7 +525,7 @@ def test_remote_refs_lists_every_ref_and_symref(
     remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
     git, ids = remote
-    set_symbolic_ref(origin(git), "HEAD", "refs/heads/kept")
+    symbolic_ref(origin(git), "HEAD", "refs/heads/kept")
     git_calls.clear()
 
     found = remote_refs(git, "origin", symrefs=True)

@@ -18,11 +18,11 @@ from git_client import (
     commit,
     commits,
     create_branch,
-    create_tag,
     init,
     refs,
     resolve,
     switch,
+    tag,
     worktrees,
 )
 from git_client import clone as clone_repo
@@ -419,14 +419,14 @@ def test_release_refuses_another_version(repos: Path, github: FakeGitHub) -> Non
 
 
 def test_release_refuses_a_tag_on_origin(repos: Path, github: FakeGitHub) -> None:
-    create_tag(Git(repos / "origin.git"), "v0.0.1", "main")
+    tag(Git(repos / "origin.git"), "v0.0.1", "main")
     with pytest.raises(ReleaseError, match="v0.0.1 exists on origin"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert github.prs == []
 
 
 def test_release_refuses_a_local_tag(repos: Path, github: FakeGitHub) -> None:
-    create_tag(Git(repos / "clone"), "v0.0.1")
+    tag(Git(repos / "clone"), "v0.0.1")
     with pytest.raises(ReleaseError, match="v0.0.1 exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert tag_names(Git(repos / "origin.git")) == ""

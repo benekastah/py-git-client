@@ -29,7 +29,7 @@ from git_client import (
     delete_branches,
     init,
     merge,
-    move,
+    mv,
     prune_worktrees,
     remove_worktree,
     set_upstream,
@@ -49,7 +49,7 @@ def change_each_kind(git: Git) -> None:
     (top / "b").write_bytes(b"b\n" * 10)
     add(git, ["b"])
     commit(git, "b", quiet=True)
-    move(git, ["b"], "moved")
+    mv(git, ["b"], "moved")
     (top / "a").write_bytes(b"changed\n")
     (top / "café").write_bytes(b"new\n")
     add(git, ["café"])
@@ -260,9 +260,9 @@ def test_worktrees_has_no_head_on_an_unborn_branch(tmp_path: Path) -> None:
 
 
 def test_status_reads_a_renamed_path_that_looks_like_a_header(repo: Git) -> None:
-    move(repo, ["a"], "# branch.head x")
+    mv(repo, ["a"], "# branch.head x")
     commit(repo, "odd name", quiet=True)
-    move(repo, ["# branch.head x"], "b")
+    mv(repo, ["# branch.head x"], "b")
 
     found = status(repo, branch=True)
 

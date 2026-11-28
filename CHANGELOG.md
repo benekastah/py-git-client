@@ -173,8 +173,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   add` through the raw runners, `add` (git-recommit's `git add --intent-to-add`).
 - `git_paths` takes a `timeout`, each of its git processes'.
 - `init` and `clone` (`bare`, `initial_branch`, `object_format`, `separate_git_dir`;
-  `no_checkout`, `filter`), `create_tag` (lightweight, or annotated with `message`),
-  `add_remote` and `set_remote_head`, `set_symbolic_ref`, `move` (`git mv`, many in one
+  `no_checkout`, `filter`), `tag` (lightweight, or annotated with `message`),
+  `remote_add` and `remote_set_head`, `symbolic_ref`, `mv` (`git mv`, many in one
   process), `update_index` (many `IndexEntry`s in one `update-index --index-info`), and
   `read_tree` and `write_tree` (each with `env=`, e.g. for a temporary GIT_INDEX_FILE). With
   them the library's tests run no command of their own for these; git-recommit's session

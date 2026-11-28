@@ -145,7 +145,7 @@ def valid_branch_name(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_
     return decode(stdout_of(args, result)).removesuffix("\n") == name
 
 
-def set_symbolic_ref(
+def symbolic_ref(
     git: Git,
     name: str,
     target: str,

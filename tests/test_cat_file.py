@@ -30,12 +30,12 @@ from git_client import (
     UnknownRevisionError,
     WrongTypeError,
     commit,
-    create_tag,
     encode,
     hash_blob_at,
     hash_blobs,
     init,
     refs,
+    tag,
     update_refs,
     write_commit,
 )
@@ -143,7 +143,7 @@ def test_verify_says_a_name_that_names_the_wrong_type_names_something(repo: Git)
 def tag_main(git: Git) -> None:
     """Make a tag named main, like the branch: git warns that main is ambiguous, but
     resolves it."""
-    create_tag(git, "main")
+    tag(git, "main")
 
 
 def test_info_gives_what_git_warned_of_the_name(

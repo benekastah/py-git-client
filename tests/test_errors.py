@@ -26,11 +26,11 @@ from git_client import (
     RemoteError,
     UnknownRevisionError,
     WrongTypeError,
-    add_remote,
     clone,
     commit,
     create_branch,
     fetch,
+    remote_add,
     remote_refs,
     resolve,
     status,
@@ -372,7 +372,7 @@ def fall_behind(repo: Git) -> None:
     clone(repo, str(origin), str(other))
     commit(Git(other), "theirs", quiet=True, allow_empty=True)
     pushed(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
-    add_remote(repo, "origin", str(origin))
+    remote_add(repo, "origin", str(origin))
     commit(repo, "ours", quiet=True, allow_empty=True)
 
 

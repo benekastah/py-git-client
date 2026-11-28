@@ -4,7 +4,7 @@ many tags at objects in one process, see `update_refs`)."""
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, encode, stdout_of
 
 
-def create_tag(
+def tag(
     git: Git,
     name: str,
     target: str = "HEAD",

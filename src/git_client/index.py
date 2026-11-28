@@ -1,5 +1,5 @@
 """Writes that go through an index: the working tree as a tree (`snapshot_tree`, in a
-temporary index); `add`, `move` and `update_index`, which change one; and `read_tree` and
+temporary index); `add`, `mv` and `update_index`, which change one; and `read_tree` and
 `write_tree`, between an index and a tree."""
 
 import contextlib
@@ -103,7 +103,7 @@ def _checked_path(path: str) -> bytes:
     return encode(path)
 
 
-def move(
+def mv(
     git: Git, sources: Sequence[str], destination: str, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> None:
     """Move tracked files, in the worktree and the index, with one `git mv`: one source to
