@@ -172,7 +172,9 @@ class ConflictError(GitError):
 class EmptyCherryPickError(GitError):
     """A cherry-pick stopped because the commit it applies makes no change (it was empty, or
     HEAD already has its change), for the user to skip it or commit it anyway (`git commit
-    --allow-empty`); or a commit refused in such a stopped cherry-pick, git saying the same."""
+    --allow-empty`); or a commit refused in such a stopped cherry-pick, git saying the same.
+    Not a rebase's pick, of which git says the same but to skip it with `git rebase --skip`:
+    that's a plain GitError."""
 
 
 type Operation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
@@ -225,6 +227,14 @@ _IN_PROGRESS = re.compile(
     r"|^error: (cherry-pick|revert) is already in progress"
     r"|^error: [\w-]+ is not possible because you have unmerged files\."
     r"|^fatal: Cannot do a \w+ reset in the middle of a merge\.",
+    re.MULTILINE,
+)
+# What git says of a cherry-pick with nothing to commit, then how to skip it (in a pick of
+# several commits too: git has advice for those, but gives the one for one commit). A rebase's
+# pick says the same, then to skip it with `git rebase --skip`.
+_EMPTY_CHERRY_PICK = re.compile(
+    r"^The previous cherry-pick is now empty, possibly due to conflict resolution\.(?s:.*?)"
+    r"^Otherwise, please use 'git cherry-pick --skip'",
     re.MULTILINE,
 )
 # What git says (on stderr, but for a conflict: on stdout) for each failure, in the order
@@ -357,7 +367,7 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
     (OperationInProgressError, _IN_PROGRESS),
-    (EmptyCherryPickError, re.compile(r"^The previous cherry-pick is now empty,", re.MULTILINE)),
+    (EmptyCherryPickError, _EMPTY_CHERRY_PICK),
     (
         UnknownRevisionError,
         # "ambiguous argument 'x': unknown revision or path not in the working tree", but not

@@ -792,7 +792,9 @@ raises it too), and every other failure is a plain `GitError` with no `stderr`. 
 `inherit_output`, a conflict `rerere.autoUpdate` resolved and staged (git still stops, but
 leaves no unmerged path) is a plain `GitError`, where captured output raises `ConflictError`. A
 cherry-pick stopped by a commit that makes no change (it was empty, without `allow_empty`, or
-HEAD has its change already) raises `EmptyCherryPickError`, with captured output. Any other stop
+HEAD has its change already) raises `EmptyCherryPickError`, with captured output, as does
+`commit` in it (but not in a rebase stopped on an empty commit, which git says to skip with `git
+rebase --skip`: a plain `GitError`). Any other stop
 that isn't a conflict (e.g. a revert that makes no change, or a pick of several commits stopped
 partway by an untracked file) is a plain `GitError`, the operation still in progress.
 `abort` and `skip` with nothing to abort or skip raise a plain `GitError`.

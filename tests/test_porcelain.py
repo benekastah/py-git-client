@@ -354,15 +354,47 @@ def test_cherry_pick_allow_empty_keeps_an_empty_commit(repo: Git) -> None:
     assert repo.run("log", "-1", "--format=%s") == "empty"
 
 
-def test_cherry_pick_of_a_change_already_made_stops_and_skip_goes_on(repo: Git) -> None:
+@pytest.mark.parametrize("switches", [{}, {"allow_empty": True, "record_origin": True}])
+def test_cherry_pick_of_a_change_already_made_stops_and_skip_goes_on(
+    repo: Git, switches: dict[str, bool]
+) -> None:
     cherry_pick(repo, "c")
 
     with pytest.raises(EmptyCherryPickError) as raised:
-        cherry_pick(repo, "c", "ahead")
+        cherry_pick(repo, "c", "ahead", **switches)
 
     assert raised.value.returncode == 1
     skip(repo, "cherry-pick")
     assert repo.run("log", "--format=%s", "-3") == "e\nc\nm"
+
+
+def test_commit_of_a_conflict_resolved_to_nothing_in_a_pick_of_several_is_empty(
+    repo: Git,
+) -> None:
+    # `git commit` in a stopped pick of several commits, not cherry-pick itself.
+    with pytest.raises(ConflictError):
+        cherry_pick(repo, "b", "c")
+    repo.run("checkout", "--ours", "a")
+    repo.run("add", "a")
+
+    with pytest.raises(EmptyCherryPickError):
+        commit(repo, "resolved to nothing")
+    skip(repo, "cherry-pick")
+    assert repo.run("log", "--format=%s", "-2") == "c\nm"
+
+
+def test_an_empty_commit_in_a_rebase_is_no_empty_cherry_pick(repo: Git) -> None:
+    # git says the same "cherry-pick is now empty", but to skip it with `git rebase --skip`.
+    cherry_pick(repo, "c")  # onto main, so c's commit makes no change on it
+    with pytest.raises(GitError):
+        repo.run(
+            *("-c", "sequence.editor=true", "rebase", "-i", "--reapply-cherry-picks", "main", "c")
+        )
+
+    with pytest.raises(GitError) as raised:
+        commit(repo, "nothing")
+    assert type(raised.value) is GitError
+    assert "git rebase --skip" in raised.value.stderr
 
 
 def test_cherry_pick_conflict_raises_and_skip_goes_on(repo: Git) -> None:

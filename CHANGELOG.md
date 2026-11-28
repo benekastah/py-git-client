@@ -502,7 +502,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   operation is in progress, so git-stack keeps its own check there.
 - `EmptyCherryPickError`, a `GitError` for a cherry-pick stopped by a commit that makes no
   change (empty, or its change already in HEAD, even with `allow_empty`), from git's message,
-  so with captured output. It replaces the check in git-stack's `pick_step`
+  so with captured output; not for a rebase's pick, which git says to skip with `git rebase
+  --skip` (a plain `GitError`). It replaces the check in git-stack's `pick_step`
   (`integrations.py:897`, `operation_in_progress()` and `diff --cached --quiet HEAD` after a
   failed `cherry-pick -x --allow-empty`): catch `EmptyCherryPickError` and `skip(git,
   "cherry-pick")`.
