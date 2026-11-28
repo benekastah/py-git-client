@@ -381,20 +381,37 @@ for count in counts:
     count.path, count.added, count.removed  # both None for a binary file
 ```
 
-Both find renames, as `git diff` and `git log` do by default (so a rename is one path, its new
-one); `renames=False` gives a deletion and an addition, as diff-tree, git's plumbing, does by
-default. Past `diff.renameLimit`, git finds only exact renames, warning only on its stderr,
-which is dropped. Both also take `ignore_submodules=True`, to leave out submodules' changes, and
-`pathspecs`, git's pathspecs as a user types them (from the client's directory, with wildcards
-and magic). A file that becomes a symlink or a submodule, or the reverse, has status `T`; one
-that becomes a directory, or the reverse, is deleted and its new form added. No other diff
-config changes what git reports. A name that is empty or holds a newline, a carriage return or a
-NUL raises ValueError; one that names nothing, `UnknownRevisionError`; one that names what isn't
-a commit (in a pair, a tree), `WrongTypeError`. As they use a `CatFile`, a `FakeGit` can't
-answer them (it raises `UnexpectedCommand`): a project tests the code that calls them on a real
-repository (e.g. one of the plugin's repository templates), and checks the processes it starts
-with `git_calls`. Merges' combined diffs (`-c`, `--cc`, `-m`), copies (`-C`) and patches aren't
-supported.
+`patches` gives each diff's patch, file by file, with the same processes and arguments, from
+the same `diff-tree` that gives its raw and numstat output, with full object ids:
+
+```python
+from git_client import ReadOnlyGit, patches
+
+reader = ReadOnlyGit("path/to/repo")
+[files] = patches(reader, [("a", "main")], context=3, binary=False)  # git's -U3; --binary
+for file in files:  # one for each change changed_paths lists
+    file.change.path, file.change.status  # its TreeChange
+    file.added, file.removed  # as line_changes counts them
+    file.patch  # bytes, from its "diff --git" line; a type change's has two such parts
+```
+
+All three find renames, as `git diff` and `git log` do by default (so a rename is one path, its
+new one); `renames=False` gives a deletion and an addition, as diff-tree, git's plumbing, does
+by default. Past `diff.renameLimit`, git finds only exact renames, warning only on its stderr,
+which is dropped. All three also take `ignore_submodules=True`, to leave out submodules'
+changes, and `pathspecs`, git's pathspecs as a user types them (from the client's directory,
+with wildcards and magic). A file that becomes a symlink or a submodule, or the reverse, has
+status `T`; one that becomes a directory, or the reverse, is deleted and its new form added. No
+other diff config changes what git reports (not `diff.noprefix` or `diff.context`; the library
+overrides `diff.suppressBlankEmpty` and `core.quotePath`), but the attributes git reads (the
+worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not the diffed trees'),
+e.g. `binary` or `-diff`, apply to a file's patch. A name that is empty or holds a
+newline, a carriage return or a NUL raises ValueError; one that names nothing,
+`UnknownRevisionError`; one that names what isn't a commit (in a pair, a tree),
+`WrongTypeError`. As they use a `CatFile`, a `FakeGit` can't answer them (it raises
+`UnexpectedCommand`): a project tests the code that calls them on a real repository (e.g. one of
+the plugin's repository templates), and checks the processes it starts with `git_calls`. Merges'
+combined diffs (`-c`, `--cc`, `-m`) and copies (`-C`) aren't supported.
 
 `tree_entries` lists a tree's entries, from one `git ls-tree -z` (which takes one tree, so it's
 one process for each):
@@ -454,6 +471,41 @@ commit, a diff of it, and a reversed revert of it. Attributes still apply (a fil
 A `FakeGit` test of `CommitPatches` responds to `["-c", "core.quotePath=true", "-c",
 "diff.suppressBlankEmpty=false", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
 real repository, as `changed_paths` does.
+
+### Blame
+
+`blame` says which commit each line of a file came from, with `git blame --porcelain`, one
+process for each file (git blames one at a time), after `cdup()`:
+
+```python
+from git_client import BlameRequest, ReadOnlyGit, blame
+
+reader = ReadOnlyGit("path/to/repo")
+lines, since = blame(
+    reader,
+    [
+        BlameRequest("README.md", "main"),  # a path from the top, in a revision
+        # In a range, start..end; a line older than start is start's, a boundary.
+        BlameRequest("README.md", "main", start="a"),
+    ],
+)
+for line in lines:  # one for each line of the file, in order
+    line.line, line.commit, line.boundary  # 1 for the first; the commit it's blamed on
+    line.original_line, line.path  # its number and path in that commit (renames followed)
+    line.previous_commit, line.previous_path  # the commit before it git looked in, or None
+    line.content  # bytes, without its newline
+# With reverse=True (which needs a start, an ancestor of end), each line of the file in start
+# is blamed on the last commit up to end that has it.
+```
+
+Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
+client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
+boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
+for. A revision that's empty, starts with "-" (blame has no `--end-of-options`) or is a range
+(a leading "^", or ".."), an empty path, or `reverse` with no start raise ValueError; a
+revision that names nothing, `UnknownRevisionError`. A `FakeGit` test responds to `["blame",
+"--porcelain"]` with git's output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass
+can override `cdup`.
 
 ### Writing trees and commits
 
