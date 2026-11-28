@@ -12,7 +12,8 @@ the shape of the code or a rule here changes.
   and `read_process`, `read_popen` and `read_output`, which the reads run through; and
   `GitCache`, the opt-in repository metadata store shared across clients. When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
-  (`where_questions`, `read_where`, `ask_where`).
+  (`where_questions`, `read_where`, `ask_where`). `Git.run` and `Git.run_bytes`, the
+  raw runners, are still public until every operation is typed.
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
 - `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids (the only
@@ -68,34 +69,28 @@ the shape of the code or a rule here changes.
   but each needs a reason and the maintainer's go-ahead before it's added. Today none is
   required: the `pygit2` extra provides the opt-in native backend for `ReadOnlyGit`, and a
   default install needs only the standard library.
-- **Git is the reference.** Policy:
-  - *Reads* go through pygit2 (libgit2) only where libgit2 answers exactly as git would,
-    proven by differential tests against real git. A read libgit2 can't answer exactly is a
-    git process, e.g. `--fork-point`, `status`, or anything that depends on git config, hook
-    or filter semantics.
-  - *Writes* go through pygit2 only where no behavior difference from git is expected;
-    wherever one is known, use git. Hooks must never be skipped, and libgit2 runs none: any
-    write that can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge,
-    rebase, cherry-pick, checkout, reset, push, fetch, worktree commands), signs, runs
-    filters, merges (libgit2's merge isn't merge-ort) or uses the network is a git process.
-    Checking in Python that no hook is installed would itself reimplement git. Config writes
-    are git too.
+- **pygit2 where it behaves as git does; a git subprocess where it doesn't.** Use pygit2
+  (libgit2) only where its behavior is the same as git's, proven by differential tests
+  against real git: for reads, and for writes only where no difference is expected. Use a git
+  subprocess wherever it would differ: the network (push, fetch), hooks (libgit2 runs none,
+  and ours are never skipped; checking in Python that none is installed would itself
+  reimplement git), signing, filters, merge strategy (libgit2's merge isn't merge-ort), and
+  anything that depends on git config semantics (`--fork-point`, `status`). So a write that
+  can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge, rebase,
+  cherry-pick, checkout, reset, worktree commands) is a git process, and so are config writes.
 - **A git client only: never reimplement git.** The library starts git (or asks libgit2
   where it's equivalent, above) and parses the answer. It never decides in Python what git
   decides: no walking objects, refs or worktrees, no reading or editing files in a git
   directory, no parsing git config, no ported algorithms or rules (merge-base, config
   syntax, ref names, ...). Using libgit2 where it's equivalent isn't reimplementing; code of
-  ours that does any of those still is. Where git does an action for many things in one
-  process (`update-ref --stdin`, `cat-file --batch-command`, `for-each-ref`,
-  `merge-tree --stdin`, `rev-parse` with many arguments, ...), use git's way; where it
-  doesn't, run more processes: that's fine. Before adding a function, ask which git command
+  ours that does any of those still is. Before adding a function, ask which git command
   answers it.
-- **The API is typed.** Functions take typed arguments and keyword switches; callers never
-  pass command-line syntax around (`push` takes `PushUpdate`s and `atomic=...`, not
-  refspecs and `--atomic`). `Git.run` and `Git.run_bytes` are the raw escape hatch.
-- **Typed Git operations return parsed results.** Prefer plumbing or documented
-  machine-readable formats. Cover the fields consumers need and extend the results as they
-  need more. Arbitrary commands through `Git.run` and `Git.run_bytes` return raw output.
+- **No raw subprocess access for library users: typed functions for every operation.**
+  Functions take typed arguments and keyword switches; callers never pass command-line syntax
+  around (`push` takes `PushUpdate`s and `atomic=...`, not refspecs and `--atomic`). They
+  return parsed results, from plumbing or documented machine-readable formats, covering the
+  fields consumers need and extended as they need more. The raw runners (`Git.run`,
+  `Git.run_bytes`) become private once every operation is typed.
 - **Every typed function that git can batch batches.** Its signature always accepts one or
   more of the thing that can be batched (a sequence parameter; results keyed by or ordered
   like the input), never one function for the single case and another for the batch case.
@@ -105,6 +100,9 @@ the shape of the code or a rule here changes.
   `branch -d` with many names, `fetch --multiple` for many remotes or groups, not
   refspecs), use it; where git has no batch form, the function takes one item and callers
   run more processes, which is fine.
+- **The plan reorders and batches aggressively** to do the fewest operations it can,
+  especially the fewest git subprocesses. (The plan, `src/git_client/plan`, isn't on `main`
+  yet.)
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
