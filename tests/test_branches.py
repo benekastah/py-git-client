@@ -8,6 +8,7 @@ from git_client import (
     create_branch,
     delete_branches,
     rename_branch,
+    resolve,
     set_upstream,
     valid_branch_name,
 )
@@ -37,7 +38,7 @@ def branches(repo_from: RepoFrom) -> Git:
 
 
 def tip(git: Git, branch: str) -> str | None:
-    return git.resolve(f"refs/heads/{branch}")
+    return resolve(git, f"refs/heads/{branch}")[0]
 
 
 def upstream(git: Git, branch: str) -> list[str]:

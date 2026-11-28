@@ -27,8 +27,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - All Git subprocesses close extra inheritable file descriptors or handles. Remove the
   `close_fds` keyword from calls to `Git`, `ReadOnlyGit` and `FakeGit`, and remove imports
   of `CLOSE_FDS`.
+- `Git.resolve(name)` and `ReadOnlyGit.resolve(name)` are the function `resolve(git, *names)`,
+  which resolves many names with one `git cat-file --batch-check` and gives a list, in the
+  names' order, of an id or None each: `git.resolve(name)` becomes `resolve(git, name)[0]`,
+  and a tool that resolves several names in a row passes them all at once. move-forward's
+  `src/move_forward/plugins/git/actions.py:215` changes so; `CatFile.resolve` is unchanged.
 - A `ReadOnlyGit` offers only the library's reads, each a command the library fixes:
-  `resolve`, `var`, `prefix()`, `cdup()` and `object_id_length()`, and `refs`, `config`,
+  `var`, `prefix()`, `cdup()` and `object_id_length()`, and `resolve`, `refs`, `config`,
   `git_paths`, `git_paths_and_head`, `git_dir`, `git_common_dir` and `CatFile`, which take one.
   `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`, `command` and
   `environment` are `Git`'s alone: a tool that ran a command through a `ReadOnlyGit` (e.g.
@@ -90,10 +95,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   output. For example, `git_paths(git, "HEAD")` asks only
   `rev-parse --path-format=absolute --git-path HEAD` and expects one path line.
   Pass `cache=GitCache()` in tests that exercise the batched cache warm-up.
-- `resolve` (a `ReadOnlyGit`'s too) sends cat-file a name of all zeros first, as `CatFile`
-  does: a `FakeGit` answering `cat-file --batch-check` prints
-  `0000000000000000000000000000000000000000 missing` as its first line, or `resolve` raises
-  `GitError` (#54).
+- `resolve` sends cat-file a name of all zeros first, as `CatFile` does: a `FakeGit`
+  answering `cat-file --batch-check` prints `0000000000000000000000000000000000000000 missing`
+  as its first line, then a line for each name, or `resolve` raises `GitError` (#54).
 - `GitTimeoutError` and `NotStartedError` are `NoAnswerError`s, no longer `GitError`s, so
   `except GitError` no longer takes "git didn't answer" for "git said no" (e.g. a timed-out
   `rev-parse @{upstream}` for "no upstream"). A tool that catches `GitError` to report any
@@ -133,6 +137,12 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
+  it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
+  process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`
+  (`git_stack/git.py:1069`, and the pygit2 guess before it, `1060-1067`); move-forward, its
+  `quiet_git(cwd, "rev-parse", "--show-toplevel")` (`src/move_forward/asking.py:218`),
+  catching `NotARepositoryError` outside any repository.
 - `patches(git, diffs, *, renames=True, context=3, binary=False, ignore_submodules=False,
   paths=(), pathspecs=())` gives each of many diffs' patch, file by file (`FilePatch`: the
   `TreeChange`, the line counts `line_changes` gives, and the file's part of the patch, as
@@ -323,15 +333,22 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (`git_stack/git.py:1087`, reading `symrefs["HEAD"]`), its probe at a push URL (`1202`,
   passing its `GIT_CONFIG_COUNT` rewrite as `env`) and `ls-remote --heads -- <remote> <refs>`
   (`git_stack/stack.py:3036`, `3666`).
-- `remote_urls(git, remote, *, push=False)`: the URLs git fetches a remote from or pushes it
-  to, rewritten as git rewrites them (`insteadOf`, `pushInsteadOf`), from one `git remote
-  get-url --all [--push]`. git-stack replaces `remote get-url --push --all`
+- `remotes(git, names=None, *, fetch_urls=True, push_urls=True)`: by remote, the URLs git
+  fetches it from and pushes it to (`RemoteUrls(fetch, push)`, `()` for a kind not asked
+  for), rewritten as git rewrites them (`insteadOf`, `pushInsteadOf`), from `git remote
+  get-url --all` and `--push --all` (a process for each remote and kind: `git remote -v`
+  gives only a remote's first fetch URL); `[]` gives `{}` with no process, and `names=None`
+  every remote `git remote` lists (one process more; with neither kind of URL, just the names,
+  from that one process). git-stack replaces `remote get-url --push --all`
   (`git_stack/git.py:1131`) and `remote get-url` (`git_stack/adapters/github.py:1981`), and
   can drop its own reading of `insteadOf`, `pushInsteadOf` and `pushurl`
   (`git_stack/git.py:353-370`, `580-610`, `1110-1190`) for comparing what git gives with the
-  configured URLs; move-forward, `remote get-url` (`src/move_forward/plugins/github/setup.py:36`;
-  its `git remote` at `:34`, which lists the remotes, stays). Unlike `fetch` and `remote_refs`,
-  it takes only a remote the repository's own config names.
+  configured URLs; move-forward, `git remote` and a `remote get-url` for each
+  (`src/move_forward/plugins/github/setup.py:34`, `36`) with `remotes(git, push_urls=False)`
+  (1 + N processes, as now); and git-stack's `git remote` (`git_stack/git.py:1006`, names
+  only) with `list(remotes(git, fetch_urls=False, push_urls=False))` (1 process, every remote
+  git lists). Asked for URLs, it takes only a remote the repository's own config names,
+  unlike `fetch` and `remote_refs`.
 - `status(git, *, untracked=, ignored=, ignore_submodules=, renames=, branch=)` reads a
   worktree's status from one `git --no-optional-locks status --porcelain=v2 -z`, which
   doesn't refresh the index, so a `ReadOnlyGit` offers it: typed entries (`Changed`,
@@ -351,13 +368,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   all its branches' reflogs at once. Unlike those, run with `check=False`, a ref that names
   nothing raises `UnknownRevisionError`, failing the whole call: a tool passes only refs
   that exist, or catches it.
-- `is_ancestor(git, ancestor, descendant)`, `merge_base(git, a, b)`, `merge_bases(git, a, b)`,
-  `independent(git, *commits)` and `fork_point(git, upstream, commit)` ask `git merge-base`
-  (`--is-ancestor`, plain, `--all`, `--independent`, `--fork-point`) with typed results: a
-  bool, an id or None, a list of ids, a list of ids, an id or None. git's no (exit 1) is
-  False, None or []; any other failure raises (`UnknownRevisionError` for a name that names
-  nothing, `WrongTypeError` for one that names no commit). They replace a tool's
-  `ok`/`succeeds("merge-base", "--is-ancestor", ...)` (git-stack `git_stack/git.py:679`,
+- `is_ancestor(git, ancestor, descendant)`, `merge_bases(git, a, b, *more, all=False,
+  octopus=False)`, `independent(git, *commits)` and `fork_point(git, upstream, commit)` ask
+  `git merge-base` (`--is-ancestor`, plain or `--all` and `--octopus`, `--independent`,
+  `--fork-point`) with typed results: a bool, a list of ids (one, unless `all`), a list of
+  ids, an id or None. `merge_bases` of more than two commits is one answer, as git gives it.
+  git's no (exit 1) is False, [] or None; any other failure raises (`UnknownRevisionError`
+  for a name that names nothing, `WrongTypeError` for one that names no commit). They replace
+  a tool's `ok`/`succeeds("merge-base", "--is-ancestor", ...)` (git-stack `git_stack/git.py:679`,
   `700`, `705`; git-recommit `git_recommit/git.py:141`; move-forward
   `src/move_forward/plugins/git/actions.py:275`), `run("merge-base", ...)` (git-stack
   `core.py:1087`, `stack.py:3915`; git-recommit `revisions.py:35`), `--all` (git-stack
@@ -566,8 +584,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - A `ReadOnlyGit`'s reads but `config()` run with `-c core.fsmonitor=false`, so no
   `core.fsmonitor` hook runs as git reads the index for a name such as `:path` (in `resolve`
   and `CatFile`); `git_calls` records the command without it (#55, #70).
-- The subprocess path of `resolve` takes one process per lookup, where a name cat-file
-  exits on (e.g. `main@{upstream}` with no upstream) took a second (#54).
+- The subprocess path of `resolve` takes one process for all its names, and one more for the
+  names after each that cat-file exits on (e.g. `main@{upstream}` with no upstream), where a
+  name it exited on took a second process of its own (#54).
 - With a shared cache, threads that ask `object_id_length()` at the same time
   can reuse one Git process's answer (#54).
 - Starting git costs less, a command with a timeout most: the environment built for git is

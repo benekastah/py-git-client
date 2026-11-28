@@ -7,7 +7,15 @@ import pygit2
 import pytest
 from pygit2.enums import ConfigLevel
 
-from git_client import CatFile, Git, GitError, NotARepositoryError, PerformanceRecorder, ReadOnlyGit
+from git_client import (
+    CatFile,
+    Git,
+    GitError,
+    NotARepositoryError,
+    PerformanceRecorder,
+    ReadOnlyGit,
+    resolve,
+)
 from git_client.testing import GitCall
 
 
@@ -45,7 +53,7 @@ def test_native_reader_reads_full_object_ids_without_processes(
     git_calls.clear()
 
     reader = repo.read_only(native=True)
-    assert reader.resolve(commit) == commit
+    assert resolve(reader, commit)[0] == commit
     with CatFile(reader) as objects:
         assert objects.info(commit) == expected_info
         assert objects.verify(f"{commit}^{{tree}}") == tree
@@ -56,24 +64,24 @@ def test_native_reader_reads_full_object_ids_without_processes(
 def test_writing_client_and_revision_syntax_keep_using_git(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     git_calls.clear()
-    assert repo.resolve(commit) == commit
-    assert repo.read_only(native=True).resolve("HEAD") == commit
+    assert resolve(repo, commit)[0] == commit
+    assert resolve(repo.read_only(native=True), "HEAD")[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]] * 2
 
 
 def test_repository_environment_override_uses_git(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     reader = ReadOnlyGit(
         tmp_path, native=True, env={"GIT_DIR": os.fspath(Path(repo.directory) / ".git")}
     )
     git_calls.clear()
-    assert reader.resolve(commit) == commit
+    assert resolve(reader, commit)[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
@@ -97,24 +105,24 @@ def test_replace_ref_uses_git_even_when_added_after_a_native_read(
 def test_native_reads_fall_back_when_pygit2_is_unavailable(
     repo: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     monkeypatch.setitem(sys.modules, "pygit2", None)
     git_calls.clear()
-    assert repo.read_only(native=True).resolve(commit) == commit
+    assert resolve(repo.read_only(native=True), commit)[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
 def test_object_read_with_deadline_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     git_calls.clear()
-    assert repo.read_only(native=True).resolve(commit, timeout=10) == commit
+    assert resolve(repo.read_only(native=True), commit, timeout=10)[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
 def test_hex_named_ref_is_left_to_git(repo: Git, git_calls: list[GitCall]) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     repo.run("tag", commit)
     with CatFile(repo) as objects:
@@ -127,18 +135,18 @@ def test_hex_named_ref_is_left_to_git(repo: Git, git_calls: list[GitCall]) -> No
 
 
 def test_native_read_requires_a_directory(repo: Git) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     reader = ReadOnlyGit(Path(repo.directory) / "a", native=True)
     with pytest.raises(NotARepositoryError):
-        reader.resolve(commit)
+        resolve(reader, commit)
 
 
 @pytest.mark.parametrize("config_in_client", [False, True])
 def test_native_read_respects_alternate_global_config(
     repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config_in_client: bool
 ) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     config_path = tmp_path / "broken.gitconfig"
     config_path.write_text("[section\n", encoding="utf-8")
@@ -148,7 +156,7 @@ def test_native_read_respects_alternate_global_config(
         env = {}
     reader = ReadOnlyGit(repo.directory, env=env, native=True)
     with pytest.raises(GitError, match="bad config"):
-        reader.resolve(commit)
+        resolve(reader, commit)
 
 
 def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
@@ -175,15 +183,15 @@ def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
 def test_type_suffix_requires_a_parseable_object(repo: Git, kind: str) -> None:
     invalid = repo.run("hash-object", "--literally", "-t", kind, "-w", "--stdin", input="bad")
     name = f"{invalid}^{{{kind}}}"
-    assert repo.resolve(name) is None
-    assert repo.read_only(native=True).resolve(name) is None
+    assert resolve(repo, name)[0] is None
+    assert resolve(repo.read_only(native=True), name)[0] is None
 
 
 def test_native_reads_count_as_reads_and_fallback_also_counts_as_a_process(repo: Git) -> None:
-    commit = repo.resolve("HEAD")
+    commit = resolve(repo, "HEAD")[0]
     assert commit is not None
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, native=True, performance=recorder)
-    assert reader.resolve(commit) == commit
-    assert reader.resolve("HEAD") == commit
+    assert resolve(reader, commit)[0] == commit
+    assert resolve(reader, "HEAD")[0] == commit
     assert [event.kind for event in recorder.events] == ["read", "read", "process"]

@@ -16,13 +16,9 @@ from typing import IO, Final, Literal
 
 from git_client.config_file import ConfigChange, ConfigResult, ConfigSet, ConfigUnset
 from git_client.errors import (
-    CORRUPT_OBJECT,
-    MISSING_OBJECT,
     ConfigLockedError,
-    CorruptObjectError,
     GitError,
     GitTimeoutError,
-    MissingObjectError,
     NotStartedError,
     error_for,
 )
@@ -169,11 +165,6 @@ def object_header(line: bytes) -> tuple[str, str, int] | None:
     if len(parts) != 3 or not _OBJECT_ID_BYTES.fullmatch(parts[0]) or not parts[2].isdigit():
         return None
     return parts[0].decode(), decode(parts[1]), int(parts[2])
-
-
-# The name `resolve` sends cat-file before the caller's, as CatFile does its first request: one
-# git answers rather than exits on, so having answered it, git can only exit on the name.
-_PROBE_LINE = b"0" * 40 + b"\n"
 
 
 def check_names_nothing(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
@@ -814,10 +805,10 @@ def local_object(
 
 class ReadOnlyGit:
     """Reads a repository with git in `directory`, as `git -C <directory>` does, offering the
-    library's reads alone, each a command the library fixes: `resolve`, `var`, `prefix`, `cdup`
-    and `object_id_length`, and the functions that take a ReadOnlyGit (`refs`, `config`,
+    library's reads alone, each a command the library fixes: `var`, `prefix`, `cdup` and
+    `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `refs`, `config`,
     `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`,
-    `git_common_dir`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`, `merge_base`,
+    `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`,
     `merge_bases`, `independent`, `fork_point`, `changed_paths`, `line_changes`, `tree_entries`,
     `status`, `worktrees`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),
@@ -991,51 +982,12 @@ class ReadOnlyGit:
         return decode(found["--show-prefix"]), decode(found["--show-cdup"])
 
     @record_read()
-    def resolve(self, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
-        """The id of the object `name` names, as `CatFile.resolve` finds it, or None if it names
-        nothing: as `git rev-parse --verify` finds it, but only if the repository has that
-        object (not for a full id it lacks, nor for a submodule's commit). Raises
-        CorruptObjectError if an object git reads for it is damaged, MissingObjectError if it's
-        in a partial clone that couldn't fetch it (from a Git: a ReadOnlyGit's gives None), and
-        GitError for another failure (e.g. NotARepositoryError). A native-enabled reader may
-        answer a full SHA-1 id in-process. Otherwise it takes one process; for many names,
-        a CatFile shares one process."""
-        line = batch_line(name)
-        if line is None:
-            return None
-        args = ("cat-file", "--batch-check")
-        if (found := local_object(self, name, args, timeout=timeout)) is not None:
-            return found.id
-        result = self._process(
-            *args, capture_output=True, input=_PROBE_LINE + line, timeout=timeout
-        )
-        answered, _, reply = result.stdout.partition(b"\n")
-        if answered != _PROBE_LINE[:-1] + b" missing":
-            if not answered and result.returncode != 0:
-                # It exited as it started, as it does when it can't read the repository.
-                raise error_from(args, result)
-            # Not git's answer (e.g. a FakeGit's, made before resolve sent the name first).
-            raise GitError(
-                args,
-                result.returncode,
-                f"cat-file answered {decode(answered)!r} for the name of all zeros sent first,"
-                " not that it's missing",
-            )
-        header = object_header(reply)
-        if header is None:
-            # Unless an object git read for it was damaged, as CatFile tells it.
-            if CORRUPT_OBJECT.search(stderr := decode(result.stderr)):
-                raise CorruptObjectError(args, result.returncode, stderr)
-            if MISSING_OBJECT.search(stderr):
-                raise MissingObjectError(args, result.returncode, stderr)
-            return None  # if it exited, it was on the name, which names nothing
-        return header[0]
-
-    @record_read()
     def var(self, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
         """git's value for one of its variables (as `git var`, e.g. GIT_AUTHOR_IDENT), or None
         if no identity is set for it. Raises GitError for an unknown variable, or another
-        failure (e.g. a broken config)."""
+        failure (e.g. a broken config). One process per variable, as `git var` takes one: its
+        `-l` isn't the same answer (it gives an identity where `git var` refuses one, e.g.
+        with user.useConfigOnly, and lists config lines a value's newline could forge)."""
         result = self._process("var", name, capture_output=True, timeout=timeout)
         if result.returncode == FATAL and _NO_IDENTITY.search(decode(result.stderr)):
             return None

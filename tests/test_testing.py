@@ -22,6 +22,7 @@ from git_client import (
     Timeout,
     config,
     find_git,
+    resolve,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates, UnexpectedCommand, real_git
 
@@ -315,7 +316,7 @@ def test_git_calls_records_a_read_only_clients_processes(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     git = ReadOnlyGit(repo.directory)
-    git.resolve("HEAD")
+    resolve(git, "HEAD")
     with CatFile(git) as cat_file:
         cat_file.resolve("HEAD")
 
@@ -331,7 +332,7 @@ def test_git_calls_records_no_process_a_stopping_client_doesnt_start(
     with CatFile(git) as cat_file, pytest.raises(NotStartedError):
         cat_file.resolve("HEAD")
     with pytest.raises(NotStartedError):
-        ReadOnlyGit(repo.directory, stopping=lambda: True).resolve("HEAD")
+        resolve(ReadOnlyGit(repo.directory, stopping=lambda: True), "HEAD")
 
     assert git_calls == []
 
