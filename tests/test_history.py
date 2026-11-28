@@ -18,6 +18,7 @@ from git_client import (
     Signature,
     UnknownRevisionError,
     any_commit,
+    cherry_pick,
     commits,
     count,
     merge,
@@ -70,7 +71,7 @@ def make_history(git: Git) -> None:
     _commit(git, "second\n\nbody ü\n".encode(), 2000, GIT_AUTHOR_DATE="1700000000 +0130", **author)
     merge(git, "side", quiet=True, env=_at(4000))
     switch(git, "copy", quiet=True, create=True, start_point="first")
-    git.run("cherry-pick", "side~", env=_at(5000))
+    cherry_pick(git, "side~", env=_at(5000))
     switch(git, "main", quiet=True)
 
 

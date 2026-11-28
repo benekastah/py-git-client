@@ -19,6 +19,7 @@ from git_client import (
     create_branch,
     resolve,
     switch,
+    worktrees,
 )
 from git_client.testing import RepoTemplates
 
@@ -397,7 +398,7 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     assert body.startswith("Opened by `python3 dev.py release 0.0.1`")
     clone = Git(repos / "clone")
     assert not github.locked[0].exists()
-    assert len(clone.run("worktree", "list").splitlines()) == 1
+    assert len(worktrees(clone)) == 1
     assert resolve(clone, "refs/heads/start-0.0.2") == [None]
 
 
@@ -505,7 +506,7 @@ def test_release_says_how_to_finish_when_the_next_version_fails(
         dev_project.publish(repos / "clone", "0.0.1")
     assert "gh release create" not in str(e.value)  # published already
     assert object_type(Git(repos / "origin.git"), "v0.0.1") == "tag"
-    assert len(Git(repos / "clone").run("worktree", "list").splitlines()) == 1
+    assert len(worktrees(Git(repos / "clone"))) == 1
 
 
 def test_release_command_names_a_missing_tool(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -557,7 +558,7 @@ def test_release_says_how_to_finish_when_interrupted_after_the_tag(
     with pytest.raises(KeyboardInterrupt):
         dev_project.publish(repos / "clone", "0.0.1")
     assert re.search(r"(?s)pushed v0\.0\.1.*by hand", capsys.readouterr().err)
-    assert len(Git(repos / "clone").run("worktree", "list").splitlines()) == 1
+    assert len(worktrees(Git(repos / "clone"))) == 1
 
 
 def test_release_drops_the_tag_it_couldnt_push(repos: Path, github: FakeGitHub) -> None:

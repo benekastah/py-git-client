@@ -16,6 +16,7 @@ from git_client import (
     RefUpdate,
     create_branch,
     ref_transaction,
+    reflogs,
     resolve,
     update_refs,
     write_commit,
@@ -60,7 +61,7 @@ def test_commit_makes_every_change_with_one_process(refs: Git, git_calls: list[G
     assert [tip(refs, name) for name in ("a", "new", "b")] == [b, a, None]
     updates = [call for call in git_calls if call[0] == "update-ref"]
     assert updates == [["update-ref", "-m", "moved by a test", "--stdin", "-z"]]
-    assert refs.run("reflog", "-1", "--format=%gs", "refs/heads/a") == "moved by a test"
+    assert reflogs(refs, "refs/heads/a")["refs/heads/a"][0].message == "moved by a test"
 
 
 def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
