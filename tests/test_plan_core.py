@@ -174,6 +174,18 @@ def test_a_node_whose_question_fails_fails_itself(repo: Git, hook: str) -> None:
     assert fine.get() == "1"
 
 
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_asking_the_state_changes_nothing(repo: Git, hook: str) -> None:
+    plan = Plan(repo)
+    broken = plan.add(Broken(hook))
+    plan.add(Map(str, Value(1)))
+
+    first, second = plan.state(), plan.state()
+
+    assert first == second
+    assert broken in first.not_run
+
+
 def test_nothing_moves_past_a_node_that_declares_nothing(
     remotes: Git, git_calls: list[GitCall]
 ) -> None:

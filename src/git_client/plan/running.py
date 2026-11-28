@@ -269,8 +269,9 @@ class Plan:
         )
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
-        """The groups to run now, of the nodes `left` (in program order): see Plan. Skips
-        a node whose input failed, and fails one whose questions raise."""
+        """The groups to run now, of the nodes `left` (in program order): see Plan. Fails a
+        node whose questions raise (which halts the plan after this round), and settles one
+        that settle() gives an outcome."""
         may_run: list[Node[object]] = []
         before: list[Node[object]] = []  # the nodes left before this one
         self._wants_tracking = False
@@ -322,15 +323,15 @@ class Plan:
 
     @property
     def optimized_cost(self) -> float:
-        """What the groups the plan ran weighed (a node settled without running, 1), and
-        what the nodes not run yet would, grouped where their batch keys are known now
-        (else each alone): an estimate before execute(), what ran after. A retry adds what
-        it runs again."""
+        """What the groups the plan ran weighed (a node settled without running,
+        node_base_cost), and what the nodes not run yet would, grouped where their batch
+        keys are known now (else each alone): an estimate before execute(), what ran after.
+        A retry adds what it runs again. It changes nothing: a node whose batch_key raises
+        is counted alone, and fails only when the plan runs."""
         groups: dict[Hashable, list[Node[object]]] = {}
         for node in self.order():
             if not node._done and node._error is None and type(node).reported:
-                known = all(input._done for input in node.inputs()) and self._ask(node)
-                groups.setdefault(self._key[node] if known else id(node), []).append(node)
+                groups.setdefault(self._peek_key(node), []).append(node)
         return self._cost + sum(type(group[0]).group_cost(group) for group in groups.values())
 
     def report(self) -> CostReport:
@@ -345,6 +346,19 @@ class Plan:
             if type(node).reported and node in self._key and type(node).starts_process
         ]
         return len(keys) > len(set(keys))
+
+    def _peek_key(self, node: Node[object]) -> Hashable:
+        """The node's group key if it's known now (its inputs done, and its batch_key doesn't
+        raise), else one of its own; asking, but keeping and failing nothing."""
+        if node in self._key:
+            return self._key[node]
+        if all(input._done for input in node.inputs()):
+            try:
+                return (type(node), node.batch_key(self))
+            # Whatever it raises, it raises again when the plan runs it.
+            except Exception:  # noqa: BLE001, S110
+                pass
+        return id(node)
 
     def _ask(self, node: Node[object]) -> bool:
         """Ask the node what the plan needs (once its inputs are done), or fail it with what
