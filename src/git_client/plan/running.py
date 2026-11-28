@@ -43,6 +43,14 @@ class Plan:
     for n nodes, and a plan O(n³) at worst over its rounds: fine for the hundreds of nodes
     a tool's plan has, not for millions.
 
+    With `safe_hooks` (the default), hooks are taken to be well behaved: a node declares
+    what git itself touches, and a hook its operation runs may change the worktree or index
+    or fail it (a formatter in pre-commit, tests in pre-push), but makes no surprise commit
+    and touches no unrelated ref or config; a batched command runs each hook as the commands
+    one by one would. A tool that wants hooks out of the way passes `no_verify` to the
+    operations that take it. Without, every node whose operation can run a hook (Node.hooks)
+    declares nothing, and so is a barrier.
+
     Every process starts through `git` (its `popen`, see Started), so its timeout,
     `stopping` and process groups apply as to any of its commands; its `performance`
     recorder times them. On Ctrl-C, execute() stops every git process the round started,
@@ -58,10 +66,12 @@ class Plan:
         *,
         atomic_pushes: bool = False,
         reorder: bool = True,
+        safe_hooks: bool = True,
     ) -> None:
         self.git = git
         self.atomic_pushes = atomic_pushes
         self.reorder = reorder
+        self.safe_hooks = safe_hooks
         self._started: list[Started] = []
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -199,8 +209,11 @@ class Plan:
             node._fail(error)
             return False
         self._key[node] = key
+        unsafe = not self.safe_hooks and type(node).hooks
         self._access[node] = (
-            None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
+            None
+            if reads is None or writes is None or unsafe
+            else Access(frozenset(reads), frozenset(writes))
         )
         return True
 

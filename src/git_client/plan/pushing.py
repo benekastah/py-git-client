@@ -69,6 +69,9 @@ class Push(Effect[tuple[PushRef, ...]]):
     nodes read or write.
     """
 
+    # pre-push, and reference-transaction as it updates the remote-tracking ref.
+    hooks = frozenset({"pre-push", "reference-transaction"})
+
     def __init__(
         self,
         remote: str | Node[str],
@@ -128,7 +131,8 @@ class Push(Effect[tuple[PushRef, ...]]):
         writes (the branch, the remote's ref, config such as the remote's URL), nor one
         whose resources aren't known."""
         access = plan.access(self)
-        assert access is not None  # a Push declares its resources
+        if access is None:  # hooks taken to touch anything (Plan's safe_hooks)
+            return None
         pushed = access.reads | access.writes
         here = (self.remote.get(), self._ref())
         for earlier in reversed(before):

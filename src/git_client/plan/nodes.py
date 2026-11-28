@@ -5,7 +5,7 @@
 
 from collections.abc import Callable, Generator, Hashable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 from git_client.plan.resources import Resource
 
@@ -60,6 +60,10 @@ class Node[T]:
     different classes never share a group), and how a group runs (`execute_group`). Nodes
     compare by identity, frozen ones too.
     """
+
+    hooks: ClassVar[frozenset[str]] = frozenset()
+    """The hooks the node's git operation can run (see githooks): with
+    `Plan(safe_hooks=False)`, a node whose class names any declares nothing."""
 
     _done: bool = False
     _error: Exception | None = None

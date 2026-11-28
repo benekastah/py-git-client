@@ -1450,3 +1450,33 @@ def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
     plan.execute()
 
     assert (read.get(), flag.get()) == ("other", "other")
+
+
+@pytest.mark.parametrize("safe_hooks", [True, False])
+def test_a_node_that_runs_hooks_is_a_barrier_unless_hooks_are_safe(
+    remotes: Git, git_calls: list[GitCall], safe_hooks: bool
+) -> None:
+    git_calls.clear()
+    plan = Plan(remotes, safe_hooks=safe_hooks)
+    plan.add(Push("origin", "a"))  # its pre-push hook may read or write anything, unless safe
+    plan.add(ConfigValue("x.y"))  # declares nothing a push writes
+
+    plan.execute()
+
+    commands = [call[2] if call[:2] == ["-c", "core.abbrev=no"] else call[0] for call in git_calls]
+    assert commands == (["config", "push"] if safe_hooks else ["push", "config"])
+
+
+def test_a_node_whose_operation_runs_no_hook_stays_declared(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    git_calls.clear()
+    plan = Plan(repo, safe_hooks=False)
+    plan.add(WriteConfig(ConfigSet("x.other", "1")))
+    plan.add(ConfigValue("x.y").as_bool())  # git config runs no hook: no barrier, but CONFIG
+    plan.add(Map(str, Value(1)))
+
+    plan.execute()
+
+    assert Push.hooks == {"pre-push", "reference-transaction"}
+    assert WriteConfig.hooks == ConfigValue.hooks == frozenset()
