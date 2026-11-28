@@ -8,6 +8,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- pygit2 (`>=1.21.0,<2`, bundling libgit2 1.9.7) is a dependency now, installed from its
+  wheels (no compiler) for every system and Python the library supports. A tool no longer
+  needs the `pygit2` extra: `py-git-client[pygit2]` (git-stack's `pyproject.toml:11`) still
+  installs, the extra being empty, and can become `py-git-client`. Nothing copes with pygit2
+  missing any more: native reads no longer fall back to git when it can't be imported.
 - A git that doesn't exit when asked to stop (e.g. one waiting for an editor) is killed after
   5 seconds, not a quarter of a second (see "Fixed"). So, with such a git, a call with a
   timeout raises `GitTimeoutError` up to the timeout plus 6 seconds after it started (it was
@@ -159,6 +164,28 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
+  README's "Operations in progress" has a table of what each says of each stopped state).
+  `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,
+  CHERRYPICK_SEQUENCE, REBASE_INTERACTIVE, ...: libgit2's names), in-process, with no git
+  started. It misses a cherry-pick or revert of several commits that git keeps only in its
+  sequencer state (stopped by a file in the way of the first commit, or a conflict committed
+  with `git commit`), and gives one state at a time. `operations_in_progress(git)` gives the
+  set of operations ("merge", "cherry-pick", "revert", "rebase", "am", "bisect") one `git
+  status` says are in progress, as git itself sees them, those included. `no_operation_in_progress(git)` raises
+  `OperationInProgressError` for the first of them (rebase, am, cherry-pick, revert, merge;
+  not a bisect alone), whose message is then "a rebase is in progress", not a git failure's
+  (`OperationInProgressError` takes `operation=`, and `GitError` a `message=` of its own).
+  git-stack's `operation_in_progress` (`git_stack/git.py:906`, a stat of six paths from
+  `git rev-parse --git-path`, or pygit2's) becomes, where the gaps don't matter,
+  `repository_state(git) != RepositoryState.NONE`: after its own rebases
+  (`git_stack/core.py:675`, `864`) and its single-commit picks and merges in an integration
+  worktree (`git_stack/integrations.py:897`, `917`, `972`). Where they do, it calls
+  `no_operation_in_progress` (or `operations_in_progress`): after `cherry-pick --ff
+  *commits` (`git_stack/core.py:1049`), whose stop before changing anything libgit2
+  misses, and for its gates before each command, where a user's own pick may be unfinished
+  (`ensure_no_operation_in_progress`, `git_stack/core.py:392`, and its 14 callers in
+  `git_stack/stack.py`; `settle_waiting`, `core.py:575`; `stack.py:1081`).
 - `Revisions(..., no_walk=True)` lists only the commits it includes, each once, none of their
   ancestors (`--no-walk`), still filtered by `merges`, `paths`, `author` and `since`, for
   `commits`, `count`, `any_commit` and `CommitPatches`. It raises ValueError with an
@@ -537,7 +564,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (`git_stack/stack.py:3144`) with `push(git, remote, updates, atomic=True, ...,
   inherit_output=True)`, which also gives it each destination's report.
 
-- Optional native object reads through the `pygit2` extra and
+- Opt-in native object reads through pygit2, with
   `ReadOnlyGit(..., native=True)` or `Git.read_only(native=True)`. Full SHA-1
   object IDs can be resolved and read in-process. `Git` uses subprocesses when
   it needs to consult Git.

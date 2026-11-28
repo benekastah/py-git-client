@@ -17,8 +17,8 @@ the shape of the code or a rule here changes.
   public until every operation is typed.
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
-- `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids (the only
-  native reads today; there are no native writes).
+- `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids, and
+  `read_repository_state` (`repository_state`'s); there are no native writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
@@ -41,8 +41,11 @@ the shape of the code or a rule here changes.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktrees`, the repository's (`git worktree list --porcelain -z`); `add_worktree`,
-  `remove_worktree` and `prune_worktrees`, `git worktree`'s writes.
+  and `worktrees`, the repository's (`git worktree list --porcelain -z`); what a worktree is
+  in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
+  `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
+  headlines, which `no_operation_in_progress` raises for; `add_worktree`, `remove_worktree`
+  and `prune_worktrees`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
   `remotes`.
@@ -72,13 +75,17 @@ the shape of the code or a rule here changes.
 ## Rules for this project
 
 - **Keep runtime dependencies few and justified.** The maintainer isn't worried about them,
-  but each needs a reason and the maintainer's go-ahead before it's added. Today none is
-  required: the `pygit2` extra provides the opt-in native backend for `ReadOnlyGit`, and a
-  default install needs only the standard library.
+  but each needs a reason and the maintainer's go-ahead before it's added. Today one is
+  required: `pygit2` (libgit2, from wheels), for the reads libgit2 answers in-process (the
+  opt-in native backend of `ReadOnlyGit`, and `repository_state`). It's imported where it's
+  used, not at import time, which it would make about 65% slower; but nothing copes with it
+  missing. The `pygit2` extra is empty, kept so `py-git-client[pygit2]` still installs.
 - **pygit2 where it behaves as git does; a git subprocess where it doesn't.** Use pygit2
   (libgit2) only where its behavior is the same as git's, proven by differential tests
-  against real git: for reads, and for writes only where no difference is expected. pygit2
-  is an opt-in extra, so every operation keeps a git-process path. Use a git
+  against real git: for reads, and for writes only where no difference is expected; native
+  reads are opt-in (`native=True`), so each keeps a git-process path. The exception, by the
+  maintainer's choice, is `repository_state`: libgit2's own answer, its differences from git
+  documented and tested, beside `operations_in_progress`, git's. Use a git
   subprocess wherever it would differ: the network (push, fetch), hooks (libgit2 runs none,
   and hooks are never skipped; checking in Python that none is installed would itself
   reimplement git), signing, filters, merge strategy (libgit2's merge isn't merge-ort), and

@@ -810,7 +810,8 @@ class ReadOnlyGit:
     `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`,
     `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`,
     `merge_bases`, `independent`, `fork_point`, `changed_paths`, `line_changes`, `patch_ids`,
-    `tree_entries`, `status`, `worktrees`, `stripspace` and `CatFile`).
+    `tree_entries`, `status`, `worktrees`, `repository_state`, `operations_in_progress`,
+    `no_operation_in_progress`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),
     so a tool that only reads can show that it does by making one: what it doesn't offer, it
     can't be asked to run (the library's private helpers can, as anything private can be
@@ -881,7 +882,7 @@ class ReadOnlyGit:
 
     Git commands start with only their standard streams.
 
-    With `native=True`, this reader can use the optional pygit2 backend for local SHA-1
+    With `native=True`, this reader can use the opt-in pygit2 backend for local SHA-1
     objects addressed by their full ids. Git itself uses subprocesses for all operations.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and

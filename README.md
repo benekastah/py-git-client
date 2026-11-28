@@ -27,8 +27,8 @@ what git-stack, git-recommit and move-forward share for that:
   (git 2.40), as for a cherry-pick: each merge's tree and conflicted paths, or why git
   couldn't merge that pair.
 
-It has no required dependencies (`pygit2` is an optional extra), and needs Python 3.15 or
-newer and git 2.36 or newer (for `git cat-file --batch-command`; 2.38 for `merge_trees`).
+It depends on `pygit2` (libgit2, installed as a wheel: no compiler needed), and needs Python
+3.15 or newer and git 2.36 or newer (for `git cat-file --batch-command`; 2.38 for `merge_trees`).
 
 ## Installing
 
@@ -995,6 +995,74 @@ Not supported: `commit`'s author, committer, signing and paths, `reset`'s paths,
 `--squash` and several commits, `rebase`'s `--exec` and other interactive edits, and the
 operations' `--continue`.
 
+### Operations in progress
+
+Two ways to ask what a worktree is in the middle of. `repository_state` asks libgit2, in the
+tool's process (no git starts), and gives one `RepositoryState`, with libgit2's names.
+`operations_in_progress` asks git, with one `git status` (in English, its long format), and
+gives the set of operations it says are in progress: it sees every state git records, at the
+cost of a `git status`. `no_operation_in_progress` raises `OperationInProgressError` for the
+first of those, in the order rebase, `git am`, cherry-pick, revert, merge (a rebase stopped at a
+merge it replays is a rebase); a bisect alone isn't one. Each takes a `ReadOnlyGit`:
+
+```python
+reader = ReadOnlyGit("path/to/repo")
+# NONE, MERGE, REVERT, REVERT_SEQUENCE, CHERRYPICK, CHERRYPICK_SEQUENCE, BISECT, REBASE,
+# REBASE_INTERACTIVE, REBASE_MERGE, APPLY_MAILBOX or APPLY_MAILBOX_OR_REBASE.
+assert repository_state(reader) == RepositoryState.NONE
+# Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
+assert operations_in_progress(reader) == frozenset()
+try:
+    no_operation_in_progress(reader)  # None if none is in progress
+except OperationInProgressError as error:
+    error.operation  # e.g. "rebase"; str(error): "a rebase is in progress"
+```
+
+Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
+repository, each raises `NotARepositoryError`; in a bare repository, `repository_state` says
+NONE, and `git status`, which needs a worktree, raises `GitError`.
+
+What each says of each stopped state, with git 2.36 to 2.56:
+
+| Stopped                                         | repository_state    | operations_in_progress |
+|-------------------------------------------------|---------------------|------------------------|
+| merge: conflict, or `--no-commit` (or detached) | MERGE               | merge                  |
+| cherry-pick of one commit: conflict             | CHERRYPICK          | cherry-pick            |
+| cherry-pick of several: conflict                | CHERRYPICK_SEQUENCE | cherry-pick            |
+| cherry-pick of several: a file in the way       | NONE                | cherry-pick            |
+| cherry-pick of several: conflict, `git commit`  | NONE                | cherry-pick            |
+| revert of one commit: conflict                  | REVERT              | revert                 |
+| revert of several: conflict                     | REVERT_SEQUENCE     | revert                 |
+| revert of several: a file in the way            | NONE                | revert                 |
+| rebase: conflict, edit, or a failed `exec`      | REBASE_INTERACTIVE  | rebase                 |
+| rebase with `--apply`: conflict                 | REBASE              | rebase                 |
+| `rebase --rebase-merges`: conflict at a merge   | REBASE_INTERACTIVE  | rebase, merge          |
+| `git am`: conflict                              | APPLY_MAILBOX       | am                     |
+| bisect                                          | BISECT              | bisect                 |
+| bisect, and a merge stopped on a conflict       | MERGE               | bisect, merge          |
+
+"A file in the way" is an untracked file, or a change to a tracked one, that stops the first
+commit before anything changes; "`git commit`", the conflict resolved and committed with `git
+commit` rather than `--continue`. Either way git keeps the operation in its sequencer state
+alone, and libgit2, which sees a cherry-pick or revert only while its CHERRY_PICK_HEAD or
+REVERT_HEAD exists, misses it. libgit2 also gives one state at a time. Not states git records,
+so neither says anything: `merge --squash` and `cherry-pick -n` on a conflict, and a cherry-pick
+of one commit refused for a file in the way (it changes nothing, and leaves nothing to
+continue).
+
+So where those gaps don't matter, `repository_state` costs nothing; where they do (e.g. after a
+cherry-pick of several commits that failed), `operations_in_progress` is the one git agrees
+with. `repository_state` reads the repository GIT_DIR names, as git does (a relative one from the
+client's directory), and raises ValueError if GIT_COMMON_DIR or GIT_WORK_TREE is set (in the
+environment, or the client's), which would point git elsewhere than libgit2. It raises
+`GitError` for a repository libgit2 can't open (reftable or SHA-256), where `operations_in_progress`
+works. It reads the repository on disk even for a `FakeGit`, which fakes git's output alone:
+give the `FakeGit` the directory of a real one.
+`operations_in_progress` raises `GitError` for a line of git's that says something is in
+progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to `["-c",
+"status.displayCommentPrefix=false"]` (the start of its arguments) with git's output, e.g. `"On
+branch main\nYou have unmerged paths.\n"`.
+
 ### Caching
 
 By default, a client asks Git for repository metadata on each call. Pass `cache=GitCache()`
@@ -1029,9 +1097,10 @@ arguments as `Git` and offers the library's fixed read operations: `var`, `prefi
 and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `config`,
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`,
-`line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees` and `CatFile`. It has no
-public way to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`,
-`passthrough`, `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
+`line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees`, `repository_state`,
+`operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
+to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
+`process` or `popen`, which are `Git`'s. So it can't be asked to write: the
 library doesn't try to tell from a command line whether git would write (that's git's to
 decide, and it has no read-only mode to ask), it just doesn't take one. `Git` extends it, so a
 function that only reads takes a `ReadOnlyGit` and is given either; a type checker flags a call
@@ -1069,22 +1138,19 @@ environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name
 
 #### Native object reads
 
-Install the `pygit2` extra (`pip install 'py-git-client[pygit2]'`) and opt in with
-`ReadOnlyGit(directory, native=True)` or `git.read_only(native=True)`.
-`resolve` and `CatFile` can then use libgit2 for full SHA-1 object IDs, including
-typed peeling such as `<id>^{tree}`. The reader opens the repository afresh for each
-native read. Once a `CatFile` starts a subprocess, it uses that process until it
-closes or exits. For bulk lookups, a subprocess-backed `CatFile` reuses its
-repository setup across requests.
+Opt in with `ReadOnlyGit(directory, native=True)` or `git.read_only(native=True)`. `resolve` and
+`CatFile` can then use libgit2 for full SHA-1 object IDs, including typed peeling such as
+`<id>^{tree}`. The reader opens the repository afresh for each native read. Once a `CatFile`
+starts a subprocess, it uses that process until it closes or exits. For bulk lookups, a
+subprocess-backed `CatFile` reuses its repository setup across requests.
 
-Named revisions, config, refs, repository paths, requests with a timeout, and
-repositories with shallow history or partial clone metadata use Git subprocesses.
-Git also handles replacement refs and explicit overrides to repository or config
-discovery. The reader falls back to Git if pygit2 is unavailable or can't answer a
-request. Native reads validate the configuration libgit2 needs to read an object.
-Use a subprocess-backed client when you need Git's diagnostics for invalid config
-values. `Git` uses subprocesses for every operation.
-`git_calls` sees fallback subprocesses and all operations that start Git.
+Named revisions, config, refs, repository paths, requests with a timeout, and repositories with
+shallow history or partial clone metadata use Git subprocesses. Git also handles replacement
+refs and explicit overrides to repository or config discovery. The reader falls back to Git if
+pygit2 can't answer a request. Native reads validate the configuration libgit2 needs to read an
+object. Use a subprocess-backed client when you need Git's diagnostics for invalid config
+values. `Git` uses subprocesses for every operation. `git_calls` sees fallback subprocesses and
+all operations that start Git.
 
 ### Performance recording
 

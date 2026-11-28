@@ -157,9 +157,7 @@ wheels = [
 name = "py-git-client"
 version = "0.0.3"
 source = { editable = "." }
-
-[package.optional-dependencies]
-pygit2 = [
+dependencies = [
     { name = "pygit2" },
 ]
 
@@ -167,7 +165,6 @@ pygit2 = [
 dev = [
     { name = "basedpyright" },
     { name = "coverage" },
-    { name = "pygit2" },
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "ruff" },
@@ -181,14 +178,13 @@ template-dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pygit2", marker = "extra == 'pygit2'", specifier = ">=1.21.0,<2" }]
+requires-dist = [{ name = "pygit2", specifier = ">=1.21.0,<2" }]
 provides-extras = ["pygit2"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "basedpyright", specifier = ">=1.40.2" },
     { name = "coverage", specifier = ">=7.17.3" },
-    { name = "pygit2", specifier = ">=1.21.0,<2" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = ">=0.17.5" },
