@@ -1,5 +1,5 @@
-"""What git says of a repository's worktrees (one's status, and the list of them), and adding
-and removing them."""
+"""What git says of a repository's worktrees (one's status, the operation stopped in one, and
+the list of them), and adding and removing them."""
 
 import os
 from collections.abc import Iterator
@@ -8,6 +8,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Literal
 
+from git_client.batch import resolve
 from git_client.client import (
     CLIENT_TIMEOUT,
     Git,
@@ -17,7 +18,7 @@ from git_client.client import (
     read_output,
     stdout_of,
 )
-from git_client.errors import GitError
+from git_client.errors import GitError, OperationInProgressError
 from git_client.performance import record_read
 
 
@@ -250,6 +251,87 @@ def worktrees(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> list[Wo
             )
             attributes = {}
     return found
+
+
+type OperationKind = Literal["rebase", "cherry-pick", "revert", "merge"]
+"""An operation that, stopped in a worktree, leaves git a pseudo-ref there naming a commit: its
+`*_HEAD`, which operation_heads reads."""
+
+# Each kind's pseudo-ref, in the order operation_heads asks for all of them: a rebase first,
+# as its stop at a merge (`--rebase-merges`) leaves MERGE_HEAD too, and it's the rebase that
+# the user continues or aborts.
+_HEADS: dict[OperationKind, str] = {
+    "rebase": "REBASE_HEAD",
+    "cherry-pick": "CHERRY_PICK_HEAD",
+    "revert": "REVERT_HEAD",
+    "merge": "MERGE_HEAD",
+}
+
+
+@record_read("git")
+def operation_heads(
+    git: ReadOnlyGit, *kinds: OperationKind, timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[OperationKind, str | None]:
+    """The commit each of `kinds` (all four if none: "rebase", "cherry-pick", "revert",
+    "merge", in that order) has stopped at in the client's worktree, keyed in the order asked,
+    or None for one that hasn't: the id its pseudo-ref (REBASE_HEAD, CHERRY_PICK_HEAD,
+    REVERT_HEAD, MERGE_HEAD) names, as `resolve` finds it (an octopus merge's first commit).
+    Each worktree has its own; a bare repository has none. All from one `git cat-file
+    --batch-check`.
+
+    Only those pseudo-refs are read, so some stopped states go unseen (see the README's
+    "Operations in progress"): e.g. a cherry-pick or revert of several commits that stopped
+    before changing anything, `git am` and bisect. And git finds a branch or tag of that name
+    (refs/heads/MERGE_HEAD, say) where there's no pseudo-ref, as it does on the command line.
+    Raises ValueError for a kind that isn't one, and GitError (e.g. NotARepositoryError) as
+    `resolve` does."""
+    for kind in kinds:
+        if kind not in _HEADS:
+            raise ValueError(f"no pseudo-ref names a commit for {kind!r}: one of {list(_HEADS)}")
+    asked = list(dict.fromkeys(kinds or _HEADS))
+    found = resolve(git, *(_HEADS[kind] for kind in asked), timeout=timeout)
+    return dict(zip(asked, found, strict=True))
+
+
+def rebase_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
+    """The commit a rebase stopped at (REBASE_HEAD), or None: `operation_heads(git, "rebase")`,
+    one process. For more than one kind, operation_heads asks them all in one."""
+    return operation_heads(git, "rebase", timeout=timeout)["rebase"]
+
+
+def cherry_pick_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
+    """The commit a cherry-pick stopped at (CHERRY_PICK_HEAD), or None: `operation_heads(git,
+    "cherry-pick")`, one process. For more than one kind, operation_heads asks them all in
+    one."""
+    return operation_heads(git, "cherry-pick", timeout=timeout)["cherry-pick"]
+
+
+def revert_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
+    """The commit a revert stopped at (REVERT_HEAD), or None: `operation_heads(git, "revert")`,
+    one process. For more than one kind, operation_heads asks them all in one."""
+    return operation_heads(git, "revert", timeout=timeout)["revert"]
+
+
+def merge_head(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
+    """The commit a stopped merge is merging (MERGE_HEAD; an octopus merge's first), or None:
+    `operation_heads(git, "merge")`, one process. For more than one kind, operation_heads asks
+    them all in one."""
+    return operation_heads(git, "merge", timeout=timeout)["merge"]
+
+
+def no_operation_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+    """Raise OperationInProgressError if a rebase, cherry-pick, revert or merge has stopped in
+    the client's worktree, its `operation` the first of those that operation_heads finds (a
+    rebase stopped at a merge is a rebase); return None if none has. One process; it sees what
+    operation_heads sees, no more."""
+    for kind, commit in operation_heads(git, timeout=timeout).items():
+        if commit is not None:
+            raise OperationInProgressError(
+                ("cat-file", "--batch-check"),
+                None,
+                f"a {kind} is in progress: {_HEADS[kind]} is {commit}",
+                operation=kind,
+            )
 
 
 def add_worktree(

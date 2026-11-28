@@ -193,18 +193,27 @@ class OperationInProgressError(GitError):
     """git refused to start because an earlier operation hasn't finished: a merge, cherry-pick,
     revert, rebase or `git am` stopped (on a conflict, say) and waiting for the user to
     `--continue` or `--abort` it. `operation` is the one git names. A refusal for unmerged
-    paths alone is an UnmergedPathsError.
+    paths alone is an UnmergedPathsError. Also raised by `no_operation_in_progress`, which
+    gives `operation` itself, with no exit status.
 
     Not every write refuses: see the README's "Porcelain writes" for which do, and when."""
 
     def __init__(
-        self, args: Sequence[str | bytes], returncode: int | None, stderr: str, stdout: str = ""
+        self,
+        args: Sequence[str | bytes],
+        returncode: int | None,
+        stderr: str,
+        stdout: str = "",
+        *,
+        operation: Operation | None = None,
     ) -> None:
         super().__init__(args, returncode, stderr, stdout)
-        said = _IN_PROGRESS.search(stderr)
-        named = None if said is None else next((n for n in said.groups() if n), None)
-        # None only for a tool's own error, whose stderr git didn't write.
-        self.operation: Operation | None = None if named is None else _OPERATIONS[named]
+        if operation is None:
+            said = _IN_PROGRESS.search(stderr)
+            named = None if said is None else next((n for n in said.groups() if n), None)
+            # None only for a tool's own error, whose stderr git didn't write.
+            operation = None if named is None else _OPERATIONS[named]
+        self.operation: Operation | None = operation
 
 
 # What git names an operation in progress by, in the messages of _IN_PROGRESS.

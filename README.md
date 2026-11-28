@@ -985,6 +985,58 @@ Not supported: `commit`'s author, committer, signing and paths, `reset`'s paths,
 `--squash` and several commits, `rebase`'s `--exec` and other interactive edits, and the
 operations' `--continue`.
 
+### Operations in progress
+
+`operation_heads` says which rebase, cherry-pick, revert or merge has stopped in the client's
+worktree (on a conflict, or a rebase to edit a commit), and at which commit, from the
+pseudo-ref git leaves for it, with one `git cat-file --batch-check` for all four;
+`no_operation_in_progress` raises `OperationInProgressError` for the first it finds. Each
+takes a `ReadOnlyGit`:
+
+```python
+reader = ReadOnlyGit("path/to/repo")
+# The commit each has stopped at, or None: its REBASE_HEAD, CHERRY_PICK_HEAD, REVERT_HEAD or
+# MERGE_HEAD, keyed in the order asked; all four (in this order) if none is named.
+assert operation_heads(reader) == dict.fromkeys(["rebase", "cherry-pick", "revert", "merge"])
+operation_heads(reader, "merge", "rebase")  # {"merge": None, "rebase": None}
+# One kind each, one process each: operation_heads asks for several in one.
+assert merge_head(reader) is None
+cherry_pick_head(reader), revert_head(reader), rebase_head(reader)
+try:
+    no_operation_in_progress(reader)  # None if none has stopped
+except OperationInProgressError as error:
+    error.operation  # the first found, in the order above: a rebase stopped at a merge too
+```
+
+Each worktree has its own: an operation stopped in one isn't seen from another, and a bare
+repository has none. Outside a repository, they raise `NotARepositoryError`.
+
+Only those four pseudo-refs are read, never git's files, so these states are seen, or not,
+as git 2.36 to 2.56 leave them:
+
+| Stopped                                                       | Seen as             |
+|---------------------------------------------------------------|---------------------|
+| merge: conflict, or `--no-commit` (detached HEAD too)         | `merge`             |
+| cherry-pick or revert, of one commit or several: conflict     | its kind            |
+| rebase (either backend): conflict, or stopped to edit         | `rebase`            |
+| `rebase --rebase-merges`: conflict at a merge                 | `rebase` and `merge` |
+| cherry-pick or revert of several, before changing anything    | not seen            |
+| cherry-pick of one, stopped by an untracked file in the way   | not seen            |
+| `cherry-pick -n` or `merge --squash`: conflict                | not seen            |
+| rebase at a `break`, or on a failed `exec`                    | not seen            |
+| `git am`: conflict; bisect                                    | not seen            |
+
+A cherry-pick or revert of several commits stopped before changing anything (e.g. by an
+untracked file in the way of the first) leaves git only its sequencer state, no
+CHERRY_PICK_HEAD or REVERT_HEAD, though `git status` says it's in progress and `--abort`
+ends it.
+And git finds a branch or tag named like one (`refs/heads/MERGE_HEAD`, say) where there's no
+such pseudo-ref, as it does on the command line, so a repository with one reads as stopped.
+A tool that must also refuse those states attempts its write and catches what git says (see
+"Porcelain writes"). A `FakeGit` test responds to `["cat-file", "--batch-check"]` as for
+`resolve`: a line for the name of all zeros first (`<zeros> missing`), then one for each
+pseudo-ref asked, in order (`<id> commit <size>`, or `<name> missing`).
+
 ### Caching
 
 By default, a client asks Git for repository metadata on each call. Pass `cache=GitCache()`
@@ -1019,9 +1071,10 @@ arguments as `Git` and offers the library's fixed read operations: `var`, `prefi
 and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `config`,
 `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`,
-`line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees` and `CatFile`. It has no
-public way to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`,
-`passthrough`, `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
+`line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees`, `operation_heads` (and
+`no_operation_in_progress` and a function per pseudo-ref) and `CatFile`. It has no public way
+to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
+`process` or `popen`, which are `Git`'s. So it can't be asked to write: the
 library doesn't try to tell from a command line whether git would write (that's git's to
 decide, and it has no read-only mode to ask), it just doesn't take one. `Git` extends it, so a
 function that only reads takes a `ReadOnlyGit` and is given either; a type checker flags a call

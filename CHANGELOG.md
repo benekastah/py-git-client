@@ -154,6 +154,25 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `operation_heads(git, *kinds)` says which rebase, cherry-pick, revert or merge has stopped
+  in the client's worktree, and at which commit (its REBASE_HEAD, CHERRY_PICK_HEAD,
+  REVERT_HEAD or MERGE_HEAD, or None), for the kinds asked (an `OperationKind`; all four if
+  none), from one `git cat-file --batch-check`; `rebase_head`, `cherry_pick_head`,
+  `revert_head` and `merge_head` ask for one each, and `no_operation_in_progress(git)` raises
+  `OperationInProgressError` (`operation` the first found, a rebase before a merge it stopped
+  at), taking `operation=` now. Each takes a `ReadOnlyGit`. It reads only those pseudo-refs,
+  so it doesn't see a pick or revert of several commits stopped before changing anything
+  (only `sequencer/` is left), a rebase stopped at `break` or a failed `exec`, `git am` or
+  bisect (the README's "Operations in progress" has the table). git-stack's
+  `operation_in_progress` (`git_stack/git.py:906`, a stat of six paths from `git rev-parse
+  --git-path`, or pygit2's) can become `no_operation_in_progress` after its own rebases
+  (`git_stack/core.py:675`, `864`, which stop with REBASE_HEAD) and single-commit picks and
+  merges in an integration worktree (`git_stack/integrations.py:897`, `917`, `972`). It keeps
+  its own check after its pick of several commits (`git_stack/core.py:1049`), whose stop
+  before changing anything this misses, and, unless it accepts the gaps above, for the gates
+  before each command (`ensure_no_operation_in_progress`, `git_stack/core.py:392`, its 14
+  callers in `git_stack/stack.py`, and `settle_waiting`, `core.py:575`, `stack.py:1081`),
+  where a user's own `git am` or interactive rebase may have stopped.
 - `toplevel(git)`: the top of the client's worktree, as `git rev-parse --show-toplevel` prints
   it (absolute, symlinks resolved), or None in a bare repository or a git directory, from a
   process of its own, kept in a `GitCache`. git-stack replaces `rev-parse --show-toplevel`

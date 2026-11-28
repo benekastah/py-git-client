@@ -41,8 +41,10 @@ the shape of the code or a rule here changes.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktrees`, the repository's (`git worktree list --porcelain -z`); `add_worktree`,
-  `remove_worktree` and `prune_worktrees`, `git worktree`'s writes.
+  and `worktrees`, the repository's (`git worktree list --porcelain -z`); `operation_heads`,
+  the operations stopped in a worktree, from their `*_HEAD` pseudo-refs (one `git cat-file
+  --batch-check`), with a function per pseudo-ref and `no_operation_in_progress`;
+  `add_worktree`, `remove_worktree` and `prune_worktrees`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
   `remotes`.
