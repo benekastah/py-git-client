@@ -813,8 +813,8 @@ another client's function, it would mix the two repositories in one index.
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
 the others for many. Each takes names and paths after `--end-of-options` or `--`, so one that
-starts with `-` isn't read as an option, and revisions as `Rev`s (see "Revisions"). `remote_add` stores a relative path as given,
-which git reads from the top of the worktree. An annotated tag's message (`annotate`) is
+starts with `-` isn't read as an option, and revisions as `Rev`s (see "Revisions").
+`remote_add` stores a relative path as given, which git reads from the top of the worktree. An annotated tag's message (`annotate`) is
 cleaned up as `git tag` does by default, or as its `Message` says (see "Porcelain writes").
 `clone` runs the post-checkout hook, as git does; the others run none but the
 reference-transaction hook, for ref changes.

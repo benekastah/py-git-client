@@ -211,6 +211,7 @@ def push(
     updates = list(updates)
     if not updates:
         raise ValueError("push was given no updates")
+    sources = ["" if u.source is None else revision_arg(u.source) for u in updates]
     switches = {
         "--atomic": atomic,
         "--dry-run": dry_run,
@@ -227,8 +228,8 @@ def push(
         "--",
         remote,
         *(
-            f"{'+' if u.force else ''}{'' if u.source is None else revision_arg(u.source)}:{u.target}"
-            for u in updates
+            f"{'+' if u.force else ''}{source}:{u.target}"
+            for u, source in zip(updates, sources, strict=True)
         ),
     )
     if inherit_output:

@@ -401,9 +401,9 @@ def for_each_ref(
 
     Only those whose commit contains `contains` (or doesn't contain `no_contains`), whose
     commit `merged` contains (or `no_merged` doesn't), or that point at `points_at` (each a
-    `Rev`), as git's options of those names filter them. `sort` orders them by each key in turn, the first
-    deciding (git's `--sort`, whose last decides), and `count` keeps the first so many (at
-    least 1: ValueError otherwise, as git would take 0 for all).
+    `Rev`), as git's options of those names filter them. `sort` orders them by each key in
+    turn, the first deciding (git's `--sort`, whose last decides), and `count` keeps the first
+    so many (at least 1: ValueError otherwise, as git would take 0 for all).
 
     `remotes`, `track`, `push_track`, `dates`, `short_names` and `ahead_behind` (a base: a
     commit, or a name for one) fill in the `Ref` attributes they name (see Ref). With git
