@@ -154,6 +154,11 @@ def test_a_locked_config_file(repo: Git) -> None:
         git_run(repo, "-c", "core.configLockTimeout=0", "config", "x.y", "z")
 
 
+# git 2.56 and newer retry a locked config file for core.configLockTimeout (a second by
+# default) before failing. A test that locks a file and wants the failure gives git this, so it
+# fails at once rather than adding a second to the suite for each such test.
+_NO_LOCK_WAIT = {"core.configLockTimeout": "0"}
+
 _TRACE2_TARGETS = ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF")
 _TRACING_OFF = dict.fromkeys(("GIT_TRACE_PERFORMANCE", *_TRACE2_TARGETS), "0")
 _PERFORMANCE_SHAPED_LINE = "01:23:45.123456 trace.c:412 performance: 0.12345 s: git command: config"
@@ -230,7 +235,9 @@ def test_a_locked_config_file_with_a_newline_in_its_path(
     _setenv(monkeypatch, _TRACING_OFF | trace_env)
 
     with pytest.raises(ConfigLockedError):
-        Git(repo.directory).write_configs(ConfigSet("x.y", "z"), file=config_path, wait=0)
+        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
+            ConfigSet("x.y", "z"), file=config_path, wait=0
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
@@ -243,7 +250,9 @@ def test_a_locked_config_path_can_contain_a_performance_summary(
     _setenv(monkeypatch, _TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace})
 
     with pytest.raises(ConfigLockedError) as raised:
-        Git(repo.directory).write_configs(ConfigSet("x.y", ""), file=config_path, wait=0)
+        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
+            ConfigSet("x.y", ""), file=config_path, wait=0
+        )
 
     assert raised.value.stderr.count(_PERFORMANCE_SHAPED_LINE) >= (2 if trace == "1" else 1)
 
@@ -277,8 +286,7 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
-        no_wait = {"core.configLockTimeout": "0"}
-        Git(repo.directory, config=no_wait).write_configs(
+        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
             ConfigRenameSection("x", "renamed"), wait=0
         )
 
