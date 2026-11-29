@@ -22,22 +22,26 @@ def snapshot_tree(
     It's made in a temporary index that starts as a copy of the real one (a plain copy of one
     file, so `git add` keeps what it knows of the files, and reads only those that changed
     since the index was written), then `git add --update` (or `--all`) over the whole
-    worktree and `git write-tree`: a `git rev-parse --git-path` and two more git processes.
-    A path that's unmerged in the index takes the working tree's file, as `git add` does:
-    a tool that wants none checks first (see `status`). No hook runs. Raises GitError if git
-    fails, e.g. NotARepositoryError, or a plain GitError in a bare repository, which has no
-    worktree. A FakeGit test responds to `["rev-parse", "--git-path", "index"]` with a path,
-    `["add"]` and `["write-tree"]` with an id."""
+    worktree and `git write-tree`: a `git rev-parse --git-path` and two more git processes,
+    each with `timeout`. A path that's unmerged in the index takes the working tree's file,
+    as `git add` does: a tool that wants none checks first (see `status`). No hook runs.
+    Raises GitError if git fails, e.g. NotARepositoryError, or a plain GitError in a bare
+    repository, which has no worktree. A FakeGit test responds to `["rev-parse",
+    "--path-format=absolute", "--git-path", "index"]` with a path, `["add"]` and
+    `["write-tree"]` with an id."""
     import tempfile  # here: importing it costs milliseconds every tool would pay at start
 
-    [index] = git_paths(git, "index")
+    [index] = git_paths(git, "index", timeout=timeout)
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / "index"
         with contextlib.suppress(FileNotFoundError):  # No index is an empty one, as git reads it.
+            # copy2, which keeps the index's mtime: git trusts an entry's stat data only where
+            # the file's mtime is older than the index's, so a newer copy would have it take a
+            # file changed in the index's last tick (same size, same mtime) as unchanged.
             shutil.copy2(index, copy)
         env = {"GIT_INDEX_FILE": str(copy)}
-        add = ("add", "--all" if include_untracked else "--update")
-        stdout_of(add, git.process(*add, capture_output=True, env=env, timeout=timeout))
+        command = ("add", "--all" if include_untracked else "--update")
+        stdout_of(command, git.process(*command, capture_output=True, env=env, timeout=timeout))
         write = ("write-tree",)
         written = stdout_of(
             write, git.process(*write, capture_output=True, env=env, timeout=timeout)
@@ -69,15 +73,13 @@ def add(
     that matches no file)."""
     if update + all + intent_to_add > 1:
         raise ValueError("add takes one of update, all and intent_to_add")
-    switch = (
-        ["--update"]
-        if update
-        else ["--all"]
-        if all
-        else ["--intent-to-add"]
-        if intent_to_add
-        else []
-    )
+    switch: list[str] = []
+    if update:
+        switch = ["--update"]
+    elif all:
+        switch = ["--all"]
+    elif intent_to_add:
+        switch = ["--intent-to-add"]
     if not paths:
         if update or all:
             args = ("add", *switch)

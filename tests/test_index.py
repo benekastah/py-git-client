@@ -2,23 +2,32 @@
 against real git."""
 
 import os
+import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import IO
 
 import pytest
 
 from git_client import (
     Changed,
+    ConfigSet,
+    EnvValue,
     Git,
     GitError,
+    NotARepositoryError,
+    Timeout,
     Untracked,
     add,
     commit,
+    git_paths,
     snapshot_tree,
     status,
     tree_entries,
 )
+from git_client.client import CLIENT_TIMEOUT, Arg
 from git_client.testing import FakeGit, GitCall
 
 
@@ -98,10 +107,39 @@ def test_nothing_changed_is_heads_tree(repo: Git) -> None:
     assert snapshot_tree(repo) == repo.run("rev-parse", "HEAD^{tree}")
 
 
-def test_a_mode_change_and_a_deleted_file(repo: Git) -> None:
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows files have no executable bit for git to see"
+)
+def test_a_mode_change(repo: Git) -> None:
     (Path(repo.directory) / "a").chmod(0o755)
     modes = {e.path: e.mode for e in tree_entries(repo, snapshot_tree(repo), recursive=True)}
     assert modes == {"a": "100755"}
+
+
+def test_a_file_deleted_from_the_disk_is_gone(repo: Git) -> None:
+    _write(repo, "b", "b\n")
+    add(repo, ["b"])
+    (Path(repo.directory) / "a").unlink()
+
+    assert _files(repo, snapshot_tree(repo)) == {"b": "b"}
+
+
+def test_a_file_changed_in_the_index_files_last_tick_is_read_again(repo: Git) -> None:
+    # git takes a file whose size and mtime are as its index entry says as unchanged, but
+    # where that mtime isn't older than the index file's (racily clean), it reads it again.
+    # The snapshot's index must keep the real index's mtime for that: a newer one would
+    # take this changed file as the old one. Not ctime, which a rewrite changes.
+    repo.write_configs(ConfigSet("core.trustctime", "false"))
+    a = Path(repo.directory) / "a"
+    then = a.stat().st_mtime_ns - 10**9
+    os.utime(a, ns=(then, then))
+    add(repo, ["a"])  # its entry has `then`
+    [index] = git_paths(repo, "index")
+    os.utime(index, ns=(then, then))  # as if the index were written in that same tick
+    a.write_bytes(b"b\n")  # the same size
+    os.utime(a, ns=(then, then))
+
+    assert _files(repo, snapshot_tree(repo)) == {"a": "b"}
 
 
 def test_an_unmerged_path_takes_the_worktrees_file(repo: Git) -> None:
@@ -126,7 +164,10 @@ def test_a_repository_with_no_commits_or_index(tmp_path: Path) -> None:
     assert _files(git, snapshot_tree(git, include_untracked=True)) == {"u": "u"}
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows names are Unicode")
+@pytest.mark.skipif(
+    sys.platform in ("win32", "darwin"),
+    reason="Windows names are Unicode, and macOS refuses a name that isn't UTF-8",
+)
 def test_a_name_that_is_not_utf8(repo: Git) -> None:
     with open(os.path.join(os.fsencode(repo.directory), b"caf\xe9"), "wb") as file:
         file.write(b"x\n")
@@ -166,6 +207,51 @@ def test_the_temporary_index_is_removed(
 def test_a_failure_raises_a_git_error(tmp_path: Path) -> None:
     with pytest.raises(GitError):
         snapshot_tree(Git(tmp_path / "missing"))
+
+
+def test_outside_any_repository_raises_not_a_repository(outside_any_repository: Path) -> None:
+    with pytest.raises(NotARepositoryError):
+        snapshot_tree(Git(outside_any_repository))
+
+
+def test_a_bare_repository_raises_a_git_error(repo: Git, tmp_path: Path) -> None:
+    repo.run("clone", "--quiet", "--bare", repo.directory, str(tmp_path / "bare.git"))
+
+    with pytest.raises(GitError, match="must be run in a work tree") as raised:
+        snapshot_tree(Git(tmp_path / "bare.git"))
+    assert type(raised.value) is GitError
+
+
+class TimeoutsGit(Git):
+    """A Git that keeps each process's timeout."""
+
+    def __init__(self, directory: str) -> None:
+        super().__init__(directory)
+        self.timeouts: list[Timeout] = []
+
+    def process(
+        self,
+        *args: Arg,
+        capture_output: bool = False,
+        input: bytes | None = None,
+        stdout: int | IO[bytes] | IO[str] | None = None,
+        env: Mapping[str, EnvValue] | None = None,
+        timeout: Timeout = CLIENT_TIMEOUT,
+    ) -> subprocess.CompletedProcess[bytes]:
+        self.timeouts.append(timeout)
+        return super().process(
+            *args, capture_output=capture_output, input=input, stdout=stdout, env=env,
+            timeout=timeout,
+        )  # fmt: skip
+
+
+def test_each_process_gets_the_timeout(repo: Git) -> None:
+    git = TimeoutsGit(repo.directory)
+    _write(git, "a", "changed\n")
+
+    snapshot_tree(git, timeout=7)
+
+    assert git.timeouts == [7, 7, 7]
 
 
 def test_fake_git_responds_to_the_three_commands() -> None:
@@ -226,6 +312,16 @@ def test_add_update_of_paths_stages_only_theirs(repo: Git) -> None:
     add(repo, ["b"], update=True)
 
     assert _entries(repo) == {("a", ".", "M"), ("b", "M", ".")}
+
+
+def test_add_all_of_paths_stages_only_theirs_new_files_too(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    _write(repo, "dir/new", "new\n")
+    _write(repo, "other", "other\n")
+
+    add(repo, ["dir"], all=True)
+
+    assert _entries(repo) == {("a", ".", "M"), ("dir/new", "A", "."), ("other", "?", "?")}
 
 
 def test_add_all_stages_new_files_too_but_not_ignored_ones(repo: Git) -> None:

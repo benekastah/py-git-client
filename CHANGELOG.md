@@ -168,11 +168,12 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   stash` records it (in a temporary index copied from the real one) and returns its id, and
   `add(git, paths, update=False, all=False, intent_to_add=False)` is `git add` for many paths
   (each literal, from the top) in one process.
-  They replace what git-recommit does with `GIT_INDEX_FILE` and `git add` in
-  `worktree_commit` (`git_recommit/revisions.py:148`) and `git add --intent-to-add` after
-  `update-ref` (`git_recommit/session.py:532`). Its session's index (`read-tree`,
-  `update-index --index-info`, `write-tree` for each new commit) isn't covered:
-  `write_trees` builds those trees without an index.
+  A tool that writes a tree of the worktree through its own `GIT_INDEX_FILE` and `git add`
+  can call `snapshot_tree` instead (git-recommit's `worktree_commit`), and one that runs `git
+  add` through the raw runners, `add` (git-recommit's `git add --intent-to-add`).
+  git-recommit's session index (`read-tree`, `update-index --index-info`, `write-tree` for
+  each new commit) isn't covered: `write_trees` builds those trees without an index.
+- `git_paths` takes a `timeout`, each of its git processes'.
 - Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
   README's "Operations in progress" has a table of what each says of each stopped state).
   `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,

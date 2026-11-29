@@ -103,7 +103,9 @@ the shape of the code or a rule here changes.
   decides: no walking objects, refs or worktrees, no reading or editing files in a git
   directory, no parsing git config, no ported algorithms or rules (merge-base, config
   syntax, ref names, ...). Using libgit2 where it's equivalent isn't reimplementing; code of
-  ours that does any of those still is. Before adding a function, ask which git command
+  ours that does any of those still is. The one exception, by the maintainer's choice:
+  `snapshot_tree` copies the index file, unread, as a temporary index (`GIT_INDEX_FILE`),
+  which only git reads and writes, so git keeps its stat cache. Before adding a function, ask which git command
   answers it.
 - **No raw subprocess access for library users: typed functions for every operation.**
   Functions take typed arguments and keyword switches; callers never pass command-line syntax
