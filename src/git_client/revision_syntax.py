@@ -91,18 +91,21 @@ def parse_revisions(texts: str | Sequence[str]) -> Revisions:
     one of a walk's forms, as `git rev-list` takes them on its command line: `<a>..<b>` (b,
     excluding a), `<a>...<b>` (a `SymmetricDifference`), either side left out for HEAD,
     `^<rev>` (an exclude), `<rev>^@` (`AllParents`; `^<rev>^@` excludes them). Raises
-    ValueError naming the form for `<rev>^!` and `<rev>^-`, which aren't supported, and as
-    `parse_revision` does; and as `Revisions` does (e.g. for no include). For its other
-    options, give `Revisions(walk.include, walk.exclude, ...)`."""
+    ValueError naming the form for `<rev>^!` and `<rev>^-`, which aren't supported, for a
+    path (`<rev>:<path>`, `:<path>`: a blob or tree, no commit, whatever the path ends with),
+    for `..` or `...` alone, and as `parse_revision` does; and as `Revisions` does (e.g. for
+    no include). For its other options, give `Revisions(walk.include, walk.exclude, ...)`."""
     include: list[WalkRev] = []
     exclude: list[Rev | AllParents] = []
     for text in [texts] if isinstance(texts, str) else texts:
-        if text.endswith("^!") or re.search(r"\^-[0-9]*$", text):
+        head = _before_path(text)  # after it, a path's, which git reads as one
+        if head.endswith("^!") or re.search(r"\^-[0-9]*$", head):
             raise ValueError(f"{text!r}: ^! and ^- aren't supported: give their ranges")
         if text.startswith("^"):
             exclude.append(_walk_item(text[1:]))
             continue
-        head = _before_path(text)
+        if text in ("..", "..."):
+            raise ValueError(f"{text!r}: a range with no revision on either side")
         if (at := head.find("...")) >= 0:
             a, b = text[:at], text[at + 3 :]
             include.append(SymmetricDifference(_side(a), _side(b)))
@@ -122,17 +125,30 @@ def _count(rest: str) -> tuple[int, str]:
 
 
 def _walk_item(text: str) -> Rev | AllParents:
-    """One revision, or `<rev>^@`'s AllParents."""
-    return AllParents(parse_revision(text[:-2])) if text.endswith("^@") else parse_revision(text)
+    """One revision, or `<rev>^@`'s AllParents (not in a path, which takes it in)."""
+    if _before_path(text) == text and text.endswith("^@"):
+        return AllParents(_commit(text[:-2]))
+    return _commit(text)
 
 
 def _side(text: str) -> Rev:
     """A side of a range: HEAD if left out."""
-    return Name("HEAD") if not text else parse_revision(text)
+    return Name("HEAD") if not text else _commit(text)
+
+
+def _commit(text: str) -> Rev:
+    """The revision `text` is, for a walk: ValueError for a path, which names no commit."""
+    rev = parse_revision(text)
+    if isinstance(rev, TreePath | IndexPath):
+        # ValueError, not TypeError: what's wrong is the text the caller gave, as for the rest.
+        why = f"{text!r} is a path, which names no commit, so no walk takes it"
+        raise ValueError(why)  # noqa: TRY004
+    return rev
 
 
 def _before_path(text: str) -> str:
-    """`text` up to where a path (`:<path>`) would start, in which ".." is part of the path."""
+    """`text` up to where a path (`:<path>`) would start: in a path, ".." and every operator
+    are the path's."""
     return "" if text.startswith(":") else text.partition(":")[0]
 
 

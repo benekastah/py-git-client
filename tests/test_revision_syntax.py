@@ -120,6 +120,14 @@ def test_the_current_branchs_upstream_and_push(revs: Git, text: str) -> None:
         (":a", IndexPath("a")),
         (":2:a", IndexPath("a", 2)),
         ("refs/heads/a@b", "refs/heads/a@b"),  # "@" not before "{" is a name's
+        ("a@b~1", Ancestor("a@b", 1)),
+        ("br{x^", Parent("br{x")),  # "{" not after "@" or "^" is a name's
+        # A path runs to the end, whatever it holds: "..", "^@", "^!", "^-".
+        ("main:x..y", TreePath("main", "x..y")),
+        (":x..y", IndexPath("x..y")),
+        ("main:w^@", TreePath("main", "w^@")),
+        ("main:v^!", TreePath("main", "v^!")),
+        ("main:x^-", TreePath("main", "x^-")),
     ],
 )
 def test_each_form_is_its_object(text: str, parsed: object) -> None:
@@ -193,6 +201,22 @@ def test_parse_revision_names_what_it_doesnt_read(text: str, names: str) -> None
 @pytest.mark.parametrize("text", ["main^!", "main^-", "main^-2", "a^{/x}..b"])
 def test_parse_revisions_refuses_what_it_doesnt_read(text: str) -> None:
     with pytest.raises(ValueError, match="aren't supported|message search"):
+        parse_revisions(text)
+
+
+# A path names a blob or tree, no commit, so a walk takes none: ValueError, as for the rest
+# parse_revisions doesn't read, however the path ends (it's git's path, not syntax).
+@pytest.mark.parametrize(
+    "text", ["main:a", "main:a^@", "^main:a^@", "main:x..y^@", "a..main:x", "main:v^!", ":a"]
+)
+def test_parse_revisions_refuses_a_path(text: str) -> None:
+    with pytest.raises(ValueError, match="names no commit"):
+        parse_revisions(text)
+
+
+@pytest.mark.parametrize("text", ["..", "..."])
+def test_parse_revisions_refuses_a_range_of_nothing(text: str) -> None:
+    with pytest.raises(ValueError, match="no revision on either side"):
         parse_revisions(text)
 
 
