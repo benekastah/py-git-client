@@ -293,11 +293,13 @@ the shape of the code or a rule here changes.
 - **A function raises if git fails.** A `GitError` (the subclass git's message names), or
   `NoAnswerError` for a timeout or a process that didn't start; so a function that returns
   None succeeded. Where git's exit status answers a yes/no question (`merge_base(
-  is_ancestor=...)`, `check_ref_format`), it returns a bool; where git reports success per
-  item (`branch(delete=...)`, `fetch`, `push`'s per-ref results), it returns a result that
-  says which; where the failure is the answer (`hook_run`, a hook's refusal), it returns it.
-  Writes return what they did, read from the repository afterwards, never git's printed
-  text (step 3c of `docs/in_progress.md`).
+  is_ancestor=...)`, `check_ref_format`), it returns a bool; where git goes on past an item
+  it fails, reporting each (`branch(delete=...)`, whose `DeletedBranches` says which it deleted,
+  and why not the rest), it returns a result that says which; where the failure is
+  the answer (`hook_run`, a hook's refusal), it returns it. `push` and `fetch` raise when git
+  fails, a rejected ref too, the report on the error (`PushRejectedError.result`,
+  `FetchRejectedError.result`), so a result they return is of a success. Writes return what
+  they did, read from the repository afterwards, never git's printed text.
 - **Errors are the library's own**, never subprocess's: which `GitError` a failure raises is
   read from git's message (in English: commands whose output is read run with
   `GIT_TEXTDOMAINDIR` naming no directory, which leaves the user's locale to what git runs),

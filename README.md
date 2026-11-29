@@ -929,7 +929,9 @@ stderr does).
 ### Remotes
 
 `fetch` fetches from one remote or several with one `git fetch`, and reads what it did to
-each ref, even when some failed:
+each ref. It raises when git fails: `FetchRejectedError` where git rejected a ref (e.g. not a
+fast-forward, without `force`), with git's report, the refs it updated included, as its
+`result`, and otherwise the `GitError` git's message names (e.g. `RemoteError`):
 
 ```python
 git = Git("path/to/repo")
@@ -945,7 +947,6 @@ result = fetch(
     prune=True,  # delete remote-tracking refs origin no longer has
     tags=False,  # no tags (True: every tag; None, the default: as the config says)
 )  # also write_fetch_head=False
-result.returncode  # 1 if a ref was rejected, the others fetched; 128 if nothing was
 for ref in result.refs or ():  # None before git 2.41
     ref.ref, ref.status  # e.g. "refs/heads/a", FetchStatus.FORCED; "FETCH_HEAD", NEW
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
@@ -959,8 +960,12 @@ An empty remote name raises ValueError (git would fetch the default remote):
 
 ```python
 git = Git("path/to/repo")
-result = fetch(git, ["origin", "upstream"], prune=True)  # remote names or groups only
-result.returncode  # 1 if one of them couldn't be fetched (stderr says why), the others were
+try:
+    result = fetch(git, ["origin", "upstream"], prune=True)  # remote names or groups only
+except FetchRejectedError as error:
+    error.result.refs  # each ref git reported: the rejected ones, and those it updated
+except RemoteError as error:
+    error.stderr  # why one couldn't be fetched (the others were, where git went on)
 ```
 
 A `FetchRefspec` whose source is empty, starts with `+` or `^`, or holds a `:`, or whose
@@ -982,13 +987,13 @@ older git's goes to `stderr`.
 ```python
 git = Git("path/to/repo")
 result = fetch(git, ["origin", "upstream"], prune=True, inherit_output=True)
-result.returncode  # all it says: stdout, stderr and refs are None, git printed them
+result.refs  # None: stdout, stderr and refs are git's to print
 ```
 
 It runs once, without `--porcelain`, whose refusal by a git older than 2.41 would reach the
 user, and fetches several remotes as many at once as `fetch.parallel` says, so a `FakeGit` test
-responds to `["fetch", "--no-recurse-submodules"]`. Neither `fetch` nor `push` raises when git
-fails, with `inherit_output` or without: `returncode` says.
+responds to `["fetch", "--no-recurse-submodules"]`. A failure, a rejection too, raises a plain
+`GitError` (its `stderr` "", git's message having gone to the user).
 
 `fetch` fetches no submodules, on any git: git takes no `--recurse-submodules` with
 `--porcelain`, so it ignores `fetch.recurseSubmodules` (whose default fetches the submodule
@@ -1687,6 +1692,7 @@ said and raises a subclass:
 | `ConfigLockedError` | Another process has the config file locked. `Git.write_configs` retries when Git gives `File exists` as the reason. |
 | `MissingObjectError` | A partial clone lacks an object git needs, and couldn't fetch it. The promisor remote couldn't be reached or lacks it (its `stderr` says why): where that raised `RemoteError` before, so catch both. From git 2.39: older git doesn't say which object it couldn't fetch, so its failure raises what it says instead (e.g. `RemoteError`). |
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
+| `FetchRejectedError` | `fetch` had one or more refs rejected, e.g. not a fast-forward without `force`: its `result` is the `FetchResult`, the refs git updated included (git 2.41 and newer, and not with `inherit_output`; elsewhere a plain `GitError`). |
 | `PushRejectedError` | `push` had one or more updates rejected (or, with `dry_run`, would have), e.g. not a fast-forward: its `result` is the `PushResult`, the updates git made included. |
 | `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |

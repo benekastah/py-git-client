@@ -943,9 +943,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   goes to `stderr`). With `inherit_output`, git's input and output are the tool's (stdout to
   `stdout`, if given), as `passthrough` gives them: it runs once without `--porcelain` (whose
   refusal by an older git would reach the user), its `stdout`, `stderr` and `refs` None, so
-  `FetchResult.stdout` and `stderr` are `str | None`. It never raises for git's failure:
-  `returncode` says (1 for a rejected ref, or a remote among several that couldn't be fetched, the
-  others fetched). git-stack can replace `fetch --quiet --no-write-fetch-head <remote> <refspecs>`
+  `FetchResult.stdout` and `stderr` are `str | None`. It raises when git fails, as `push`
+  does: `FetchRejectedError` (a `GitError`) for a rejected ref, its `result` the `FetchResult`
+  with every ref git reported, and otherwise the `GitError` git's message names (e.g.
+  `RemoteError` for a remote among several that couldn't be fetched, the others fetched); with
+  `inherit_output`, or before git 2.41, a plain `GitError`. git-stack can replace `fetch --quiet --no-write-fetch-head <remote> <refspecs>`
   (`git_stack/stack.py:3039`, `git_stack/adapters/github.py:580`) and `passthrough("fetch",
   "--prune", remote)` (`git_stack/git.py:1223`, with `inherit_output=True`); move-forward, `fetch
   --quiet <remote>` and `fetch --quiet . <commit>:refs/heads/<branch>`

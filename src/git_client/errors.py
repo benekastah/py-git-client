@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast
 
 if TYPE_CHECKING:
     from git_client.pushing import PushResult
+    from git_client.remotes import FetchResult
 
 # How much of a command line a GitError's message shows: a long one (thousands of paths, say)
 # would bury what git said.
@@ -205,6 +206,29 @@ class PushRejectedError(GitError):
         stdout: str = "",
         *,
         result: PushResult | None = None,
+    ) -> None:
+        super().__init__(args, returncode, stderr, stdout)
+        # None only as __reduce__ rebuilds one, whose __dict__ then restores it.
+        if result is not None:
+            self.result = result
+
+
+class FetchRejectedError(GitError):
+    """git rejected one or more of a `fetch`'s ref updates (e.g. not a fast-forward, without
+    `force`), and fetched the rest. `result` is what it reported (a FetchResult), so a tool
+    sees which refs it updated too. Only where git reports each ref (`--porcelain`, git 2.41,
+    and not with `inherit_output`): elsewhere a rejection raises a plain GitError."""
+
+    result: FetchResult
+
+    def __init__(
+        self,
+        args: Sequence[str | bytes],
+        returncode: int | None,
+        stderr: str,
+        stdout: str = "",
+        *,
+        result: FetchResult | None = None,
     ) -> None:
         super().__init__(args, returncode, stderr, stdout)
         # None only as __reduce__ rebuilds one, whose __dict__ then restores it.
