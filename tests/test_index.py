@@ -238,7 +238,7 @@ class TimeoutsGit(Git):
         super().__init__(directory)
         self.timeouts: list[Timeout] = []
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -248,7 +248,7 @@ class TimeoutsGit(Git):
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> subprocess.CompletedProcess[bytes]:
         self.timeouts.append(timeout)
-        return super().process(
+        return super()._process(
             *args, capture_output=capture_output, input=input, stdout=stdout, env=env,
             timeout=timeout,
         )  # fmt: skip

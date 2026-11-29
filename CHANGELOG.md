@@ -508,6 +508,22 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     argument) is read with `parse_revision` or `parse_revisions`, as above, and its objects
     (or the ids they resolve to) go to the typed functions. git-stack's own `is_branch_name`
     (`git.py:123`) need not change.
+- Every process a client starts (its typed reads', writes', `CatFile`'s and
+  `ref_transaction`'s, and its raw runners') starts in its private `_process` or `_popen`,
+  no longer in `Git.process` or `Git.popen`, which are left for the raw commands a tool runs
+  itself: an override or patch of `process` or `popen` no longer sees the library's own
+  processes. To count or time them, give the client a `PerformanceRecorder`, or in tests use
+  the testing plugin's `git_calls` fixture, which sees every process, a `ReadOnlyGit`'s too.
+  The tools' tests that patch `Git.process` change so: git-stack's `git_calls` fixture
+  (`tests/conftest.py:211`) gives way to the plugin's (which it overrides), and
+  `tests/operations.py:127` (recording each git with its `-C` directory) and
+  `tests/test_git.py:31` record with the plugin's `git_calls` too (the directory isn't in a
+  `GitCall`: the tests that need it patch `Git._process`, private, which takes and returns
+  what `process` did); `tests/test_branch_names.py:34`, which checks each process's stderr
+  for ambiguity warnings, and move-forward's `_hangs` (`tests/plugins/test_git_local.py:450`),
+  which makes one command raise `GitTimeoutError`, patch `Git._process`. A `FakeGit` stands
+  in for `_process` and `_popen` too: a faked subclass's own `process` no longer runs for the
+  library's commands.
 
 ### Added
 

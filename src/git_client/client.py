@@ -616,10 +616,10 @@ def read_process(
     env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run one of the library's reads, a command it fixes, through `git`: the way every typed
-    read (e.g. `for_each_ref`, `config_list`, `rev_parse`) starts a process. A Git's goes through
-    its own `process`, which a subclass may override; a ReadOnlyGit offers no such method. `env` is
-    added to the client's environment, as Git.process adds it."""
+    """Run one of the library's reads, a command it fixes, through `git`'s `_process`: the
+    way every typed read (e.g. `for_each_ref`, `config_list`, `rev_parse`) starts a process. A
+    Git's `_process` runs it as git_process does, and a ReadOnlyGit's with its variables and
+    `-c` (see ReadOnlyGit). `env` is added to the client's environment."""
     return git._process(  # pyright: ignore[reportPrivateUsage]
         *args, capture_output=capture_output, input=input, stdout=stdout, env=env, timeout=timeout
     )
@@ -628,8 +628,8 @@ def read_process(
 def read_popen(
     git: ReadOnlyGit, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
 ) -> subprocess.Popen[bytes]:
-    """Start one of the library's long-lived reads (CatFile's) through `git`, as read_process
-    runs the others: a Git's through its own `popen`."""
+    """Start one of the library's long-lived reads (CatFile's) through `git`'s `_popen`, as
+    read_process runs the others."""
     return git._popen(*args, stderr=stderr)  # pyright: ignore[reportPrivateUsage]
 
 
@@ -640,8 +640,8 @@ def read_output(
     env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> bytes:
-    """What one of the library's reads printed, as Git.run_bytes gives it, run as read_process
-    runs it."""
+    """What one of the library's reads printed, as git_run_bytes gives it, run as
+    read_process runs it."""
     result = read_process(git, *args, capture_output=True, input=input, env=env, timeout=timeout)
     return stdout_of(args, result)
 
@@ -1223,7 +1223,7 @@ class ReadOnlyGit:
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> subprocess.CompletedProcess[bytes]:
-        """Run one of the library's reads (see read_process), as Git.process runs a command,
+        """Run one of the library's reads (see read_process), as Git._process runs a command,
         with ReadOnlyGit's environment and `-c` (see the class)."""
         command = args if args[0] == "config" else (*_NO_FSMONITOR, *args)
         return start_process(
@@ -1240,8 +1240,8 @@ class ReadOnlyGit:
     def _popen(
         self, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
     ) -> subprocess.Popen[bytes]:
-        """Start one of the library's long-lived reads (see read_popen), as Git.popen starts a
-        command, with ReadOnlyGit's environment and `-c` (see the class)."""
+        """Start one of the library's long-lived reads (see read_popen), as Git._popen starts
+        a command, with ReadOnlyGit's environment and `-c` (see the class)."""
         return start_popen(
             self,
             args,
@@ -1257,16 +1257,16 @@ class Git(ReadOnlyGit):
     `process` and `popen`) and writes, and without the variables and `-c` a ReadOnlyGit gives
     git. How it finds git, and stops one past its timeout, is ReadOnlyGit's (see there).
 
-    Every process it starts, its reads' too (`rev_parse`, `for_each_ref`, `config_list`, `CatFile`,
-    ...), starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
-    each) sees them all; but not those of the ReadOnlyGit its `read_only()` gives, a client of
-    its own. Reads libgit2 answers in-process (see `backend`) start no process for it to see:
-    give it Backend.GIT for that."""
+    Every process it starts, its reads' too (`rev_parse`, `for_each_ref`, `config_list`,
+    `CatFile`, ...), its writes' and its runners', starts through its private `_process` or
+    `_popen`, which FakeGit overrides; but not those of the ReadOnlyGit its `read_only()`
+    gives, a client of its own. Reads libgit2 answers in-process (see `backend`) start no
+    process. A tool times them with a PerformanceRecorder."""
 
     def read_only(self) -> ReadOnlyGit:
         """A new ReadOnlyGit with this client's current settings (its backend too), cache and
         recorder. Its processes start through its own launch path, not through overrides of
-        this client's `process` and `popen`."""
+        this client's `_process` and `_popen`."""
         reader = ReadOnlyGit(
             self.directory,
             program=self.program,
@@ -1280,32 +1280,6 @@ class Git(ReadOnlyGit):
         )
         reader._share_settings(self)
         return reader
-
-    def _process(
-        self,
-        *args: Arg,
-        capture_output: bool = False,
-        input: bytes | None = None,
-        stdout: int | IO[bytes] | IO[str] | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> subprocess.CompletedProcess[bytes]:
-        """One of the library's reads, through `process`, which a subclass may override."""
-        return self.process(
-            *args,
-            capture_output=capture_output,
-            input=input,
-            stdout=stdout,
-            env=env,
-            timeout=timeout,
-        )
-
-    def _popen(
-        self, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
-    ) -> subprocess.Popen[bytes]:
-        """One of the library's long-lived reads, through `popen`, which a subclass may
-        override."""
-        return self.popen(*args, stderr=stderr)
 
     def command(self, *args: Arg) -> list[str] | list[bytes]:
         """git's command line. On Windows, as str, as the OS keeps it. Elsewhere, as bytes:
@@ -1330,7 +1304,7 @@ class Git(ReadOnlyGit):
         kept, for the next command given the same, until os.environ changes."""
         return environment_for(self, env, english=english, read_only=False)
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -1339,23 +1313,9 @@ class Git(ReadOnlyGit):
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> subprocess.CompletedProcess[bytes]:
-        """Run git and return the finished process, whatever its exit status. Raises
-        GitTimeoutError if it runs past its timeout (see Git). With `capture_output`, its
-        stderr is captured, and its stdout too unless `stdout` says where it goes (e.g.
-        subprocess.DEVNULL); git's messages are then in English whatever the user's language,
-        while what git runs (hooks, filters, credential helpers, gpg, ssh) keeps the user's
-        locale (see `environment`). git's own pattern matching then follows the user's
-        LC_CTYPE from git 2.39 (`log --grep`, `--author`, `-G`, `-i`, `git grep`), and C's
-        before, and `-P` patterns are UTF-8 on every version. Otherwise its output is the
-        user's to read, in theirs. Raises NotStartedError, starting nothing, once `stopping`
-        says so. Every git process the client starts but `popen`'s, its reads' too, starts
-        here, so a subclass can override this to change how each runs, calling
-        `super().process`.
-
-        git reads `input`, if given; else, with `capture_output`, nothing (as from
-        /dev/null), so a command that reads stdin when given no input (e.g. `shortlog` with no
-        revision) neither waits on the tool's stdin nor takes it; without, the tool's stdin, as
-        from a shell."""
+        """Run git (see git_process): every process the client starts but a long-lived one,
+        its reads' too, starts here, so a subclass that overrides it (FakeGit) sees them all,
+        calling `super()._process`."""
         return start_process(
             self,
             args,
@@ -1367,22 +1327,48 @@ class Git(ReadOnlyGit):
             timeout=timeout,
         )
 
+    def _popen(
+        self,
+        *args: Arg,
+        env: Mapping[str, EnvValue] | None = None,
+        stderr: int | IO[bytes] = subprocess.DEVNULL,
+    ) -> subprocess.Popen[bytes]:
+        """Start a long-lived git (see git_popen): every one the client starts, its reads'
+        too (CatFile's), starts here. A subclass that overrides it must take `stderr` and pass
+        it on to `super()._popen`: CatFile reads git's reasons there."""
+        return start_popen(
+            self, args, self.command(*args), self.environment(env, english=True), stderr
+        )
+
+    def process(
+        self,
+        *args: Arg,
+        capture_output: bool = False,
+        input: bytes | None = None,
+        stdout: int | IO[bytes] | IO[str] | None = None,
+        env: Mapping[str, EnvValue] | None = None,
+        timeout: Timeout = CLIENT_TIMEOUT,
+    ) -> subprocess.CompletedProcess[bytes]:
+        """Run git and return the finished process, whatever its exit status (see
+        git_process)."""
+        return git_process(
+            self,
+            *args,
+            capture_output=capture_output,
+            input=input,
+            stdout=stdout,
+            env=env,
+            timeout=timeout,
+        )
+
     def popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        """Start git with pipes for its stdin and stdout, for a process that answers requests
-        until its stdin closes (e.g. `cat-file --batch`). Its stderr goes nowhere, or to
-        `stderr`: a file, say, not a pipe, which nothing would read until it filled and git
-        stopped. It has no timeout, and its messages are in English (see `process`). Raises
-        NotStartedError, starting nothing, once `stopping` says so. A subclass that overrides
-        it must take `stderr` and pass it on to `super().popen`: CatFile reads git's reasons
-        there."""
-        return start_popen(
-            self, args, self.command(*args), self.environment(env, english=True), stderr
-        )
+        """Start git with pipes for its stdin and stdout (see git_popen)."""
+        return git_popen(self, *args, env=env, stderr=stderr)
 
     def run_bytes(
         self,
@@ -1391,11 +1377,8 @@ class Git(ReadOnlyGit):
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> bytes:
-        """Run git and return its stdout as it is (e.g. a file's content, or a patch).
-        Raises GitError if it fails: a subclass (e.g. UnknownRevisionError) for a failure the
-        library knows from what git said."""
-        result = self.process(*args, capture_output=True, input=input, env=env, timeout=timeout)
-        return stdout_of(args, result)
+        """Run git and return its stdout as it is (see git_run_bytes)."""
+        return git_run_bytes(self, *args, input=input, env=env, timeout=timeout)
 
     def run(
         self,
@@ -1405,18 +1388,8 @@ class Git(ReadOnlyGit):
         timeout: Timeout = CLIENT_TIMEOUT,
         strip: bool = True,
     ) -> str:
-        """Run git and return its stdout as text (see decode), stripped of ASCII space and
-        newlines (" \\t\\r\\n") at both ends, not of other characters a name can end in (e.g.
-        U+2028), unless `strip` is False: then as git wrote it, for output whose edges matter
-        (e.g. `status --porcelain`'s " M file", or a name that starts or ends with a space).
-        Raises GitError if it fails, as `run_bytes` does.
-
-        Input and output pass as bytes, so line endings stay as they are: text mode would
-        write each \\n as \\r\\n on Windows.
-        """
-        encoded = None if input is None else encode(input)
-        output = decode(self.run_bytes(*args, input=encoded, env=env, timeout=timeout))
-        return output.strip(" \t\r\n") if strip else output
+        """Run git and return its stdout as text (see git_run)."""
+        return git_run(self, *args, input=input, env=env, timeout=timeout, strip=strip)
 
     def ok(
         self,
@@ -1424,18 +1397,8 @@ class Git(ReadOnlyGit):
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> bool:
-        """Run a git command whose exit status is a yes-or-no answer, discarding its output:
-        True for 0, False for 1, which is git's no (e.g. `merge-base --is-ancestor`, `diff
-        --quiet`, `merge-tree`'s conflicts, `config --get` of a key that isn't set). Raises
-        GitError for any other exit status, as `run` does (e.g. UnknownRevisionError for a
-        revision that names nothing), and GitTimeoutError if it runs past its timeout. Where
-        any failure means no, use `succeeds`."""
-        result = self.process(
-            *args, capture_output=True, stdout=subprocess.DEVNULL, env=env, timeout=timeout
-        )
-        if result.returncode not in (0, 1):
-            raise error_from(args, result)
-        return result.returncode == 0
+        """Run a git command whose exit status is a yes-or-no answer (see git_ok)."""
+        return git_ok(self, *args, env=env, timeout=timeout)
 
     def succeeds(
         self,
@@ -1443,16 +1406,9 @@ class Git(ReadOnlyGit):
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> bool:
-        """Run git, discarding its output, and say whether it succeeded: True for exit status
-        0, False for any other (e.g. a revision that names nothing, or no repository). For a
-        check where any failure of git's means no; where 1 is git's no and anything else a
-        failure to report, use `ok`. It still raises when git gives no answer: GitTimeoutError
-        past its timeout, NotStartedError once `stopping` says so, and an OSError if git can't
-        be started."""
-        result = self.process(
-            *args, capture_output=True, stdout=subprocess.DEVNULL, env=env, timeout=timeout
-        )
-        return result.returncode == 0
+        """Run git, discarding its output, and say whether it succeeded (see
+        git_succeeds)."""
+        return git_succeeds(self, *args, env=env, timeout=timeout)
 
     def passthrough(
         self,
@@ -1461,10 +1417,9 @@ class Git(ReadOnlyGit):
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> bool:
-        """Run git with its input and output ours (stdout to `stdout`, if given, e.g. stderr
-        when ours is for JSON), and say whether it succeeded. Raises GitTimeoutError, rather
-        than say no, if it runs past its timeout."""
-        return self.process(*args, stdout=stdout, env=env, timeout=timeout).returncode == 0
+        """Run git with its input and output ours, and say whether it succeeded (see
+        git_passthrough)."""
+        return git_passthrough(self, *args, stdout=stdout, env=env, timeout=timeout)
 
     def write_configs(
         self,
@@ -1521,7 +1476,7 @@ class Git(ReadOnlyGit):
         delay = 0.01
         while True:
             try:
-                self.run("config", *args)
+                git_run(self, "config", *args)
                 return
             except ConfigLockedError:
                 remaining = deadline - time.monotonic()
@@ -1555,3 +1510,137 @@ class Git(ReadOnlyGit):
                 return ConfigResult.SEVERAL_VALUES
             return ConfigResult.NOT_FOUND
         return ConfigResult.CHANGED
+
+
+def git_process(
+    git: Git,
+    *args: Arg,
+    capture_output: bool = False,
+    input: bytes | None = None,
+    stdout: int | IO[bytes] | IO[str] | None = None,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run git through `git` (its `_process`, which FakeGit overrides) and return the finished
+    process, whatever its exit status: the private runner of the library's own writes, and
+    of a read it fixes that takes a Git. Raises GitTimeoutError if it runs past its timeout
+    (see ReadOnlyGit). With `capture_output`, its stderr is captured, and its stdout too
+    unless `stdout` says where it goes (e.g. subprocess.DEVNULL); git's messages are then in
+    English whatever the user's language, while what git runs (hooks, filters, credential
+    helpers, gpg, ssh) keeps the user's locale (see Git.environment). git's own pattern
+    matching then follows the user's LC_CTYPE from git 2.39 (`log --grep`, `--author`, `-G`,
+    `-i`, `git grep`), and C's before, and `-P` patterns are UTF-8 on every version.
+    Otherwise its output is the user's to read, in theirs. Raises NotStartedError, starting
+    nothing, once `stopping` says so.
+
+    git reads `input`, if given; else, with `capture_output`, nothing (as from /dev/null), so
+    a command that reads stdin when given no input (e.g. `shortlog` with no revision) neither
+    waits on the tool's stdin nor takes it; without, the tool's stdin, as from a shell."""
+    return read_process(
+        git,
+        *args,
+        capture_output=capture_output,
+        input=input,
+        stdout=stdout,
+        env=env,
+        timeout=timeout,
+    )
+
+
+def git_popen(
+    git: Git,
+    *args: Arg,
+    env: Mapping[str, EnvValue] | None = None,
+    stderr: int | IO[bytes] = subprocess.DEVNULL,
+) -> subprocess.Popen[bytes]:
+    """Start git through `git` (its `_popen`) with pipes for its stdin and stdout, for a
+    process that answers requests until its stdin closes (e.g. `update-ref --stdin`). Its
+    stderr goes nowhere, or to `stderr`: a file, say, not a pipe, which nothing would read
+    until it filled and git stopped. It has no timeout, and its messages are in English (see
+    git_process). Raises NotStartedError, starting nothing, once `stopping` says so."""
+    return git._popen(*args, env=env, stderr=stderr)  # pyright: ignore[reportPrivateUsage]
+
+
+def git_run_bytes(
+    git: Git,
+    *args: Arg,
+    input: bytes | None = None,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> bytes:
+    """Run git and return its stdout as it is (e.g. a file's content, or a patch). Raises
+    GitError if it fails: a subclass (e.g. UnknownRevisionError) for a failure the library
+    knows from what git said."""
+    result = git_process(git, *args, capture_output=True, input=input, env=env, timeout=timeout)
+    return stdout_of(args, result)
+
+
+def git_run(
+    git: Git,
+    *args: Arg,
+    input: str | None = None,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+    strip: bool = True,
+) -> str:
+    """Run git and return its stdout as text (see decode), stripped of ASCII space and
+    newlines (" \\t\\r\\n") at both ends, not of other characters a name can end in (e.g.
+    U+2028), unless `strip` is False: then as git wrote it, for output whose edges matter
+    (e.g. `status --porcelain`'s " M file", or a name that starts or ends with a space).
+    Raises GitError if it fails, as `git_run_bytes` does.
+
+    Input and output pass as bytes, so line endings stay as they are: text mode would write
+    each \\n as \\r\\n on Windows.
+    """
+    encoded = None if input is None else encode(input)
+    output = decode(git_run_bytes(git, *args, input=encoded, env=env, timeout=timeout))
+    return output.strip(" \t\r\n") if strip else output
+
+
+def git_ok(
+    git: Git,
+    *args: Arg,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> bool:
+    """Run a git command whose exit status is a yes-or-no answer, discarding its output: True
+    for 0, False for 1, which is git's no (e.g. `merge-base --is-ancestor`, `diff --quiet`,
+    `config --get` of a key that isn't set). Raises GitError for any other exit status, as
+    `git_run` does (e.g. UnknownRevisionError for a revision that names nothing), and
+    GitTimeoutError if it runs past its timeout. Where any failure means no, use
+    `git_succeeds`."""
+    result = git_process(
+        git, *args, capture_output=True, stdout=subprocess.DEVNULL, env=env, timeout=timeout
+    )
+    if result.returncode not in (0, 1):
+        raise error_from(args, result)
+    return result.returncode == 0
+
+
+def git_succeeds(
+    git: Git,
+    *args: Arg,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> bool:
+    """Run git, discarding its output, and say whether it succeeded: True for exit status 0,
+    False for any other (e.g. a revision that names nothing, or no repository). It still
+    raises when git gives no answer: GitTimeoutError past its timeout, NotStartedError once
+    `stopping` says so, and an OSError if git can't be started."""
+    result = git_process(
+        git, *args, capture_output=True, stdout=subprocess.DEVNULL, env=env, timeout=timeout
+    )
+    return result.returncode == 0
+
+
+def git_passthrough(
+    git: Git,
+    *args: Arg,
+    stdout: int | IO[bytes] | IO[str] | None = None,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> bool:
+    """Run git with its input and output ours (stdout to `stdout`, if given, e.g. stderr when
+    ours is for JSON), and say whether it succeeded. Raises GitTimeoutError, rather than say
+    no, if it runs past its timeout."""
+    return git_process(git, *args, stdout=stdout, env=env, timeout=timeout).returncode == 0

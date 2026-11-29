@@ -376,9 +376,9 @@ class Recording(Git):
 
     seen: list[object]
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.seen.append(kwargs.get("timeout"))
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -456,14 +456,22 @@ def test_an_inherited_fetchs_stdout_goes_where_its_told() -> None:
     seen: list[dict[str, Any]] = []
 
     class Recording(FakeGit):
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             seen.append(kwargs)
-            return git.process(*args, **kwargs)
+            return git._process(*args, **kwargs)  # pyright: ignore[reportPrivateUsage]
 
     fetch(Recording(), ["origin"], inherit_output=True, stdout=subprocess.DEVNULL)
 
     # Not captured: git's stdin and stderr are the tool's.
-    assert seen == [{"stdout": subprocess.DEVNULL, "timeout": ANY}]
+    assert seen == [
+        {
+            "capture_output": False,
+            "input": None,
+            "stdout": subprocess.DEVNULL,
+            "env": None,
+            "timeout": ANY,
+        }
+    ]
 
 
 def test_stdout_needs_inherit_output() -> None:

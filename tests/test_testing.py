@@ -2,22 +2,19 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 import pytest
 from conftest import config_value, pushed, rev
 
 import git_client.testing
 from git_client import (
-    CLIENT_TIMEOUT,
     Arg,
     Backend,
     CatFile,
     ConfigAdd,
     ConfigSet,
-    EnvValue,
     Git,
     GitCache,
     GitError,
@@ -25,7 +22,6 @@ from git_client import (
     PushUpdate,
     ReadOnlyGit,
     Revisions,
-    Timeout,
     add,
     commit,
     config_list,
@@ -698,20 +694,20 @@ def test_a_fake_gits_read_only_one_answers_from_its_responses_and_records_in_its
 
 
 class FakeTimedGit(FakeGit):
-    """A faked tool's Git whose `process` and `popen` note each command, as one that times
+    """A faked tool's Git whose `_process` and `_popen` note each command, as one that times
     them would."""
 
     def __init__(self) -> None:
         super().__init__()
         self.timed: list[str] = []
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.timed.append(os.fsdecode(args[0]))
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
-    def popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
+    def _popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
         self.timed.append(os.fsdecode(args[0]))
-        return super().popen(*args, **kwargs)
+        return super()._popen(*args, **kwargs)
 
 
 def test_a_faked_subclass_doesnt_see_its_read_only_ones_reads() -> None:
@@ -799,38 +795,24 @@ def test_fake_git_fails_on_a_command_it_has_no_response_for() -> None:
 
 class StoppingGit(Git):
     """A project's own Git, as move-forward's: its own constructor, which names git through
-    its variable (or the program it's given, None if not), a method of its own, and a
-    `process`, with Git's signature, that refuses once stopped."""
+    its variable (or the program it's given, None if not) and asks its own `stopping`, and a
+    method of its own."""
 
     stopped = False
 
     def __init__(
         self, directory: Path, *, program: str | None = None, timeout: float | None = 5
     ) -> None:
-        super().__init__(directory, program=program, env_var="NO_SUCH_TOOL_GIT", timeout=timeout)
+        super().__init__(
+            directory,
+            program=program,
+            env_var="NO_SUCH_TOOL_GIT",
+            timeout=timeout,
+            stopping=lambda: self.stopped,
+        )
 
     def output(self, *args: str) -> str:
         return self.run(*args)
-
-    def process(
-        self,
-        *args: Arg,
-        capture_output: bool = False,
-        input: bytes | None = None,
-        stdout: int | IO[bytes] | IO[str] | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> subprocess.CompletedProcess[bytes]:
-        if self.stopped:
-            raise RuntimeError("stopped")
-        return super().process(
-            *args,
-            capture_output=capture_output,
-            input=input,
-            stdout=stdout,
-            env=env,
-            timeout=timeout,
-        )
 
 
 class FakeStoppingGit(StoppingGit, FakeGit):
@@ -846,5 +828,5 @@ def test_fake_git_stands_in_for_a_projects_own_git(tmp_path: Path) -> None:
     assert (git.directory, git.timeout) == (str(tmp_path), 5)
     assert git.program == "git"  # not looked for, though the subclass gave None
     git.stopped = True
-    with pytest.raises(RuntimeError, match="stopped"):
+    with pytest.raises(NotStartedError):
         git.output("rev-parse", "HEAD")

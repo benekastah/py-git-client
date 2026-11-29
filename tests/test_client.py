@@ -1371,12 +1371,12 @@ def test_object_id_length_asks_git_once_for_threads_asking_at_once(
         """Takes long enough to answer that the threads all ask before it does, and fails the
         first time."""
 
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             time.sleep(0.05)
             if failures:
                 failures.pop()
                 raise GitError(args, 1, "failed")
-            return super().process(*args, **kwargs)
+            return super()._process(*args, **kwargs)
 
     git = SlowGit(repo.directory, cache=GitCache())
 

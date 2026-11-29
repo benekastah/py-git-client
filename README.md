@@ -1501,10 +1501,10 @@ A tool with a `Git` for the commands that write gives the paths that only read i
 `read_only()`: a `ReadOnlyGit` (not a `Git`) with the client's settings as they are then,
 which shares what git told the client about where things are (`prefix()`, `cdup()`,
 `object_id_length()`, and `rev_parse`'s `git_path`, `git_dir` and `git_common_dir`; see
-"Caching"). A `Git` subclass that overrides `process` and
-`popen` (e.g. to time each) sees every process the client starts, the library's reads' too; but `read_only()` gives a plain
-`ReadOnlyGit`, not of the client's class, whose processes it doesn't see: a tool that times
-every process gives its reads the `Git` itself.
+"Caching"). To time or count every process a client starts, the library's reads' too, give
+it a `PerformanceRecorder` (see "Performance"), which its `read_only()` shares. A subclass's
+override of `process` or `popen` sees only the commands run through them, not the library's
+reads or writes.
 
 ```python
 git = Git("path/to/repo")
@@ -1767,12 +1767,11 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
   For code that only reads, give it the fake's `read_only()`: a `ReadOnlyGit` that answers
   from the fake's responses and records in its `calls`, and offers no public way to run a
-  command of the caller's. As with a real `Git`, your subclass's own `process` (below) doesn't
-  see its reads.
+  command of the caller's.
 
   If your code takes your own subclass of `Git`, fake it with a class that puts yours first,
-  so `FakeGit` stands where `Git` was beneath it: your methods, and your own `process` (which
-  calls `super().process`), run over its fake processes. Your constructor's arguments reach
+  so `FakeGit` stands where `Git` was beneath it: your methods run over its fake processes,
+  which stand in for every process the client would start. Your constructor's arguments reach
   `FakeGit`'s, which are `Git`'s, but it runs `program`, or `"git"` if that's `None`,
   without looking for one (it ignores `env_var`):
 
