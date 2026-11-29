@@ -335,9 +335,11 @@ def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
         for blob in (old, new)
     ]
     diffs.write_configs(
-        ConfigSet("diff.suppressBlankEmpty", "true")
-    )  # " " before a blank line: none
-    diffs.write_configs(ConfigSet("core.quotePath", "false"))  # "café" unquoted
+        # " " before a blank line: none
+        ConfigSet("diff.suppressBlankEmpty", "true"),
+        # "café" unquoted
+        ConfigSet("core.quotePath", "false"),
+    )
 
     [[found]] = patches(diffs, [(trees[0], trees[1])])
 

@@ -332,7 +332,7 @@ def test_cherry_pick_applies_each_commit(repo: Git) -> None:
 def test_cherry_pick_record_origin_adds_the_line(repo: Git) -> None:
     cherry_pick(repo, "c", record_origin=True)
 
-    assert last_body(repo) == (f"(cherry picked from commit {rev(repo, 'c')})")
+    assert last_body(repo) == f"(cherry picked from commit {rev(repo, 'c')})"
 
 
 def test_cherry_pick_ff_fast_forwards(repo: Git) -> None:
@@ -670,8 +670,8 @@ def last_message(git: Git) -> str:
 
 
 def last_body(git: Git) -> str:
-    """HEAD's commit message but its subject and the blank line after it, as git's %b gives it,
-    without the newlines it ends in."""
+    """HEAD's commit message after its first blank line, without the newlines it ends in: its
+    body, for these tests' messages, whose subject is one line."""
     return last_message(git).partition("\n\n")[2]
 
 
@@ -757,8 +757,11 @@ def test_rebase_reads_names_like_options_as_names(repo: Git) -> None:
 
 @pytest.mark.parametrize("abbreviate", ["false", "true"])
 def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None:
-    chained.write_configs(ConfigSet("rebase.abbreviateCommands", abbreviate))
-    chained.write_configs(ConfigSet("rebase.autoSquash", "true"))  # which it doesn't
+    chained.write_configs(
+        ConfigSet("rebase.abbreviateCommands", abbreviate),
+        # Which stop_at turns off (--no-autosquash): the fixup below stays where it is.
+        ConfigSet("rebase.autoSquash", "true"),
+    )
     switch(chained, "y", quiet=True)
     commit(chained, "fixup! x", quiet=True, allow_empty=True)
     x = rev(chained, "x")

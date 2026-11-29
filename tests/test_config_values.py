@@ -60,8 +60,10 @@ def test_config_values_reads_a_key_with_no_value_as_git_does(repo: Git) -> None:
 
 
 def test_config_values_finds_keys_only_as_git_prints_them(repo: Git) -> None:
-    repo.write_configs(ConfigSet("Commit.gpgSign", "true"))
-    repo.write_configs(ConfigSet("branch.Topic.remote", "origin"))
+    repo.write_configs(
+        ConfigSet("Commit.gpgSign", "true"),
+        ConfigSet("branch.Topic.remote", "origin"),
+    )
 
     # Alone, first, in the middle or last: not one finds a key git prints otherwise.
     for keys in [("commit.gpgSign",), ("commit.gpgSign", "a.b", "Commit.GPGSIGN")]:
@@ -75,9 +77,11 @@ def test_config_values_finds_keys_only_as_git_prints_them(repo: Git) -> None:
 def test_config_values_takes_a_key_as_it_is_not_as_a_pattern(repo: Git) -> None:
     # Every character a pattern takes as special, and "]" and "}", which it doesn't.
     special = "branch.a b.c(d)[e]{f}|g^$*?+\\é.remote"
-    repo.write_configs(ConfigSet(special, "special"))
-    repo.write_configs(ConfigSet("branch.x+y.remote", "plus"))
-    repo.write_configs(ConfigSet("branch.xxy.remote", "letters"))
+    repo.write_configs(
+        ConfigSet(special, "special"),
+        ConfigSet("branch.x+y.remote", "plus"),
+        ConfigSet("branch.xxy.remote", "letters"),
+    )
 
     assert config_values(repo, special, "branch.x+y.remote", "branch.x.y.remote") == {
         special: "special",

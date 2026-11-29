@@ -282,8 +282,10 @@ def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) 
 
 def test_write_commit_leaves_signing_to_the_caller_whatever_the_config(repo: Git) -> None:
     # commit-tree doesn't read commit.gpgSign; were it to, this gpg would fail the commit.
-    repo.write_configs(ConfigSet("commit.gpgSign", "true"))
-    repo.write_configs(ConfigSet("gpg.program", "no-such-gpg"))
+    repo.write_configs(
+        ConfigSet("commit.gpgSign", "true"),
+        ConfigSet("gpg.program", "no-such-gpg"),
+    )
     commit = write_commit(repo, EMPTY_TREE, [], "m")
     assert not any(line.startswith("gpgsig") for line in headers(repo, commit)[0])
 

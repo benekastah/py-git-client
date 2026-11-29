@@ -64,7 +64,7 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
 
         import pytest
 
-        from git_client import Git, GitError
+        from git_client import Git, GitError, Revisions, commits
 
 
         def test_inside(tmp_path: Path) -> None:
@@ -80,7 +80,8 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
             assert not (tmp_path / ".git" / "reftable").exists()
             # An editor that leaves the message as it is.
             git.run("commit", "--quiet", "--allow-empty", "--edit", "-m", "first")
-            assert git.run("log", "-1", "--format=%an %cn") == "Test Test"
+            [first] = commits(git, Revisions("HEAD"))
+            assert (first.author.name, first.committer.name) == ("Test", "Test")
             git.run("rebase", "--quiet", "--interactive", "HEAD")
             # No network, and no asking for a password.
             with pytest.raises(GitError, match="transport 'https' not allowed"):

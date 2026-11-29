@@ -35,6 +35,7 @@ from git_client import (
     UnknownRevisionError,
     commit,
     commits,
+    create_branch,
     decode,
     find_git,
     git_paths,
@@ -73,7 +74,7 @@ def test_run_returns_stdout_stripped(repo: Git) -> None:
 @pytest.mark.parametrize("char", ["\x85", "\u2028", "\u2029"])
 def test_run_keeps_a_last_character_that_is_not_ascii_space(repo: Git, char: str) -> None:
     # Which str.strip() would take off, though git allows it at the end of a ref name.
-    update_refs(repo, [RefUpdate(f"refs/heads/z{char}", repo.run("rev-parse", "HEAD"))])
+    update_refs(repo, [RefUpdate(f"refs/heads/z{char}", rev(repo, "HEAD"))])
 
     assert repo.run("for-each-ref", "--format=%(refname)", "refs/heads/z*") == f"refs/heads/z{char}"
 
@@ -397,7 +398,7 @@ def test_no_answer_from_git_isnt_a_git_error(waiting: Git, cause: str) -> None:
 def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
     stop = threading.Event()
     git = Git(repo.directory, stopping=stop.is_set)
-    git.run("branch", "before")
+    create_branch(git, "before")
     stop.set()
 
     with pytest.raises(NotStartedError) as raised:
@@ -771,8 +772,8 @@ def test_input_and_output_keep_their_line_endings(repo: Git) -> None:
 def test_text_that_isnt_utf8_comes_back_as_it_was(repo: Git) -> None:
     blob = repo.run_bytes("hash-object", "-w", "--stdin", input=b"caf\xe9\n").decode().strip()
 
-    assert decode(read_blob(repo, blob)).strip(" \t\r\n") == "caf\udce9"
-    assert read_blob(repo, blob) == b"caf\xe9\n"
+    assert repo.run("cat-file", "blob", blob) == "caf\udce9"
+    assert repo.run_bytes("cat-file", "blob", blob) == b"caf\xe9\n"
 
 
 def test_printable_replaces_the_bytes_that_arent_utf8() -> None:
@@ -971,7 +972,9 @@ def test_runs_in_its_directory_wherever_we_are(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    assert (toplevel(repo) or Path()).resolve() == Path(repo.directory).resolve()
+    top = toplevel(repo)
+    assert top is not None
+    assert top.resolve() == Path(repo.directory).resolve()
 
 
 def test_a_path_given_as_bytes_reaches_git(repo: Git) -> None:

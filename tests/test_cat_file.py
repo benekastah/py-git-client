@@ -181,7 +181,7 @@ def test_verify_keeps_a_reason_that_quotes_a_name_with_a_line_break_whole(
     repo: Git, char: str
 ) -> None:
     name = f"a{char}b"
-    update_refs(repo, [RefUpdate(f"refs/heads/{name}", repo.run("rev-parse", "HEAD"))])
+    update_refs(repo, [RefUpdate(f"refs/heads/{name}", rev(repo, "HEAD"))])
 
     with CatFile(repo) as cat_file, pytest.raises(UnknownRevisionError) as raised:
         cat_file.verify(f"{name}@{{u}}")

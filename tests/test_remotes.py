@@ -721,8 +721,7 @@ ODD = ["a b", "c\u0085d", "e f"]
 
 def add_odd_branches(git: Git, target: str) -> None:
     """Add a branch of each ODD name to make_remote's origin, at target."""
-    updates = "".join(f"update refs/heads/{name} {target}\n" for name in ODD)
-    origin(git).run("update-ref", "--stdin", input=updates)
+    update_refs(origin(git), [RefUpdate(f"refs/heads/{name}", target) for name in ODD])
 
 
 @NEEDS_PORCELAIN

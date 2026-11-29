@@ -18,6 +18,7 @@ from git_client import (
     ref_transaction,
     resolve,
     update_refs,
+    write_commit,
 )
 from git_client.client import Arg
 from git_client.testing import GitCall
@@ -30,7 +31,7 @@ def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
     create_branch(git, "a")
-    create_branch(git, "b", git.run("commit-tree", "-p", "main", "-m", "b", "main^{tree}"))
+    create_branch(git, "b", write_commit(git, "main^{tree}", ["main"], "b\n"))
     git.run("symbolic-ref", "refs/heads/sym", "refs/heads/a")
 
 

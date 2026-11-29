@@ -193,10 +193,12 @@ def _branches_that_track(git: Git) -> None:
     for branch in ("synced", "ahead", "behind", "topic"):
         set_upstream(git, branch, "main")
     git.run("remote", "add", "origin", "https://example.invalid/repo.git")
-    git.write_configs(ConfigSet("branch.gone.remote", "origin"))
-    git.write_configs(ConfigSet("branch.gone.merge", "refs/heads/gone"))
-    git.write_configs(ConfigSet("push.default", "current"))
-    git.write_configs(ConfigSet("branch.topic.pushRemote", "origin"))
+    git.write_configs(
+        ConfigSet("branch.gone.remote", "origin"),
+        ConfigSet("branch.gone.merge", "refs/heads/gone"),
+        ConfigSet("push.default", "current"),
+        ConfigSet("branch.topic.pushRemote", "origin"),
+    )
     update_refs(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
     git.run("tag", "-a", "-m", "v1", "v1")
     git.run("tag", "tree", "main^{tree}")
@@ -763,8 +765,10 @@ def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
         .decode()
         .strip()
     )
-    repo.write_configs(ConfigSet("log.showSignature", "true"))
-    repo.write_configs(ConfigSet("gpg.program", "no-such-gpg"))
+    repo.write_configs(
+        ConfigSet("log.showSignature", "true"),
+        ConfigSet("gpg.program", "no-such-gpg"),
+    )
     trace = tmp_path / "trace"
     traced = Git(repo.directory, env={"GIT_TRACE": str(trace)})
 
@@ -1409,8 +1413,10 @@ def test_git_paths_and_head_takes_an_unborn_branch_whatever_git_warns(tmp_path: 
     git.run("init", "--quiet", "repo")
     repo = Git(tmp_path / "repo")
     # git warns of this ("core.bare and core.worktree do not make sense"), and answers.
-    repo.write_configs(ConfigSet("core.bare", "true"))
-    repo.write_configs(ConfigSet("core.worktree", str(tmp_path / "repo")))
+    repo.write_configs(
+        ConfigSet("core.bare", "true"),
+        ConfigSet("core.worktree", str(tmp_path / "repo")),
+    )
 
     assert git_paths_and_head(repo, "HEAD") == ([tmp_path / "repo" / ".git" / "HEAD"], Head())
 

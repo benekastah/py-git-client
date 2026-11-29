@@ -7,7 +7,16 @@ from typing import cast
 
 import pytest
 
-from git_client import CatFile, Git, ReadOnlyGit, commit, config_values, find_git, resolve
+from git_client import (
+    CatFile,
+    Git,
+    ReadOnlyGit,
+    commit,
+    config_values,
+    decode,
+    find_git,
+    resolve,
+)
 from git_client.testing import RepoTemplates, real_git
 
 # These tests run git itself, rather than a wrapper on PATH, as a project's tests run its tool
@@ -162,6 +171,11 @@ def read_blob(git: ReadOnlyGit, object_id: str) -> bytes:
     """The content of the blob `object_id` names, from a CatFile."""
     with CatFile(git) as cat_file:
         return cat_file.read(object_id, "blob")[1]
+
+
+def blob_text(git: ReadOnlyGit, name: str) -> str:
+    """The text of the blob `name` names (e.g. "HEAD:a"), decoded as `decode` does."""
+    return decode(read_blob(git, rev(git, name)))
 
 
 def object_type(git: ReadOnlyGit, name: str) -> str:

@@ -396,9 +396,11 @@ def test_reflogs_prints_no_signature_whatever_the_config(moves: Git) -> None:
     content = f"tree {tree}\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\n{signature}\ns\n"
     signed = moves.run("hash-object", "-t", "commit", "-w", "--stdin", input=content)
     update_refs(moves, [RefUpdate("refs/heads/signed", signed)], message="signed")
-    moves.write_configs(ConfigSet("log.showSignature", "true"))
-    # Which prints its usage, as gpg would its verdict, among the entries.
-    moves.write_configs(ConfigSet("gpg.program", "git"))
+    moves.write_configs(
+        ConfigSet("log.showSignature", "true"),
+        # Which prints its usage, as gpg would its verdict, among the entries.
+        ConfigSet("gpg.program", "git"),
+    )
 
     found = reflogs(moves, "refs/heads/signed")
 
