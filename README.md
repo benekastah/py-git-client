@@ -373,8 +373,8 @@ starting with `-`, which git would read as an option (a ref named so is given in
 "refs/heads/-x"), and a control character. A message search (`:/text`, `rev^{/text}`) has no
 object: to use it, or a revision a user typed as git's syntax (e.g. a tool's argument,
 "HEAD~2"), resolve it to an id first with `rev_parse`, the one function that takes git's
-syntax in a str. A `TreePath` or `IndexPath` names no commit, so it takes no operator after it
-(TypeError), and its path is from the top: not "", "/a", or relative ("./a", "../a").
+syntax in a str. A `TreePath` or `IndexPath` names no commit, so it takes no operator after
+it (TypeError), and its path is from the top: not "", "/a", or relative ("./a", "../a").
 
 ### Commits
 

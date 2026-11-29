@@ -162,7 +162,7 @@ HEAD), an object id (full or abbreviated), or "HEAD". Every other form is an obj
 `@{upstream}~2`). A str holding an operator ("~", "^", ":", "..", "@{"), which no ref's name
 can hold, raises ValueError, as do "", "@" (HEAD's alias: give "HEAD"), one starting with "-"
 (an option; a ref named so is "refs/heads/-x", in full), and a control character. A message
-search (`:/text`, `rev^{/text}`) has no object: resolve it to an id first (`resolve`)."""
+search (`:/text`, `rev^{/text}`) has no object: resolve it to an id first (`rev_parse`)."""
 
 
 @dataclass(frozen=True)
