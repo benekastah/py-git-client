@@ -60,7 +60,7 @@ def _conflicting(git: Git) -> None:
 
 @pytest.fixture
 def repo(repo_from: RepoFrom) -> Git:
-    return repo_from("stopped", _conflicting)
+    return repo_from("conflicting", _conflicting)
 
 
 def _subjects(git: Git) -> list[str]:
