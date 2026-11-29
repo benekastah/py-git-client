@@ -87,26 +87,63 @@ API audit, revision objects (`Name`, `parse_revision`), removing `env=`, scoped 
 
 | Step | Work | Blocked by | Blocks |
 |---|---|---|---|
-| 3c | [Typed results](#3c-typed-results) | nothing | 8 |
+| 3c | [Typed results](#3c-typed-results): built, one review round fixed | nothing | 9 |
+| 9 | [Whole-code review](#9-whole-code-review) | 3c | 10 |
+| 10 | [Tests on Windows and git 2.36](#10-tests-on-windows-and-git-236) | nothing | 8 |
 | 7 | [The Plan](#7-the-plan) | nothing | nothing |
-| 8 | [Release 0.1.0 and the tools' migration](#8-release-010-and-the-tools-migration) | 3c | nothing |
+| 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 3c, 9, 10 | nothing |
 
 The Plan (7) can go before or after the release: its nodes wrap the typed functions.
 
+**How this effort works (the maintainer's choices, 2026-11-29):** no PRs for now. Each step is
+built by Opus agents on local branches (one worktree each), reviewed by fresh Sonnet agents
+until a review finds no bug or should-fix, the full suite run locally (`python3 dev.py tests`,
+and `python3 dev.py static`) on the branch rebased onto origin/main, then pushed straight to
+`main` as one squashed commit per branch (title, then a list of the branch's commits). CI
+failures on other systems wait for step 10's one PR. The maintainer authorized force pushes
+with leases and merging; the release (`python3 dev.py release 0.1.0`) is theirs to run.
+
 ## 3c. Typed results
 
-**Why:** a write returns what it did, read from the repository afterwards, the same type under
-either backend (see "Typed results" above).
+**State:** built on two branches, pushed to origin (not `main`): `typed-results` (fb4c2a3:
+`MergeTreeResult` rename, `FakeGit.respond(once=True)`, the writes' results, and fixes for the
+first review: annotated tags peeled, a rebasing pull that drops every local commit is
+`REBASE`, `rebase`'s branch snapshot in-process) and `typed-results-stopped` (759d636, on it:
+the `Stopped*` methods pass `author`/`committer`; `rebase_in_progress(git: C) ->
+StoppedRebase[C] | None` and the others, generic over the client, a `ReadOnlyGit` included,
+whose writing methods need a `Git` (`TypeError` otherwise); `bisect_in_progress` gives a
+`Bisect[C]`). The full suite passes at each tip (1863 and 1876). The maintainer accepted
+`MergeTreeResult` and `MergeKind.REBASE`.
 
 **To finish:**
-- The results: `commit` the new commit's id; `merge` and `pull` `MergeResult(head, kind)`, `kind`
-  an enum; `cherry_pick`, `revert` and `am` the new commits' ids; `rebase` `RebaseResult(head,
-  moved_refs=...)`; `reset`, `switch` and `restore` the new HEAD where useful, else None.
-- The `Stopped*` methods pass `author` and `committer` through to the functions they call,
-  which take them since `env=` went (author only for a merge and a revert).
-- The `*_in_progress` reads return the scoped object or None (`rebase_in_progress(git) ->
-  StoppedRebase | None`); they need a `Git` for that, which a `ReadOnlyGit` read can't give
-  (overloads, or the reads take a `Git`).
+- A fresh review of the fix commits fb4c2a3 and 759d636; fix and review again until clean.
+- Rebase both onto origin/main, run the full suite, push to `main` as two commits.
+
+## 9. Whole-code review
+
+As AGENTS.md says, after a run of merges: several fresh agents review the whole code at one
+commit of `main`, each one part (each module, the tests, the tooling and CI, the docs against
+the code), reporting to the lead agent, which fixes what it should and records the rest in
+`issues.md`. Known small items to include: `parse_revisions("^@^@")` parses where git refuses
+it; `native.operation_state` checks for the `sequencer` directory itself (against "never read
+the git directory", recorded in `issues.md`); each in-process `CatFile` request lists every ref
+(about 8 ms with 20,000 refs).
+
+## 10. Tests on Windows and git 2.36
+
+`main`'s CI fails on Windows (5 tests) and on the oldest-git job (git 2.36, 2 tests); Linux,
+macOS, static and coverage pass. One PR fixes them (the maintainer's choice). Failing on
+579b367:
+- Windows: `test_ls_files_lists_the_index` (a file name with a newline, which Windows can't
+  make: skip it there), `test_a_checkout_reached_through_a_symbolic_link` (a path compared
+  through a link), `test_grafts_are_read_as_git_reads_them` (libgit2 refuses the grafts file:
+  "invalid parent OID", likely CRLF line endings in the file the test writes), and a
+  `UnicodeDecodeError` in `os.environ` decoding (a non-UTF-8 value set by a test).
+- git 2.36: `test_symbolic_full_name_of_more_than_a_ref_is_gits[name0]` (`rev-parse
+  --symbolic-full-name main@{upstream}` fails on 2.36), and one in
+  `tests/test_libgit2_reads.py:243` (likely `test_where_git_reads_the_system_config_is_asked_once_per_git`:
+  the pre-2.42 path of the system-config probe), plus `test_tree_entries_*` on one of the two.
+Read the CI log (`gh run view --log-failed`) for the exact list before fixing.
 
 ## 7. The Plan
 
