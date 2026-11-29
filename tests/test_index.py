@@ -368,6 +368,7 @@ def test_add_is_one_process_for_many_paths_and_none_for_none(
     assert len(git_calls) == 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows takes no newline in a file's name")
 def test_add_takes_a_name_with_a_newline(repo: Git) -> None:
     _write(repo, "new\nline", "x\n")
     add(repo, ["new\nline"])
