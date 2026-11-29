@@ -1086,8 +1086,11 @@ except OperationInProgressError as error:
     assert error.operation == "rebase"  # or "merge", "cherry-pick", "revert" or "am"
 # Each stopped operation goes on, is aborted or skipped through its own function, given an
 # action: rebase(git, action="abort"), or sequence(git, "rebase", "abort"), which calls it;
-# continue_(git, op), abort(git, op) and skip(git, op) are sequence with each action.
-abort(git, "rebase")
+# continue_(git, op), abort(git, op) and skip(git, op) are sequence with each action. Or as
+# an object holding the client, whose methods call those functions with the same options:
+# StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and StoppedAm.
+if "rebase" in operations_in_progress(git):
+    StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
 restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
 restore(git, ["README.md"], side="ours")  # an unmerged path's side, "ours" or "theirs"
@@ -1106,6 +1109,10 @@ forever without a timeout.
 that names no branch but a remote's (`origin/feat` for `"feat"`) makes git create that branch
 tracking it (`checkout.guess`), `track` without `create` creates a branch from the remote
 branch named, and `start_point` without `create`, or `detach` with it, are usage errors.
+
+A stopped operation's object (`StoppedRebase(git)`, ...) is a handle, not a check: making one
+reads nothing, and its methods raise as their functions do, a plain `GitError` if no such
+operation is in progress. `operations_in_progress` says which is.
 
 A failure raises `GitError`, as `run` does, a hook's refusal too, and a conflict that stops a
 merge, cherry-pick, revert or rebase (git's exit status 1) raises `ConflictError`, the stopped
