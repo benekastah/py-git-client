@@ -1244,6 +1244,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `Revisions` (an include or exclude), `blame` (`end`, `start`), and `cherry_pick`,
+  `revert` and `reset` raise TypeError, starting no git, for a `TreePath` or `IndexPath`: a
+  path names no commit, and these commands walk, so git read a `..` in its path as a range
+  (`rev_list` of `TreePath("HEAD", "x..main")` listed main's commits).
 - `update_ref` raises ValueError, starting no git, for a `RefUpdate` whose ref is empty or
   holds a NUL, which ended the field in git's `-z` input: the rest was read as more commands
   (e.g. creating another ref), as `ref_transaction` already refused.

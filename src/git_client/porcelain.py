@@ -31,7 +31,7 @@ from git_client.client import (
 from git_client.errors import ConflictError, GitError
 from git_client.history import Signature
 from git_client.objects import identity_variables
-from git_client.revisions import Ancestor, Parent, Peel, Rev, revision_arg
+from git_client.revisions import Ancestor, Parent, Peel, Rev, commit_arg, revision_arg
 
 type Stdout = int | IO[bytes] | IO[str] | None
 """Where git's stdout goes with `inherit_output` (None: the tool's), e.g. sys.stderr."""
@@ -243,10 +243,12 @@ def _refuse_edit(edit: bool, inherit_output: bool) -> None:
 
 def _commits(command: str, commits: tuple[Rev, ...]) -> list[str]:
     """`commits` as git's syntax, which revision_arg never starts with "-" (git 2.36 reads
-    that as an option, even after `--end-of-options`, in reset, cherry-pick and revert)."""
+    that as an option, even after `--end-of-options`, in reset, cherry-pick and revert), and
+    no path, which names no commit (TypeError: cherry-pick and revert walk their commits, so
+    git would read a `..` in one as a range; see `commit_arg`)."""
     if not commits:
         raise ValueError(f"{command} was given no commits")
-    return [revision_arg(commit) for commit in commits]
+    return [commit_arg(commit) for commit in commits]
 
 
 def switch(
@@ -315,8 +317,8 @@ def reset(
     `hard` both, throwing away changes; `keep` resets both but refuses (raising GitError,
     changing nothing) to lose a change, and `merge` keeps changes that aren't staged.
     `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`, `stdout` and
-    what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`).
-    Returns HEAD's commit afterwards, or None on a branch with no commits yet, whose index
+    what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`), and
+    TypeError for a path. Returns HEAD's commit afterwards, or None on a branch with no commits yet, whose index
     alone it resets (see `merge` for how it's read)."""
     args = (
         "reset",
@@ -565,7 +567,8 @@ def cherry_pick(
     output), the cherry-pick left to `skip` or `abort`. A conflict stops it, the rest left
     for `skip`, `abort`, or the user (`git cherry-pick --continue`): see `merge` for that, and
     for `inherit_output`, `stdout` and what's raised. Raises ValueError without a commit, and for
-    a str that isn't only a name (see `Rev`): each commit is one, not a range. `committer`
+    a str that isn't only a name (see `Rev`): each commit is one, not a range; TypeError for
+    a path (`TreePath`, `IndexPath`), which names no commit. `committer`
     is each new commit's (see `merge`); each keeps its author.
 
     Returns the commits it put on HEAD, oldest first (with `ff`, those it fast-forwarded to):
@@ -650,7 +653,7 @@ def revert(
     `inherit_output`, as `merge`'s does; without, never: `--no-edit`). A conflict stops it, as
     for `cherry_pick`; see `merge` for that, and for `inherit_output`, `stdout` and what's
     raised. Raises ValueError without a commit, and for a str that isn't only a name (see
-    `Rev`). `author` and `committer` are each reverting commit's (see `merge`). Returns the
+    `Rev`); TypeError for a path. `author` and `committer` are each reverting commit's (see `merge`). Returns the
     reverting commits, oldest first, read as `cherry_pick`'s are.
 
     With `action`, go on with ("continue"), abort or skip a stopped revert instead (see

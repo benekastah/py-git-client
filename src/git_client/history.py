@@ -115,7 +115,8 @@ class Revisions:
       pass `""`, not `"."` (as `PurePosixPath("b").parent` gives). With `no_walk`, git 2.55.0
       and 2.55.1 ignore them and list each commit given (git's bug, fixed in 2.56.0).
 
-    Raises ValueError for a str that isn't only a name (see `Rev`).
+    Raises ValueError for a str that isn't only a name (see `Rev`), and TypeError for a path
+    (`TreePath`, `IndexPath`), which names no commit (see `commit_arg`).
     """
 
     include: tuple[WalkRev, ...]
@@ -144,7 +145,7 @@ class Revisions:
         include = _many(include)
         exclude = _many(exclude)
         for given in (*include, *exclude):
-            walk_arg(given)  # raises for a str that isn't a name
+            walk_arg(given)  # raises for a str that isn't a name, or a path
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
             raise ValueError("cherry_pick takes one include and one exclude")
         ranges = AllParents | SymmetricDifference

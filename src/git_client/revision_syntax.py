@@ -92,13 +92,15 @@ def parse_revisions(texts: str | Sequence[str]) -> Revisions:
     excluding a), `<a>...<b>` (a `SymmetricDifference`), either side left out for HEAD,
     `^<rev>` (an exclude), `<rev>^@` (`AllParents`; `^<rev>^@` excludes them). Raises
     ValueError naming the form for `<rev>^!` and `<rev>^-`, which aren't supported, for a
-    path (`<rev>:<path>`, `:<path>`: a blob or tree, no commit, whatever the path ends with),
-    for `..` or `...` alone, and as `parse_revision` does; and as `Revisions` does (e.g. for
+    path (`<rev>:<path>`, `:<path>`: a blob or tree, no commit, even one holding `..`, which
+    git's walk would read as a range: `HEAD:x..main` is a path here), for `..` or `...` alone, and as `parse_revision` does; and as `Revisions` does (e.g. for
     no include). For its other options, give `Revisions(walk.include, walk.exclude, ...)`."""
     include: list[WalkRev] = []
     exclude: list[Rev | AllParents] = []
     for text in [texts] if isinstance(texts, str) else texts:
-        head = _before_path(text)  # after it, a path's, which git reads as one
+        # Where a path would start: no walk takes one (ValueError, below), so a `..` after
+        # it is the path's, not a range, which `git rev-list` would split it at.
+        head = _before_path(text)
         if head.endswith("^!") or re.search(r"\^-[0-9]*$", head):
             raise ValueError(f"{text!r}: ^! and ^- aren't supported: give their ranges")
         if text.startswith("^"):
@@ -148,7 +150,8 @@ def _commit(text: str) -> Rev:
 
 def _before_path(text: str) -> str:
     """`text` up to where a path (`:<path>`) would start: in a path, ".." and every operator
-    are the path's."""
+    are the path's, as git reads one revision (`rev-parse --verify`, cat-file), though not a
+    walk, which splits at `..` first (so no walk takes a path)."""
     return "" if text.startswith(":") else text.partition(":")[0]
 
 

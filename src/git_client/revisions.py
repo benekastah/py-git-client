@@ -327,14 +327,24 @@ def revision_arg(rev: Rev) -> str:
 
 def walk_arg(rev: Rev | AllParents | SymmetricDifference) -> str:
     """`rev`, one item of a walk (`Revisions`' include or exclude), as git's syntax: as
-    `revision_arg` writes it, or a walk's own range (`<rev>^@`, `<a>...<b>`)."""
+    `commit_arg` writes it, or a walk's own range (`<rev>^@`, `<a>...<b>`)."""
     match rev:
         case AllParents(base):
             return f"{revision_arg(base)}^@"
         case SymmetricDifference(a, b):
             return f"{revision_arg(a)}...{revision_arg(b)}"
         case _:
-            return revision_arg(rev)
+            return commit_arg(rev)
+
+
+def commit_arg(rev: Rev) -> str:
+    """`rev`, a commit for a command that walks as `git rev-list` does (rev-list, log, blame,
+    cherry-pick, revert), as `revision_arg` writes it. Raises TypeError for a TreePath or
+    IndexPath, which names no commit, and whose path git would read as a range there if it
+    held `..` (`HEAD:x..main` is `HEAD:x` to `main`), and as `revision_arg` does."""
+    if isinstance(rev, TreePath | IndexPath):
+        raise TypeError(f"a {type(rev).__name__} names no commit, so no walk takes it: {rev!r}")
+    return revision_arg(rev)
 
 
 def _check_branch(branch: str | None) -> None:
