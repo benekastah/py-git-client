@@ -246,16 +246,16 @@ def test_update_index_refuses_a_path_git_cant_take(repo: Git) -> None:
 
 
 def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:
-    env = {"GIT_INDEX_FILE": str(tmp_path / "index")}
+    index = tmp_path / "index"
     [blob] = hash_blobs(repo, [b"b\n"])
 
-    read_tree(repo, "HEAD", env=env)
-    update_index(repo, [IndexEntry("100644", blob, "b")], env=env)
-    tree = write_tree(repo, env=env)
-    read_tree(repo, None, env=env)  # --empty
+    read_tree(repo, "HEAD", index_file=index)
+    update_index(repo, [IndexEntry("100644", blob, "b")], index_file=index)
+    tree = write_tree(repo, index_file=index)
+    read_tree(repo, None, index_file=index)  # --empty
 
     assert sorted(e.path for e in tree_entries(repo, tree)) == ["a", "b"]
-    assert write_tree(repo, env=env) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    assert write_tree(repo, index_file=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     # The real index is as it was.
     assert write_tree(repo) == resolve(repo, "HEAD^{tree}")[0]
     assert status(repo).entries == ()

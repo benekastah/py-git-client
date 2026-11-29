@@ -176,7 +176,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `no_checkout`, `filter`), `tag` (lightweight, or annotated with `message`),
   `remote_add` and `remote_set_head`, `symbolic_ref`, `mv` (`git mv`, many in one
   process), `update_index` (many `IndexEntry`s in one `update-index --index-info`), and
-  `read_tree` and `write_tree` (each with `env=`, e.g. for a temporary GIT_INDEX_FILE). With
+  `read_tree` and `write_tree` (each with `index_file=`, e.g. a temporary index). With
   them the library's tests run no command of their own for these; git-recommit's session
   index (`read-tree`, `update-index --index-info`, `write-tree`, `git_recommit/session.py:433`)
   can use the last three.

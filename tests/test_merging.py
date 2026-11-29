@@ -45,8 +45,7 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
     """A commit on parent (or a root commit) with changes made to its files (None deletes
     one), made without the worktree, so a path can hold what no filesystem takes."""
     index = Path(git.directory) / ".git" / "scratch-index"
-    env = {"GIT_INDEX_FILE": str(index)}
-    read_tree(git, parent, env=env)
+    read_tree(git, parent, index_file=index)
     contents = [content for content in changes.values() if content is not None]
     blobs = iter(hash_blobs(git, contents))
     entries = [
@@ -55,8 +54,8 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
         else IndexEntry("100644", next(blobs), decode(path))
         for path, content in changes.items()
     ]
-    update_index(git, entries, env=env)
-    tree = write_tree(git, env=env)
+    update_index(git, entries, index_file=index)
+    tree = write_tree(git, index_file=index)
     index.unlink()
     return write_commit(git, tree, [parent] if parent else [], "c\n")
 

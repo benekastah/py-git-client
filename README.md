@@ -618,8 +618,6 @@ remote and its HEAD, and `symbolic_ref` a symbolic ref; `mv`, `update_index`,
 `read_tree` and `write_tree` change an index or write its tree:
 
 ```python
-from pathlib import Path
-
 from git_client import (
     Git,
     IndexEntry,
@@ -641,11 +639,11 @@ tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", message=...)
 remote_add(git, "cloned", "../cloned.git")  # nothing fetched; then remote_set_head(...)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
 # A tree made in a temporary index, leaving the real one as it is:
-index = {"GIT_INDEX_FILE": str(Path(git.directory, "..", "temporary-index").resolve())}
+index = "../temporary-index"  # from the client's directory
 [blob] = hash_blobs(git, [b"print('hi')\n"])
-read_tree(git, "HEAD", env=index)  # None: an empty index
-update_index(git, [IndexEntry("100755", blob, "tool.py")], env=index)  # mode "0" removes
-tree = write_tree(git, env=index)
+read_tree(git, "HEAD", index_file=index)  # None: an empty index
+update_index(git, [IndexEntry("100755", blob, "tool.py")], index_file=index)  # mode "0" removes
+tree = write_tree(git, index_file=index)
 ```
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take

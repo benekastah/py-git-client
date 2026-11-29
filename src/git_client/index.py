@@ -3,8 +3,9 @@ temporary index); `add`, `mv` and `update_index`, which change one; and `read_tr
 `write_tree`, between an index and a tree."""
 
 import contextlib
+import os
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,13 +135,14 @@ def update_index(
     git: Git,
     entries: Sequence[IndexEntry],
     *,
-    env: Mapping[str, EnvValue] | None = None,
+    index_file: str | os.PathLike[str] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
     """Set each entry in the index (adding the path if it isn't there) or remove it, in order,
     with one `git update-index -z --index-info` for them all; none starts no process. git takes
-    the ids as they are: a blob's needn't exist yet, nor a submodule's commit. `env` is added to
-    git's (e.g. GIT_INDEX_FILE, for a temporary index). Raises ValueError for an empty path or
+    the ids as they are: a blob's needn't exist yet, nor a submodule's commit. `index_file` is
+    the index to change in place of the repository's (e.g. a temporary one), from the client's
+    directory if relative. Raises ValueError for an empty path or
     one with a NUL, or a mode or id with a space, tab or NUL; GitError for what git refuses."""
     if not entries:
         return
@@ -152,7 +154,11 @@ def update_index(
         lines.append(f"{entry.mode} {entry.id}\t".encode() + _checked_path(entry.path) + b"\0")
     args = ("update-index", "-z", "--index-info")
     result = git.process(
-        *args, capture_output=True, input=b"".join(lines), env=env, timeout=timeout
+        *args,
+        capture_output=True,
+        input=b"".join(lines),
+        env=_index_env(git, index_file),
+        timeout=timeout,
     )
     stdout_of(args, result)
 
@@ -161,26 +167,35 @@ def read_tree(
     git: Git,
     tree: str | None,
     *,
-    env: Mapping[str, EnvValue] | None = None,
+    index_file: str | os.PathLike[str] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
     """Make the index `tree`'s (a revision naming a tree or a commit), or empty, given None,
-    with one `git read-tree` (`--empty`); the worktree is left as it is. `env` is added to
-    git's (e.g. GIT_INDEX_FILE, for a temporary index). Raises GitError if git fails (e.g.
-    UnknownRevisionError)."""
+    with one `git read-tree` (`--empty`); the worktree is left as it is. `index_file`
+    is the index to fill in place of the repository's, as for `update_index`. Raises GitError
+    if git fails (e.g. UnknownRevisionError)."""
     args = ("read-tree", *(["--empty"] if tree is None else ["--end-of-options", tree]))
+    env = _index_env(git, index_file)
     stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
 
 
 def write_tree(
     git: Git,
     *,
-    env: Mapping[str, EnvValue] | None = None,
+    index_file: str | os.PathLike[str] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> str:
     """Write the index's tree (and the trees in it) to the object database, and return its id,
-    with one `git write-tree`. `env` is added to git's (e.g. GIT_INDEX_FILE, for a temporary
-    index). Raises GitError if git refuses: e.g. an index with a conflict."""
+    with one `git write-tree`. `index_file` is the index to write in place of the repository's,
+    as for `update_index`. Raises GitError if git refuses: e.g. an index with a conflict."""
     args = ("write-tree",)
+    env = _index_env(git, index_file)
     written = stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
     return decode(written).strip()
+
+
+def _index_env(git: Git, index_file: str | os.PathLike[str] | None) -> dict[str, EnvValue] | None:
+    """GIT_INDEX_FILE for `index_file`, from the client's directory, or None for the repository's."""
+    if index_file is None:
+        return None
+    return {"GIT_INDEX_FILE": os.path.abspath(os.path.join(git.directory, index_file))}
