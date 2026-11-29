@@ -1436,8 +1436,9 @@ replace refs, a shallow or partial clone, SHA-256, reftable, an environment libg
 given) or the call uses syntax libgit2 reads unlike git (e.g. `@{push}`), git answers
 instead, one process for the call. Each read's docstring says what it costs. `Backend.GIT` runs git
 for every read, as a `FakeGit` does; `Backend.LIBGIT2` never falls back, raising `NeedsGitError`
-(saying why) where libgit2 can't answer as git would, so a tool sees every such place. A read with
-no libgit2 path yet runs git whatever the backend. Writes are git processes whatever it says.
+(saying why) where libgit2 can't answer as git would, so a tool sees every such place. A read, or
+a mode of one, with no libgit2 path yet (e.g. `merge_base`'s `fork_point`) runs git whatever the
+backend. Writes are git processes whatever it says.
 
 ```python
 from git_client import Backend, NeedsGitError
@@ -1469,7 +1470,7 @@ In-process answers aren't kept in a `GitCache`, but what one holds is used first
 exits. Each in-process read opens the repository afresh
 (once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
 process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
-client whose `env` (or, for a `Git` subclass, whose `environment()`) sets a
+client whose settings (or, for a `Git` subclass, whose `environment()`) set a
 variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
 process whose `HOME` changed since, has git answer. The library notes `HOME` as its first
 in-process read starts: if the tool imported `pygit2` itself and changed `HOME` before that,

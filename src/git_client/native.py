@@ -581,11 +581,11 @@ def _commits(repository: pygit2.Repository, names: Sequence[str]) -> list[pygit2
     pygit2 = _pygit2()
     found: list[pygit2.Oid] = []
     for name in names:
-        revision = _revision(name)
-        _refuse_unlike_upstream(repository, revision)
         try:
-            found.append(repository.revparse_single(revision).peel(pygit2.Commit).id)
-        except (KeyError, pygit2.GitError, ValueError, UnicodeError) as error:
+            if (named := _lookup(repository, _revision(name))) is None:
+                raise Unanswerable(f"{name!r} names nothing (git says so)")
+            found.append(named.peel(pygit2.Commit).id)
+        except (KeyError, pygit2.GitError, ValueError) as error:
             raise Unanswerable(f"libgit2 finds no commit for {name!r}: {error}") from error
     return found
 

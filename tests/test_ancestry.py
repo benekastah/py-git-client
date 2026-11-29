@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from conftest import rev
@@ -17,6 +18,7 @@ from git_client import (
     Revisions,
     UnknownRevisionError,
     WrongTypeError,
+    ancestry,
     commit_tree,
     encode,
     hash_object,
@@ -362,3 +364,16 @@ def test_what_has_no_libgit2_path_is_gits_whatever_the_backend(
     fork = ForkPoint("refs/heads/up", "refs/heads/topic")
     assert merge_base(strict, fork_point=fork) == merge_base(git, fork_point=fork)
     assert [call[0] for call in git_calls] == ["merge-base"] * 6
+
+
+def test_the_git_backend_asks_nothing_of_libgit2(
+    graph: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(git: object) -> NoReturn:
+        raise AssertionError("libgit2_env called")
+
+    monkeypatch.setattr(ancestry, "libgit2_env", refused)
+    git = by_git(graph)
+    assert merge_base(git, is_ancestor=IsAncestor("main", "a"))
+    assert merge_base(git, "a", "main") == merge_base(git, "main", "a")
+    assert len(merge_base(git, "a", "b", independent=True)) == 2

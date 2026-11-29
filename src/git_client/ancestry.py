@@ -10,6 +10,7 @@ from git_client import native
 from git_client.client import (
     CLIENT_TIMEOUT,
     GIT_NEEDED,
+    EnvValue,
     ReadOnlyGit,
     Timeout,
     decode,
@@ -153,7 +154,11 @@ def merge_base(
     for name in commits + tuple(_named(is_ancestor, fork_point)):
         if "\0" in name:  # which no argument can hold (Python would refuse it as git starts)
             raise ValueError(f"not a revision: {name!r}")
-    where = (git.directory, libgit2_env(git))
+
+    def where() -> tuple[str, dict[str, EnvValue]]:
+        # Asked only as libgit2 reads: libgit2_env calls a Git's environment().
+        return git.directory, libgit2_env(git)
+
     modes = [is_ancestor is not None, independent, fork_point is not None]
     if sum(modes) > 1 or (any(modes) and (all or octopus)):
         raise ValueError("merge_base takes one mode, and all and octopus only with none")
@@ -162,7 +167,7 @@ def merge_base(
             raise ValueError("merge_base takes no commits with is_ancestor or fork_point")
         if is_ancestor is not None:
             revisions = (is_ancestor.ancestor, is_ancestor.descendant)
-            found = libgit2_read(git, _ARGS, lambda: native.is_ancestor(*where, *revisions))
+            found = libgit2_read(git, _ARGS, lambda: native.is_ancestor(*where(), *revisions))
             if found is not GIT_NEEDED:
                 return found
             _, lines = _merge_base(git, "--is-ancestor", revisions=revisions, timeout=timeout)
@@ -176,7 +181,7 @@ def merge_base(
     if independent:
         if not commits:
             return []
-        ids = libgit2_read(git, _ARGS, lambda: native.independent(*where, commits))
+        ids = libgit2_read(git, _ARGS, lambda: native.independent(*where(), commits))
         if ids is not GIT_NEEDED:
             return ids
         args, lines = _merge_base(git, "--independent", revisions=commits, timeout=timeout)
@@ -187,7 +192,7 @@ def merge_base(
     if len(commits) < (1 if octopus else 2):
         raise ValueError("merge_base takes two commits or more (one or more with octopus)")
     if len(commits) == 2 and not octopus:
-        bases = libgit2_read(git, _ARGS, lambda: native.merge_base(*where, *commits))
+        bases = libgit2_read(git, _ARGS, lambda: native.merge_base(*where(), *commits))
         if bases is not GIT_NEEDED:
             return bases
     options = [option for option, on in (("--all", all), ("--octopus", octopus)) if on]
