@@ -103,8 +103,9 @@ git.passthrough("rebase", "-i", "main", timeout=None)  # a command's own timeout
 with CatFile(git) as cat_file:  # one process for every lookup in the block
     head = cat_file.resolve("HEAD")  # an object id, or None if it names nothing
     main = cat_file.info("main")  # its id, type, size and git's warnings (e.g. ambiguous), or None
-    upstream = cat_file.verify("main@{u}")  # an object id, or UnknownRevisionError: git's reason
-    readme = cat_file.resolve("HEAD:README.md")
+    # An object id, or UnknownRevisionError: git's reason. Any revision (see "Revisions").
+    upstream = cat_file.verify(Upstream("main"))
+    readme = cat_file.resolve(TreePath("HEAD", "README.md"))
     if readme is not None:
         kind, content = cat_file.read(readme)
     wanted: ObjectType = "tree"  # or "blob", "commit", "tag"
@@ -334,6 +335,8 @@ The library writes each as the syntax git reads unambiguously:
 from git_client import (
     AllParents,
     Ancestor,
+    IndexPath,
+    MergeBase,
     Parent,
     Peel,
     PreviousBranch,
@@ -349,6 +352,7 @@ Parent("main")  # main^1: the first parent; Parent("main", 2), a merge's second
 Ancestor("main", 3)  # main~3: three generations back, by first parents
 Peel("v1", "commit")  # v1^{commit}: "tree", "blob", "tag", "object"; Peel("v1"), v1^{}
 TreePath("main", "src/a.py")  # main:src/a.py, from the top of the tree
+IndexPath("src/a.py")  # :0:src/a.py, the staged blob; IndexPath(path, 2), a conflict's ours
 Upstream("feat")  # feat@{upstream}, a bare branch name; Upstream(), the current branch's
 Push("feat")  # feat@{push}; Push(), the current branch's
 Reflog("main", 2)  # main@{2}
@@ -359,16 +363,18 @@ Ancestor(Upstream(), 2)  # @{upstream}~2
 Revisions("a", exclude="main")
 Revisions(SymmetricDifference("a", "b"))
 Revisions(AllParents("a"), no_walk=True)
+MergeBase("main", "a")  # in a diff only: git diff's main...a, from their merge base to a
 ```
 
 A `str` holding an operator (`~`, `^`, `:`, `..`, `@{`) raises ValueError, starting no git:
 git's ref-name rules (`git check-ref-format`) forbid each in a name, so no ref is refused, and a
 string never means more than it says. So do "" and "@" (HEAD's alias: give "HEAD"), a name
 starting with `-`, which git would read as an option (a ref named so is given in full,
-"refs/heads/-x"), and a control character. To use a revision a user typed as git's syntax
-(e.g. a tool's argument, "HEAD~2"), resolve it to an id first with `rev_parse`, the one
-function that takes git's syntax in a str. A `TreePath` names no commit, so it takes no operator
-after it, and its path is from the top: not "", "/a", or relative ("./a", "../a").
+"refs/heads/-x"), and a control character. A message search (`:/text`, `rev^{/text}`) has no
+object: to use it, or a revision a user typed as git's syntax (e.g. a tool's argument,
+"HEAD~2"), resolve it to an id first with `rev_parse`, the one function that takes git's
+syntax in a str. A `TreePath` or `IndexPath` names no commit, so it takes no operator after it
+(TypeError), and its path is from the top: not "", "/a", or relative ("./a", "../a").
 
 ### Commits
 
@@ -500,14 +506,15 @@ reader = ReadOnlyGit("path/to/repo")
 # A commit, against its parent (a root commit against nothing; a merge isn't diffed, as git
 # does by default: give (merge.parents[0], merge.id) for its first parent's), or a pair,
 # (old, new), of commits or trees: any revision, e.g. commit.id from rev_list(), "main",
-# "a^{tree}", "main:src", ":/fix the bug".
-for changes in diff_tree(reader, ["main", ("main", "a")]):  # one list each
+# Peel("a", "tree"), TreePath("main", "src"); or MergeBase("main", "a"), git diff's main...a,
+# from their merge base to a (one more process each, a git merge-base).
+for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]):
     for change in changes:  # in git's order, recursing into directories; [] if none
         change.status, change.path  # "A", "D", "M", "R", "T", ...; from the top
         change.old_mode, change.new_mode, change.old_id, change.new_id  # "000000", zeros: none
         change.old_path, change.similarity  # a rename's; None otherwise
 [counts] = diff_tree(reader, [("a", "main")], output="numstat", paths=["src", "README.md"])
-for count in counts:  # only those paths, literally
+for count in counts:  # only those paths, literally; one list each diff
     count.path, count.added, count.removed  # both None for a binary file
 ```
 
@@ -650,8 +657,8 @@ for line in lines:  # one for each line of the file, in order
 Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
 client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
 boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
-for. A revision that's empty, starts with "-" (blame has no `--end-of-options`) or is a range
-(a leading "^", or ".."), an empty path, or `reverse` with no start raise ValueError; a
+for. A str revision that isn't only a name (see "Revisions"), an empty path, or `reverse` with
+no start raise ValueError; a
 revision that names nothing, `UnknownRevisionError`. A `FakeGit` test responds to `["blame",
 "--porcelain"]` with git's output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass
 can override `cdup`.
@@ -1451,7 +1458,7 @@ reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
 rev_parse(reader, "HEAD")
 for_each_ref(reader, "refs/heads/")
 with CatFile(reader) as cat_file:
-    cat_file.resolve("main@{upstream}")
+    cat_file.resolve(Upstream("main"))
 ```
 
 A tool with a `Git` for the commands that write gives the paths that only read its

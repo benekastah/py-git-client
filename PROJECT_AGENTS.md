@@ -40,9 +40,10 @@ the shape of the code or a rule here changes.
   `git patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
-  `Ancestor`, `Peel`, `TreePath`, `Upstream`, `Push`, `Reflog`, `PreviousBranch`; and
-  `AllParents`, `SymmetricDifference` and `MergeBase` for walks and diffs), and
-  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too).
+  `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
+  `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
+  diffs), and `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item,
+  ranges too).
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one

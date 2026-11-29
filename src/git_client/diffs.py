@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal, NoReturn, cast, overload
 
 from git_client import native
+from git_client.ancestry import merge_base
 from git_client.cat_file import CatFile
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -23,13 +24,16 @@ from git_client.client import (
 )
 from git_client.errors import GitError, WrongTypeError
 from git_client.performance import record_read
+from git_client.revisions import MergeBase, Peel, Rev, revision_arg
 
 type ChangeStatus = Literal["A", "C", "D", "M", "R", "T", "U", "X"]
 
-type Diff = str | tuple[str, str]
+type Diff = Rev | tuple[Rev, Rev] | MergeBase
 """What to diff: a commit, against its parent (a root commit against the empty tree, a merge
-not at all, as git diffs one by default), or a pair, (old, new), each a commit or a tree. Each
-is a revision that names one (e.g. a ref, an object id, "main~2", "main:src", ":/fix")."""
+not at all, as git diffs one by default); a pair, (old, new), each a commit or a tree; or a
+`MergeBase(a, b)`, from the merge base of a and b to b (`git diff a...b`), a pair too. Each is
+a revision (`Rev`) that names one (e.g. a ref, an object id, `Ancestor("main", 2)`,
+`TreePath("main", "src")`)."""
 
 # A raw entry's fields, before its path: ":<old mode> <new mode> <old id> <new id> <status>",
 # the status a letter, and, for a rename or copy, its score.
@@ -187,11 +191,13 @@ def diff_tree(
 
     Two processes for all of them: a CatFile (`git cat-file --batch-command`) to resolve the
     names and peel each to a commit (or, in a pair, a tree), within the client's timeout, then
-    one `git diff-tree --stdin`, within `timeout`; none for no diffs. Raises ValueError for a
-    name git would read as another (empty, or with a newline, a carriage return or a NUL),
-    UnknownRevisionError for one that names nothing, and WrongTypeError for one that names
-    what isn't a commit (or in a pair, a tree): the first such name's. As it uses a CatFile, a
-    FakeGit can't answer it."""
+    one `git diff-tree --stdin`, within `timeout`; none for no diffs; and before them, one `git
+    merge-base` for each MergeBase, as diff-tree takes no `a...b` and merge-base no more than
+    one pair. Raises ValueError, starting no git, for a str that isn't only a name (see
+    `Rev`); UnknownRevisionError for a name that names nothing, WrongTypeError for one that
+    names what isn't a commit (or in a pair, a tree): the first such name's; and GitError for
+    a MergeBase of commits with no history in common. As it uses a CatFile, a FakeGit can't
+    answer it."""
     if isinstance(output, Patch):
         formats = ["--raw", "--numstat", "-p", "--full-index", f"-U{output.context}"]
         formats += ["--binary"] if output.binary else []
@@ -319,7 +325,7 @@ def _diff_tree(
     # A commit's header is the commit, with --always even if it changes nothing, ended by a
     # NUL, as -z ends each field; two trees' header is their line, ended by a newline.
     headers = [
-        line + (b"\0" if isinstance(diff, str) else b"\n")
+        line + (b"\0" if of_commit(diff) else b"\n")
         for diff, line in zip(diffs, lines, strict=True)
     ]
     args = (
@@ -361,25 +367,41 @@ def diff_tree_texts(
     return output.parts(output.texts)
 
 
+def of_commit(diff: Diff) -> bool:
+    """Whether `diff` is a commit's, against its parent, rather than a pair's."""
+    return not isinstance(diff, tuple | MergeBase)
+
+
 def diff_tree_lines(git: ReadOnlyGit, diffs: Sequence[Diff]) -> list[bytes]:
     """The line `git diff-tree --stdin` reads for each of `diffs`, a commit's id or two
     trees', from one CatFile (see _resolve), which git prints back as the diff's header (a
-    commit's, with `--always`, even if it changes nothing). Raises as `diff_tree` says."""
-    names: list[tuple[str, str]] = []
+    commit's, with `--always`, even if it changes nothing), after a `git merge-base` for each
+    MergeBase. Raises as `diff_tree` says."""
     for diff in diffs:
-        for name in [diff] if isinstance(diff, str) else diff:
-            # Lines for cat-file, which would read these as another name.
-            if not name or any(c in name for c in "\n\r\0"):
-                raise ValueError(f"not a revision: {name!r}")
-            names.append((name, "commit" if isinstance(diff, str) else "tree"))
+        revs = (diff.a, diff.b) if isinstance(diff, MergeBase) else diff
+        # Raises for a str that isn't a name, before any git starts.
+        for rev in revs if isinstance(revs, tuple) else (revs,):
+            revision_arg(rev)
+    names: list[tuple[Rev, Literal["commit", "tree"]]] = []
+    for diff in diffs:
+        if isinstance(diff, MergeBase):
+            bases = merge_base(git, diff.a, diff.b)
+            if not bases:
+                ran = ("merge-base", "--end-of-options", *map(revision_arg, (diff.a, diff.b)))
+                raise GitError(ran, 1, f"{diff!r}: no merge base")
+            names.extend([(bases[0], "tree"), (diff.b, "tree")])
+        elif isinstance(diff, tuple):
+            names.extend([(rev, "tree") for rev in diff])
+        else:
+            names.append((diff, "commit"))
     ids = iter(_resolve(git, names))
-    return [next(ids) if isinstance(diff, str) else next(ids) + b" " + next(ids) for diff in diffs]
+    return [next(ids) if of_commit(diff) else next(ids) + b" " + next(ids) for diff in diffs]
 
 
-def _resolve(git: ReadOnlyGit, names: list[tuple[str, str]]) -> list[bytes]:
+def _resolve(git: ReadOnlyGit, names: list[tuple[Rev, Literal["commit", "tree"]]]) -> list[bytes]:
     """The id of the object of the kind given ("commit", "tree") each name names, from one
     CatFile. Each name is resolved as it is, then peeled by its id (`<id>^{tree}`), as git
-    takes a name with a path or a search (`main:src`, `:/fix`) to run to its end."""
+    takes a name with a path (`TreePath`) to run to its end."""
     ids: list[bytes] = []
     with CatFile(git) as cat:
         for name, kind in names:
@@ -390,9 +412,9 @@ def _resolve(git: ReadOnlyGit, names: list[tuple[str, str]]) -> list[bytes]:
             # Raises UnknownRevisionError, with git's reason, if it names nothing.
             object_id = cat.verify(name) if found is None else found.id
             try:
-                ids.append(encode(cat.verify(f"{object_id}^{{{kind}}}")))
+                ids.append(encode(cat.verify(Peel(object_id, kind))))
             except WrongTypeError as error:
-                error.add_note(f"{name!r} names {object_id}, which isn't a {kind}")
+                error.add_note(f"{revision_arg(name)!r} names {object_id}, which isn't a {kind}")
                 raise
     return ids
 
@@ -464,20 +486,22 @@ class TreeEntry:
 @record_read("git")
 def ls_tree(
     git: ReadOnlyGit,
-    tree: str,
+    tree: Rev,
     paths: Sequence[str] = (),
     *,
     recursive: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[TreeEntry]:
-    """The entries of `tree` (a revision that names a tree or a commit), in git's order, from
+    """The entries of `tree` (a `Rev` that names a tree or a commit), in git's order, from
     one `git ls-tree -z`: those at its top, or with `recursive`, every file (`-r`, which lists
     no directories). With `paths` (each from the top, literally), only those: a directory's
     entry, or with `recursive` or a path ending in "/", its files. In-process (see the
     client's `backend`), without `paths`, for a revision libgit2 reads as git does (see
     `rev_parse`); else one process for each, as git's ls-tree takes one tree: with `paths`
     (git's pathspecs), and where `tree` names nothing or a blob, of which git says. Raises
-    UnknownRevisionError if `tree` names nothing, and WrongTypeError if it names a blob."""
+    UnknownRevisionError if `tree` names nothing, WrongTypeError if it names a blob, and
+    ValueError, starting no git, for a str that isn't only a name (see `Rev`)."""
+    name = revision_arg(tree)
 
     def libgit2() -> list[TreeEntry]:
         if paths:
@@ -485,7 +509,7 @@ def ls_tree(
         return [
             TreeEntry(mode, cast(Literal["blob", "tree", "commit"], type), id, decode(path))
             for mode, type, id, path in native.ls_tree(
-                git.directory, libgit2_env(git), tree, recursive=recursive
+                git.directory, libgit2_env(git), name, recursive=recursive
             )
         ]
 
@@ -493,7 +517,7 @@ def ls_tree(
         return entries
     args = ("ls-tree", "-z", "--full-tree", *(["-r"] if recursive else []))
     # Not "--", which after --end-of-options is a path; nothing after it is an option.
-    args += ("--end-of-options", tree, *paths)
+    args += ("--end-of-options", name, *paths)
     # Paths as they are, whatever the environment says; --full-tree takes them from the top.
     env = {"GIT_LITERAL_PATHSPECS": "1", "GIT_ICASE_PATHSPECS": "0"}
     found: list[TreeEntry] = []

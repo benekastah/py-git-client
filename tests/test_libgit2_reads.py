@@ -18,10 +18,17 @@ from git_client import (
     EnvValue,
     Git,
     GitError,
+    IndexPath,
     NeedsGitError,
+    Peel,
+    Push,
+    Reflog,
     RefUpdate,
+    Rev,
     SetUpstream,
+    TreePath,
     UnknownRevisionError,
+    Upstream,
     batch,
     branch,
     config_get,
@@ -91,7 +98,10 @@ def test_a_typed_config_value_is_gits(configured: Git, git_calls: list[GitCall])
 
 
 def test_cat_file_answers_names_in_process(repo: Git, git_calls: list[GitCall]) -> None:
-    names = ("HEAD", "main", "heads/main", "HEAD:a", "HEAD^{tree}", "no-such", "HEAD:no-such")
+    names: tuple[Rev, ...] = (
+        "HEAD", "main", "heads/main", TreePath("HEAD", "a"), Peel("HEAD", "tree"), "no-such",
+        TreePath("HEAD", "no-such"),
+    )  # fmt: skip
     with CatFile(Git(repo.directory, backend=Backend.GIT)) as objects:
         expected = [objects.info(name) for name in names]
     git_calls.clear()
@@ -104,10 +114,10 @@ def test_cat_file_answers_names_in_process(repo: Git, git_calls: list[GitCall]) 
 
 
 @pytest.mark.parametrize(
-    "name", ["@{push}", "main@{1}", ":a", "HEAD^{/first}", "refs/heads/main@{u}"]
+    "name", [Push(), Reflog("main", 1), IndexPath("a"), Upstream("heads/main")]
 )
 def test_cat_file_leaves_syntax_libgit2_reads_unlike_git_to_git(
-    repo: Git, git_calls: list[GitCall], name: str
+    repo: Git, git_calls: list[GitCall], name: Rev
 ) -> None:
     with CatFile(Git(repo.directory, backend=Backend.GIT)) as objects:
         expected = objects.info(name)
@@ -263,10 +273,10 @@ def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git) -> None:
     branch(repo, set_upstream=SetUpstream("feat", "main"))
     by_git = Git(repo.directory, backend=Backend.GIT)
 
-    assert ls_tree(repo, "feat@{u}") == ls_tree(by_git, "feat@{u}")
-    # git takes @{u} only after a bare branch name: a qualified one is refused, by both.
-    for name in ("heads/feat@{u}", "refs/heads/feat@{u}"):
-        with pytest.raises(GitError):
-            ls_tree(by_git, name)
-        with pytest.raises(GitError):
-            ls_tree(repo, name)
+    assert ls_tree(repo, Upstream("feat")) == ls_tree(by_git, Upstream("feat"))
+    # git takes @{u} only after a bare branch name: a qualified one is refused, by both
+    # (Upstream refuses a full one, "refs/heads/feat", itself).
+    with pytest.raises(GitError):
+        ls_tree(by_git, Upstream("heads/feat"))
+    with pytest.raises(GitError):
+        ls_tree(repo, Upstream("heads/feat"))

@@ -40,7 +40,7 @@ from git_client.client import (
     where_command,
     where_questions,
 )
-from git_client.diffs import PATCH_CONFIG, Diff, diff_tree_lines, diff_tree_texts
+from git_client.diffs import PATCH_CONFIG, Diff, diff_tree_lines, diff_tree_texts, of_commit
 from git_client.errors import (
     CORRUPT_OBJECT,
     MISSING_OBJECT,
@@ -855,9 +855,9 @@ class CommitPatches:
 @dataclass(frozen=True)
 class DiffPatch:
     """The patch of a diff (see `Diff`: a commit, against its parent, or a pair, (old, new),
-    of commits or trees), as `git diff-tree -p` prints it (none for a merge, or a diff that
-    changes nothing). `reverse` and `context` are CommitPatches'; a pair's reverse is the
-    pair swapped. Raises ValueError below 0."""
+    of commits or trees, or a `MergeBase`), as `git diff-tree -p` prints it (none for a
+    merge, or a diff that changes nothing). `reverse` and `context` are CommitPatches'; a
+    pair's reverse is the pair swapped. Raises ValueError below 0."""
 
     diff: Diff
     reverse: bool = False
@@ -962,7 +962,7 @@ def _diff_patches(
         settings = _diff_settings(reverse, context)
         texts = diff_tree_texts(git, [lines[i] for i in group], settings, timeout)
         for i, patch in zip(group, texts, strict=True):
-            commit = decode(lines[i]) if isinstance(specs[i].diff, str) else "0" * length
+            commit = decode(lines[i]) if of_commit(specs[i].diff) else "0" * length
             patches[i] = f"commit {commit}\n".encode() + patch
     return patches
 

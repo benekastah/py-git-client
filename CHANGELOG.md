@@ -432,9 +432,18 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   exclude); `"^x"` → an exclude. A `Revisions` with `no_walk` no longer checks its includes
   for ranges (a str can't hold one), but refuses a SymmetricDifference;
   `Revisions(cherry_pick=True)` takes one `Rev` as its include and one as its exclude, not a
-  range object. A revision a user typed as git's syntax (e.g. a tool's argument, "HEAD~2") is
-  resolved to an id first with `rev_parse`, the one function that takes git's syntax in a
-  str.
+  range object. A revision a user typed as git's syntax (e.g. a tool's argument, "HEAD~2"), or
+  a message search (`:/text`, `x^{/text}`), is resolved to an id first with `rev_parse`, the
+  one function that takes git's syntax in a str. The index's `":path"` (`":2:path"`) → `IndexPath("path")`
+  (`IndexPath("path", 2)`).
+- `merge_base` (its commits, `IsAncestor`, `ForkPoint`), `diff_tree`'s `Diff` (and
+  `DiffPatch`'s), `ls_tree`, `BlameRequest` and `CatFile.info`, `resolve` and `verify` take
+  a `Rev`, so a str with an operator raises there too (`rev_parse` still reads git's
+  syntax). `CatFile` raises ValueError for a str that isn't a name ("", or with a line
+  break or a NUL), where it gave None, or `UnknownRevisionError` from `verify`; and a name
+  starting with `-` (e.g. `merge_base(git, "-x", ...)`) is given in full (`refs/heads/-x`).
+  A `Diff` can be a `MergeBase(a, b)`, git diff's `a...b`, which takes one `git merge-base`
+  more.
 
 ### Added
 

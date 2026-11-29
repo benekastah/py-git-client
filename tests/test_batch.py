@@ -371,10 +371,10 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
         [
             CommitPatches(Revisions("topic", "main")),
             CommitPatches(Revisions("main", "topic")),
-            DiffPatch(("topic~2", "topic~1")),
+            DiffPatch((Ancestor("topic", 2), Ancestor("topic", 1))),
             CommitPatches(Revisions("main", "main")),
-            DiffPatch("main~1"),
-            DiffPatch("topic~1"),
+            DiffPatch(Ancestor("main", 1)),
+            DiffPatch(Ancestor("topic", 1)),
         ],
     )
 
@@ -431,7 +431,7 @@ def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFr
             [
                 CommitPatches(Revisions(change, Ancestor(change, 1)), reverse=True, context=0),
                 CommitPatches(Revisions("HEAD", Ancestor("HEAD", 1)), context=0),
-                DiffPatch((change, f"{change}~1"), context=0),
+                DiffPatch((change, Ancestor(change, 1)), context=0),
                 DiffPatch(change, reverse=True, context=0),
             ],
         )
@@ -556,8 +556,8 @@ def moving_a_submodule(repo: Git) -> None:
 # root commit's own patch.
 MAIN = [
     CommitPatches(Revisions("main")),
-    DiffPatch(("main~2", "main")),
-    DiffPatch("main~2"),
+    DiffPatch((Ancestor("main", 2), "main")),
+    DiffPatch(Ancestor("main", 2)),
 ]
 
 

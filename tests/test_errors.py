@@ -25,6 +25,7 @@ from git_client import (
     PushRejectedError,
     PushUpdate,
     RemoteError,
+    TreePath,
     UnknownRevisionError,
     WrongTypeError,
     branch,
@@ -487,6 +488,6 @@ def test_a_read_only_client_takes_a_blob_a_partial_clone_lacks_as_naming_nothing
 
     assert rev_parse(reader, blob)[0] is None
     with CatFile(reader) as cat_file:
-        assert cat_file.info("HEAD:a") is None
+        assert cat_file.info(TreePath("HEAD", "a")) is None
         with pytest.raises(UnknownRevisionError):
             cat_file.read(blob)

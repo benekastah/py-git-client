@@ -15,6 +15,7 @@ from git_client import (
     ConfigSet,
     Git,
     GitCache,
+    IndexPath,
     ReadOnlyGit,
     config_get,
     config_list,
@@ -199,7 +200,7 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
 
     assert rev_parse(reader, ":a")[0] == blob
     with CatFile(reader) as cat_file:
-        assert cat_file.resolve(":a") == blob
+        assert cat_file.resolve(IndexPath("a")) == blob
     assert not fsmonitor.exists()
 
     rev_parse(Git(repo.directory), ":a")

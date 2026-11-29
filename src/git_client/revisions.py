@@ -97,10 +97,23 @@ class TreePath:
 
     def __post_init__(self) -> None:
         _check_base(self.rev, self)
-        path = self.path
-        relative = path in (".", "..") or path.startswith(("./", "../", "/"))
-        if not path or relative or any(c in path for c in "\0\n\r"):
-            raise ValueError(f"not a path from the top of a tree: {self!r}")
+        _check_path(self.path, self)
+
+
+@dataclass(frozen=True)
+class IndexPath:
+    """The blob staged at `path` in the index (git's `:<stage>:<path>`): at `stage` 0, or for
+    a path with a conflict, 1 (the merge base's), 2 (ours) or 3 (theirs). `path` is from the
+    top of the worktree, as `TreePath`'s is from the top of a tree, and like a TreePath, an
+    IndexPath takes no operator after it (TypeError)."""
+
+    path: str
+    stage: int = 0
+
+    def __post_init__(self) -> None:
+        _check_path(self.path, self)
+        if self.stage not in (0, 1, 2, 3):
+            raise ValueError(f"an index stage is 0, 1, 2 or 3: {self!r}")
 
 
 @dataclass(frozen=True)
@@ -129,15 +142,27 @@ class PreviousBranch:
         _check_count(self.n, 1, self)
 
 
-type Rev = str | Upstream | Push | Parent | Ancestor | Peel | TreePath | Reflog | PreviousBranch
+type Rev = (
+    str
+    | Upstream
+    | Push
+    | Parent
+    | Ancestor
+    | Peel
+    | TreePath
+    | IndexPath
+    | Reflog
+    | PreviousBranch
+)
 """A revision: one object (see gitrevisions(7)). A str is a name, and only a name: a ref's (full,
 e.g. "refs/heads/main", or as git expands it, e.g. "main", "origin/main", "origin" for its
 HEAD), an object id (full or abbreviated), or "HEAD". Every other form is an object:
-`Parent`, `Ancestor`, `Peel`, `TreePath`, `Upstream`, `Push`, `Reflog` and `PreviousBranch`,
-which nest where git's syntax does (e.g. `Ancestor(Upstream(), 2)` is `@{upstream}~2`). A str
-holding an operator ("~", "^", ":", "..", "@{"), which no ref's name can hold, raises
-ValueError, as do "", "@" (HEAD's alias: give "HEAD"), one starting with "-" (an option; a
-ref named so is "refs/heads/-x", in full), and a control character."""
+`Parent`, `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog` and
+`PreviousBranch`, which nest where git's syntax does (e.g. `Ancestor(Upstream(), 2)` is
+`@{upstream}~2`). A str holding an operator ("~", "^", ":", "..", "@{"), which no ref's name
+can hold, raises ValueError, as do "", "@" (HEAD's alias: give "HEAD"), one starting with "-"
+(an option; a ref named so is "refs/heads/-x", in full), and a control character. A message
+search (`:/text`, `rev^{/text}`) has no object: resolve it to an id first (`resolve`)."""
 
 
 @dataclass(frozen=True)
@@ -188,7 +213,7 @@ def check_name(name: str) -> None:
     ):
         raise ValueError(
             f"{name!r} isn't a name: give revision syntax as objects (Parent, Ancestor, Peel,"
-            " TreePath, Upstream, Push, Reflog, PreviousBranch, and for ranges Revisions,"
+            " TreePath, IndexPath, Upstream, Push, Reflog, PreviousBranch, and for ranges Revisions,"
             ' SymmetricDifference, MergeBase), "HEAD" for "@", and a ref starting with "-" in'
             " full"
         )
@@ -221,6 +246,8 @@ def revision_arg(rev: Rev) -> str:
             return f"{revision_arg(base)}^{{{type or ''}}}"
         case TreePath(base, path):
             return f"{revision_arg(base)}:{path}"
+        case IndexPath(path, stage):
+            return f":{stage}:{path}"
         case Reflog(ref, n):
             return f"{ref or ''}@{{{n}}}"
         case PreviousBranch(n):
@@ -249,11 +276,18 @@ def _check_branch(branch: str | None) -> None:
             raise ValueError(f"not a branch's bare name: {branch!r} (None for the current one)")
 
 
+def _check_path(path: str, of: object) -> None:
+    """Raises ValueError unless `path` is one from the top that git reads as it is."""
+    relative = path in (".", "..") or path.startswith(("./", "../", "/"))
+    if not path or relative or any(c in path for c in "\0\n\r"):
+        raise ValueError(f"not a path from the top: {of!r}")
+
+
 def _check_base(rev: Rev, of: object) -> None:
     """Raises unless `rev` can have an operator after it in git's syntax: a name, or an object
-    but a TreePath (TypeError), whose path would take the rest in."""
-    if isinstance(rev, TreePath):
-        raise TypeError(f"a TreePath names no commit, so it takes no operator: {of!r}")
+    but a TreePath or IndexPath (TypeError), whose path would take the rest in."""
+    if isinstance(rev, TreePath | IndexPath):
+        raise TypeError(f"a {type(rev).__name__} names no commit, so takes no operator: {of!r}")
     if isinstance(rev, str):
         check_name(rev)
 

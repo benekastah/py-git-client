@@ -17,6 +17,7 @@ from git_client import (
     GitError,
     NeedsGitError,
     NotARepositoryError,
+    Peel,
     PerformanceRecorder,
     ReadOnlyGit,
     RefUpdate,
@@ -58,7 +59,7 @@ def test_smart_reads_full_object_ids_without_processes(repo: Git, git_calls: lis
         with CatFile(client) as objects:
             assert objects.info(commit) == expected_info
             assert objects.info(_MISSING) is None
-            assert objects.verify(f"{commit}^{{tree}}") == tree
+            assert objects.verify(Peel(commit, "tree")) == tree
             assert objects.read(commit, "tree") == expected_tree
             with pytest.raises(UnknownRevisionError, match=f"bad revision '{_MISSING}'"):
                 objects.verify(_MISSING)
