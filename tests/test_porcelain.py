@@ -14,7 +14,7 @@ from conftest import read_blob, rev
 from git_client import (
     Amend,
     Ancestor,
-    CommandOutput,
+    Backend,
     Commit,
     ConfigSet,
     ConflictError,
@@ -22,10 +22,13 @@ from git_client import (
     EmptyCherryPickError,
     Git,
     GitError,
+    MergeKind,
+    MergeResult,
     Message,
     Operation,
     OperationInProgressError,
     Parent,
+    RebaseResult,
     Revisions,
     SequenceOperation,
     Signature,
@@ -58,6 +61,7 @@ from git_client import (
     stash_push,
     status,
     switch,
+    tag,
 )
 from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
@@ -109,16 +113,27 @@ def hook(git: Git, name: str, script: str) -> None:
 # switch
 
 
-def test_switch_moves_head_to_a_branch(repo: Git) -> None:
-    result = switch(repo, "b")
+def test_switch_moves_head_to_a_branch_returning_its_commit(repo: Git) -> None:
+    assert switch(repo, "b") == rev(repo, "b")
 
     assert head(repo) == "refs/heads/b"
     assert text(repo, "a") == "b\n"
-    assert result.stderr == "Switched to branch 'b'\n"
 
 
-def test_switch_quiet_prints_nothing(repo: Git) -> None:
-    assert switch(repo, "b", quiet=True) == CommandOutput("", "")
+def test_switch_to_an_orphan_branch_returns_no_commit(repo: Git) -> None:
+    assert switch(repo, orphan="unborn") is None
+
+
+def test_quiet_has_git_print_nothing(repo: Git, capfd: pytest.CaptureFixture[str]) -> None:
+    # git's output is the test's, as with inherit_output it's the tool's.
+    switch(repo, "b", inherit_output=True)
+    assert "Switched to branch 'b'" in capfd.readouterr().err
+
+    switch(repo, "main", quiet=True, inherit_output=True)
+    reset(repo, quiet=True, inherit_output=True)
+    merge(repo, "ahead", quiet=True, inherit_output=True)
+    commit(repo, "quiet", allow_empty=True, quiet=True, inherit_output=True)
+    assert capfd.readouterr() == ("", "")
 
 
 def test_switch_detach_checks_out_a_commit(repo: Git) -> None:
@@ -230,18 +245,27 @@ def test_reset_modes_move_the_index_and_worktree(
 ) -> None:
     parent = rev(repo, "main~1")
 
-    reset(repo, Ancestor("main", 1), mode=mode)  # pyright: ignore[reportArgumentType]
+    found = reset(repo, Ancestor("main", 1), mode=mode)  # pyright: ignore[reportArgumentType]
 
-    assert rev(repo, "HEAD") == parent
+    assert rev(repo, "HEAD") == found == parent
     assert decode(read_blob(repo, rev(repo, ":a"))) == index
     assert text(repo, "a") == worktree
+
+
+def test_reset_on_a_branch_with_no_commits_returns_none(repo: Git) -> None:
+    switch(repo, orphan="unborn", quiet=True)
+    (Path(repo.directory) / "new").write_bytes(b"new\n")
+    add(repo, ["new"])
+
+    assert reset(repo) is None
+    assert status(repo).entries == (Untracked("new"),)
 
 
 def test_reset_defaults_to_mixed_at_head(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
     add(repo, ["a"])
 
-    assert reset(repo, quiet=True) == CommandOutput("", "")
+    assert reset(repo, quiet=True) == rev(repo, "main")
 
     assert decode(read_blob(repo, rev(repo, ":a"))) == "m\n"
     assert text(repo, "a") == "changed\n"
@@ -288,16 +312,18 @@ def test_reset_refuses_a_commit_like_an_option(repo: Git) -> None:
 
 
 def test_merge_fast_forwards_only(repo: Git) -> None:
-    assert merge(repo, "ahead", ff="only", quiet=True) == CommandOutput("", "")
-    assert rev(repo, "HEAD") == rev(repo, "ahead")
+    ahead = rev(repo, "ahead")
+    assert merge(repo, "ahead", ff="only") == MergeResult(ahead, MergeKind.FAST_FORWARD)
+    assert rev(repo, "HEAD") == ahead
 
     with pytest.raises(GitError, match="Not possible to fast-forward"):
         merge(repo, "c", ff="only")
 
 
 def test_merge_no_ff_makes_a_merge_commit_with_the_message(repo: Git) -> None:
-    merge(repo, "ahead", ff="no", message="Merge ahead")
+    result = merge(repo, "ahead", ff="no", message="Merge ahead")
 
+    assert result == MergeResult(rev(repo, "HEAD"), MergeKind.MERGE)
     assert rev(repo, "HEAD^2") == rev(repo, "ahead")
     assert last_message(repo) == "Merge ahead"
 
@@ -319,10 +345,43 @@ def test_merge_never_opens_an_editor_unless_asked(
 
 
 @pytest.mark.parametrize("write", [merge, revert])
-def test_edit_needs_inherit_output(repo: Git, write: Callable[..., CommandOutput]) -> None:
+def test_edit_needs_inherit_output(repo: Git, write: Callable[..., object]) -> None:
     # Else a terminal editor (e.g. vim) would wait for a terminal, forever without a timeout.
     with pytest.raises(ValueError, match="inherit_output"):
         write(repo, "c", edit=True)
+
+
+def test_merge_of_a_commit_head_has_is_up_to_date(repo: Git) -> None:
+    main = rev(repo, "main")
+
+    assert merge(repo, Parent("HEAD")) == MergeResult(main, MergeKind.UP_TO_DATE)
+    assert merge(repo, "main", ff="no") == MergeResult(main, MergeKind.UP_TO_DATE)
+
+
+def test_merge_makes_a_merge_commit_where_it_cant_fast_forward(repo: Git) -> None:
+    result = merge(repo, "c", inherit_output=True, stdout=subprocess.DEVNULL)
+
+    assert result == MergeResult(rev(repo, "HEAD"), MergeKind.MERGE)
+    assert rev(repo, "HEAD^1") == rev(repo, "main@{1}")
+    assert rev(repo, "HEAD^2") == rev(repo, "c")
+
+
+def test_merge_no_commit_is_a_merge_left_in_progress(repo: Git) -> None:
+    main = rev(repo, "main")
+
+    assert merge(repo, "c", no_commit=True) == MergeResult(main, MergeKind.MERGE)
+    assert in_progress(repo) == {"merge"}
+    # Nothing to stop before: a fast-forward makes no commit.
+    abort(repo, "merge")
+    assert merge(repo, "ahead", no_commit=True) == MergeResult(
+        rev(repo, "ahead"), MergeKind.FAST_FORWARD
+    )
+
+
+def test_merge_of_an_annotated_tag_fast_forwards_to_its_commit(repo: Git) -> None:
+    tag(repo, "v1", "ahead", annotate="v1")
+
+    assert merge(repo, "v1", ff="only") == MergeResult(rev(repo, "ahead"), MergeKind.FAST_FORWARD)
 
 
 def test_merge_conflict_raises_conflict_error(repo: Git) -> None:
@@ -367,9 +426,10 @@ def test_merge_refused_by_its_hook_is_an_error(repo: Git) -> None:
 # cherry-pick, revert, abort and skip
 
 
-def test_cherry_pick_applies_each_commit(repo: Git) -> None:
-    cherry_pick(repo, "c", "ahead")
+def test_cherry_pick_applies_each_commit_returning_them(repo: Git) -> None:
+    picked = cherry_pick(repo, "c", "ahead")
 
+    assert picked == [rev(repo, "HEAD~1"), rev(repo, "HEAD")]
     assert last_subjects(repo, 3) == "e\nc\nm"
     assert last_body(repo) == ""
 
@@ -382,7 +442,7 @@ def test_cherry_pick_record_origin_adds_the_line(repo: Git) -> None:
 
 def test_cherry_pick_ff_fast_forwards(repo: Git) -> None:
     # A later date than the template's commits', or git would make the same commit again.
-    cherry_pick(repo, "ahead", ff=True, committer=COMMITTER)
+    assert cherry_pick(repo, "ahead", ff=True, committer=COMMITTER) == [rev(repo, "ahead")]
     assert rev(repo, "HEAD") == rev(repo, "ahead")
 
 
@@ -455,7 +515,7 @@ def test_cherry_pick_conflict_raises_and_skip_goes_on(repo: Git) -> None:
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")
 
-    skip(repo, "cherry-pick")
+    assert skip(repo, "cherry-pick") == [rev(repo, "HEAD")]
 
     assert last_subjects(repo, 2) == "c\nm"
 
@@ -489,7 +549,8 @@ def test_continue_goes_on_with_a_cherry_pick_once_resolved(repo: Git) -> None:
         cherry_pick(repo, "b", "c")
     _resolve_a(repo)
 
-    continue_(repo, "cherry-pick")  # no editor opens: b's message is kept
+    # No editor opens: b's message is kept. Both commits are the continue's, b's resolved.
+    assert continue_(repo, "cherry-pick") == [rev(repo, "HEAD~1"), rev(repo, "HEAD")]
 
     assert _subjects(repo, 3) == ["c", "b", "m"]
     assert in_progress(repo) == frozenset()
@@ -500,7 +561,7 @@ def test_continue_goes_on_with_a_rebase_once_resolved(repo: Git) -> None:
         rebase(repo, "main", "b")
     _resolve_a(repo)
 
-    continue_(repo, "rebase")
+    assert continue_(repo, "rebase") == RebaseResult(rev(repo, "b"))
 
     assert not rebasing(repo)
     assert _subjects(repo, 2) == ["b", "m"]
@@ -511,7 +572,7 @@ def test_continue_commits_a_merge_once_resolved(repo: Git) -> None:
         merge(repo, "b")
     _resolve_a(repo)
 
-    continue_(repo, "merge")
+    assert continue_(repo, "merge") == MergeResult(rev(repo, "HEAD"), MergeKind.MERGE)
 
     [merged] = rev_list(repo, Revisions("HEAD"), max_count=1)
     assert len(merged.parents) == 2
@@ -535,7 +596,7 @@ def test_abort_puts_back_what_a_rebase_changed(repo: Git) -> None:
     with pytest.raises(ConflictError):
         rebase(repo, "main", "b")
 
-    abort(repo, "rebase")
+    assert abort(repo, "rebase") is None
 
     assert not rebasing(repo)
     assert rev_parse(repo, "b") == before
@@ -545,7 +606,7 @@ def test_skip_goes_on_past_the_commit_a_rebase_stopped_at(repo: Git) -> None:
     with pytest.raises(ConflictError):
         rebase(repo, "main", "b")
 
-    skip(repo, "rebase")
+    assert skip(repo, "rebase") == RebaseResult(rev(repo, "main"))
 
     assert not rebasing(repo)
     assert rev_parse(repo, "b") == rev_parse(repo, "main")
@@ -556,7 +617,7 @@ def test_continue_goes_on_with_a_revert_once_resolved(repo: Git) -> None:
         revert(repo, "b")
     _resolve_a(repo)
 
-    continue_(repo, "revert")
+    assert continue_(repo, "revert") == [rev(repo, "HEAD")]
 
     assert _subjects(repo, 2) == ['Revert "b"', "m"]
     assert in_progress(repo) == frozenset()
@@ -574,20 +635,20 @@ def test_continue_goes_on_with_an_am_once_resolved(repo: Git) -> None:
     _stopped_am(repo)
     _resolve_a(repo)
 
-    continue_(repo, "am")
+    assert continue_(repo, "am") == [rev(repo, "HEAD")]
 
     assert _subjects(repo, 2) == ["b", "m"]
     assert in_progress(repo) == frozenset()
 
 
-@pytest.mark.parametrize("action", [abort, skip])
+@pytest.mark.parametrize(("action", "made"), [(abort, None), (skip, [])])
 def test_abort_and_skip_end_an_am_leaving_head(
-    repo: Git, action: Callable[[Git, SequenceOperation], CommandOutput]
+    repo: Git, action: Callable[[Git, SequenceOperation], object], made: list[str] | None
 ) -> None:
     before = rev(repo, "HEAD")
     _stopped_am(repo)
 
-    action(repo, "am")
+    assert action(repo, "am") == made
 
     assert in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == before
@@ -606,7 +667,7 @@ def test_abort_and_skip_end_an_am_leaving_head(
 )  # fmt: skip
 def test_an_action_takes_none_of_the_operations_own_arguments(
     repo: Git,
-    write: Callable[..., CommandOutput],
+    write: Callable[..., object],
     args: tuple[object, ...],
     options: dict[str, object],
 ) -> None:
@@ -616,7 +677,7 @@ def test_an_action_takes_none_of_the_operations_own_arguments(
 
 @pytest.mark.parametrize("write", [merge, am])
 def test_an_operation_needs_what_it_works_on_or_an_action(
-    repo: Git, write: Callable[..., CommandOutput]
+    repo: Git, write: Callable[..., object]
 ) -> None:
     with pytest.raises(ValueError, match="or an action"):
         write(repo)
@@ -637,9 +698,95 @@ def test_continue_with_the_editor_needs_the_terminal(repo: Git) -> None:
         continue_(repo, "merge", edit=True)
 
 
+def test_continue_returns_every_commit_it_made_however_many(repo: Git) -> None:
+    # More than the first 8 it asks for, as it can't tell how many are left.
+    switch(repo, create=CreateBranch("many", "main"), quiet=True)
+    for n in range(10):
+        commit(repo, f"many {n}", allow_empty=True, quiet=True)
+    many = [found.id for found in rev_list(repo, Revisions("many", exclude="main"), reverse=True)]
+    before = switch(repo, "main", quiet=True)
+    assert before is not None
+    with pytest.raises(ConflictError):
+        cherry_pick(repo, "b", *many, allow_empty=True)
+    _resolve_a(repo)
+
+    made = continue_(repo, "cherry-pick")
+
+    assert len(made) == 11
+    assert made == [
+        found.id for found in rev_list(repo, Revisions("HEAD", exclude=before), reverse=True)
+    ]
+
+
+def test_revert_returns_each_reverting_commit_oldest_first(repo: Git) -> None:
+    made = revert(repo, "HEAD", Ancestor("HEAD", 1))
+
+    assert made == [rev(repo, "HEAD~1"), rev(repo, "HEAD")]
+    assert _subjects(repo, 2) == ['Revert "first"', 'Revert "m"']
+
+
+def test_am_returns_every_commit_it_made_however_many(repo: Git) -> None:
+    # More than the first 8 it asks for, as it doesn't count the patches.
+    switch(repo, create=CreateBranch("many", "main"), quiet=True)
+    for n in range(10):
+        (Path(repo.directory) / f"many{n}").write_bytes(b"x\n")
+        add(repo, [f"many{n}"])
+        commit(repo, f"many {n}", quiet=True)
+    mailbox = format_patch(repo, Revisions("many", exclude="main"))
+    before = switch(repo, "main", quiet=True)
+    assert before is not None
+
+    made = am(repo, mailbox)
+
+    assert made == [
+        found.id for found in rev_list(repo, Revisions("HEAD", exclude=before), reverse=True)
+    ]
+    assert len(made) == 10
+
+
+def test_am_returns_each_commit_it_made_oldest_first(repo: Git) -> None:
+    mailbox = format_patch(repo, Revisions("ahead", exclude="main"))
+    reset(repo, Parent("HEAD"), mode="hard", quiet=True)
+    commit(repo, "elsewhere", allow_empty=True, quiet=True)
+
+    assert am(repo, mailbox) == [rev(repo, "HEAD")]
+    assert _subjects(repo, 2) == ["e", "elsewhere"]
+
+
+@pytest.mark.parametrize("backend", list(Backend))
+def test_each_result_is_the_same_whatever_the_backend(repo: Git, backend: Backend) -> None:
+    git = Git(repo.directory, backend=backend)
+    main = rev(git, "main")
+
+    assert merge(git, "c", no_commit=True) == MergeResult(main, MergeKind.MERGE)
+    abort(git, "merge")
+    assert merge(git, "ahead", ff="only") == MergeResult(rev(git, "ahead"), MergeKind.FAST_FORWARD)
+    assert merge(git, "main") == MergeResult(rev(git, "ahead"), MergeKind.UP_TO_DATE)
+    assert reset(git, main, mode="hard") == main
+    assert cherry_pick(git, "c") == [rev(git, "HEAD")]
+    assert commit(git, "empty", allow_empty=True) == rev(git, "HEAD")
+    assert switch(git, "c") == rev(git, "c")
+    assert rebase(git, "main") == RebaseResult(rev(git, "c"))
+
+
+def test_a_writes_reads_start_no_process_where_libgit2_answers(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    merge(repo, "ahead")
+    cherry_pick(repo, "c")
+    rebase(repo, "main", "c", update_refs=False, onto="ahead")
+
+    assert [call[0] for call in git_calls] == ["merge", "cherry-pick", "-c"]
+    git_calls.clear()
+
+    # Which branches a rebase moves: in-process too.
+    rebase(repo, "main", "c")
+    assert [call[0] for call in git_calls] == ["rebase"]
+
+
 @pytest.mark.parametrize("write", [cherry_pick, revert])
 def test_cherry_pick_and_revert_refuse_a_commit_like_an_option(
-    repo: Git, write: Callable[..., CommandOutput]
+    repo: Git, write: Callable[..., object]
 ) -> None:
     with pytest.raises(ValueError, match="--quit"):
         write(repo, "c", "--quit")
@@ -653,7 +800,7 @@ def test_revert_makes_the_reverting_commit_without_an_editor(
     edited = tmp_path / "edited"
     monkeypatch.setenv("GIT_EDITOR", f'echo edited > "{edited.as_posix()}" #')
 
-    revert(repo, "HEAD")
+    assert revert(repo, "HEAD") == [rev(repo, "HEAD")]
 
     assert not edited.exists()
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == 'Revert "m"'
@@ -690,7 +837,7 @@ def test_commit_all_commits_tracked_changes_alone(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
     (Path(repo.directory) / "new").write_bytes(b"untracked\n")
 
-    assert commit(repo, "WIP", all=True, quiet=True) == CommandOutput("", "")
+    assert commit(repo, "WIP", all=True, quiet=True) == rev(repo, "HEAD")
 
     assert last_message(repo) == "WIP"
     assert decode(read_blob(repo, rev(repo, "HEAD:a"))) == "changed\n"
@@ -751,7 +898,7 @@ def test_commit_on_an_unborn_branch(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"root\n")
     add(repo, ["a"])
 
-    commit(repo, "root")
+    assert commit(repo, "root") == rev(repo, "unborn")
 
     assert rev_list(repo, Revisions("unborn"), count=True) == 1
 
@@ -767,12 +914,12 @@ def test_commit_in_detached_head(repo: Git) -> None:
 # inherit_output
 
 
-def test_inherit_output_leaves_nothing_captured(repo: Git, tmp_path: Path) -> None:
+def test_inherit_output_shows_gits_output_and_returns_the_same(repo: Git, tmp_path: Path) -> None:
     printed = tmp_path / "printed"
     with printed.open("wb") as stdout:
-        result = commit(repo, "shown", allow_empty=True, inherit_output=True, stdout=stdout)
+        made = commit(repo, "shown", allow_empty=True, inherit_output=True, stdout=stdout)
 
-    assert result == CommandOutput(None, None)
+    assert made == rev(repo, "HEAD")
     assert "shown" in printed.read_text(encoding="utf-8")
 
 
@@ -838,17 +985,40 @@ def test_each_write_starts_one_process_through_the_client(
     assert [(call[0], call.program) for call in git_calls] == [("switch", repo.program)]
 
 
+ZEROS = "0" * 40
+HEAD = "1" * 40
+B = "2" * 40
+MERGED = "3" * 40
+
+
 def test_fake_git_answers_a_write() -> None:
     git = FakeGit()
+    git.respond(["cat-file", "--batch-check"], f"{ZEROS} missing\n{HEAD} commit 1\n{B} commit 1\n")
     git.respond(["merge"], stdout="CONFLICT (content): Merge conflict in a\n", returncode=1)
 
     with pytest.raises(ConflictError):
         merge(git, "b")
-    assert [command[0] for command in git.commands] == ["merge"]
+    assert [command[0] for command in git.commands] == ["cat-file", "merge"]
+    assert git.calls[0].input == f"{ZEROS}\nHEAD\nb^{{commit}}\n".encode()
+
+
+def test_fake_git_answers_a_writes_reads_before_and_after_it() -> None:
+    git = FakeGit()
+    check = ["cat-file", "--batch-check"]
+    git.respond(check, f"{ZEROS} missing\n{HEAD} commit 1\n{B} commit 1\n", once=True)
+    git.respond(check, f"{ZEROS} missing\n{MERGED} commit 1\n")
+    git.respond(["merge"])
+
+    assert merge(git, "b") == MergeResult(MERGED, MergeKind.MERGE)
+    assert [call.input for call in git.calls if call.args == check] == [
+        f"{ZEROS}\nHEAD\nb^{{commit}}\n".encode(),
+        f"{ZEROS}\nHEAD\n".encode(),
+    ]
 
 
 def test_fake_git_answers_an_inherited_stop_with_the_unmerged_paths() -> None:
     git = FakeGit()
+    git.respond(["cat-file", "--batch-check"], f"{ZEROS} missing\n{HEAD} commit 1\n")
     git.respond(["cherry-pick"], returncode=1)
     git.respond(["ls-files", "--unmerged", "-z", "--", ":/"], stdout="100644 x 1\ta\0")
 
@@ -902,25 +1072,67 @@ def rebasing(git: Git) -> bool:
 
 
 def test_rebase_onto_moves_the_branch(chained: Git) -> None:
-    rebase(chained, "x", "y", onto="ahead")
+    result = rebase(chained, "x", "y", onto="ahead")
 
+    assert result == RebaseResult(rev(chained, "y"))  # x isn't in what's replayed
     assert subjects(chained, "y") == "y\ne\nm\nfirst"
     assert head(chained) == "refs/heads/y"
 
 
 @pytest.mark.needs_git(2, 38, reason="--update-refs")
 def test_rebase_update_refs_moves_the_branches_between(chained: Git) -> None:
-    rebase(chained, "main", "y", onto="ahead", update_refs=True)
+    result = rebase(chained, "main", "y", onto="ahead", update_refs=True)
 
+    assert result == RebaseResult(rev(chained, "y"), {"refs/heads/x": rev(chained, "x")})
     assert subjects(chained, "x") == "x\ne\nm\nfirst"
+
+
+@pytest.mark.needs_git(2, 38, reason="--update-refs")
+def test_a_detached_rebase_returns_every_branch_it_moved(chained: Git) -> None:
+    switch(chained, "y", detach=True, quiet=True)
+    before = {name: rev(chained, name) for name in ("x", "y", "main")}
+
+    result = rebase(chained, "main", onto="ahead", update_refs=True)
+
+    moved = {
+        f"refs/heads/{name}": rev(chained, name)
+        for name, old in before.items()
+        if rev(chained, name) != old
+    }
+    assert "refs/heads/x" in moved  # HEAD's branch is none, so every moved branch is listed
+    assert result == RebaseResult(rev(chained, "HEAD"), moved)
+
+
+@pytest.mark.needs_git(2, 38, reason="--update-refs")
+def test_rebase_update_refs_as_the_config_says_returns_what_it_moved(chained: Git) -> None:
+    chained.write_configs(ConfigSet("rebase.updateRefs", "true"))
+    switch(chained, "y", quiet=True)
+
+    result = rebase(chained, "main", onto="ahead")
+
+    assert result == RebaseResult(rev(chained, "y"), {"refs/heads/x": rev(chained, "x")})
+
+
+@pytest.mark.needs_git(2, 38, reason="--update-refs")
+def test_a_stopped_rebase_moves_the_branches_as_it_finishes(chained: Git) -> None:
+    x = rev(chained, "x")
+    stopped = rebase(chained, "main", "y", onto="ahead", update_refs=True, stop_at=[x])
+    assert stopped == RebaseResult(rev(chained, "HEAD"))  # x's copy, the branch not moved yet
+    assert rev(chained, "x") == x
+
+    result = continue_(chained, "rebase")
+
+    assert result == RebaseResult(rev(chained, "y"), {"refs/heads/x": rev(chained, "x")})
+    assert rev(chained, "x") == stopped.head
 
 
 def test_rebase_without_update_refs_leaves_them_whatever_the_config(chained: Git) -> None:
     chained.write_configs(ConfigSet("rebase.updateRefs", "true"))
     x = rev(chained, "x")
 
-    rebase(chained, "main", "y", onto="ahead", update_refs=False)
+    result = rebase(chained, "main", "y", onto="ahead", update_refs=False)
 
+    assert result == RebaseResult(rev(chained, "y"))
     assert rev(chained, "x") == x
     assert subjects(chained, "y") == "y\nx\ne\nm\nfirst"
 
@@ -986,7 +1198,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
     commit(chained, "fixup! x", quiet=True, allow_empty=True)
     x = rev(chained, "x")
 
-    rebase(chained, "main", stop_at=[x, x])
+    assert rebase(chained, "main", stop_at=[x, x]) == RebaseResult(x)
 
     assert rebasing(chained)
     assert rev(chained, "HEAD") == x
@@ -1115,7 +1327,7 @@ def applying_mail(git: Git) -> None:
 
 
 # Each a state, a write git refuses in it, and the operation its message names.
-IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], Operation]] = [
+IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], object], Operation]] = [
     # "You have not concluded your merge (MERGE_HEAD exists)." and its cherry-pick's.
     (merged, lambda git: merge(git, "c"), "merge"),
     (cherry_picked, lambda git: merge(git, "c"), "cherry-pick"),
@@ -1144,7 +1356,7 @@ IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], O
 def test_a_write_during_another_operation_raises_operation_in_progress(
     repo: Git,
     state: Callable[[Git], None],
-    write: Callable[[Git], CommandOutput],
+    write: Callable[[Git], object],
     operation: Operation,
 ) -> None:
     state(repo)
@@ -1167,7 +1379,7 @@ def popping_a_conflicting_stash(git: Git) -> None:
 
 
 # "Merging is not possible because you have unmerged files.", and the others'.
-UNMERGED: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput]]] = [
+UNMERGED: list[tuple[Callable[[Git], None], Callable[[Git], object]]] = [
     (popping_a_conflicting_stash, lambda git: merge(git, "c")),
     (popping_a_conflicting_stash, lambda git: cherry_pick(git, "c")),
     (popping_a_conflicting_stash, lambda git: revert(git, "c")),
@@ -1179,7 +1391,7 @@ UNMERGED: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput]]] = [
 
 @pytest.mark.parametrize(("state", "write"), UNMERGED)
 def test_a_write_refused_for_unmerged_paths_raises_unmerged_paths(
-    repo: Git, state: Callable[[Git], None], write: Callable[[Git], CommandOutput]
+    repo: Git, state: Callable[[Git], None], write: Callable[[Git], object]
 ) -> None:
     state(repo)
 
@@ -1320,7 +1532,8 @@ def test_abort_takes_no_identity(
     with pytest.raises(ValueError, match="makes no commit"):
         sequence(repo, operation, "abort", committer=COMMITTER)
     with pytest.raises(ValueError, match="makes no commit"):
-        merge(repo, action="abort", author=AUTHOR)
+        # Which its type refuses too.
+        merge(repo, action="abort", author=AUTHOR)  # pyright: ignore[reportCallIssue, reportArgumentType]
     assert git_calls == []
 
 

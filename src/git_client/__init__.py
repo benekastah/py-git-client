@@ -117,7 +117,7 @@ from git_client.index import (
     write_tree,
 )
 from git_client.maintenance import PackedObject, pack_refs, repack, verify_pack
-from git_client.merging import Merge, MergeResult, merge_tree
+from git_client.merging import Merge, MergeTreeResult, merge_tree
 from git_client.objects import (
     commit_tree,
     hash_object,
@@ -129,8 +129,11 @@ from git_client.performance import PerformanceEvent, PerformanceRecorder
 from git_client.porcelain import (
     Amend,
     Cleanup,
-    CommandOutput,
+    GoingOn,
+    MergeKind,
+    MergeResult,
     Message,
+    RebaseResult,
     SequenceAction,
     SequenceOperation,
     abort,
@@ -243,7 +246,6 @@ __all__ = [
     "ChangeStatus",
     "Changed",
     "Cleanup",
-    "CommandOutput",
     "Commit",
     "CommitPatches",
     "ConfigAdd",
@@ -274,6 +276,7 @@ __all__ = [
     "GitCache",
     "GitError",
     "GitTimeoutError",
+    "GoingOn",
     "HookResult",
     "Ignored",
     "InProgress",
@@ -283,7 +286,9 @@ __all__ = [
     "LineChange",
     "Merge",
     "MergeBase",
+    "MergeKind",
     "MergeResult",
+    "MergeTreeResult",
     "Message",
     "MissingObjectError",
     "MoveBranch",
@@ -312,6 +317,7 @@ __all__ = [
     "PushStatus",
     "PushUpdate",
     "ReadOnlyGit",
+    "RebaseResult",
     "Ref",
     "RefTransaction",
     "RefUpdate",

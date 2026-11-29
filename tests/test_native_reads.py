@@ -13,6 +13,7 @@ from conftest import rev
 from git_client import (
     Backend,
     CatFile,
+    CreateBranch,
     Git,
     GitError,
     NeedsGitError,
@@ -23,8 +24,10 @@ from git_client import (
     ReadOnlyGit,
     RefUpdate,
     UnknownRevisionError,
+    branch,
     clone,
     encode,
+    for_each_ref,
     hash_object,
     init,
     mktree,
@@ -34,6 +37,7 @@ from git_client import (
     replace,
     replace_delete,
     rev_parse,
+    symbolic_ref,
     tag,
     update_ref,
 )
@@ -338,3 +342,14 @@ def test_in_process_reads_count_as_reads_and_fallback_also_counts_as_a_process(
     assert rev_parse(reader, commit)[0] == commit
     assert rev_parse(reader, Push())[0] is None  # git's alone
     assert [event.kind for event in recorder.events] == ["read", "read", "process"]
+
+
+def test_branch_heads_are_for_each_refs(repo: Git) -> None:
+    # Loose and packed, nested, and a symbolic ref among the branches (its target's commit).
+    branch(repo, create=CreateBranch("packed", "HEAD"))
+    pack_refs(repo, all=True)
+    branch(repo, create=CreateBranch("nested/loose", "HEAD"))
+    symbolic_ref(repo, "refs/heads/alias", "refs/heads/packed")
+    expected = {name: ref.object for name, ref in for_each_ref(repo, "refs/heads/").items()}
+
+    assert native.branch_heads(repo.directory, {}) == expected

@@ -11,12 +11,15 @@ from conftest import ALLOW_FILE_PROTOCOL, rev
 
 from git_client import (
     Ancestor,
+    Backend,
     CatFile,
     Changed,
     ConfigSet,
     ConflictError,
     Git,
     GitError,
+    MergeKind,
+    MergeResult,
     Message,
     Parent,
     Peel,
@@ -54,6 +57,7 @@ from git_client import (
     status,
     submodule_add,
     switch,
+    tag,
     verify_pack,
     worktree_add,
     worktree_list,
@@ -493,30 +497,74 @@ def test_restore_refuses_another_side(repo: Git) -> None:
         restore(repo, ["a"], side="base")  # pyright: ignore[reportArgumentType]
 
 
-def test_pull_merges_the_remotes_branch(repo: Git, tmp_path: Path) -> None:
+@pytest.mark.parametrize("backend", list(Backend))
+def test_pull_fast_forwards_to_the_remotes_branch(
+    repo: Git, tmp_path: Path, backend: Backend
+) -> None:
     clone(repo, repo.directory, tmp_path / "cloned")
-    cloned = Git(tmp_path / "cloned")
-    commit(repo, "upstream", allow_empty=True, quiet=True)
+    cloned = Git(tmp_path / "cloned", backend=backend)
+    upstream = commit(repo, "upstream", allow_empty=True, quiet=True)
 
-    pull(cloned, "origin", ["main"], ff="only", quiet=True)
+    result = pull(cloned, "origin", ["main"], ff="only", quiet=True)
 
-    assert rev_parse(cloned, "HEAD") == rev_parse(repo, "HEAD")
+    assert result == MergeResult(upstream, MergeKind.FAST_FORWARD)
+    assert rev_parse(cloned, "HEAD") == [upstream]
+    assert pull(cloned, "origin", ["main"]) == MergeResult(upstream, MergeKind.UP_TO_DATE)
 
 
-@pytest.mark.parametrize("rebase", [True, False])
-def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool) -> None:
+@pytest.mark.parametrize(("rebase", "kind"), [(True, MergeKind.REBASE), (False, MergeKind.MERGE)])
+def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool, kind: MergeKind) -> None:
     clone(repo, repo.directory, tmp_path / "cloned")
     cloned = Git(tmp_path / "cloned")
     commit(repo, "upstream", allow_empty=True, quiet=True)
     commit(cloned, "local", allow_empty=True, quiet=True)
 
-    pull(cloned, "origin", ["main"], rebase=rebase, quiet=True)
+    result = pull(cloned, "origin", ["main"], rebase=rebase, quiet=True)
 
+    assert result == MergeResult(rev(cloned, "HEAD"), kind)
     [last] = rev_list(cloned, Revisions("HEAD"), max_count=1)
     if rebase:
         assert (last.subject, last.parents) == ("local", (rev(repo, "HEAD"),))
     else:
         assert len(last.parents) == 2
+
+
+def test_pull_of_an_annotated_tag_fast_forwards_to_its_commit(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    upstream = commit(repo, "upstream", allow_empty=True, quiet=True)
+    tag(repo, "v1", annotate="v1")
+
+    result = pull(cloned, "origin", ["refs/tags/v1"], ff="only", quiet=True)
+
+    assert result == MergeResult(upstream, MergeKind.FAST_FORWARD)
+
+
+def test_a_rebasing_pull_that_drops_every_local_commit_is_a_rebase(
+    repo: Git, tmp_path: Path
+) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    for git in (repo, cloned):  # the same change on both: the local commit is upstream's
+        _write(git, "a", "same\n")
+        commit(git, f"same, in {Path(git.directory).name}", all=True, quiet=True)
+    upstream = rev(repo, "HEAD")
+    assert rev(cloned, "HEAD") != upstream
+
+    result = pull(cloned, "origin", ["main"], rebase=True, quiet=True)
+
+    # HEAD is the commit pulled, but the local one was dropped: not a fast-forward.
+    assert result == MergeResult(upstream, MergeKind.REBASE)
+
+
+def test_pull_as_the_config_says_tells_a_rebase_from_a_merge(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    cloned.write_configs(ConfigSet("pull.rebase", "true"))
+    commit(repo, "upstream", allow_empty=True, quiet=True)
+    commit(cloned, "local", allow_empty=True, quiet=True)
+
+    assert pull(cloned, "origin", ["main"]).kind is MergeKind.REBASE
 
 
 AUTHOR = Signature("Ann Author", "ann@example.com", datetime(2021, 3, 4, 5, 6, 7, tzinfo=UTC))

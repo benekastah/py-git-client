@@ -2,6 +2,7 @@
 git: each goes on with, aborts or skips its operation once git stops it."""
 
 import io
+import os
 import subprocess
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -13,12 +14,14 @@ from conftest import rev
 from git_client import (
     CLIENT_TIMEOUT,
     Arg,
-    CommandOutput,
     ConflictError,
     CreateBranch,
     EnvValue,
     Git,
     GitError,
+    MergeKind,
+    MergeResult,
+    RebaseResult,
     Revisions,
     StoppedAm,
     StoppedCherryPick,
@@ -77,7 +80,7 @@ def test_a_stopped_rebase_goes_on_once_resolved(repo: Git) -> None:
         rebase(repo, "main", "b")
     _resolve(repo)
 
-    StoppedRebase(repo).continue_()
+    assert StoppedRebase(repo).continue_() == RebaseResult(rev(repo, "b"))
 
     assert in_progress(repo) == frozenset()
     assert _subjects(repo) == ["b", "m", "first"]
@@ -88,7 +91,7 @@ def test_a_stopped_rebase_is_aborted(repo: Git) -> None:
     with pytest.raises(ConflictError):
         rebase(repo, "main", "b")
 
-    StoppedRebase(repo).abort()
+    assert StoppedRebase(repo).abort() is None
 
     assert in_progress(repo) == frozenset()
     assert rev(repo, "b") == before
@@ -98,7 +101,7 @@ def test_a_stopped_rebase_skips_the_commit_it_stopped_at(repo: Git) -> None:
     with pytest.raises(ConflictError):
         rebase(repo, "main", "b")
 
-    StoppedRebase(repo).skip()
+    assert StoppedRebase(repo).skip() == RebaseResult(rev(repo, "main"))
 
     assert in_progress(repo) == frozenset()
     assert rev(repo, "b") == rev(repo, "main")
@@ -108,7 +111,7 @@ def test_a_stopped_cherry_pick_skips_and_goes_on(repo: Git) -> None:
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")
 
-    StoppedCherryPick(repo).skip()
+    assert StoppedCherryPick(repo).skip() == [rev(repo, "HEAD")]
 
     assert _subjects(repo) == ["c", "m", "first"]
 
@@ -118,7 +121,7 @@ def test_a_stopped_revert_goes_on_once_resolved(repo: Git) -> None:
         revert(repo, "b")
     _resolve(repo)
 
-    StoppedRevert(repo).continue_()
+    assert StoppedRevert(repo).continue_() == [rev(repo, "HEAD")]
 
     assert _subjects(repo) == ['Revert "b"', "m", "first"]
 
@@ -128,7 +131,7 @@ def test_a_stopped_merge_goes_on_once_resolved(repo: Git) -> None:
         merge(repo, "b")
     _resolve(repo)
 
-    StoppedMerge(repo).continue_()
+    assert StoppedMerge(repo).continue_() == MergeResult(rev(repo, "HEAD"), MergeKind.MERGE)
 
     [merged] = rev_list(repo, Revisions("HEAD"), max_count=1)
     assert merged.parents == (rev(repo, "HEAD~1"), rev(repo, "b"))
@@ -151,11 +154,14 @@ def test_with_nothing_stopped_it_raises(repo: Git) -> None:
 
 
 class _Recording(FakeGit):
-    """A FakeGit that records the timeout and stdout each command was given."""
+    """A FakeGit that records the timeout and stdout each command was given, and answers what
+    a write reads (no branches, and HEAD the same before and after)."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.given: list[tuple[Timeout, object]] = []
+        self.given: list[tuple[list[str], Timeout, object]] = []
+        self.respond(["for-each-ref"])
+        self.respond(["cat-file", "--batch-check"], f"{'0' * 40} missing\n{'1' * 40} commit 1\n")
 
     def _process(
         self,
@@ -166,7 +172,7 @@ class _Recording(FakeGit):
         env: Mapping[str, EnvValue] | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> subprocess.CompletedProcess[bytes]:
-        self.given.append((timeout, stdout))
+        self.given.append(([os.fsdecode(arg) for arg in args], timeout, stdout))
         return super()._process(
             *args, capture_output=capture_output, input=input, stdout=stdout, env=env,
             timeout=timeout,
@@ -196,12 +202,13 @@ def test_each_method_is_its_operations_action_with_the_options_given(
     git = _Recording()
     git.respond([operation])
     out = io.BytesIO()
-    method: Callable[..., CommandOutput] = getattr(stopped(git), _METHODS.get(action, action))
+    method: Callable[..., object] = getattr(stopped(git), _METHODS.get(action, action))
 
     method(inherit_output=True, stdout=out, timeout=7)
 
-    assert git.commands == [[operation, f"--{action}"]]
-    assert git.given == [(7, out)]
+    assert [given for given in git.given if given[0][0] == operation] == [
+        ([operation, f"--{action}"], 7, out)
+    ]
 
 
 @pytest.mark.parametrize("stopped", [StoppedMerge, StoppedRevert])
