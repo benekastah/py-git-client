@@ -330,16 +330,25 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `ReadOnlyGit` and `Git.read_only()` no longer take: `ReadOnlyGit(..., native=True)` becomes
   `ReadOnlyGit(...)`, `git.read_only(native=True)` becomes `git.read_only()` (which now keeps
   the client's backend), and a tool that wants every read to be a git process passes
-  `backend=Backend.GIT`. A `Git` reads in-process too now (only `ReadOnlyGit` did), so a `Git`
-  subclass that overrides `process` or `popen` to see or time every git (as git-stack's
-  does) no longer sees the reads libgit2 answers (so far, `resolve` and `CatFile` of full
-  SHA-1 ids); it passes `backend=Backend.GIT` to keep seeing them, or times them with a
-  `PerformanceRecorder`. In-process reads ignore timeouts, which bound git processes only
-  (`native=True` reads ran git where there was a timeout). A missing object named by a full id
-  is answered in-process (None, or `UnknownRevisionError` from `verify` and `read`, as git
-  gives). `FakeGit` uses `Backend.GIT`, so its responses still answer every read. The testing
-  plugin points libgit2's XDG and ProgramData config search at an empty directory, as it gives
-  git a config of its own.
+  `backend=Backend.GIT`. A `Git` reads in-process too now (only `ReadOnlyGit` did): so far,
+  `resolve` and `CatFile` of full SHA-1 ids (maybe with `^{<type>}`). What each tool must
+  change, or check:
+  - git-stack: `StackGit` overrides `environment`, which in-process reads honor (one that
+    sets `GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME` and the like has git answer), so it needs no
+    change; `PatchGit` overrides `run`, which no in-process read calls, so it needs none
+    either. Its `PerformanceRecorder` records each in-process read as a read with no process:
+    a report that counted git processes per read counts fewer.
+  - git-recommit: `GitClient`'s `CatFile(self, weak=True)` answers full ids in-process until
+    a request starts its process; `GitClient.run` and `run_bytes`, which it overrides, never
+    saw `CatFile`'s requests, so nothing changes for them.
+  - move-forward: `Git(..., timeout=...)` no longer bounds the reads libgit2 answers, which
+    take no timeout (`native=True` reads ran git where there was one); a read that must be
+    bounded passes `backend=Backend.GIT`.
+
+  A missing object named by a full id is answered in-process (None, or
+  `UnknownRevisionError` from `verify` and `read`, as git gives). `FakeGit` uses
+  `Backend.GIT`, so its responses still answer every read. The testing plugin points libgit2's
+  XDG and ProgramData config search at an empty directory, as it gives git a config of its own.
 
 ### Added
 

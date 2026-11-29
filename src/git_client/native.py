@@ -1,5 +1,5 @@
 """libgit2 reads: opening a client's repository as git would find it (`open_repository`),
-objects by full SHA-1 id (`read_local_object`), and `read_repository_state`.
+objects by full SHA-1 id (`read_local_objects`), and `read_repository_state`.
 
 Each raises Unanswerable where libgit2 would answer differently from git, saying why; the
 client's backend then runs git or raises NeedsGitError (see client.libgit2_read). Each call
@@ -8,7 +8,7 @@ between calls."""
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
 from git_client.errors import GitError
@@ -92,7 +92,9 @@ class NativeObject(NamedTuple):
 def _pygit2():
     """pygit2, imported here, not at the top: it takes about 25ms, which would make importing
     git_client (about 39ms) 65% slower for a tool that never reads in-process. Notes _HOME's
-    values the first time."""
+    values the first time, which is as close as the library can come to when libgit2 read
+    them (as pygit2 is imported): if the tool imported pygit2 itself and changed HOME before
+    this first call, the change goes unseen."""
     global _home_at_start
     import pygit2
 
@@ -127,16 +129,16 @@ def open_repository(directory: str, env: Mapping[str, str | bytes]) -> pygit2.Re
     directory = directory or "."
     if not os.path.isdir(directory):
         raise Unanswerable(f"{directory} isn't a directory")
-    note_backend_read()
     try:
         repository = pygit2.Repository(directory, flags=pygit2.enums.RepositoryOpenFlag.FROM_ENV)
         entries = [(entry.name, entry.level) for entry in repository.config]
+        shallow = repository.is_shallow
     except (pygit2.GitError, KeyError, ValueError, OSError) as error:
         raise Unanswerable(f"libgit2 can't open the repository: {error}") from error
     keys = {name for name, _ in entries}
     levels = {level for _, level in entries}
     level = pygit2.enums.ConfigLevel
-    if repository.is_shallow:
+    if shallow:
         raise Unanswerable("it's a shallow clone")
     if found := [key for key in (*_UNLIKE_GIT, _REFTABLE) if key in keys]:
         raise Unanswerable(f"its config sets {found[0]}")
@@ -150,28 +152,43 @@ def open_repository(directory: str, env: Mapping[str, str | bytes]) -> pygit2.Re
 
 
 def is_full_sha1_name(name: str) -> bool:
-    """Whether read_local_object takes `name`."""
+    """Whether read_local_objects takes `name`."""
     return _OBJECT_NAME.fullmatch(name) is not None
 
 
-def read_local_object(
-    directory: str, env: Mapping[str, str | bytes], name: str, *, contents: bool
-) -> NativeObject | None:
-    """The object `name` (a full SHA-1 id, maybe `^{<type>}` after it) names, or None if the
-    repository has no object of that id. Raises ValueError for another name, and Unanswerable
-    where libgit2 would answer differently from git (see open_repository): replace refs, a ref
-    whose name is the id (which git warns of), and a peel to the wrong type or a damaged
-    object (git says what's wrong)."""
-    match = _OBJECT_NAME.fullmatch(name)
-    if match is None:
-        raise ValueError(f"{name!r} isn't a full SHA-1 id")
-    object_id, requested_type = match.groups()
+def read_local_objects(
+    directory: str, env: Mapping[str, str | bytes], names: Sequence[str], *, contents: bool
+) -> list[NativeObject | None]:
+    """The object each of `names` (each a full SHA-1 id, maybe `^{<type>}` after it) names, or
+    None where the repository has no object of that id, opening the repository once for all
+    of them. Raises ValueError for another name, and Unanswerable where libgit2 would answer
+    differently from git (see open_repository): replace refs, a ref whose name is one of the
+    ids (which git warns of), a peel to the wrong type or a damaged object (git says what's
+    wrong), and anything libgit2 fails at (e.g. a corrupt packed-refs: git says what's
+    wrong)."""
+    matches = [_OBJECT_NAME.fullmatch(name) for name in names]
+    if None in matches:
+        raise ValueError(f"{names[matches.index(None)]!r} isn't a full SHA-1 id")
     repository = open_repository(directory, env)
     pygit2 = _pygit2()
-    # A replacement ref can use any hex case. Peeling can encounter a replacement beyond the
-    # requested ID, for example at a commit's tree.
-    if any(ref.startswith(b"refs/replace/") for ref in repository.raw_listall_references()):
-        raise Unanswerable("the repository has replace refs, which libgit2 doesn't apply")
+    try:
+        # Once for all the names: listing the refs costs time in proportion to how many
+        # there are. A replacement ref can use any hex case, and peeling can meet a
+        # replacement beyond the requested id, e.g. at a commit's tree.
+        if any(ref.startswith(b"refs/replace/") for ref in repository.raw_listall_references()):
+            raise Unanswerable("the repository has replace refs, which libgit2 doesn't apply")
+        return [_read_object(repository, match, contents=contents) for match in matches if match]
+    except (pygit2.GitError, KeyError, ValueError, OSError) as error:
+        raise Unanswerable(f"libgit2 can't read the repository: {error}") from error
+
+
+def _read_object(
+    repository: pygit2.Repository, match: re.Match[str], *, contents: bool
+) -> NativeObject | None:
+    """The object one of read_local_objects' names (`match`) names, or None."""
+    pygit2 = _pygit2()
+    name = match.group()
+    object_id, requested_type = match.groups()
     try:
         repository.lookup_reference_dwim(object_id)
     except KeyError:

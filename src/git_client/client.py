@@ -34,9 +34,14 @@ from git_client.native import (
     NativeObject,
     Unanswerable,
     is_full_sha1_name,
-    read_local_object,
+    read_local_objects,
 )
-from git_client.performance import PerformanceRecorder, open_git_process, record_read
+from git_client.performance import (
+    PerformanceRecorder,
+    note_backend_read,
+    open_git_process,
+    record_read,
+)
 
 type Arg = str | bytes
 """An argument to git: text (str), or a path in the filesystem (bytes, in its encoding)."""
@@ -920,16 +925,29 @@ def libgit2_read[T](
     Unanswerable. Backend.LIBGIT2 raises NeedsGitError then, with Unanswerable's reason.
     `args` are the command git would run, for NotStartedError: an in-process read starts
     nothing once the client's `stopping` says so either. A timeout bounds git processes only:
-    an in-process read takes none."""
+    an in-process read takes none. A PerformanceRecorder sees the read as libgit2's only once
+    libgit2 has answered it: one git answers instead is seen as that git's."""
     if git.backend is Backend.GIT:
         return GIT_NEEDED
     refuse_if_stopping(git, args)
     try:
-        return read()
+        found = read()
     except Unanswerable as why:
         if git.backend is Backend.LIBGIT2:
             raise NeedsGitError(why.reason) from None
         return GIT_NEEDED
+    note_backend_read()
+    return found
+
+
+def libgit2_env(git: ReadOnlyGit) -> dict[str, EnvValue]:
+    """What the client sets in git's environment beyond the process's own, for libgit2 to
+    refuse what it can't be given (see native.open_repository): what a ReadOnlyGit's settings
+    add (added_environment), and for a Git, whatever its `environment()` gives (a subclass may
+    override it to add more) that differs from os.environ."""
+    if not isinstance(git, Git):
+        return added_environment(git)
+    return {key: value for key, value in git.environment().items() if os.environ.get(key) != value}
 
 
 def local_object(
@@ -940,8 +958,20 @@ def local_object(
     with `^{<type>}`), which only git answers yet, whatever the backend."""
     if not is_full_sha1_name(name):
         return GIT_NEEDED
+    found = local_objects(git, [name], args, contents=contents)
+    return found if found is GIT_NEEDED else found[0]
+
+
+def local_objects(
+    git: ReadOnlyGit, names: Sequence[str], args: Sequence[Arg], *, contents: bool = False
+) -> list[NativeObject | None] | Literal[_UseGit.NEEDED]:
+    """The object each of `names` (full SHA-1 ids, maybe with `^{<type>}`) names, from libgit2
+    in one read (see libgit2_read), or None for one there's no such object for; or GIT_NEEDED
+    where git is to answer for them all."""
     return libgit2_read(
-        git, args, lambda: read_local_object(git.directory, added_environment(git), name, contents=contents)
+        git,
+        args,
+        lambda: read_local_objects(git.directory, libgit2_env(git), names, contents=contents),
     )
 
 

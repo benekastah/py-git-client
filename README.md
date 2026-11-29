@@ -1451,13 +1451,16 @@ except NeedsGitError as error:
 
 So far libgit2 answers full SHA-1 ids, maybe peeled (`<id>^{tree}`), in `resolve` and
 `CatFile`; other names are git's. Once a `CatFile` starts its process, that answers every
-request after it, until it closes or exits. Each in-process read opens the repository afresh,
-so it sees what git wrote before it. libgit2 reads only the process's environment, and
-`HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a client whose `env` sets a
+request after it, until it closes or exits. Each in-process read opens the repository afresh
+(once for all of a `resolve`'s names), so it sees what git wrote before it. libgit2 reads
+only the process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it
+starts: a client whose `env` (or, for a `Git` subclass, whose `environment()`) sets a
 variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
-process whose `HOME` changed since, has git answer. A timeout bounds git processes only. A
-`Git` subclass that overrides `process` and `popen` doesn't see in-process reads, which start
-none; `git_calls` sees each git process, fallbacks included.
+process whose `HOME` changed since, has git answer. The library notes `HOME` as its first
+in-process read starts: if the tool imported `pygit2` itself and changed `HOME` before that,
+the change goes unseen. A timeout bounds git processes only. A `Git` subclass that overrides
+`process` and `popen` doesn't see in-process reads, which start none; `git_calls` sees each
+git process, fallbacks included.
 
 ### Performance recording
 

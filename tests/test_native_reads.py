@@ -2,7 +2,7 @@
 that git must answer instead, and what each backend does then."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pygit2
@@ -12,6 +12,7 @@ from conftest import rev
 from git_client import (
     Backend,
     CatFile,
+    EnvValue,
     Git,
     GitError,
     NeedsGitError,
@@ -25,7 +26,9 @@ from git_client import (
     hash_object,
     init,
     mktree,
+    native,
     pack_refs,
+    repack,
     replace,
     replace_delete,
     resolve,
@@ -183,10 +186,91 @@ def test_replace_ref_uses_git_even_when_added_after_an_in_process_read(
         assert objects.read(original) == ("blob", b"original")
 
 
-def test_an_in_process_read_sees_what_git_wrote_before_it(repo: Git) -> None:
-    assert resolve(repo, blob(repo, "new"))[0] is not None  # a loose object
+def test_an_in_process_read_sees_what_git_wrote_before_it(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    new = blob(repo, "new")
+    assert resolve(repo, new) == [new]  # a loose object
+    with CatFile(repo) as objects:
+        assert objects.read(new) == ("blob", b"new")
+        repack(repo, all=True, delete=True)  # packed, and the loose one deleted
+        pack_refs(repo, all=True)
+        newer = blob(repo, "newer")
+        git_calls.clear()
+        assert resolve(repo, new, newer) == [new, newer]
+        assert objects.read(new) == ("blob", b"new")
+        assert objects.read(newer) == ("blob", b"newer")
+    assert not git_calls
+
+
+def test_resolve_opens_the_repository_once_for_all_its_full_ids(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    ids = [rev(repo, "HEAD"), rev(repo, "HEAD^{tree}"), _MISSING]
+    opened: list[str] = []
+    open_repository = native.open_repository
+
+    def counted(directory: str, env: Mapping[str, str | bytes]) -> pygit2.Repository:
+        opened.append(directory)
+        return open_repository(directory, env)
+
+    monkeypatch.setattr(native, "open_repository", counted)
+    git_calls.clear()
+    assert resolve(repo, *ids) == [*ids[:2], None]
+    assert len(opened) == 1
+    assert not git_calls
+
+
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.LIBGIT2])
+def test_what_libgit2_fails_at_is_gits_to_answer(repo: Git, backend: Backend) -> None:
+    commit = rev(repo, "HEAD")
     pack_refs(repo, all=True)
-    assert resolve(repo, blob(repo, "newer"))[0] is not None
+    with (Path(repo.directory) / ".git" / "packed-refs").open("a", encoding="utf-8") as file:
+        file.write("not a ref\n")
+    client = Git(repo.directory, backend=backend)
+    if backend is Backend.LIBGIT2:
+        with pytest.raises(NeedsGitError, match="corrupted packed references"):
+            resolve(client, commit)
+    else:
+        with pytest.raises(GitError, match="unexpected line in .*packed-refs"):
+            resolve(client, commit)
+
+
+@pytest.mark.parametrize("variable", ["GIT_DIR", "GIT_CONFIG_GLOBAL", "HOME"])
+def test_what_a_git_subclass_adds_to_the_environment_is_seen(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall], variable: str
+) -> None:
+    commit = rev(repo, "HEAD")
+    (tmp_path / "empty.gitconfig").touch()
+    value = os.fspath(
+        {
+            "GIT_DIR": Path(repo.directory) / ".git",
+            "GIT_CONFIG_GLOBAL": tmp_path / "empty.gitconfig",
+            "HOME": tmp_path,
+        }[variable]
+    )
+
+    class Adding(Git):
+        def environment(
+            self, env: Mapping[str, EnvValue] | None = None, *, english: bool = False
+        ) -> dict[str, str]:
+            return {**super().environment(env, english=english), variable: value}
+
+    directory = tmp_path if variable == "GIT_DIR" else repo.directory
+    with pytest.raises(NeedsGitError, match=f"client's environment sets {variable}"):
+        resolve(Adding(directory, backend=Backend.LIBGIT2), commit)
+    git_calls.clear()
+    assert resolve(Adding(directory), commit) == [commit]
+    assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
+
+
+def test_a_read_libgit2_refuses_is_not_recorded_as_its(repo: Git) -> None:
+    original, replacement = blob(repo, "original"), blob(repo, "replacement")
+    replace(repo, original, replacement)
+    recorder = PerformanceRecorder()
+    with pytest.raises(NeedsGitError):
+        resolve(Git(repo.directory, backend=Backend.LIBGIT2, performance=recorder), original)
+    assert recorder.events == ()
 
 
 def test_a_timeout_bounds_git_alone(repo: Git, git_calls: list[GitCall]) -> None:

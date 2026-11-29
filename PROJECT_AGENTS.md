@@ -25,7 +25,7 @@ the shape of the code or a rule here changes.
 - `src/git_client/native.py`: the libgit2 reads: `open_repository`, which opens a client's
   repository afresh for each call (so a read sees what git wrote before it) and raises
   `Unanswerable` for each case it detects libgit2 would read unlike git (documented there);
-  `read_local_object`, objects named by full SHA-1 ids; and `read_repository_state`
+  `read_local_objects`, objects named by full SHA-1 ids; and `read_repository_state`
   (`repository_state`'s). There are no libgit2 writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.

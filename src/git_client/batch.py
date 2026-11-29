@@ -24,7 +24,7 @@ from git_client.client import (
     encode,
     error_from,
     git_path_question,
-    local_object,
+    local_objects,
     location,
     object_header,
     read_output,
@@ -48,6 +48,7 @@ from git_client.errors import (
     WrongTypeError,
 )
 from git_client.history import Revisions, walk_arguments
+from git_client.native import is_full_sha1_name
 from git_client.performance import record_read
 
 # What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
@@ -477,14 +478,17 @@ def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) ->
     found: list[str | None] = [None] * len(names)
     args = ("cat-file", "--batch-check")
     asked: list[tuple[int, bytes]] = []  # the names cat-file is to answer, by index
+    full_ids: list[tuple[int, bytes]] = []  # those libgit2 may answer, in one read
     for index, name in enumerate(names):
-        if (line := batch_line(name)) is None:
-            continue
-        local = local_object(git, name, args)
+        if (line := batch_line(name)) is not None:
+            (full_ids if is_full_sha1_name(name) else asked).append((index, line))
+    if full_ids:
+        local = local_objects(git, [names[index] for index, _ in full_ids], args)
         if local is GIT_NEEDED:
-            asked.append((index, line))
+            asked = sorted(asked + full_ids)
         else:
-            found[index] = None if local is None else local.id
+            for (index, _), item in zip(full_ids, local, strict=True):
+                found[index] = None if item is None else item.id
     while asked:
         lines = _PROBE_LINE + b"".join(line for _, line in asked)
         result = read_process(git, *args, capture_output=True, input=lines, timeout=timeout)
