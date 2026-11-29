@@ -50,16 +50,18 @@ def _write(
     env: Mapping[str, EnvValue] | None,
     timeout: Timeout,
     can_conflict: bool = False,
+    input: bytes | None = None,
 ) -> CommandOutput:
-    """Run a write through the client's `process`, so a subclass and `git_calls` see it."""
+    """Run a write through the client's `process`, so a subclass and `git_calls` see it, with
+    `input` on its stdin."""
     if not inherit_output:
         if stdout is not None:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
-        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+        result = git.process(*args, capture_output=True, input=input, env=env, timeout=timeout)
         if result.returncode:
             raise error_from(args, result)
         return CommandOutput(decode(result.stdout), decode(result.stderr))
-    result = git.process(*args, stdout=stdout, env=env, timeout=timeout)
+    result = git.process(*args, input=input, stdout=stdout, env=env, timeout=timeout)
     if not result.returncode:
         return CommandOutput(None, None)
     if can_conflict and result.returncode == _STOPPED and _unmerged(git, env, timeout):
@@ -453,4 +455,32 @@ def skip(
         env=env,
         timeout=timeout,
         can_conflict=True,
+    )
+
+
+def bisect_start(
+    git: Git,
+    bad: str | None = None,
+    good: Sequence[str] = (),
+    *,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> CommandOutput:
+    """Start a bisect, with one `git bisect start`: given `bad` (a commit with the bug) and any
+    `good` ones (without), git checks out the commit halfway; given no good commit, it waits
+    to be told. Raises ValueError for good commits without a bad one; GitError if git fails
+    (e.g. a bisect already in progress, or a revision that names nothing)."""
+    if good and bad is None:
+        raise ValueError("bisect_start takes good commits only after a bad one")
+    args = ("bisect", "start", *([] if bad is None else [bad]), *good)
+    return _write(git, args, inherit_output=False, stdout=None, env=None, timeout=timeout)
+
+
+def am(git: Git, mailbox: bytes, *, timeout: Timeout = CLIENT_TIMEOUT) -> CommandOutput:
+    """Apply each patch in `mailbox` (as `git format-patch` writes them, e.g. `format_patch`'s)
+    as a commit on HEAD, with one `git am`, which reads it from stdin. The applypatch-msg,
+    pre-applypatch and post-applypatch hooks run. A patch that doesn't apply stops it, raising
+    GitError, with the am in progress (see `operations_in_progress`) for the user to resolve,
+    or to abort with `git am --abort`."""
+    return _write(
+        git, ("am",), inherit_output=False, stdout=None, env=None, timeout=timeout, input=mailbox
     )

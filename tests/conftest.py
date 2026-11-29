@@ -19,7 +19,9 @@ from git_client import (
     find_git,
     init,
     push,
+    repack,
     resolve,
+    verify_pack,
 )
 from git_client.testing import RepoTemplates, real_git
 
@@ -83,6 +85,15 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
             pytest.skip(f"needs git {version} or newer" + (f": {reason}" if reason else ""))
 
 
+ALLOW_FILE_PROTOCOL = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "protocol.file.allow",
+    "GIT_CONFIG_VALUE_0": "always",
+}
+"""A client's env for adding a submodule from a file:// URL, which git doesn't let submodules
+use by default."""
+
+
 Changes = Callable[[Git], None]
 """Changes to make_repo's repository, for repo_from: they may add repositories beside it."""
 
@@ -131,16 +142,11 @@ def corrupt_packed_commit(git: Git) -> None:
     """Pack every object, then make the commit at HEAD's data in the pack garbage, past the
     header that says its type and size."""
     commit = rev(git, "HEAD")
-    git.run("repack", "-a", "-d", "-q")
+    repack(git, all=True, delete=True)
     pack_dir = Path(git.directory) / ".git" / "objects" / "pack"
     (index,) = pack_dir.glob("*.idx")
-    # "<id> <type> <size> <size in the pack> <offset>"
-    (line,) = (
-        line
-        for line in git.run("verify-pack", "-v", str(index)).splitlines()
-        if line.startswith(commit)
-    )
-    offset = int(line.split()[4])
+    [packed] = verify_pack(git, [index])
+    (offset,) = (found.offset for found in packed if found.id == commit)
     pack = index.with_suffix(".pack")
     data = bytearray(pack.read_bytes())
     for i in range(offset + 3, offset + 12):

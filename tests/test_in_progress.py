@@ -19,9 +19,13 @@ from git_client import (
     OperationInProgressError,
     ReadOnlyGit,
     RepositoryState,
+    Revisions,
     add,
     add_worktree,
+    am,
+    bisect_start,
     commit,
+    format_patch,
     init,
     no_operation_in_progress,
     operations_in_progress,
@@ -65,8 +69,7 @@ def make_stopped(directory: Path) -> None:
     _commit(git, "n", "n\n", "n")
     switch(git, "main", quiet=True)
     _commit(git, "a", "m\n", "m")
-    patch = directory / "b.patch"
-    patch.write_bytes(git.run_bytes("format-patch", "-1", "--stdout", "b"))
+    mailbox = format_patch(git, Revisions("b", "b~1"))
 
     def worktree(name: str, commit: str = "main") -> Git:
         add_worktree(git, f"../{name}", commit, detach=True)
@@ -104,10 +107,11 @@ def make_stopped(directory: Path) -> None:
     reset(splitting, "HEAD^", quiet=True)
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
-    _fails(worktree("applying"), "am", str(patch))
-    worktree("bisecting").run("bisect", "start")
+    with pytest.raises(GitError):
+        am(worktree("applying"), mailbox)
+    bisect_start(worktree("bisecting"))
     bisecting_merge = worktree("bisecting-merge")
-    bisecting_merge.run("bisect", "start")
+    bisect_start(bisecting_merge)
     _fails(bisecting_merge, "merge", "b")
 
 

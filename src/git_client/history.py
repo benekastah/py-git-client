@@ -364,3 +364,42 @@ def reflogs(
             raise GitError(args, 0, f"log printed a selector it wasn't asked for: {selector!r}")
         found[parsed[1]].append(ReflogEntry(int(parsed[2]), commit_id, name, email, message))
     return found
+
+
+FORMAT_PATCH_DEFAULTS = (
+    # false first: git reads "auto" as turning auto on, leaving a `true` read before it on.
+    *("-c", "format.numbered=false", "-c", "format.numbered=auto"),
+    *("-c", "format.subjectPrefix=PATCH"),
+    *("-c", "format.coverLetter=false", "-c", "format.from=false", "-c", "format.attach="),
+    *("-c", "format.thread=false", "-c", "format.signOff=false", "-c", "format.notes=false"),
+    *("-c", "format.useAutoBase=false", "-c", "format.mboxrd=false", "-c", "format.noprefix=false"),
+    *("-c", "format.forceInBodyFrom=false", "-c", "format.encodeEmailHeaders=true"),
+)
+"""Before `format-patch`: the value of each of git's `format.*` keys that changes the mailbox
+it writes, git's default (`format.attach=` none), so the user's config doesn't reach
+`format_patch`. With FORMAT_PATCH_OPTIONS for those that take a list or a file."""
+
+FORMAT_PATCH_OPTIONS = (
+    *("--no-signature", "--no-signature-file", "--no-add-header", "--no-to", "--no-cc"),
+)
+"""After `format-patch`: no signature (git's default is its version, which changes with git)
+nor signature file, and no extra headers, To or Cc, whatever `format.signature`,
+`format.signatureFile`, `format.headers`, `format.to` and `format.cc` say."""
+
+
+def format_patch(
+    git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> bytes:
+    """The commits `revisions` walks, oldest first, as patches in one mailbox, as `git
+    format-patch --stdout` writes them (for `am`), from one git: each with the commit's author,
+    date and message, and its diff. A single revision walks its history as `git rev-list`
+    does, from the root (`--root`), not since that commit as `git format-patch <commit>`
+    alone would. Merges are left out, as git leaves them. The user's `format.*` config is
+    left out too (`FORMAT_PATCH_DEFAULTS`, `FORMAT_PATCH_OPTIONS`): no cover letter,
+    signature, extra headers or base, whatever it says. The patches themselves follow the
+    user's diff config (`diff.context`, `diff.srcPrefix`, `core.abbrev`, ...), as `git
+    format-patch` does: they still apply with `am`. Raises GitError if git fails."""
+    walk, input, env = walk_arguments(revisions)
+    args = (*FORMAT_PATCH_DEFAULTS, "format-patch", *FORMAT_PATCH_OPTIONS, "--stdout", "--root")
+    args = (*args, *walk)
+    return read_output(git, *args, input=input, env=env, timeout=timeout)

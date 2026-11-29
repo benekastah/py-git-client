@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import config_value, read_blob, rev
+from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
 
 from git_client import (
     Arg,
@@ -46,6 +46,7 @@ from git_client import (
     init,
     printable,
     resolve,
+    submodule_add,
     toplevel,
     update_index,
     update_refs,
@@ -180,7 +181,7 @@ def add_places(repo: Git) -> None:
     (top / "sub" / "deep" / "er").mkdir(parents=True)
     add_worktree(repo, str(top.parent / "linked"), "HEAD")
     (top.parent / "linked" / "sub").mkdir()
-    repo.run("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "./", "mod")
+    submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), "./", "mod")
     (top / "mod" / "sub").mkdir()
     clone(Git(top.parent), "repo", "bare.git", bare=True)
 

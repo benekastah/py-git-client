@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import ALLOW_FILE_PROTOCOL
 
 from git_client import (
     Git,
@@ -18,6 +19,7 @@ from git_client import (
     git_paths,
     git_paths_and_head,
     init,
+    submodule_add,
 )
 from git_client.testing import GitCall
 
@@ -89,7 +91,7 @@ def add_submodule(repo: Git) -> None:
     """Make a repository beside repo, and add it to repo as a submodule, `mod`."""
     module = Path(repo.directory).parent / "module"
     clone(repo, repo.directory, str(module))
-    repo.run("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(module), "mod")
+    submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), str(module), "mod")
     commit(repo, "add mod", quiet=True)
 
 

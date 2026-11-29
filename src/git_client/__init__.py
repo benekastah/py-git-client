@@ -92,6 +92,7 @@ from git_client.history import (
     any_commit,
     commits,
     count,
+    format_patch,
     reflogs,
 )
 from git_client.hooks import HookResult, run_hook, stripspace
@@ -104,12 +105,20 @@ from git_client.index import (
     update_index,
     write_tree,
 )
+from git_client.maintenance import PackedObject, pack_refs, repack, verify_pack
 from git_client.merging import Merge, MergeResult, merge_trees
-from git_client.objects import write_commit, write_trees
+from git_client.objects import (
+    replace,
+    replace_delete,
+    write_commit,
+    write_trees,
+)
 from git_client.performance import PerformanceEvent, PerformanceRecorder
 from git_client.porcelain import (
     CommandOutput,
     abort,
+    am,
+    bisect_start,
     cherry_pick,
     commit,
     merge,
@@ -141,6 +150,8 @@ from git_client.remote import (
     remotes,
 )
 from git_client.repository import clone, init
+from git_client.stash import stash_create, stash_pop, stash_push
+from git_client.submodule import submodule_add
 from git_client.tags import tag
 from git_client.transaction import RefTransaction, ref_transaction
 from git_client.worktree import (
@@ -163,6 +174,7 @@ from git_client.worktree import (
     remove_worktree,
     repository_state,
     status,
+    worktree_lock,
     worktrees,
 )
 
@@ -216,6 +228,7 @@ __all__ = [
     "ObjectType",
     "Operation",
     "OperationInProgressError",
+    "PackedObject",
     "PerformanceEvent",
     "PerformanceRecorder",
     "PushDestination",
@@ -254,7 +267,9 @@ __all__ = [
     "abort",
     "add",
     "add_worktree",
+    "am",
     "any_commit",
+    "bisect_start",
     "blame",
     "changed_paths",
     "cherry_pick",
@@ -272,6 +287,7 @@ __all__ = [
     "fetch",
     "find_git",
     "fork_point",
+    "format_patch",
     "git_common_dir",
     "git_dir",
     "git_paths",
@@ -289,6 +305,7 @@ __all__ = [
     "mv",
     "no_operation_in_progress",
     "operations_in_progress",
+    "pack_refs",
     "patch_ids",
     "patches",
     "printable",
@@ -305,6 +322,9 @@ __all__ = [
     "remotes",
     "remove_worktree",
     "rename_branch",
+    "repack",
+    "replace",
+    "replace_delete",
     "repository_state",
     "reset",
     "resolve",
@@ -313,8 +333,12 @@ __all__ = [
     "set_upstream",
     "skip",
     "snapshot_tree",
+    "stash_create",
+    "stash_pop",
+    "stash_push",
     "status",
     "stripspace",
+    "submodule_add",
     "switch",
     "symbolic_ref",
     "tag",
@@ -323,6 +347,8 @@ __all__ = [
     "update_index",
     "update_refs",
     "valid_branch_name",
+    "verify_pack",
+    "worktree_lock",
     "worktrees",
     "write_commit",
     "write_tree",

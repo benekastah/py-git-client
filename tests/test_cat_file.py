@@ -35,6 +35,7 @@ from git_client import (
     hash_blobs,
     init,
     refs,
+    replace,
     tag,
     update_refs,
     write_commit,
@@ -512,7 +513,7 @@ def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
     replacement = write_commit(repo, f"{head}^{{tree}}", [], "replacement\n")
     with CatFile(repo) as cat_file:
         before = cat_file.read(head)
-        repo.run("replace", head, replacement)
+        replace(repo, head, replacement)
 
         assert cat_file.read(head) == before
         cat_file.close()

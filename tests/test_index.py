@@ -26,6 +26,7 @@ from git_client import (
     git_paths,
     init,
     snapshot_tree,
+    stash_create,
     status,
     tree_entries,
     write_tree,
@@ -73,7 +74,7 @@ def test_a_snapshot_is_what_git_stash_makes(repo: Git) -> None:
 
     tree = snapshot_tree(repo)
 
-    stash = repo.run("stash", "create")
+    stash = stash_create(repo)
     assert tree == repo.run("rev-parse", f"{stash}^{{tree}}")
     assert _files(repo, tree) == {"a": "changed", "b": "staged, then edited", "new": "staged new"}
 

@@ -1138,6 +1138,32 @@ progress that it doesn't know, rather than say nothing is. A `FakeGit` test resp
 "status.displayCommentPrefix=false"]` (the start of its arguments) with git's output, e.g. `"On
 branch main\nYou have unmerged paths.\n"`.
 
+### Stash, replacements, submodules, patches and packs
+
+A function for each of these git commands, named after it, one process each:
+
+```python
+from git_client import Git, Revisions, format_patch, pack_refs, repack, stash_create
+
+git = Git("path/to/repo")
+snapshot = stash_create(git)  # the worktree as a stash commit, changing nothing; None if clean
+# stash_push(git, include_untracked=False, message=None) and stash_pop(git, index=False) too
+mailbox = format_patch(git, Revisions("HEAD", "HEAD~1"))  # oldest first, as `am` takes them
+# am(git, mailbox) applies them; a patch that doesn't apply raises, leaving the am in progress
+pack_refs(git, all=True)
+repack(git, all=True, delete=True)
+```
+
+`replace(git, original, replacement, force=False)` and `replace_delete(git, originals)`
+(many in one) write `refs/replace/`; `submodule_add(git, url, path)` adds a submodule (a
+`file://` URL needs `protocol.file.allow` in the client's config); `bisect_start(git, bad,
+good)` starts a bisect; `worktree_lock(git, path, reason=None)` locks a linked worktree; and
+`verify_pack(git, indexes)` checks packs, giving each one's objects as `PackedObject`s (id,
+type, size, size in the pack, offset, and a delta's depth and base). `format_patch` reads a
+lone revision as `git rev-list` does, its whole history (`--root`), not "since that commit"
+as `git format-patch <commit>` would, and leaves the user's `format.*` config out (no cover
+letter, signature, extra headers or base, whatever it says).
+
 ### Caching
 
 By default, a client asks Git for repository metadata on each call. Pass `cache=GitCache()`
