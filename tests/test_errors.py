@@ -42,7 +42,7 @@ from git_client import (
 
 def test_a_directory_with_no_repository(tmp_path: Path) -> None:
     (tmp_path / "plain").mkdir()
-    git = Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)})
+    git = Git(tmp_path / "plain", ceiling_directories=[tmp_path])
 
     with pytest.raises(NotARepositoryError):
         rev(git, "HEAD")
@@ -154,15 +154,22 @@ _TRACING_OFF = dict.fromkeys(("GIT_TRACE_PERFORMANCE", *_TRACE2_TARGETS), "0")
 _PERFORMANCE_SHAPED_LINE = "01:23:45.123456 trace.c:412 performance: 0.12345 s: git command: config"
 
 
+def _setenv(monkeypatch: pytest.MonkeyPatch, variables: dict[str, str]) -> None:
+    """Give the test's git these variables, through ours."""
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+
+
 @pytest.mark.parametrize("trace2", ["0", "1"])
 def test_write_configs_recognizes_busy_locks_with_bare_performance_traces(
-    repo: Git, trace2: str
+    repo: Git, monkeypatch: pytest.MonkeyPatch, trace2: str
 ) -> None:
     repo.write_configs(ConfigSet("core.configLockTimeout", "0"))
     (Path(repo.directory) / ".git" / "config.lock").touch()
-    repo.env.update(
+    _setenv(
+        monkeypatch,
         dict.fromkeys(_TRACE2_TARGETS, trace2)
-        | {"GIT_TRACE_PERFORMANCE": "1", "GIT_TRACE_BARE": "1"}
+        | {"GIT_TRACE_PERFORMANCE": "1", "GIT_TRACE_BARE": "1"},
     )
 
     with pytest.raises(ConfigLockedError):
@@ -210,29 +217,27 @@ def test_a_config_alias_reports_a_busy_lock_with_performance_traces(
     ],
 )
 def test_a_locked_config_file_with_a_newline_in_its_path(
-    repo: Git, tmp_path: Path, trace_env: dict[str, str]
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trace_env: dict[str, str]
 ) -> None:
     config_path = tmp_path / "real busy\nexit elapsed:0.1 code:3\nconfig"
     config_path.with_name(config_path.name + ".lock").write_bytes(b"")
+    _setenv(monkeypatch, _TRACING_OFF | trace_env)
 
     with pytest.raises(ConfigLockedError):
-        Git(repo.directory, env=_TRACING_OFF | trace_env).write_configs(
-            ConfigSet("x.y", "z"), file=config_path, wait=0
-        )
+        Git(repo.directory).write_configs(ConfigSet("x.y", "z"), file=config_path, wait=0)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
 @pytest.mark.parametrize("trace", ["0", "1"])
 def test_a_locked_config_path_can_contain_a_performance_summary(
-    repo: Git, tmp_path: Path, trace: str
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trace: str
 ) -> None:
     config_path = tmp_path / f"real busy\n{_PERFORMANCE_SHAPED_LINE}\nconfig 'name!\té'"
     config_path.with_name(config_path.name + ".lock").write_bytes(b"")
+    _setenv(monkeypatch, _TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace})
 
     with pytest.raises(ConfigLockedError) as raised:
-        Git(repo.directory, env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace}).write_configs(
-            ConfigSet("x.y", ""), file=config_path, wait=0
-        )
+        Git(repo.directory).write_configs(ConfigSet("x.y", ""), file=config_path, wait=0)
 
     assert raised.value.stderr.count(_PERFORMANCE_SHAPED_LINE) >= (2 if trace == "1" else 1)
 
@@ -250,13 +255,12 @@ def test_a_locked_config_path_can_contain_a_performance_summary(
     ],
 )
 def test_a_config_path_that_contains_the_lock_error_is_not_a_busy_lock(
-    repo: Git, tmp_path: Path, directory: str, trace: str
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, trace: str
 ) -> None:
     config_path = tmp_path / directory / "config"
+    _setenv(monkeypatch, _TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace})
     with pytest.raises(GitError) as raised:
-        Git(repo.directory, env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace}).write_configs(
-            ConfigSet("x.y", "z"), file=config_path, wait=0
-        )
+        Git(repo.directory).write_configs(ConfigSet("x.y", "z"), file=config_path, wait=0)
 
     assert type(raised.value) is GitError
 
@@ -267,9 +271,10 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
-        no_wait = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.configLockTimeout",
-                   "GIT_CONFIG_VALUE_0": "0"}  # fmt: skip
-        Git(repo.directory, env=no_wait).write_configs(ConfigRenameSection("x", "renamed"), wait=0)
+        no_wait = {"core.configLockTimeout": "0"}
+        Git(repo.directory, config=no_wait).write_configs(
+            ConfigRenameSection("x", "renamed"), wait=0
+        )
 
     assert type(raised.value) is GitError
 
@@ -287,7 +292,7 @@ def test_a_local_file_git_cant_read_is_no_remote(repo: Git, tmp_path: Path) -> N
     (tmp_path / "a-directory").mkdir()
 
     with pytest.raises(GitError) as raised:
-        status(Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(tmp_path / "a-directory")}))
+        status(Git(repo.directory, global_config=tmp_path / "a-directory"))
 
     assert type(raised.value) is GitError
 

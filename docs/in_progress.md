@@ -26,7 +26,8 @@ stopping:
 - **The tools aren't changed here.** git-stack, git-recommit and move-forward move to 0.1.0
   later, on their own. So every change's CHANGELOG entry says, in enough detail to act on,
   what each tool must change: e.g. git-stack keeps its lock holder in the lock file's
-  contents instead of passing `GIT_STACK_LOCK_HELD` in `env=`, which step 4 removes.
+  contents instead of giving every git `GIT_STACK_LOCK_HELD` through its `Git.environment`
+  override, which step 6 makes private.
 - **Backend:** `Git(..., backend=Backend.SMART)`, with `Backend.GIT`, `Backend.LIBGIT2` and
   `Backend.SMART`, on `Git` and `ReadOnlyGit`, replacing `native=`. Under `LIBGIT2` a function
   with no libgit2 path at all (a hook-running write, `status`) still runs git, and its
@@ -207,9 +208,11 @@ to every command a client runs. The one exception is `hook_run(env=)`: a hook is
 own program and may rely on any variable, which the library can't model.
 
 **State:** `update_index`, `read_tree`, `write_tree` and `add` take `index=`, a
-`TemporaryIndex` (step 5). `env=` remains on `Git` and `ReadOnlyGit`, and on `commit`,
-`merge`, `cherry_pick`, `revert`, `rebase`, `am`, `switch`, `reset`, `sequence` and its
-actions, `push`, `fetch` and `ls_remote`.
+`TemporaryIndex` (step 5). Branch `env-removal`: `Git` and `ReadOnlyGit` take `git_dir=`,
+`work_tree=`, `object_directory=`, `ceiling_directories=`, `config=`, `global_config=` and
+`literal_history=` in place of `env=` (the raw runners keep a command's `env` until step 6).
+`env=` remains on `commit`, `merge`, `cherry_pick`, `revert`, `rebase`, `am`, `switch`,
+`reset`, `sequence` and its actions, `push`, `fetch` and `ls_remote`.
 
 **To finish:**
 - Inventory what git-stack, git-recommit and move-forward pass in `env` (most pass a mapping

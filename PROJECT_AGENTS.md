@@ -11,7 +11,10 @@ the shape of the code or a rule here changes.
   `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `start_process` and
   `start_popen`, where every git process starts,
   and `read_process`, `read_popen` and `read_output`, which the reads run through; and
-  `GitCache`, the opt-in repository metadata store shared across clients. When a cache is
+  `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
+  for every command (`git_dir`, `work_tree`, `config`, `literal_history`, ...) reach git as
+  the variables it reads (`client_variables`, and `environment_for`, which builds each
+  command's environment; `added_environment` for native.py's reads). When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
   (`where_questions`, `read_where`, `ask_where`). Those raw runners are still
   public until every operation is typed.

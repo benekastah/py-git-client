@@ -34,8 +34,11 @@ def test_config_values_reads_each_value_as_git_reads_its_type(
     assert config_get(repo.read_only(), "tool.key", type=type) == {"tool.key": read}
 
 
-def test_config_values_reads_a_path_as_git_expands_it(repo: Git, tmp_path: Path) -> None:
-    git = Git(repo.directory, env={"HOME": str(tmp_path)})
+def test_config_values_reads_a_path_as_git_expands_it(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    git = Git(repo.directory)
     git.write_configs(ConfigSet("tool.log", "~/logs"))
 
     assert config_get(git, "tool.log", type="path") == {"tool.log": tmp_path / "logs"}
@@ -118,18 +121,22 @@ def test_config_values_of_no_keys_starts_no_git(repo: Git, git_calls: list[GitCa
     ],
 )
 def test_color_enabled_says_what_git_decides(
-    repo: Git, settings: str, stdout_is_tty: bool, enabled: bool
+    repo: Git, monkeypatch: pytest.MonkeyPatch, settings: str, stdout_is_tty: bool, enabled: bool
 ) -> None:
     _set(repo, settings)
-    git = Git(repo.directory, env={"TERM": "xterm"})
+    monkeypatch.setenv("TERM", "xterm")
+    git = Git(repo.directory)
 
     assert (
         config_get_colorbool(git.read_only(), "color.stack", stdout_is_tty=stdout_is_tty) is enabled
     )
 
 
-def test_color_enabled_is_off_on_a_dumb_terminal_as_git_decides(repo: Git) -> None:
-    git = Git(repo.directory, env={"TERM": "dumb"})
+def test_color_enabled_is_off_on_a_dumb_terminal_as_git_decides(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "dumb")
+    git = Git(repo.directory)
 
     assert config_get_colorbool(git, "color.stack", stdout_is_tty=True) is False
 

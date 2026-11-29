@@ -166,7 +166,6 @@ def test_write_commit_takes_identities_from_one_call_alone(
     assert author == "author Ann Author <ann@example.com> 1614814567 +0530"
     assert committer.startswith("committer Test <env@example.com> ")  # git's, from the env
     assert headers(repo, default)[0][1] == "author Env Author <test@example.com> 1000000000 +0000"
-    assert repo.env == {}
 
 
 def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Git) -> None:

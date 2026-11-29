@@ -389,19 +389,103 @@ def environment_for(
     """git's environment (see Git.environment), and, if `read_only`, _READ_ONLY_ENVIRONMENT
     last. What it builds is kept, for the next command given the same, until os.environ
     changes."""
-    added = {**git.env, **(env or {})}
+    added = {**git._variables, **(env or {})}  # pyright: ignore[reportPrivateUsage]
+    config = git._config  # pyright: ignore[reportPrivateUsage]
 
     def build() -> dict[str, str]:
-        return {
+        built = {
             **os.environ,
             **(_ENGLISH if english else {}),
             **{key: _environment_value(value) for key, value in added.items()},
-            **(_READ_ONLY_ENVIRONMENT if read_only else {}),
         }
+        built.update(_config_variables(built.get("GIT_CONFIG_COUNT"), config))
+        built.update(_READ_ONLY_ENVIRONMENT if read_only else {})
+        return built
 
     # A copy of the one kept (see _Environments), which costs little: a dict's, not
     # os.environ's, which decodes each variable.
-    return dict(_environments.get((english, read_only, tuple(added.items())), build))
+    return dict(_environments.get((english, read_only, tuple(added.items()), config), build))
+
+
+# A count git takes in GIT_CONFIG_COUNT: as strtoul reads it in base 10, all of it.
+_CONFIG_COUNT = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]+", re.ASCII)
+_MAX_CONFIG_COUNT = 2**31 - 1
+
+
+def _config_variables(inherited: str | None, config: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    """The variables that give git `config` (a client's), after the `inherited` count of
+    entries the environment already gives it (GIT_CONFIG_COUNT), which they keep. Raises
+    ValueError for a count git refuses, as git would die on it."""
+    if not config:
+        return {}
+    if not inherited:
+        count = 0  # git reads an empty count as none
+    elif _CONFIG_COUNT.fullmatch(inherited):
+        count = int(inherited)
+    else:
+        count = None
+    # git takes no more entries than an int counts ("too many entries").
+    if count is None or count + len(config) > _MAX_CONFIG_COUNT:
+        raise ValueError(
+            f"GIT_CONFIG_COUNT in the environment is {inherited!r}, which git refuses with"
+            f" {len(config)} more: it's the number of config entries the environment gives"
+            f" (GIT_CONFIG_KEY_<n>), at most {_MAX_CONFIG_COUNT} in all"
+        )
+    variables = {"GIT_CONFIG_COUNT": str(count + len(config))}
+    for index, (key, value) in enumerate(config, count):
+        variables[f"GIT_CONFIG_KEY_{index}"] = _environment_value(key)
+        variables[f"GIT_CONFIG_VALUE_{index}"] = _environment_value(value)
+    return variables
+
+
+def added_environment(git: ReadOnlyGit) -> dict[str, EnvValue]:
+    """What `git`'s settings add to the environment its git gets (GIT_DIR for `git_dir`, ...),
+    as of now, for what reads a repository without git (native.py) to see what git would."""
+    config = git._config  # pyright: ignore[reportPrivateUsage]
+    return {
+        **git._variables,  # pyright: ignore[reportPrivateUsage]
+        **_config_variables(os.environ.get("GIT_CONFIG_COUNT"), config),
+    }
+
+
+def _path_value(path: str | os.PathLike[str]) -> EnvValue:
+    """A path for git's environment: in the filesystem's encoding (see _environment_value)."""
+    return os.fspath(path) if sys.platform == "win32" else os.fsencode(path)
+
+
+def client_variables(
+    *,
+    git_dir: str | os.PathLike[str] | None,
+    work_tree: str | os.PathLike[str] | None,
+    object_directory: str | os.PathLike[str] | None,
+    ceiling_directories: Sequence[str | os.PathLike[str]],
+    global_config: str | os.PathLike[str] | None,
+    literal_history: bool,
+) -> dict[str, EnvValue]:
+    """The variables a client's settings give git (see ReadOnlyGit)."""
+    variables: dict[str, EnvValue] = {}
+    for name, path in (
+        ("GIT_DIR", git_dir),
+        ("GIT_WORK_TREE", work_tree),
+        ("GIT_OBJECT_DIRECTORY", object_directory),
+        ("GIT_CONFIG_GLOBAL", global_config),
+    ):
+        if path is not None:
+            variables[name] = _path_value(path)
+    for path in ceiling_directories:
+        if not os.path.isabs(path):
+            raise ValueError(f"a ceiling directory is an absolute path, not {path!r}")
+        if os.pathsep in os.fspath(path):
+            raise ValueError(
+                f"a ceiling directory holds no path separator ({os.pathsep!r}): {path!r}"
+            )
+    if ceiling_directories:
+        joined = os.pathsep.join(os.fspath(path) for path in ceiling_directories)
+        variables["GIT_CEILING_DIRECTORIES"] = _path_value(joined)
+    if literal_history:
+        # An empty file name is none: git reads no grafts, and no shallow boundary.
+        variables |= {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": "", "GIT_SHALLOW_FILE": ""}
+    return variables
 
 
 def _environment_value(value: EnvValue) -> str:
@@ -534,7 +618,7 @@ def location(git: ReadOnlyGit) -> Location:
     program_dir = os.getcwd() if git.cache is not None and not os.path.isabs(git.program) else ""
     if not os.path.isabs(directory):
         directory = os.path.join(program_dir or os.getcwd(), directory)
-    return git.program, program_dir, directory, tuple(sorted(git.env.items()))
+    return git.program, program_dir, directory, tuple(sorted(added_environment(git).items()))
 
 
 class AskingFormat:
@@ -807,7 +891,7 @@ def local_object(
     if (git.timeout if timeout is CLIENT_TIMEOUT else timeout) is not None:
         return None
     refuse_if_stopping(git, args)
-    return read_local_object(git.directory, git.env, name, contents=contents)
+    return read_local_object(git.directory, added_environment(git), name, contents=contents)
 
 
 class ReadOnlyGit:
@@ -835,8 +919,31 @@ class ReadOnlyGit:
 
     `program` is the git to run, or else `find_git(env_var)`'s: a project names its own
     variable (e.g. `GIT_STACK_GIT`) so its users can choose. Without `program`, it raises
-    FileNotFoundError if there's no git to find (see find_git). `env` is added to the
-    environment of every command. `timeout` is how many seconds a command may run (None: as
+    FileNotFoundError if there's no git to find (see find_git).
+
+    These apply to every command the client runs, and reach what git runs (hooks, and the
+    git a hook or git itself runs), as the variables git reads for them do (the tool's
+    environment, which git gets as it is, sets them too, unless the client does):
+    - `git_dir` is the repository (GIT_DIR), and `work_tree` its worktree's top
+      (GIT_WORK_TREE), for a client outside them (a relative path is from `directory`, as git
+      reads it after `-C`); with `git_dir` alone, `directory` is the top, as for git.
+    - `object_directory` is where git reads and writes objects (GIT_OBJECT_DIRECTORY).
+    - `ceiling_directories`, absolute paths, are where git stops looking up for a repository
+      (GIT_CEILING_DIRECTORIES): it doesn't look in them, or above them. ValueError for a
+      relative one (git would ignore it), or one holding `os.pathsep` (it would split it).
+    - `config` is config that every command reads, after all the files git reads: as `git -c
+      key=value` gives it, but in the environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n> and
+      GIT_CONFIG_VALUE_<n>, after the ones the tool's environment gives), so the command lines
+      stay the same. Taken as given at the client's making. A command raises ValueError if
+      the environment's GIT_CONFIG_COUNT is one git refuses (git would fail).
+    - `global_config` is the file git reads and writes as the user's global config
+      (GIT_CONFIG_GLOBAL; `os.devnull` for none) in place of `~/.gitconfig` and the XDG one.
+    - `literal_history` has git read history as the commits record it: no replace refs
+      (GIT_NO_REPLACE_OBJECTS), no grafts and no shallow boundary (an empty GIT_GRAFT_FILE and
+      GIT_SHALLOW_FILE), so a commit's parents are what it names (past a shallow clone's
+      boundary, missing: git fails there).
+
+    `timeout` is how many seconds a command may run (None: as
     long as it takes), unless given its own; one that runs longer is stopped, and raises
     GitTimeoutError. `stopping`, if given, is asked before each git process starts (e.g.
     `threading.Event().is_set`, or a function of the tool's): once it says True, every
@@ -904,7 +1011,13 @@ class ReadOnlyGit:
         *,
         program: str | None = None,
         env_var: str | None = None,
-        env: Mapping[str, EnvValue] | None = None,
+        git_dir: str | os.PathLike[str] | None = None,
+        work_tree: str | os.PathLike[str] | None = None,
+        object_directory: str | os.PathLike[str] | None = None,
+        ceiling_directories: Sequence[str | os.PathLike[str]] = (),
+        config: Mapping[str, str] | None = None,
+        global_config: str | os.PathLike[str] | None = None,
+        literal_history: bool = False,
         timeout: float | None = None,
         stopping: Callable[[], bool] | None = None,
         object_id_length: int | None = None,
@@ -917,7 +1030,16 @@ class ReadOnlyGit:
             raise ValueError(f"object_id_length is 40 or 64, not {object_id_length}")
         self.directory = os.fspath(directory)
         self.program = program or find_git(env_var)
-        self.env: dict[str, EnvValue] = dict(env or {})
+        # What the settings above give git, as variables (see environment_for).
+        self._variables = client_variables(
+            git_dir=git_dir,
+            work_tree=work_tree,
+            object_directory=object_directory,
+            ceiling_directories=ceiling_directories,
+            global_config=global_config,
+            literal_history=literal_history,
+        )
+        self._config = tuple((config or {}).items())
         self.timeout = timeout
         self.stopping = stopping
         self.process_groups = process_groups
@@ -930,6 +1052,12 @@ class ReadOnlyGit:
     def cache(self) -> GitCache | None:
         """The caller's cache, if one was supplied."""
         return self._cache
+
+    def _share_settings(self, other: ReadOnlyGit) -> None:
+        """Take `other`'s settings that reach git through its environment (`git_dir`,
+        `config`, ...): for a client made from another (see Git.read_only)."""
+        self._variables = other._variables
+        self._config = other._config
 
     def read_only(self) -> ReadOnlyGit:
         """This client itself, which is read-only already (a Git's gives a ReadOnlyGit), so
@@ -1054,10 +1182,9 @@ class Git(ReadOnlyGit):
         Pass `native=True` to enable pygit2 on the reader. Its subprocesses use the
         reader's own launch path, separate from overrides of this client's process methods.
         """
-        return ReadOnlyGit(
+        reader = ReadOnlyGit(
             self.directory,
             program=self.program,
-            env=self.env,
             timeout=self.timeout,
             stopping=self.stopping,
             object_id_length=self._object_id_length,
@@ -1066,6 +1193,8 @@ class Git(ReadOnlyGit):
             native=native,
             performance=self.performance,
         )
+        reader._share_settings(self)
+        return reader
 
     def _process(
         self,
@@ -1104,7 +1233,12 @@ class Git(ReadOnlyGit):
     ) -> dict[str, str]:
         """The environment for a command: ours, then (if `english`) _ENGLISH, so git's
         messages are in English for the library to read (what git runs keeps the user's
-        locale), then this client's `env`, then `env`. Off Windows, git gets each value as
+        locale), then the variables this client's settings give git (`git_dir`, ...), then
+        `env` (a command's own, from the library's functions, e.g. `hook_run`'s, or a raw
+        runner's caller), then `config`'s entries, after any GIT_CONFIG_COUNT those gave.
+        It's public, and a subclass may override it, until the raw runners become private:
+        a tool's variables for every command are the client's settings instead (see
+        ReadOnlyGit). Off Windows, git gets each value as
         bytes, like `command`: text as UTF-8 (whatever the locale's encoding), and a path
         given as bytes as it is. Each is given here as the str that os.fsdecode makes of
         those bytes, which Python turns back into them as it starts git. What it builds is

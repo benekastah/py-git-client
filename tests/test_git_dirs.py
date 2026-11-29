@@ -29,9 +29,9 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 
 def git_says(git: ReadOnlyGit, option: str) -> Path:
     """What git prints for one rev-parse option, asked on its own, as a path."""
-    output = Git(git.directory, env=git.env).run_bytes(
-        "rev-parse", "--path-format=absolute", option
-    )
+    # A Git as it is; a ReadOnlyGit's settings, which these tests give none, are a Git's.
+    oracle = git if isinstance(git, Git) else Git(git.directory)
+    output = oracle.run_bytes("rev-parse", "--path-format=absolute", option)
     # Not run's, which would strip a trailing space from the path.
     return Path(os.fsdecode(output.removesuffix(b"\n")))
 
@@ -73,8 +73,8 @@ def test_a_read_only_client_runs_the_command_itself(repo: Git, tmp_path: Path) -
     assert_as_git_says(ReadOnlyGit(tmp_path / "linked"))
 
 
-def test_git_dir_in_the_clients_env_wins_as_for_git(repo: Git, tmp_path: Path) -> None:
-    other = Git(tmp_path, env={"GIT_DIR": str(Path(repo.directory) / ".git")})
+def test_the_clients_git_dir_wins_as_for_git(repo: Git, tmp_path: Path) -> None:
+    other = Git(tmp_path, git_dir=Path(repo.directory) / ".git")
 
     assert_as_git_says(other)
     assert git_dir(other) == git_dir(repo)
@@ -91,7 +91,7 @@ def add_submodule(repo: Git) -> None:
     """Make a repository beside repo, and add it to repo as a submodule, `mod`."""
     module = Path(repo.directory).parent / "module"
     clone(repo, repo.directory, str(module))
-    submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), str(module), "mod")
+    submodule_add(Git(repo.directory, config=ALLOW_FILE_PROTOCOL), str(module), "mod")
     commit(repo, "add mod", quiet=True)
 
 

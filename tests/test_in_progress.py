@@ -260,7 +260,7 @@ def test_repository_state_reads_the_git_dir_the_environment_names(
     other = repo / ".git" / "worktrees" / "merging"
     value = os.path.relpath(other, repo) if relative else str(other)
     if in_client:
-        git = ReadOnlyGit(repo, env={"GIT_DIR": value})
+        git = ReadOnlyGit(repo, git_dir=value)
     else:
         monkeypatch.setenv("GIT_DIR", value)
         git = stopped("repo")
@@ -273,7 +273,7 @@ def test_a_git_dir_that_is_no_repository_is_not_a_repository(
     stopped: Callable[[str], ReadOnlyGit], value: str
 ) -> None:
     # As for git status under the same GIT_DIR.
-    git = ReadOnlyGit(stopped("repo").directory, env={"GIT_DIR": value})
+    git = ReadOnlyGit(stopped("repo").directory, git_dir=value)
     with pytest.raises(NotARepositoryError):
         operations_in_progress(git)
     with pytest.raises(NotARepositoryError) as raised:
@@ -283,9 +283,14 @@ def test_a_git_dir_that_is_no_repository_is_not_a_repository(
 
 @pytest.mark.parametrize("name", ["GIT_COMMON_DIR", "GIT_WORK_TREE"])
 def test_repository_state_refuses_a_repository_the_environment_otherwise_names(
-    stopped: Callable[[str], ReadOnlyGit], name: str
+    stopped: Callable[[str], ReadOnlyGit], monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    git = ReadOnlyGit(stopped("repo").directory, env={name: stopped("merging").directory})
+    other = stopped("merging").directory
+    if name == "GIT_WORK_TREE":  # the client's work_tree, which git gets as GIT_WORK_TREE
+        git = ReadOnlyGit(stopped("repo").directory, work_tree=other)
+    else:
+        monkeypatch.setenv(name, other)
+        git = ReadOnlyGit(stopped("repo").directory)
     with pytest.raises(ValueError, match=name):
         repository_state(git)
 
@@ -312,15 +317,9 @@ def test_a_repository_libgit2_cannot_open_raises_a_git_error(
 def test_status_short_and_branch_do_not_change_what_git_status_says(
     stopped: Callable[[str], ReadOnlyGit],
 ) -> None:
-    env = {
-        "GIT_CONFIG_COUNT": "2",
-        "GIT_CONFIG_KEY_0": "status.short",
-        "GIT_CONFIG_VALUE_0": "true",
-        "GIT_CONFIG_KEY_1": "status.branch",
-        "GIT_CONFIG_VALUE_1": "true",
-    }
+    config = {"status.short": "true", "status.branch": "true"}
     for worktree, _, operations in STATES:
-        git = ReadOnlyGit(stopped(worktree).directory, env=env)
+        git = ReadOnlyGit(stopped(worktree).directory, config=config)
         assert operations_in_progress(git) == operations, worktree
 
 

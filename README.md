@@ -41,6 +41,9 @@ or `pip install git+https://github.com/benekastah/py-git-client`.
 ## Using it
 
 ```python
+import os
+import sys
+
 from git_client import (
     CatFile,
     ConfigSet,
@@ -70,6 +73,15 @@ from git_client import (
 # Raises FileNotFoundError if there's neither, and, on Windows, ValueError if the variable
 # names a batch file (.bat, .cmd), which cmd.exe runs, reading &, | and % in arguments.
 git = Git("path/to/repo", env_var="MY_TOOL_GIT", timeout=120)  # seconds; None (the default): none
+# Settings for every command a client runs (see "A client's settings" below).
+elsewhere = Git(
+    "path/to/anywhere",
+    git_dir="path/to/repo/.git",  # the repository, from outside it
+    work_tree="path/to/repo",  # and its worktree's top
+    config={"protocol.file.allow": "always"},  # as `git -c key=value`, for every command
+    global_config=os.devnull,  # no global config: or a file of the tool's
+    literal_history=True,  # no replace refs, grafts or shallow boundary
+)
 
 git.run("rev-parse", "--abbrev-ref", "HEAD")  # "main"; raises GitError on failure
 git.run("status", "--porcelain", strip=False)  # " M file\n": as git wrote it, not stripped
@@ -218,8 +230,8 @@ would keep the client and its process until the garbage collector ran). Don't pa
 
 Paths a tool got from the filesystem (rather than from git) can be given as bytes, in the
 filesystem's encoding; text, as str, which reaches git as UTF-8 whatever the locale's
-encoding. Both go for arguments and for values in `env`. Output is decoded as UTF-8 with
-surrogateescape, so bytes that aren't UTF-8 survive a round trip through `encode`. Those
+encoding. Both go for arguments, and paths for a client's settings. Output is decoded as
+UTF-8 with surrogateescape, so bytes that aren't UTF-8 survive a round trip through `encode`. Those
 surrogates can't be written as UTF-8 (to a file, a web page, JSON), so for a tool that stores
 or shows text, `printable(text)`, for what `run`, `config_list` or `for_each_ref` gave, replaces each with
 U+FFFD. Commands whose output the library reads run with `GIT_TEXTDOMAINDIR` naming no
@@ -232,6 +244,35 @@ git's own pattern matching (`log --grep`, `--author`, `-G`, `-i`, `git grep`) fo
 user's `LC_CTYPE` from git 2.39, and C's before; `-P` patterns are UTF-8 on every version.
 `passthrough`, whose output is the user's, keeps the user's language for git's messages as
 well.
+
+#### A client's settings
+
+A `Git` or `ReadOnlyGit` takes no environment: what a tool would set in git's environment for
+every command is a setting, named for what it does, which the client gives git as the variable
+git reads (so it reaches hooks, and the git a hook runs, as that variable would). The tool's
+own environment reaches git as it is, but where a setting is given.
+
+- `git_dir` is the repository (`GIT_DIR`), and `work_tree` its worktree's top
+  (`GIT_WORK_TREE`), for a client outside them; a relative path is from the client's
+  directory. With `git_dir` alone, the client's directory is the top, as for git.
+- `object_directory` is where git reads and writes objects (`GIT_OBJECT_DIRECTORY`).
+- `ceiling_directories`, absolute paths, stop git looking up for a repository
+  (`GIT_CEILING_DIRECTORIES`); a relative one, or one holding `os.pathsep`, raises
+  `ValueError`.
+- `config`, `{key: value}`, is config every command reads, as `git -c key=value` gives it,
+  after every file git reads; given in the environment (`GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`, after any the tool's environment gives), so
+  command lines stay the same. If the environment's `GIT_CONFIG_COUNT` is one git refuses,
+  each command raises `ValueError`, as git would fail.
+- `global_config` is the file git reads and writes as the global config
+  (`GIT_CONFIG_GLOBAL`; `os.devnull` for none).
+- `literal_history=True` reads history as the commits record it: no replace refs, grafts or
+  shallow boundary, so a commit's parents are the ones it names (for a result that has to
+  outlive what a replacement or a shallow fetch says; past a shallow clone's boundary, git
+  fails on the missing parent).
+
+A client's `read_only()` has the same settings. They're fixed when the client is made: for
+others, make another client (a `GitCache` can be shared between them).
 
 Past its timeout, or when the tool is interrupted (`KeyboardInterrupt`) while it runs, git is
 first asked to stop (on Linux and macOS with SIGINT, as Ctrl-C asks it), so it can remove its
@@ -885,7 +926,7 @@ names = list(remote(git, fetch_urls=False, push_urls=False))
 
 git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote named
 that the repository's own config doesn't name raises GitError: git ignores one set only in the
-global or system config, by `-c` or by the environment (which `fetch` and `ls_remote` take);
+global or system config, or by the client's `config` (or the environment's);
 with no names and URLs to ask, such a remote, which `git remote` lists, is left out (asking
 names alone keeps it). A `FakeGit` test responds to `["remote"]` (for the names) and
 `["remote", "get-url"]`.
@@ -1233,9 +1274,10 @@ continue).
 
 So where those gaps don't matter, `repository_state` costs nothing; where they do (e.g. after a
 cherry-pick of several commits that failed), `operations_in_progress` is the one git agrees
-with. `repository_state` reads the repository GIT_DIR names, as git does (a relative one from the
-client's directory), and raises ValueError if GIT_COMMON_DIR or GIT_WORK_TREE is set (in the
-environment, or the client's), which would point git elsewhere than libgit2. It raises
+with. `repository_state` reads the repository the client's `git_dir` (or the environment's
+GIT_DIR) names, as git does (a relative one from the client's directory), and raises ValueError
+for a client's `work_tree`, or GIT_COMMON_DIR or GIT_WORK_TREE in the environment, which would
+point git elsewhere than libgit2. It raises
 `GitError` for a repository libgit2 can't open (reftable or SHA-256), where `operations_in_progress`
 works. It reads the repository on disk even for a `FakeGit`, which fakes git's output alone:
 give the `FakeGit` the directory of a real one.

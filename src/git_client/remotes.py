@@ -315,10 +315,10 @@ def remote(
     URL has its name, as git takes it for one (a path).
 
     Raises GitError if git fails, e.g. for a remote named that the repository's own config
-    doesn't name: get-url ignores one set only in the global or system config, by `-c` or by
-    the environment (which `fetch` and `ls_remote` take), so with `names` None and URLs to
-    ask, such a remote, which `git remote` lists, is left out. Raises TypeError for a str as
-    `names`, and ValueError for names with neither kind of URL to ask. A `FakeGit` test
+    doesn't name: get-url ignores one set only in the global or system config, or by the
+    client's `config` (or the environment's), so with `names` None and URLs to ask, such a
+    remote, which `git remote` lists, is left out. Raises TypeError for a str as `names`, and
+    ValueError for names with neither kind of URL to ask. A `FakeGit` test
     responds to `["remote"]` (for the names) and `["remote", "get-url"]`."""
     if isinstance(names, str):  # a Sequence[str] too, but of one-letter names
         raise TypeError(f"names is a sequence of remotes, not one: [{names!r}]")

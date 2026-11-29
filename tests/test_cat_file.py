@@ -201,10 +201,14 @@ def warn_as_git_starts(git: Git) -> None:
 
 @pytest.mark.parametrize("env", [{}, {"GIT_TRACE": "2"}], ids=["config", "trace"])
 def test_what_git_says_as_it_starts_is_of_no_name(
-    repo_from: Callable[[str, Callable[[Git], None]], Git], env: dict[str, str]
+    repo_from: Callable[[str, Callable[[Git], None]], Git],
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
 ) -> None:
     repo = repo_from("warns-as-git-starts", warn_as_git_starts)
-    git = Git(repo.directory, env=env)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    git = Git(repo.directory)
 
     with CatFile(git) as cat_file:
         head = cat_file.info("HEAD")
@@ -454,7 +458,7 @@ def test_a_directory_that_isnt_a_repository_is_an_error_not_an_empty_answer(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "plain").mkdir()
-    git = Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)})
+    git = Git(tmp_path / "plain", ceiling_directories=[tmp_path])
 
     with CatFile(git) as cat_file:
         with pytest.raises(NotARepositoryError):

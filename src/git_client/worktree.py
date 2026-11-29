@@ -16,6 +16,7 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     decode,
     read_output,
     refuse_if_stopping,
@@ -285,9 +286,10 @@ class RepositoryState(Enum):
 @record_read("git")
 def repository_state(git: ReadOnlyGit) -> RepositoryState:
     """What the client's worktree (a linked worktree's own; NONE in a bare repository) is in
-    the middle of, as libgit2 reads it, in-process: no git starts. Reads the repository
-    GIT_DIR names, if the environment does; raises ValueError if it names a common directory
-    or work tree (GIT_COMMON_DIR, GIT_WORK_TREE), GitError if libgit2 can't open the
+    the middle of, as libgit2 reads it, in-process: no git starts. Reads the repository the
+    client's `git_dir` names, or the environment's GIT_DIR; raises ValueError for a client
+    with a `work_tree`, or an environment that names a common directory or work tree
+    (GIT_COMMON_DIR, GIT_WORK_TREE), GitError if libgit2 can't open the
     repository (reftable or SHA-256), and NotARepositoryError if there's none. Not faked by
     FakeGit: it reads the repository on disk, so give the FakeGit a real one's directory.
 
@@ -298,7 +300,7 @@ def repository_state(git: ReadOnlyGit) -> RepositoryState:
     state, the first of rebase, `git am`, merge, revert, cherry-pick and bisect: a merge
     stopped during a bisect is MERGE. See the README's "Operations in progress"."""
     refuse_if_stopping(git, ("repository_state",))
-    name = read_repository_state(git.directory, git.env)
+    name = read_repository_state(git.directory, added_environment(git))
     if name is None:
         raise NotARepositoryError(
             (), None, "", message=f"not a git repository: {git.directory or '.'}"

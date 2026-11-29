@@ -36,17 +36,21 @@ from git_client import (
     RefUpdate,
     Revisions,
     UnknownRevisionError,
+    add,
     branch,
     clone,
     commit,
+    commit_tree,
     config_get,
     config_list,
     decode,
     find_git,
     git_paths,
     git_paths_and_head,
+    hash_object,
     init,
     printable,
+    replace,
     resolve,
     rev_list,
     submodule_add,
@@ -169,11 +173,10 @@ def test_prefix_is_asked_of_git_once_per_directory_and_environment(
     assert git.prefix(timeout=5) == ""
     assert len(git_calls) == 1
 
-    # Another directory, or another environment, is another answer.
+    # Another directory, or another client's settings, is another answer.
     git.directory = str(below)
     assert git.prefix() == "sub/"
-    git.env["GIT_WORK_TREE"] = str(below)
-    git.prefix()
+    Git(below, work_tree=below, cache=git.cache).prefix()
     assert len(git_calls) == 3
 
 
@@ -185,7 +188,7 @@ def add_places(repo: Git) -> None:
     (top / "sub" / "deep" / "er").mkdir(parents=True)
     worktree_add(repo, str(top.parent / "linked"), "HEAD")
     (top.parent / "linked" / "sub").mkdir()
-    submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), "./", "mod")
+    submodule_add(Git(repo.directory, config=ALLOW_FILE_PROTOCOL), "./", "mod")
     (top / "mod" / "sub").mkdir()
     clone(Git(top.parent), "repo", "bare.git", bare=True)
 
@@ -219,10 +222,7 @@ def test_cdup_and_prefix_are_what_git_prints_wherever_the_client_is(
 
 
 def test_cdup_outside_the_worktree_is_its_top(repo: Git, tmp_path: Path) -> None:
-    git = Git(
-        tmp_path,
-        env={"GIT_DIR": str(Path(repo.directory) / ".git"), "GIT_WORK_TREE": repo.directory},
-    )
+    git = Git(tmp_path, git_dir=Path(repo.directory) / ".git", work_tree=repo.directory)
 
     assert Path(git.cdup()) == Path(repo.directory)
     assert git.prefix() == ""
@@ -278,8 +278,7 @@ def test_a_top_whose_path_ends_in_a_line_of_true_isnt_taken_for_the_marker(
     update_ref(repo, [RefUpdate("refs/heads/HEAD", "HEAD")])  # so git prints no HEAD line
     top = tmp_path / "w\ntrue"
     top.mkdir()
-    env = {"GIT_DIR": str(Path(repo.directory) / ".git"), "GIT_WORK_TREE": str(top)}
-    git = Git(tmp_path, env=env, object_id_length=40)
+    git = Git(tmp_path, git_dir=Path(repo.directory) / ".git", work_tree=top, object_id_length=40)
 
     paths, head = git_paths_and_head(git, "HEAD", "config")
 
@@ -548,7 +547,7 @@ def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
     tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
     (tmp_path / "plain").mkdir()
-    git = Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)})
+    git = Git(tmp_path / "plain", ceiling_directories=[tmp_path])
 
     with pytest.raises(NotARepositoryError):
         resolve(git, "HEAD")
@@ -577,7 +576,7 @@ def test_var_gives_none_when_git_has_no_value_for_it(
     for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "EMAIL"):
         monkeypatch.delenv(name, raising=False)
     (tmp_path / "config").write_text(identity, encoding="utf-8")
-    anonymous = Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(tmp_path / "config")})
+    anonymous = Git(repo.directory, global_config=tmp_path / "config")
     if (
         not identity
         and anonymous.process("var", "GIT_AUTHOR_IDENT", capture_output=True).returncode == 0
@@ -772,7 +771,7 @@ def test_write_configs_rename_of_no_section_raises(repo: Git) -> None:
 
 def test_write_configs_to_a_file_or_a_scope(repo: Git, tmp_path: Path) -> None:
     file, global_file = tmp_path / "file.config", tmp_path / "global.config"
-    client = Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(global_file)})
+    client = Git(repo.directory, global_config=global_file)
 
     client.write_configs(ConfigSet("x.y", "in a file"), ConfigAdd("x.z", "1"), file=file)
     client.write_configs(ConfigSet("user.name", "Only This Test"), scope="global")
@@ -857,14 +856,174 @@ def test_printable_replaces_any_other_surrogate_too() -> None:
     assert printable(decode(b"\xf0\x9f") + "\ud800") == "\ufffd\ufffd"
 
 
-def test_env_is_added_to_each_commands_environment(repo: Git) -> None:
-    client = Git(repo.directory, env={"GIT_AUTHOR_NAME": "Client"})
+def test_git_dir_and_work_tree_reach_a_repository_from_outside_it(
+    repo: Git, tmp_path: Path
+) -> None:
+    (Path(repo.directory) / "new.txt").write_bytes(b"new\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    git = Git(outside, git_dir=Path(repo.directory) / ".git", work_tree=repo.directory)
 
-    commit(client, "by client", quiet=True, allow_empty=True)
-    commit(client, "by command", quiet=True, allow_empty=True, env={"GIT_AUTHOR_NAME": "Command"})
+    add(git, ["new.txt"])
 
-    found = rev_list(client, Revisions("HEAD"), max_count=2)
-    assert [commit.author.name for commit in found] == ["Command", "Client"]
+    assert resolve(repo, ":new.txt") == hash_object(repo, [b"new\n"])
+    assert Path(git.read_only().cdup()) == Path(repo.directory)
+
+
+def test_git_dir_alone_is_the_repository_with_the_directory_as_its_worktree(
+    repo: Git, tmp_path: Path
+) -> None:
+    # As git takes GIT_DIR without GIT_WORK_TREE: the current directory is the top.
+    git = ReadOnlyGit(tmp_path, git_dir=Path(repo.directory) / ".git")
+
+    assert resolve(git, "HEAD") == [rev(repo, "HEAD")]
+    assert git.prefix() == ""
+
+
+def test_a_relative_git_dir_is_from_the_clients_directory(repo: Git) -> None:
+    top = Path(repo.directory)
+    git = Git(top.parent, git_dir=Path(top.name) / ".git")
+
+    assert resolve(git, "HEAD") == [rev(repo, "HEAD")]
+
+
+def test_config_is_seen_by_every_command_after_whats_inherited(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "x.inherited",
+        "GIT_CONFIG_VALUE_0": "ours",
+    }.items():
+        monkeypatch.setenv(name, value)
+    git = Git(repo.directory, config={"x.client": "given", "x.inherited": "overridden"})
+
+    found = config_get(git, "x.client", "x.inherited")
+    reader = config_get(git.read_only(), "x.client")
+
+    assert found == {"x.client": "given", "x.inherited": "overridden"}
+    assert reader == {"x.client": "given"}
+    assert config_get(repo, "x.inherited", "x.client") == {"x.inherited": "ours", "x.client": None}
+
+
+def test_config_reaches_the_git_that_git_runs(repo: Git, tmp_path: Path) -> None:
+    # submodule add runs a clone, which needs protocol.file.allow for a local source.
+    module = tmp_path / "module"
+    init(Git(tmp_path), str(module))
+    commit(Git(module), "first", allow_empty=True, quiet=True)
+
+    submodule_add(Git(repo.directory, config={"protocol.file.allow": "always"}), str(module), "m")
+
+    assert (Path(repo.directory) / "m" / ".git").exists()
+
+
+@pytest.mark.parametrize("count", ["", " +1"])
+def test_config_follows_any_inherited_count_git_takes(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, count: str
+) -> None:
+    # git reads an empty count as none, and a count as strtoul does (leading space, a sign).
+    monkeypatch.setenv("GIT_CONFIG_COUNT", count)
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "x.inherited")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "ours")
+    git = Git(repo.directory, config={"x.client": "given"})
+
+    found = config_get(git, "x.inherited", "x.client")
+
+    assert found == {"x.inherited": "ours" if count else None, "x.client": "given"}
+
+
+@pytest.mark.parametrize("count", ["many", "1k", "0x1", "-1", "1 ", str(2**31)])
+def test_config_refuses_an_inherited_count_git_refuses(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, count: str
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_COUNT", count)
+    git = Git(repo.directory, config={"x.client": "given"})
+
+    with pytest.raises(ValueError, match="GIT_CONFIG_COUNT"):
+        config_get(git, "x.client")
+    with pytest.raises(GitError, match="bogus count|too many entries"):  # as git refuses it
+        repo.run("config", "--get", "x.client")
+
+
+def test_global_config_is_the_file_git_reads_and_writes_as_global(
+    repo: Git, tmp_path: Path
+) -> None:
+    file = tmp_path / "global.config"
+    file.write_text("[x]\n\tglobal = 1\n", encoding="utf-8")
+    git = Git(repo.directory, global_config=file)
+
+    git.write_configs(ConfigSet("x.written", "2"), scope="global")
+
+    assert config_get(git, "x.global", "x.written") == {"x.global": "1", "x.written": "2"}
+    assert config_get(repo, "x.global")["x.global"] is None
+
+
+def test_ceiling_directories_stop_git_looking_for_a_repository(repo: Git, tmp_path: Path) -> None:
+    below = Path(repo.directory) / "below"
+    below.mkdir()
+
+    assert Git(below, ceiling_directories=[tmp_path]).prefix() == "below/"
+    with pytest.raises(NotARepositoryError):
+        Git(below, ceiling_directories=[tmp_path, repo.directory]).prefix()
+
+
+def test_ceiling_directories_are_absolute_paths_each(tmp_path: Path) -> None:
+    # git ignores a relative one, and would split one holding the separator in two.
+    with pytest.raises(ValueError, match="absolute"):
+        Git(tmp_path, ceiling_directories=["relative"])
+    with pytest.raises(ValueError, match="separator"):
+        Git(tmp_path, ceiling_directories=[f"{tmp_path / 'a'}{os.pathsep}{tmp_path / 'b'}"])
+
+
+def test_object_directory_is_where_git_reads_and_writes_objects(repo: Git, tmp_path: Path) -> None:
+    objects = tmp_path / "objects"
+    objects.mkdir()
+    git = Git(repo.directory, object_directory=objects)
+
+    [blob] = hash_object(git, [b"elsewhere\n"], write=True)
+
+    assert read_blob(git, blob) == b"elsewhere\n"
+    assert (objects / blob[:2] / blob[2:]).is_file()
+    assert resolve(repo, blob) == [None]
+
+
+def test_literal_history_reads_commits_without_replacements(repo: Git) -> None:
+    commit(repo, "second", allow_empty=True, quiet=True)
+    second = rev(repo, "HEAD")
+    # A root commit in its place: replaced, `second` has no parent.
+    replace(repo, second, commit_tree(repo, rev(repo, "HEAD^{tree}"), [], "replacement"))
+    literal = Git(repo.directory, literal_history=True)
+
+    assert rev_list(repo, Revisions(second), count=True) == 1
+    assert rev_list(literal, Revisions(second), count=True) == 2
+    assert rev_list(literal.read_only(), Revisions(second), count=True) == 2
+
+
+def test_literal_history_reads_commits_without_grafts_or_a_shallow_boundary(
+    repo: Git,
+) -> None:
+    commit(repo, "second", allow_empty=True, quiet=True)
+    second = rev(repo, "HEAD")
+    commit(repo, "third", allow_empty=True, quiet=True)
+    third = rev(repo, "HEAD")
+    shallow, grafts = git_paths(repo, "shallow", "info/grafts")
+    shallow.write_text(second + "\n", encoding="utf-8")  # second's parents hidden
+    grafts.parent.mkdir(exist_ok=True)
+    grafts.write_text(third + "\n", encoding="utf-8")  # third grafted with no parents
+    literal = Git(repo.directory, literal_history=True)
+
+    assert rev_list(repo, Revisions(second), count=True) == 1
+    assert rev_list(repo, Revisions(third), count=True) == 1
+    assert rev_list(literal, Revisions(second), count=True) == 2
+    assert rev_list(literal, Revisions(third), count=True) == 3
+
+
+def test_a_clients_settings_are_its_own(repo: Git) -> None:
+    config = {"x.y": "1"}
+    git = Git(repo.directory, config=config)
+    config["x.y"] = "2"
+
+    assert config_get(git, "x.y")["x.y"] == "1"
 
 
 def author_name(git: Git) -> str:
@@ -877,18 +1036,15 @@ def author_name(git: Git) -> str:
 def test_each_command_gets_the_environment_as_it_is_then(
     repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The library keeps the environment it built for git till ours, or the client's, changes.
+    # The library keeps the environment it built for git till ours changes.
     names = [author_name(repo)]
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Ours")
     names.append(author_name(repo))
-    repo.env["GIT_AUTHOR_NAME"] = "The client's"
-    names.append(author_name(repo))
-    del repo.env["GIT_AUTHOR_NAME"]
     monkeypatch.delenv("GIT_AUTHOR_NAME")
     names.append(author_name(repo))
 
-    assert names == [names[0], "Ours", "The client's", names[0]]
-    assert names[0] not in ("Ours", "The client's")
+    assert names == [names[0], "Ours", names[0]]
+    assert names[0] != "Ours"
 
 
 def test_each_command_gets_the_environment_of_an_os_environ_put_in_its_place(

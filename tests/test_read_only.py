@@ -15,6 +15,7 @@ from git_client import (
     Git,
     GitCache,
     ReadOnlyGit,
+    config_get,
     config_list,
     for_each_ref,
     git_common_dir,
@@ -139,7 +140,7 @@ def test_a_clients_read_only_one_has_its_settings_and_answers(
         repo.directory,
         timeout=9,
         stopping=stopping,
-        env={"TZ": "UTC"},
+        config={"x.y": "z"},
         process_groups=False,
         cache=GitCache(),
         object_id_length=64,
@@ -148,7 +149,6 @@ def test_a_clients_read_only_one_has_its_settings_and_answers(
     started = len(git_calls)
 
     reader = git.read_only()
-    git.env["TZ"] = "CET"  # a reader already given out stays as it was
 
     settings = (
         "directory",
@@ -159,10 +159,10 @@ def test_a_clients_read_only_one_has_its_settings_and_answers(
         "cache",
     )
     assert [getattr(reader, name) for name in settings] == [getattr(git, name) for name in settings]
-    assert reader.env == {"TZ": "UTC"}
     assert (reader.prefix(), reader.cdup(), reader.object_id_length()) == ("", "", 64)
     assert len(git_calls) == started  # the client's answers
     assert reader.read_only() is reader
+    assert config_get(reader, "x.y") == {"x.y": "z"}
 
 
 def files(directory: Path) -> dict[Path, bytes]:
