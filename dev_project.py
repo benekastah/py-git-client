@@ -37,6 +37,9 @@ OWN_LINE = re.compile(r"\s*(?:#{1,6}(?:\s|$)|>|\||```|~~~)")
 or a code fence."""
 LIST_ITEM = re.compile(r"\s*(?:[-*+]|[0-9]+[.)]) ")
 FENCE = re.compile(r"\s*(?:```|~~~)")
+NOTES_LIMIT = 125_000
+"""How many characters GitHub keeps of a release's notes. Past it the rest is dropped, so a
+release of a longer section would silently lose the end of what the version changed."""
 
 
 class ReleaseError(Exception):
@@ -108,7 +111,7 @@ def set_pyproject_version(pyproject: str, version: str) -> str:
 def changelog_notes(changelog: str, version: str) -> str:
     """What CHANGELOG.md's text says under `version`'s heading, up to the next version's, its
     wrapped lines joined: its release notes. Refuses unless the section is there, dated
-    (YYYY-MM-DD) and not empty."""
+    (YYYY-MM-DD), not empty, and no longer than GitHub keeps (NOTES_LIMIT)."""
     headings = list(CHANGELOG_SECTION.finditer(changelog))
     for index, heading in enumerate(headings):
         if heading.group(1) == version:
@@ -122,6 +125,12 @@ def changelog_notes(changelog: str, version: str) -> str:
             notes = _unwrapped(changelog[heading.end() : end].strip())
             if not notes:
                 raise ReleaseError(f"{version}'s section of CHANGELOG.md is empty")
+            if len(notes) > NOTES_LIMIT:
+                raise ReleaseError(
+                    f"{version}'s section of CHANGELOG.md makes {len(notes):,} characters of"
+                    f" release notes, over the {NOTES_LIMIT:,} GitHub keeps; trim it in a PR"
+                    f" first, marking what later entries supersede"
+                )
             return notes
     raise ReleaseError(f"CHANGELOG.md has no section for {version}")
 
