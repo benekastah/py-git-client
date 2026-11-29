@@ -21,7 +21,6 @@ from git_client import (
     NeedsGitError,
     RefUpdate,
     SetUpstream,
-    TreeEntry,
     UnknownRevisionError,
     batch,
     branch,
@@ -259,18 +258,15 @@ def test_a_client_that_sets_the_system_config_asks_git_nothing_of_it(
     assert [call[0] for call in git_calls] == ["config"]  # git reads it, asked nothing else
 
 
-@pytest.mark.parametrize("name", ["feat@{u}", "heads/feat@{u}", "refs/heads/feat@{u}"])
-def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git, name: str) -> None:
+def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git) -> None:
     branch(repo, create="feat")
     branch(repo, set_upstream=SetUpstream("feat", "main"))
-    try:
-        expected: list[TreeEntry] | type[GitError] = ls_tree(
-            Git(repo.directory, backend=Backend.GIT), name
-        )
-    except GitError as error:
-        expected = type(error)
-    if isinstance(expected, list):
-        assert ls_tree(repo, name) == expected
-    else:
-        with pytest.raises(expected):
+    by_git = Git(repo.directory, backend=Backend.GIT)
+
+    assert ls_tree(repo, "feat@{u}") == ls_tree(by_git, "feat@{u}")
+    # git takes @{u} only after a bare branch name: a qualified one is refused, by both.
+    for name in ("heads/feat@{u}", "refs/heads/feat@{u}"):
+        with pytest.raises(GitError):
+            ls_tree(by_git, name)
+        with pytest.raises(GitError):
             ls_tree(repo, name)
