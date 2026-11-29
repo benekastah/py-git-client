@@ -21,6 +21,7 @@ from git_client.client import (
 )
 from git_client.errors import GitError
 from git_client.performance import record_read
+from git_client.revisions import Rev, revision_arg
 
 # merge-base's exit status for a no: not an ancestor, or no merge base or fork point found.
 _NO = 1
@@ -31,15 +32,6 @@ _ERROR = re.compile(r"^error: ", re.MULTILINE)
 
 # The command merge_base runs, for NotStartedError where libgit2 answers.
 _ARGS = ("merge-base",)
-
-
-def _named(is_ancestor: IsAncestor | None, fork_point: ForkPoint | None) -> list[str]:
-    """The names a mode's object holds."""
-    if is_ancestor is not None:
-        return [is_ancestor.ancestor, is_ancestor.descendant]
-    if fork_point is not None:
-        return [fork_point.upstream, *([] if fork_point.commit is None else [fork_point.commit])]
-    return []
 
 
 def _merge_base(
@@ -68,8 +60,8 @@ class IsAncestor:
     """`merge_base(is_ancestor=...)`: whether the commit `ancestor` names is in the history of
     the one `descendant` names (`--is-ancestor`)."""
 
-    ancestor: str
-    descendant: str
+    ancestor: Rev
+    descendant: Rev
 
 
 @dataclass(frozen=True)
@@ -77,8 +69,8 @@ class ForkPoint:
     """`merge_base(fork_point=...)`: where the history of `commit` (HEAD if None) forked from
     the ref `upstream` (`--fork-point`)."""
 
-    upstream: str
-    commit: str | None = None
+    upstream: Rev
+    commit: Rev | None = None
 
 
 @overload
@@ -87,7 +79,7 @@ def merge_base(
 ) -> bool: ...
 @overload
 def merge_base(
-    git: ReadOnlyGit, *commits: str, independent: Literal[True], timeout: Timeout = CLIENT_TIMEOUT
+    git: ReadOnlyGit, *commits: Rev, independent: Literal[True], timeout: Timeout = CLIENT_TIMEOUT
 ) -> list[str]: ...
 @overload
 def merge_base(
@@ -96,7 +88,7 @@ def merge_base(
 @overload
 def merge_base(
     git: ReadOnlyGit,
-    *commits: str,
+    *commits: Rev,
     all: bool = False,
     octopus: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
@@ -104,7 +96,7 @@ def merge_base(
 @record_read("git")
 def merge_base(
     git: ReadOnlyGit,
-    *commits: str,
+    *commits: Rev,
     all: bool = False,
     octopus: bool = False,
     is_ancestor: IsAncestor | None = None,
@@ -132,9 +124,9 @@ def merge_base(
       forked from the ref `upstream`, or None if git finds no such point: not only their
       merge base, as git looks in upstream's reflog too, for a commit upstream once pointed
       at, before it was rewritten, that the history of `commit` was built on. `upstream` is a
-      ref ("refs/heads/main", or a name git expands to one): one that names no ref (an object
-      id too) raises UnknownRevisionError, and one that names no commit (an annotated tag
-      with no reflog) GitError. For a full id the repository lacks as `commit`, git says
+      ref ("refs/heads/main", a name git expands to one, or `Upstream()`): one that names no
+      ref (an object id too) raises UnknownRevisionError, and one that names no commit (an
+      annotated tag with no reflog) GitError. For a full id the repository lacks as `commit`, git says
       nothing, as when it finds no fork point: None. An error git reports as it reads
       upstream's reflog (e.g. an entry whose commit is missing, or is a tree) raises when git
       finds no fork point, as git then says it failed, though not when it finds one, as git
@@ -149,11 +141,15 @@ def merge_base(
     `fork_point`, `octopus` and more than two commits have no libgit2 path: one process,
     whatever the backend.
 
-    Raises UnknownRevisionError for a name that names nothing, WrongTypeError for one that
-    names no commit (e.g. a tree), and ValueError for one that holds a NUL."""
-    for name in commits + tuple(_named(is_ancestor, fork_point)):
-        if "\0" in name:  # which no argument can hold (Python would refuse it as git starts)
-            raise ValueError(f"not a revision: {name!r}")
+    Each commit is a `Rev`. Raises UnknownRevisionError for one that names nothing,
+    WrongTypeError for one that names no commit (e.g. a tree), and ValueError, starting no
+    git, for a str that isn't only a name."""
+    # Each as git's syntax, which raises for a str that isn't a name, before any git starts.
+    names = tuple(revision_arg(commit) for commit in commits)
+    pair = () if is_ancestor is None else (is_ancestor.ancestor, is_ancestor.descendant)
+    pair = tuple(revision_arg(rev) for rev in pair)
+    fork = () if fork_point is None else (fork_point.upstream, fork_point.commit)
+    fork = tuple(revision_arg(rev) for rev in fork if rev is not None)
 
     def where() -> tuple[str, dict[str, EnvValue]]:
         # Asked only as libgit2 reads: libgit2_env calls a Git's environment().
@@ -166,37 +162,31 @@ def merge_base(
         if commits:
             raise ValueError("merge_base takes no commits with is_ancestor or fork_point")
         if is_ancestor is not None:
-            revisions = (is_ancestor.ancestor, is_ancestor.descendant)
-            found = libgit2_read(git, _ARGS, lambda: native.is_ancestor(*where(), *revisions))
+            found = libgit2_read(git, _ARGS, lambda: native.is_ancestor(*where(), *pair))
             if found is not GIT_NEEDED:
                 return found
-            _, lines = _merge_base(git, "--is-ancestor", revisions=revisions, timeout=timeout)
+            _, lines = _merge_base(git, "--is-ancestor", revisions=pair, timeout=timeout)
             return lines is not None
-        assert fork_point is not None
-        revisions = (
-            fork_point.upstream,
-            *([] if fork_point.commit is None else [fork_point.commit]),
-        )
-        return _one(*_merge_base(git, "--fork-point", revisions=revisions, timeout=timeout))
+        return _one(*_merge_base(git, "--fork-point", revisions=fork, timeout=timeout))
     if independent:
-        if not commits:
+        if not names:
             return []
-        ids = libgit2_read(git, _ARGS, lambda: native.independent(*where(), commits))
+        ids = libgit2_read(git, _ARGS, lambda: native.independent(*where(), names))
         if ids is not GIT_NEEDED:
             return ids
-        args, lines = _merge_base(git, "--independent", revisions=commits, timeout=timeout)
+        args, lines = _merge_base(git, "--independent", revisions=names, timeout=timeout)
         if not lines:  # nor exit 1, git's no, which it has none of for --independent
             status = _NO if lines is None else 0
             raise GitError(args, status, "merge-base printed no commit, of some")
         return lines
-    if len(commits) < (1 if octopus else 2):
+    if len(names) < (1 if octopus else 2):
         raise ValueError("merge_base takes two commits or more (one or more with octopus)")
-    if len(commits) == 2 and not octopus:
-        bases = libgit2_read(git, _ARGS, lambda: native.merge_base(*where(), *commits))
+    if len(names) == 2 and not octopus:
+        bases = libgit2_read(git, _ARGS, lambda: native.merge_base(*where(), *names))
         if bases is not GIT_NEEDED:
             return bases
     options = [option for option, on in (("--all", all), ("--octopus", octopus)) if on]
-    args, lines = _merge_base(git, *options, revisions=commits, timeout=timeout)
+    args, lines = _merge_base(git, *options, revisions=names, timeout=timeout)
     if lines is None:
         return []
     if not lines or (not all and len(lines) != 1):

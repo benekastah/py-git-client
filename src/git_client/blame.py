@@ -10,6 +10,7 @@ from typing import NoReturn
 from git_client.client import CLIENT_TIMEOUT, ReadOnlyGit, Timeout, decode, read_output
 from git_client.errors import GitError
 from git_client.performance import record_read
+from git_client.revisions import Rev, revision_arg
 
 # The header of a line's entry: its commit, its line in that commit, its line in the file
 # blamed, then, for the first line of a group of lines from the same commit, how many.
@@ -21,18 +22,17 @@ _OCTAL = re.compile(rb"[0-3][0-7]{2}")
 
 @dataclass(frozen=True)
 class BlameRequest:
-    """A file to blame: its `path`, from the top of the worktree, in `end`, a revision (e.g.
-    a commit id, "main"), or with `start`, in the range `start..end`, where a line older than
+    """A file to blame: its `path`, from the top of the worktree, in `end`, a revision (`Rev`,
+    e.g. a commit id, "main"), or with `start`, in the range `start..end`, where a line older than
     `start` is blamed on `start`'s commit, a boundary. With `reverse` (git's `--reverse`,
     which needs `start`, an ancestor of `end`), each line of the file in `start` is blamed on
     the last commit up to `end` that has it. Commits listed in `ignore_revs_file` (a path
     from the client's directory, as git's `--ignore-revs-file` reads it) are passed over, and
-    only those: not `blame.ignoreRevsFile`'s. `start` and `end` each name one commit: not a
-    range (with a leading "^", or ".."), which blame would read as another."""
+    only those: not `blame.ignoreRevsFile`'s."""
 
     path: str
-    end: str
-    start: str | None = None
+    end: Rev
+    start: Rev | None = None
     reverse: bool = False
     ignore_revs_file: Path | None = None
 
@@ -64,16 +64,16 @@ def blame(
     after `cdup()`, for the paths from the top. Renames are followed, as git follows them by
     default; moved and copied lines (`-M`, `-C`) aren't looked for.
 
-    Raises ValueError for a request git would read otherwise: an empty path, an empty
-    revision, one starting with "-" (an option: blame has no `--end-of-options`), or one
-    that is a range (starting with "^", or with ".." in it), or `reverse` with no `start`.
+    Raises ValueError for a request git would read otherwise: an empty path, a str revision
+    that isn't only a name (see `Rev`), or `reverse` with no `start`.
     Raises UnknownRevisionError for a revision that names nothing, and GitError for another
     failure (e.g. a path the revision doesn't have)."""
     for request in requests:
-        revisions = [request.end] if request.start is None else [request.end, request.start]
-        # A leading "^" or a ".." would make a revision a range.
-        refused = ("-", "^")
-        if not request.path or any(not r or r.startswith(refused) or ".." in r for r in revisions):
+        # None of which starts with "-" (an option: blame has no `--end-of-options`).
+        revision_arg(request.end)
+        if request.start is not None:
+            revision_arg(request.start)
+        if not request.path:
             raise ValueError(f"not a request git reads as it is: {request!r}")
         if request.reverse and request.start is None:
             raise ValueError(f"reverse needs a start: {request!r}")
@@ -89,8 +89,8 @@ def blame(
         if request.ignore_revs_file is not None:
             args.append(f"--ignore-revs-file={os.fspath(request.ignore_revs_file)}")
         args += ["--reverse"] if request.reverse else []
-        args += [] if request.start is None else [f"^{request.start}"]
-        args += [request.end, "--", os.path.join(cdup, request.path)]
+        args += [] if request.start is None else [f"^{revision_arg(request.start)}"]
+        args += [revision_arg(request.end), "--", os.path.join(cdup, request.path)]
         found.append(_Porcelain(tuple(args)).lines(read_output(git, *args, timeout=timeout)))
     return found
 

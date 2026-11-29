@@ -7,16 +7,22 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    Ancestor,
     Backend,
     ForkPoint,
     Git,
     GitError,
     IsAncestor,
     NeedsGitError,
+    Parent,
+    Peel,
     ReadOnlyGit,
+    Reflog,
     RefUpdate,
+    Rev,
     Revisions,
     UnknownRevisionError,
+    Upstream,
     WrongTypeError,
     ancestry,
     commit_tree,
@@ -181,7 +187,7 @@ def test_a_revision_that_names_nothing_raises(
 
 def test_a_tree_is_no_commit(graph: Git) -> None:
     with pytest.raises(WrongTypeError):
-        merge_base(graph, is_ancestor=IsAncestor("main^{tree}", "a"))
+        merge_base(graph, is_ancestor=IsAncestor(Peel("main", "tree"), "a"))
 
 
 def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git) -> None:
@@ -189,28 +195,42 @@ def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git
     # blob, and an upstream that's an annotated tag with no reflog (no commit, as it reads it).
     blob = hash_object(graph, [encode("x\n")], write=True)[0]
     tag(graph, "tg", "main", annotate="t")
-    for commit in ("main^{tree}", blob):
+    for commit in (Peel("main", "tree"), blob):
         with pytest.raises(WrongTypeError):
             merge_base(graph, fork_point=ForkPoint("up", commit))
     with pytest.raises(GitError, match="not a commit"):
         merge_base(graph, fork_point=ForkPoint("tg", "a"))
 
 
-def test_a_name_starting_with_a_dash_is_a_revision(graph: Git) -> None:
+def test_a_name_starting_with_a_dash_is_given_in_full(graph: Git) -> None:
     update_ref(graph, [RefUpdate("refs/heads/-x", "a")])
+    dash = "refs/heads/-x"
 
-    assert merge_base(graph, is_ancestor=IsAncestor("main", "-x"))
-    assert messages(graph, merge_base(graph, "-x", "b")) == ["first"]
-    assert len(merge_base(graph, "-x", "main", independent=True)) == 1
-    assert merge_base(graph, fork_point=ForkPoint("-x", "a")) == rev(graph, "a")
+    assert merge_base(graph, is_ancestor=IsAncestor("main", dash))
+    assert messages(graph, merge_base(graph, dash, "b")) == ["first"]
+    assert len(merge_base(graph, dash, "main", independent=True)) == 1
+    assert merge_base(graph, fork_point=ForkPoint(dash, "a")) == rev(graph, "a")
 
 
+def test_each_takes_revision_objects(graph: Git) -> None:
+    graph.run("branch", "--set-upstream-to=up", "topic")
+
+    # b1 and a1, from main.
+    assert merge_base(graph, Parent("p", 2), Ancestor("a", 1)) == [rev(graph, "main")]
+    assert merge_base(graph, is_ancestor=IsAncestor(Parent("q"), "p"))
+    assert merge_base(graph, Parent("p"), "a", independent=True) == [rev(graph, "a")]
+    found = merge_base(graph, fork_point=ForkPoint(Upstream("topic"), "topic"))
+    assert found == rev(graph, "topic~1")
+
+
+# Which git would read as more than a name: an option, or syntax.
 @pytest.mark.parametrize("ask", ASKS)
-def test_a_nul_is_refused(ask: Ask) -> None:
-    with pytest.raises(ValueError, match="not a revision"):
-        ask(FakeGit(), "a", "a\0b")
-    with pytest.raises(ValueError, match="not a revision"):
-        ask(FakeGit(), "a\0b", "a")
+@pytest.mark.parametrize("name", ["a\0b", "-x", "a~1", "a..b"])
+def test_a_str_that_isnt_a_name_is_refused(ask: Ask, name: str) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
+        ask(FakeGit(), "a", name)
+    with pytest.raises(ValueError, match="isn't a name"):
+        ask(FakeGit(), name, "a")
 
 
 # Any exit status but 0 (yes, or found) and 1 (no, or none found: which --independent never
@@ -287,8 +307,10 @@ def by_git(git: Git) -> Git:
 def test_ancestry_libgit2_answers_as_git_does_is_in_process(
     graph: Git, git_calls: list[GitCall]
 ) -> None:
-    pairs = [(MAIN, A), (A, MAIN), (A, A), (B, P), (P, Q), (O, A), (f"{A}~1", f"{P}^1")]
-    lists = [[A, B, P, Q, A], [MAIN, A, B], [P, Q], [f"{A}~1", MAIN, A]]
+    pairs: list[tuple[Rev, Rev]] = [
+        (MAIN, A), (A, MAIN), (A, A), (B, P), (P, Q), (O, A), (Ancestor(A, 1), Parent(P, 1))
+    ]  # fmt: skip
+    lists: list[list[Rev]] = [[A, B, P, Q, A], [MAIN, A, B], [P, Q], [Ancestor(A, 1), MAIN, A]]
     bases = [(MAIN, A), (A, MAIN), (O, A), (A, A), ("refs/heads/b", P)]
     git = by_git(graph)
     expected = (
@@ -309,9 +331,9 @@ def test_ancestry_libgit2_answers_as_git_does_is_in_process(
     assert not git_calls
 
 
-@pytest.mark.parametrize("pair", [(A, B), (P, Q), (f"{UP}@{{1}}", A)])
+@pytest.mark.parametrize("pair", [(A, B), (P, Q), (Reflog(UP, 1), A)])
 def test_a_merge_base_libgit2_cant_be_sure_of_is_gits(
-    graph: Git, git_calls: list[GitCall], pair: tuple[str, str]
+    graph: Git, git_calls: list[GitCall], pair: tuple[Rev, Rev]
 ) -> None:
     # (a, b): one base, neither of them; (p, q): two, a criss-cross; then syntax that's git's.
     expected = merge_base(by_git(graph), *pair), merge_base(by_git(graph), *pair, all=True)
@@ -326,9 +348,9 @@ def test_a_replaced_commit_is_gits(graph: Git, git_calls: list[GitCall]) -> None
     replace(graph, "b", "a")  # b1 now reads as a2, a descendant of a1
     strict = Git(graph.directory, backend=Backend.LIBGIT2)
     with pytest.raises(NeedsGitError, match="replace refs"):
-        merge_base(strict, is_ancestor=IsAncestor(f"{A}~1", B))
+        merge_base(strict, is_ancestor=IsAncestor(Ancestor(A, 1), B))
     git_calls.clear()
-    assert merge_base(graph, is_ancestor=IsAncestor(f"{A}~1", B))
+    assert merge_base(graph, is_ancestor=IsAncestor(Ancestor(A, 1), B))
     assert merge_base(graph, B, independent=True) == merge_base(by_git(graph), B, independent=True)
     assert len(git_calls) == 3
 

@@ -13,18 +13,26 @@ from git_client import (
     Git,
     GitError,
     LineChange,
+    MergeBase,
     NeedsGitError,
+    Parent,
     Patch,
+    Peel,
+    Push,
     ReadOnlyGit,
+    Rev,
     TreeChange,
     TreeEntry,
+    TreePath,
     UnknownRevisionError,
+    Upstream,
     WrongTypeError,
     commit_tree,
     decode,
     diff_tree,
     hash_object,
     ls_tree,
+    merge_base,
     mktree,
     tag,
 )
@@ -154,7 +162,9 @@ def test_diff_tree_raw_finds_no_renames_if_asked(diffs: Git) -> None:
 
 
 def test_diff_tree_raw_answers_each_diff_in_order(diffs: Git, git_calls: list[GitCall]) -> None:
-    root, backwards, same, merge = diff_tree(diffs, ["p0", ("p1", "p0^{tree}"), ("p1", "m"), "m"])
+    root, backwards, same, merge = diff_tree(
+        diffs, ["p0", ("p1", Peel("p0", "tree")), ("p1", "m"), "m"]
+    )
 
     assert statuses(root) == [
         ("A", "a"), ("A", "df/x"), ("A", "fd"), ("A", "gitl"), ("A", "keep"), ("A", "link"),
@@ -187,35 +197,110 @@ def test_diff_tree_raw_can_ignore_submodules(diffs: Git) -> None:
 
 
 def test_diff_tree_raw_takes_any_revision(diffs: Git) -> None:
-    # A path's tree, a commit found by its message, an annotated tag, a tree.
-    [subtree, found, tagged, tree] = diff_tree(
-        diffs, [("p0:df", "p1:fd"), ":/add dir", "ann", ("p1^{tree}", "ann")]
+    # A path's tree, a commit's parent, an annotated tag, a tree.
+    [subtree, parent, tagged, tree] = diff_tree(
+        diffs,
+        [
+            (TreePath("p0", "df"), TreePath("p1", "fd")),
+            Parent("m"),
+            "ann",
+            (Peel("p1", "tree"), "ann"),
+        ],
     )
 
     assert statuses(subtree) == [("D", "x"), ("A", "y")]
     [p1] = diff_tree(diffs, ["p1"])
-    assert found == p1
+    assert parent == p1
     assert tagged == p1
     assert tree == []
+
+
+def test_diff_tree_raw_diffs_from_merge_bases_libgit2_answers_in_process(
+    diffs: Git, git_calls: list[GitCall]
+) -> None:
+    # p0 is p1's parent: from p0 to p1, and from p0 to p0.
+    forward, backward = diff_tree(diffs, [MergeBase("p0", "p1"), MergeBase("p1", "p0")])
+
+    # libgit2 answers the merge bases (one is the other's ancestor) and the names.
+    assert commands(git_calls) == ["diff-tree"]
+    assert forward == diff_tree(diffs, [("p0", "p1")])[0]
+    assert backward == []
+
+
+def test_diff_tree_raw_diffs_from_merge_bases_git_answers_with_one_process_for_all(
+    diffs: Git, git_calls: list[GitCall]
+) -> None:
+    by_git = Git(diffs.directory, backend=Backend.GIT)
+
+    found = diff_tree(by_git, [MergeBase("p0", "p1"), MergeBase("p1", "p0")])
+
+    assert commands(git_calls) == ["rev-parse", "cat-file", "diff-tree"]
+    assert found == diff_tree(diffs, [("p0", "p1"), ("p0", "p0")])
+
+
+def test_diff_tree_raw_diffs_from_the_merge_base_git_merge_base_picks(diffs: Git) -> None:
+    # A criss-cross: x and y each merge b1 and b2, whose trees differ, so they have two merge
+    # bases, and the diff to y (b1's tree) shows which one it starts from.
+    t0, t1 = rev(diffs, "p0^{tree}"), rev(diffs, "p1^{tree}")
+    root = commit_tree(diffs, t0, [], "root\n")
+    b1 = commit_tree(diffs, t0, [root], "b1\n")
+    b2 = commit_tree(diffs, t1, [root], "b2\n")
+    x = commit_tree(diffs, t0, [b1, b2], "x\n")
+    y = commit_tree(diffs, t0, [b2, b1], "y\n")
+    assert sorted(merge_base(diffs, x, y, all=True)) == sorted([b1, b2])
+    [x_y] = merge_base(diffs, x, y)
+    [y_x] = merge_base(diffs, y, x)
+
+    found = diff_tree(diffs, [MergeBase("p0", "p1"), MergeBase(x, y), MergeBase(y, x)])
+
+    assert found == diff_tree(diffs, [("p0", "p1"), (x_y, y), (y_x, x)])
+
+
+# libgit2 says there's none in-process; git, in the one rev-parse, before any other process.
+@pytest.mark.parametrize(("backend", "ran"), [(Backend.SMART, []), (Backend.GIT, ["rev-parse"])])
+def test_diff_tree_raw_raises_for_a_merge_base_of_no_common_history(
+    diffs: Git, git_calls: list[GitCall], backend: Backend, ran: list[str]
+) -> None:
+    unrelated = commit_tree(diffs, rev(diffs, "p0^{tree}"), [], "unrelated\n")
+    git_calls.clear()
+
+    with pytest.raises(GitError, match="no merge base"):
+        diff_tree(
+            Git(diffs.directory, backend=backend),
+            [MergeBase("p0", "p1"), MergeBase("p1", unrelated), "p1"],
+        )
+    assert commands(git_calls) == ran
 
 
 def test_diff_tree_raw_raises_for_a_name_that_names_nothing(diffs: Git) -> None:
     with pytest.raises(UnknownRevisionError, match="nope"):
         diff_tree(diffs, ["p0", ("p0", "nope")])
     with pytest.raises(UnknownRevisionError, match="nope"):
-        diff_tree(diffs, ["nope", "p0^{tree}"])  # not the tree's error, which comes after
+        # Not the tree's error, which comes after.
+        diff_tree(diffs, ["nope", Peel("p0", "tree")])
     with pytest.raises(UnknownRevisionError, match="no upstream"):
-        diff_tree(diffs, ["@{upstream}"])  # which cat-file exits on
+        diff_tree(diffs, [Upstream()])  # which cat-file exits on
     with pytest.raises(WrongTypeError, match="p0:a"):
-        diff_tree(diffs, [("p0", "p0:a")])  # a blob, where a tree is diffed
+        diff_tree(diffs, [("p0", TreePath("p0", "a"))])  # a blob, where a tree is diffed
     with pytest.raises(WrongTypeError):
-        diff_tree(diffs, ["p0^{tree}"])  # a tree, where a commit is diffed
+        diff_tree(diffs, [Peel("p0", "tree")])  # a tree, where a commit is diffed
+    with pytest.raises(UnknownRevisionError, match="nope"):
+        diff_tree(diffs, [MergeBase("p0", "nope")])
+    with pytest.raises(UnknownRevisionError, match="nope2"):
+        # A MergeBase's names are resolved first, all at once, before the other diffs'.
+        diff_tree(diffs, ["nope1", MergeBase("p0", "nope2")])
+    with pytest.raises(WrongTypeError):
+        diff_tree(diffs, [MergeBase(Peel("p0", "tree"), "p1")])  # a merge base of commits
 
 
-@pytest.mark.parametrize("name", ["", "p0\np1", "p0\r", "p0\0"])
-def test_diff_tree_raw_refuses_a_name_git_would_read_as_another(name: str) -> None:
-    with pytest.raises(ValueError, match="not a revision"):
+@pytest.mark.parametrize("name", ["", "p0\np1", "p0\r", "p0\0", "p0~1", "p0..p1"])
+def test_diff_tree_raw_refuses_a_str_that_isnt_a_name(name: str) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
         diff_tree(FakeGit(), [("p0", name)])
+    with pytest.raises(ValueError, match="isn't a name"):
+        diff_tree(FakeGit(), [name])
+    with pytest.raises(ValueError, match="isn't a name"):
+        MergeBase("p0", name)
 
 
 @pytest.fixture
@@ -223,7 +308,7 @@ def fake_diff(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes], FakeGit]:
     """A FakeGit whose diff-tree prints the output given, every name naming ZEROS (in place
     of the CatFile, which a FakeGit can't start)."""
 
-    def resolve(git: ReadOnlyGit, names: list[tuple[str, str]]) -> list[bytes]:
+    def resolve(git: ReadOnlyGit, names: list[tuple[Rev, str]]) -> list[bytes]:
         return [ZEROS.encode()] * len(names)
 
     monkeypatch.setattr(git_client.diffs, "_resolve", resolve)
@@ -455,7 +540,7 @@ def test_legacy_modes_are_listed_as_git_lists_them(repo: Git, git_calls: list[Gi
 def test_tree_entries_from_libgit2_are_gits(diffs: Git, git_calls: list[GitCall]) -> None:
     by_git = Git(diffs.directory, backend=Backend.GIT)
     strict = Git(diffs.directory, backend=Backend.LIBGIT2)
-    for tree in ("p1", "p1^{tree}", "p1:dir"):
+    for tree in ("p1", Peel("p1", "tree"), TreePath("p1", "dir")):
         expected = ls_tree(by_git, tree, recursive=True)
         if tree == "p1":  # a submodule, and paths that aren't UTF-8 or have a newline
             assert {"sub", "gitl", "caf\udce9", "new\nline"} <= {entry.path for entry in expected}
@@ -465,13 +550,13 @@ def test_tree_entries_from_libgit2_are_gits(diffs: Git, git_calls: list[GitCall]
     with pytest.raises(NeedsGitError, match="pathspecs"):
         ls_tree(strict, "p1", ["a"])
     with pytest.raises(NeedsGitError, match="no tree"):
-        ls_tree(strict, "p1:a")  # a blob: git says so
+        ls_tree(strict, TreePath("p1", "a"))  # a blob: git says so
     with pytest.raises(NeedsGitError, match="doesn't read"):
-        ls_tree(strict, "p1@{push}")
+        ls_tree(strict, Push("p1"))
 
 
 def test_tree_entries_recurses_if_asked(diffs: Git) -> None:
-    paths = [entry.path for entry in ls_tree(diffs, "p1^{tree}", recursive=True)]
+    paths = [entry.path for entry in ls_tree(diffs, Peel("p1", "tree"), recursive=True)]
 
     assert "dir/f" in paths
     assert "dir" not in paths
@@ -493,15 +578,27 @@ def test_tree_entries_takes_only_the_paths_asked_for(
     assert [e.path for e in ls_tree(Git(below), "p1", ["a"])] == ["a"]  # from the top
 
 
-@pytest.mark.parametrize("tree", ["nope", "-x"])
-def test_tree_entries_raises_for_a_name_that_names_no_tree(diffs: Git, tree: str) -> None:
+def test_tree_entries_raises_for_a_name_that_names_no_tree(diffs: Git) -> None:
     with pytest.raises(UnknownRevisionError):
-        ls_tree(diffs, tree)
+        ls_tree(diffs, "nope")
+
+
+@pytest.mark.parametrize("tree", ["-x", "p1:a", "p1^{tree}"])
+def test_tree_entries_refuses_a_str_that_isnt_a_name(tree: str, git_calls: list[GitCall]) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
+        ls_tree(FakeGit(), tree)
+    assert git_calls == []
+
+
+def test_tree_entries_of_a_tree_path(diffs: Git) -> None:
+    [entry] = ls_tree(diffs, TreePath("p1", "dir"))
+
+    assert entry.path == "f"
 
 
 def test_tree_entries_raises_for_a_name_of_a_blob(diffs: Git) -> None:
     with pytest.raises(WrongTypeError, match="not a tree object"):
-        ls_tree(diffs, "p1:a")
+        ls_tree(diffs, TreePath("p1", "a"))
 
 
 @pytest.mark.parametrize(

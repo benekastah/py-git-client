@@ -7,6 +7,7 @@ from conftest import rev
 from git_client import (
     Ancestor,
     Git,
+    IndexPath,
     MergeBase,
     Parent,
     Peel,
@@ -76,6 +77,8 @@ SYNTAX: list[tuple[Rev, str]] = [
     (Peel(Ancestor("main", 1), "tree"), "main~1^{tree}"),
     (TreePath("main", "src/b"), "main:src/b"),
     (TreePath(Parent(Upstream("feat")), "src"), "feat@{upstream}^1:src"),
+    (IndexPath("src/b"), ":0:src/b"),
+    (IndexPath("a", 3), ":3:a"),
     (Upstream(), "@{upstream}"),
     (Upstream("feat"), "feat@{upstream}"),
     (Push("feat"), "feat@{push}"),
@@ -147,6 +150,7 @@ def test_tree_path_and_peel_name_what_git_does(revs: Git) -> None:
     [blob] = hash_object(revs, [b"b\n"])
 
     assert rev(revs, revision_arg(TreePath("main", "src/b"))) == blob
+    assert rev(revs, revision_arg(IndexPath("src/b"))) == blob
     # The tag object, then the commit it tags.
     assert rev(revs, revision_arg(Peel("v1", "tag"))) == rev(revs, "refs/tags/v1")
     assert rev(revs, revision_arg(Peel("v1"))) == rev(revs, "main")
@@ -200,18 +204,22 @@ def test_a_ref_starting_with_a_dash_is_named_in_full(revs: Git) -> None:
         lambda: Peel(TreePath("main", "a"), "blob"),
         lambda: TreePath(TreePath("main", "src"), "b"),
         lambda: AllParents(TreePath("main", "a")),
+        lambda: Parent(IndexPath("a")),
+        lambda: TreePath(IndexPath("a"), "b"),
     ],
 )
-def test_a_tree_path_takes_no_operator_after_it(make: Callable[[], object]) -> None:
+def test_a_path_takes_no_operator_after_it(make: Callable[[], object]) -> None:
     # git would read the rest as part of the path.
-    with pytest.raises(TypeError, match="TreePath names no commit"):
+    with pytest.raises(TypeError, match="names no commit"):
         make()
 
 
 @pytest.mark.parametrize("path", ["", "/a", ".", "..", "./a", "../a", "a\nb"])
-def test_a_tree_path_is_from_the_top(path: str) -> None:
+def test_a_path_is_from_the_top(path: str) -> None:
     with pytest.raises(ValueError, match="from the top"):
         TreePath("main", path)
+    with pytest.raises(ValueError, match="from the top"):
+        IndexPath(path)
 
 
 @pytest.mark.parametrize("name", ["refs/heads/feat", "HEAD", "feat~1", ""])
@@ -229,6 +237,7 @@ def test_upstream_and_push_take_a_bare_branch_name(name: str) -> None:
         lambda: Ancestor("main", -1),
         lambda: Reflog("main", -1),
         lambda: PreviousBranch(0),
+        lambda: IndexPath("a", 4),
         lambda: Peel("main", "commits"),  # pyright: ignore[reportArgumentType]
     ],
 )

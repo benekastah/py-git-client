@@ -40,9 +40,10 @@ the shape of the code or a rule here changes.
   `git patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
-  `Ancestor`, `Peel`, `TreePath`, `Upstream`, `Push`, `Reflog`, `PreviousBranch`; and
-  `AllParents`, `SymmetricDifference` and `MergeBase` for walks and diffs), and
-  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too).
+  `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
+  `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
+  diffs), and `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item,
+  ranges too).
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
@@ -51,9 +52,10 @@ the shape of the code or a rule here changes.
   `native.merge_base`) or one `git merge-base`, in its modes too
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
-  numstat or a `Patch`), after a CatFile resolves their names; and `ls_tree`, libgit2's
-  (`native.ls_tree`) or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts`
-  (and `_Output`'s splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
+  numstat or a `Patch`), after a CatFile resolves their names (and libgit2, or one `git
+  rev-parse`, their `MergeBase`s' merge bases); and `ls_tree`, libgit2's (`native.ls_tree`)
+  or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and
+  `_Output`'s splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
 - `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one
   process.

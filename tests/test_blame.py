@@ -5,11 +5,13 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    Ancestor,
     BlameLine,
     BlameRequest,
     ConfigSet,
     Git,
     GitError,
+    Parent,
     TreeEntry,
     UnknownRevisionError,
     blame,
@@ -129,6 +131,16 @@ def test_blame_raises_for_what_git_cant_blame(history: Git) -> None:
         blame(history, [BlameRequest("nope", "c1")])
 
 
+def test_blame_takes_revision_objects(history: Git) -> None:
+    c1, c2, _ = ids(history)
+
+    [lines] = blame(history, [BlameRequest("f", Ancestor("c3", 1), start=Parent("c2"))])
+
+    assert [(line.commit, line.boundary) for line in lines] == [
+        (c1, True), (c2, False), (c1, True), (c2, False),
+    ]  # fmt: skip
+
+
 @pytest.mark.parametrize(
     "request_",
     [
@@ -138,7 +150,8 @@ def test_blame_raises_for_what_git_cant_blame(history: Git) -> None:
         BlameRequest("f", "c1", start=""),
         BlameRequest("f", "c1", start="-c1"),
         BlameRequest("f", "c1", reverse=True),  # with no start, which reverse needs
-        # Ranges, which git would read as another, not one commit.
+        # Ranges and syntax, which git would read as another, not one commit.
+        BlameRequest("f", "c2~1"),
         BlameRequest("f", "^c1"),
         BlameRequest("f", "c1..c2"),
         BlameRequest("f", "c2", start="c1...c2"),

@@ -173,6 +173,7 @@ from git_client.repository import clone, init
 from git_client.revisions import (
     AllParents,
     Ancestor,
+    IndexPath,
     MergeBase,
     Parent,
     Peel,
@@ -275,6 +276,7 @@ __all__ = [
     "Ignored",
     "InProgress",
     "IndexEntry",
+    "IndexPath",
     "IsAncestor",
     "LineChange",
     "Merge",

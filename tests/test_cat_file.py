@@ -17,6 +17,7 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    Ancestor,
     Arg,
     Backend,
     CatFile,
@@ -27,8 +28,13 @@ from git_client import (
     GitError,
     GitTimeoutError,
     NotARepositoryError,
+    Peel,
+    Reflog,
     RefUpdate,
+    Rev,
+    TreePath,
     UnknownRevisionError,
+    Upstream,
     WrongTypeError,
     commit,
     commit_tree,
@@ -48,12 +54,12 @@ from git_client.testing import real_git
 def test_resolves_names_to_object_ids(repo: Git) -> None:
     with CatFile(repo) as cat_file:
         assert cat_file.resolve("HEAD") == rev(repo, "HEAD")
-        assert cat_file.resolve("main^{tree}") == rev(repo, "main^{tree}")
+        assert cat_file.resolve(Peel("main", "tree")) == rev(repo, "main^{tree}")
 
 
 def test_info_gives_the_type_and_size(repo: Git) -> None:
     with CatFile(repo) as cat_file:
-        found = cat_file.info("HEAD:a")
+        found = cat_file.info(TreePath("HEAD", "a"))
 
     assert found is not None
     assert (found.type, found.size) == ("blob", 2)
@@ -62,22 +68,32 @@ def test_info_gives_the_type_and_size(repo: Git) -> None:
 def test_a_name_that_names_nothing_resolves_to_none(repo: Git) -> None:
     with CatFile(repo) as cat_file:
         assert cat_file.resolve("no-such-branch") is None
-        assert cat_file.resolve("") is None
-        assert cat_file.resolve("HEAD\nHEAD") is None
-        # git would take HEAD\r as HEAD.
-        assert cat_file.resolve("HEAD\r") is None
         # "<name> missing", in three parts, the last two of which aren't a type and size.
         assert cat_file.resolve("no-such branch") is None
         # And again, with a byte that isn't UTF-8 (as decode gives a path).
-        assert cat_file.resolve("HEAD:\udce9 x") is None
+        assert cat_file.resolve(TreePath("HEAD", "\udce9 x")) is None
+
+
+# Which git would read as more than a name: syntax, or a line it would take otherwise (HEAD\r
+# as HEAD).
+@pytest.mark.parametrize("name", ["", "HEAD\nHEAD", "HEAD\r", "HEAD\0junk", "main@{u}", "HEAD~1"])
+def test_a_str_that_isnt_a_name_raises_and_starts_no_git(
+    repo: Git, name: str, git_calls: list[list[str]]
+) -> None:
+    with CatFile(repo) as cat_file:
+        for read in (cat_file.info, cat_file.resolve, cat_file.verify):
+            with pytest.raises(ValueError, match="isn't a name"):
+                read(name)
+
+    assert git_calls == []
 
 
 def test_keeps_answering_after_a_name_git_exits_on(repo: Git) -> None:
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
     with CatFile(repo) as cat_file:
-        assert cat_file.resolve("main@{u}") is None
+        assert cat_file.resolve(Upstream("main")) is None
         assert cat_file.resolve("main") == rev(repo, "main")
-        assert cat_file.resolve("main@{u}") is None
+        assert cat_file.resolve(Upstream("main")) is None
         assert cat_file.resolve("main") == rev(repo, "main")
 
 
@@ -88,11 +104,11 @@ def test_a_name_git_exits_on_starts_no_more_processes(
     # name again, nor to check the repository, when the process that exited says enough.
     with CatFile(repo) as cat_file:
         assert cat_file.resolve("HEAD") is not None
-        assert cat_file.resolve("main@{u}") is None
+        assert cat_file.resolve(Upstream("main")) is None
         assert cat_file.resolve("HEAD") is not None
-        assert cat_file.resolve("main@{u}^{tree}") is None
+        assert cat_file.resolve(Peel(Upstream("main"), "tree")) is None
         cat_file.close()
-        assert cat_file.resolve("main@{u}") is None
+        assert cat_file.resolve(Upstream("main")) is None
 
     assert git_calls == [["cat-file", "--batch-command"]] * 3
 
@@ -105,13 +121,11 @@ def test_verify_gives_the_id_or_git_s_reason_without_another_process(
         # Names cat-file says nothing of but "missing" (or "ambiguous"): in rev-parse's words.
         with pytest.raises(UnknownRevisionError) as missing:
             cat_file.verify("refs/heads/nope")
-        with pytest.raises(UnknownRevisionError) as empty:
-            cat_file.verify("")
         # Names git exits on, at a later request, then at a new process's first.
         with pytest.raises(UnknownRevisionError) as no_upstream:
-            cat_file.verify("main@{u}")
+            cat_file.verify(Upstream("main"))
         with pytest.raises(UnknownRevisionError, match="log for 'HEAD' only has 1 entries"):
-            cat_file.verify("HEAD@{999}")
+            cat_file.verify(Reflog("HEAD", 999))
 
     assert git_calls == [["cat-file", "--batch-command"]] * 2
     assert main == rev(repo, "main")
@@ -119,7 +133,6 @@ def test_verify_gives_the_id_or_git_s_reason_without_another_process(
         "fatal: bad revision 'refs/heads/nope'",
         "",
     )
-    assert (empty.value.stderr, empty.value.reason) == ("fatal: bad revision ''", "")
     assert no_upstream.value.stderr == "fatal: no upstream configured for branch 'main'"
     assert no_upstream.value.reason == no_upstream.value.stderr
 
@@ -135,7 +148,7 @@ def test_a_reason_crosses_from_a_worker_process(repo: Git) -> None:
 
 def test_verify_says_a_name_that_names_the_wrong_type_names_something(repo: Git) -> None:
     with CatFile(repo) as cat_file, pytest.raises(WrongTypeError) as raised:
-        cat_file.verify("HEAD^{tree}^{commit}")
+        cat_file.verify(Peel(Peel("HEAD", "tree"), "commit"))
 
     assert (raised.value.expected, raised.value.found) == ("commit", "tree")
     assert "expected commit type, but the object dereferences to tree type" in str(raised.value)
@@ -190,7 +203,7 @@ def test_verify_keeps_a_reason_that_quotes_a_name_with_a_line_break_whole(
     update_ref(repo, [RefUpdate(f"refs/heads/{name}", rev(repo, "HEAD"))])
 
     with CatFile(repo) as cat_file, pytest.raises(UnknownRevisionError) as raised:
-        cat_file.verify(f"{name}@{{u}}")
+        cat_file.verify(Upstream(name))
 
     assert raised.value.reason == f"fatal: no upstream configured for branch '{name}'"
 
@@ -362,7 +375,7 @@ def test_a_request_interrupted_once_sent_leaves_no_answer_for_the_next(repo: Git
         cat_file.resolve("HEAD")
         git.interrupt()
         with pytest.raises(KeyboardInterrupt):
-            cat_file.resolve("HEAD^{tree}")
+            cat_file.resolve(Peel("HEAD", "tree"))
         assert cat_file.resolve("HEAD") == commit
         git.interrupt()
         with pytest.raises(KeyboardInterrupt):
@@ -477,11 +490,13 @@ def test_a_broken_config_is_an_error_not_an_empty_answer(repo: Git) -> None:
 
 
 def test_threads_can_share_it(repo: Git) -> None:
-    expected: dict[str, str | None] = {
-        name: rev(repo, name) for name in ("HEAD", "HEAD^{tree}", "HEAD:a")
+    expected: dict[Rev, str | None] = {
+        "HEAD": rev(repo, "HEAD"),
+        Peel("HEAD", "tree"): rev(repo, "HEAD^{tree}"),
+        TreePath("HEAD", "a"): rev(repo, "HEAD:a"),
+        "no-such-branch": None,
     }
-    expected["no-such-branch"] = None
-    wrong: list[tuple[str, str | None]] = []
+    wrong: list[tuple[Rev, str | None]] = []
 
     def resolve_each(cat_file: CatFile) -> None:
         for _ in range(50):
@@ -658,10 +673,10 @@ def test_a_corrupt_object_isnt_taken_for_a_missing_one(damaged_repo: Git) -> Non
     with CatFile(damaged_repo) as cat_file:
         # cat-file exits on it, at a new process's first request.
         with pytest.raises(CorruptObjectError, match=f"object {commit} .* is corrupt"):
-            cat_file.resolve("main^{tree}")
+            cat_file.resolve(Peel("main", "tree"))
         # Loose, it says the name is missing; packed, it exits.
         with pytest.raises(CorruptObjectError):
-            cat_file.verify("HEAD~1")
+            cat_file.verify(Ancestor("HEAD", 1))
         # Loose, it says the object is missing; packed, it stops after the header.
         with pytest.raises(CorruptObjectError):
             cat_file.read(commit)
@@ -670,7 +685,7 @@ def test_a_corrupt_object_isnt_taken_for_a_missing_one(damaged_repo: Git) -> Non
         # What isn't damaged is read, and what isn't there is still missing.
         assert cat_file.read(blob) == ("blob", b"a\n")
         assert cat_file.resolve("no-such-branch") is None
-        assert cat_file.resolve("main@{u}") is None
+        assert cat_file.resolve(Upstream("main")) is None
         with pytest.raises(UnknownRevisionError):
             cat_file.verify("no-such-branch")
         with pytest.raises(UnknownRevisionError):
@@ -689,18 +704,13 @@ def test_a_corrupt_object_cat_file_answers_of_keeps_its_process(
     with CatFile(git) as cat_file:
         # cat-file says HEAD~1 is missing, and what's damaged on stderr: an answer in full.
         with pytest.raises(CorruptObjectError):
-            cat_file.verify("HEAD~1")
+            cat_file.verify(Ancestor("HEAD", 1))
         assert cat_file.resolve(blob) == blob
     # So its process is kept. git 2.36 dies on it instead ("fatal: loose object ... is
     # corrupt"), and CatFile starts another. Which release stopped dying isn't pinned down:
     # CI runs 2.36 and the newest git, where it answers.
     expected = [FATAL, 0] if git_version < (2, 37) else [0]
     assert [process.returncode for process in git.started] == expected
-
-
-def test_a_name_with_a_nul_names_nothing(repo: Git) -> None:
-    with CatFile(repo) as cat_file:
-        assert cat_file.resolve("HEAD\0junk") is None
 
 
 def test_works_in_a_sha256_repository(tmp_path: Path) -> None:
@@ -733,7 +743,7 @@ def test_stopping_leaves_no_pipe_open(repo: Git) -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         cat_file = CatFile(repo)
-        cat_file.resolve("main@{u}")  # git exits, and the next request starts another
+        cat_file.resolve(Upstream("main"))  # git exits, and the next request starts another
         cat_file.resolve("main")
         cat_file.close()
         del cat_file
@@ -783,9 +793,12 @@ def test_verify_says_so_when_git_said_nothing_of_the_name(repo: Git) -> None:
         CatFile(GitThatDropsStderr(repo.directory)) as cat_file,
         pytest.raises(UnknownRevisionError) as raised,
     ):
-        cat_file.verify("main@{u}")
+        cat_file.verify(Upstream("main"))
 
-    assert raised.value.stderr == "fatal: bad revision 'main@{u}': git exited without saying why"
+    assert (
+        raised.value.stderr
+        == "fatal: bad revision 'main@{upstream}': git exited without saying why"
+    )
     assert raised.value.reason == ""
 
 
