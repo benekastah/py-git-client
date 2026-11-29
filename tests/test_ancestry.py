@@ -359,7 +359,8 @@ def test_a_replaced_commit_is_gits(graph: Git, git_calls: list[GitCall]) -> None
 def test_grafts_are_read_as_git_reads_them(graph: Git, git_calls: list[GitCall]) -> None:
     # a2 with no parents: neither main nor a1 is its ancestor now.
     a2 = rev(graph, "a")
-    (Path(graph.directory) / ".git" / "info" / "grafts").write_text(a2 + "\n", encoding="utf-8")
+    # Bytes, not text, which on Windows would end the line with CRLF, which libgit2 refuses.
+    (Path(graph.directory) / ".git" / "info" / "grafts").write_bytes(f"{a2}\n".encode())
     git = by_git(graph)
     expected = (
         merge_base(git, is_ancestor=IsAncestor(MAIN, A)),
