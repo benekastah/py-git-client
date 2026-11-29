@@ -8,6 +8,7 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    Ancestor,
     Bisect,
     BisectStep,
     Git,
@@ -52,7 +53,7 @@ def test_bisect_start_with_nothing_known_waits(repo: Git) -> None:
 def test_bisect_start_with_bad_and_good_checks_out_a_commit_between(repo: Git) -> None:
     ids = _ids(repo)
 
-    started = bisect_start(repo, "main", ["main~7"])
+    started = bisect_start(repo, "main", [Ancestor("main", 7)])
 
     assert started.first_step == BisectStep(next=rev(repo, "HEAD"))
     assert started.first_step.next in ids[1:-1]
@@ -75,7 +76,7 @@ def test_bisecting_through_to_the_first_bad_commit(repo: Git) -> None:
 
 
 def test_adjacent_bad_and_good_give_the_first_bad_commit_at_once(repo: Git) -> None:
-    started = bisect_start(repo, "main", ["main~1"])
+    started = bisect_start(repo, "main", [Ancestor("main", 1)])
 
     assert started.first_step == BisectStep(first_bad=rev(repo, "main"))
 
@@ -84,7 +85,7 @@ def test_bad_then_good_each_report(repo: Git) -> None:
     bisect = bisect_start(repo)
 
     assert bisect.bad("main") == BisectStep()  # still waiting, for a good commit
-    step = bisect.good("main~2")
+    step = bisect.good(Ancestor("main", 2))
 
     assert step == BisectStep(next=rev(repo, "main~1"))
     assert rev(repo, "HEAD") == step.next
@@ -96,33 +97,33 @@ def test_good_and_skip_take_many_commits_in_one_process(
     bisect = bisect_start(repo, "main")
     git_calls.clear()
 
-    bisect.good("main~7", "main~6")
-    bisect.skip("main~3", "main~4")
+    bisect.good(Ancestor("main", 7), Ancestor("main", 6))
+    bisect.skip(Ancestor("main", 3), Ancestor("main", 4))
 
     assert [call[:2] for call in git_calls] == [["bisect", "good"], ["bisect", "skip"]]
 
 
 def test_with_only_skipped_commits_left_it_gives_the_candidates(repo: Git) -> None:
-    bisect = bisect_start(repo, "main", ["main~2"])
+    bisect = bisect_start(repo, "main", [Ancestor("main", 2)])
 
-    step = bisect.skip("main~1")
+    step = bisect.skip(Ancestor("main", 1))
 
     assert step == BisectStep(candidates=(rev(repo, "main~1"), rev(repo, "main")))
 
 
 def test_good_with_only_skipped_commits_left_gives_the_candidates(repo: Git) -> None:
     bisect = bisect_start(repo, "main")
-    bisect.skip("main~1")
+    bisect.skip(Ancestor("main", 1))
 
-    step = bisect.good("main~2")
+    step = bisect.good(Ancestor("main", 2))
 
     assert step == BisectStep(candidates=(rev(repo, "main~1"), rev(repo, "main")))
 
 
 def test_bad_with_only_skipped_commits_left_gives_the_candidates(repo: Git) -> None:
     bisect = bisect_start(repo)
-    bisect.skip("main~1")
-    bisect.good("main~2")
+    bisect.skip(Ancestor("main", 1))
+    bisect.good(Ancestor("main", 2))
 
     step = bisect.bad("main")
 
@@ -150,7 +151,7 @@ def test_a_bad_merge_base_says_the_bug_was_fixed_after_it(repo_from: RepoFrom) -
 
 
 def test_reset_ends_the_bisect_back_where_it_started(repo: Git) -> None:
-    bisect = bisect_start(repo, "main", ["main~7"])
+    bisect = bisect_start(repo, "main", [Ancestor("main", 7)])
 
     bisect.reset()
 
@@ -167,9 +168,9 @@ def test_reset_without_a_bisect_does_nothing(repo: Git) -> None:
 
 
 def test_reset_to_a_commit(repo: Git) -> None:
-    bisect_start(repo, "main", ["main~7"])
+    bisect_start(repo, "main", [Ancestor("main", 7)])
 
-    bisect_reset(repo, "main~3")
+    bisect_reset(repo, Ancestor("main", 3))
 
     assert in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == rev(repo, "main~3")
@@ -178,7 +179,7 @@ def test_reset_to_a_commit(repo: Git) -> None:
 def test_a_bisect_made_for_one_in_progress_goes_on(repo: Git) -> None:
     bisect_start(repo, "main")
 
-    step = Bisect(repo).good("main~2")
+    step = Bisect(repo).good(Ancestor("main", 2))
 
     assert step == BisectStep(next=rev(repo, "main~1"))
 
@@ -189,7 +190,7 @@ def test_a_step_without_a_bisect_raises(repo: Git) -> None:
 
 
 def test_a_commit_both_good_and_bad_raises(repo: Git) -> None:
-    bisect_start(repo, "main", ["main~1"])
+    bisect_start(repo, "main", [Ancestor("main", 1)])
 
     with pytest.raises(GitError) as raised:
         bisect_good(repo, "main")
@@ -210,7 +211,7 @@ def test_a_commit_both_good_and_bad_raises(repo: Git) -> None:
 def test_a_commit_like_an_option_raises(
     repo: Git, function: Callable[..., object], args: tuple[object, ...]
 ) -> None:
-    with pytest.raises(ValueError, match="would be read as an option"):
+    with pytest.raises(ValueError, match="isn't a name"):
         function(repo, *args)
 
 

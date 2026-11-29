@@ -469,7 +469,7 @@ def test_restore_from_a_source(repo: Git) -> None:
     _write(repo, "a", "changed\n")
     commit(repo, "changed", all=True, quiet=True)
 
-    restore(repo, ["a"], source="HEAD~1")
+    restore(repo, ["a"], source=Ancestor("HEAD", 1))
 
     assert (Path(repo.directory) / "a").read_bytes() == b"a\n"
     assert _entries(repo) == {("a", ".", "M")}  # the index still has HEAD's

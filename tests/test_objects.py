@@ -9,6 +9,7 @@ from git_client import (
     ConfigSet,
     Git,
     GitError,
+    Peel,
     Revisions,
     Signature,
     TreeEntry,
@@ -144,7 +145,7 @@ def test_write_commit_gives_parents_in_order(repo: Git) -> None:
     first = rev_parse(repo, "HEAD")[0]
     assert first is not None
     second = commit_tree(repo, EMPTY_TREE, [first], "second")
-    merge = commit_tree(repo, "HEAD^{tree}", [second, first], "merge\n")
+    merge = commit_tree(repo, Peel("HEAD", "tree"), [second, first], "merge\n")
 
     lines, stored = headers(repo, merge)
     assert lines[1:3] == [f"parent {second}", f"parent {first}"]
@@ -298,8 +299,10 @@ def test_write_commit_refuses_what_git_would_read_otherwise(
     seconds = Signature(
         "A", "a@example.com", datetime(2021, 1, 1, tzinfo=timezone(timedelta(seconds=30)))
     )
-    with pytest.raises(ValueError, match="option"):
+    with pytest.raises(ValueError, match="isn't a name"):
         commit_tree(repo, "-tree", [], "m")
+    with pytest.raises(ValueError, match="isn't a name"):
+        commit_tree(repo, EMPTY_TREE, ["HEAD~1"], "m")
     with pytest.raises(ValueError, match="time zone"):
         commit_tree(repo, EMPTY_TREE, [], "m", author=naive)
     with pytest.raises(ValueError, match="whole minutes"):

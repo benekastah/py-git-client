@@ -31,6 +31,7 @@ from git_client.errors import (
 )
 from git_client.native import read_repository_state
 from git_client.performance import record_read
+from git_client.revisions import Rev, revision_arg
 
 
 @dataclass(frozen=True)
@@ -513,7 +514,7 @@ def bisect_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -
 def worktree_add(
     git: Git,
     path: str | os.PathLike[str],
-    commit: str | None = None,
+    commit: Rev | None = None,
     *,
     create: str | CreateBranch | None = None,
     detach: bool = False,
@@ -541,12 +542,12 @@ def worktree_add(
         if new.track == "inherit":
             raise ValueError("git worktree add doesn't take a CreateBranch's track='inherit'")
         options = ["-B" if new.force else "-b", new.name, *track_options(new.track)]
-        start = [] if new.start_point is None else [new.start_point]
+        start = [] if new.start_point is None else [revision_arg(new.start_point)]
     elif commit is None:
         raise ValueError("worktree_add takes a commit to check out, or a branch to create")
     else:
         options = ["--detach"] if detach else []
-        start = [commit]
+        start = [revision_arg(commit)]
     args = ("worktree", "add", *options, "--", os.fsencode(path), *start)
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 

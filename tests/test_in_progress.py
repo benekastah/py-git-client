@@ -19,6 +19,7 @@ from git_client import (
     InProgress,
     NeedsGitError,
     NotARepositoryError,
+    Parent,
     ReadOnlyGit,
     RepositoryState,
     Revisions,
@@ -112,7 +113,7 @@ def make_stopped(directory: Path) -> None:
     rebase(worktree("editing", "c"), "main", stop_at=[rev(git, "c~1")])
     splitting = worktree("splitting", "c")
     rebase(splitting, "main", stop_at=[rev(git, "c~1")])
-    reset(splitting, "HEAD^", quiet=True)
+    reset(splitting, Parent("HEAD"), quiet=True)
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
     with pytest.raises(GitError):

@@ -24,6 +24,7 @@ from git_client.client import (
     read_output,
     stdout_of,
 )
+from git_client.revisions import Rev, revision_arg
 
 if TYPE_CHECKING:
     from tempfile import TemporaryDirectory
@@ -83,7 +84,7 @@ class TemporaryIndex:
             self._path = None
             self._scratch.cleanup()
 
-    def read_tree(self, tree: str | None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+    def read_tree(self, tree: Rev | None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
         """`read_tree(git, tree, index=self)`."""
         read_tree(self.git, tree, index=self, timeout=timeout)
 
@@ -258,16 +259,19 @@ def update_index(
 
 def read_tree(
     git: Git,
-    tree: str | None,
+    tree: Rev | None,
     *,
     index: TemporaryIndex | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
-    """Make the index `tree`'s (a revision naming a tree or a commit), or empty, given None,
+    """Make the index `tree`'s (a `Rev` naming a tree or a commit), or empty, given None,
     with one `git read-tree` (`--empty`); the worktree is left as it is. `index` is the index
     to fill in place of the repository's. Raises GitError if git fails (e.g.
     UnknownRevisionError)."""
-    args = ("read-tree", *(["--empty"] if tree is None else ["--end-of-options", tree]))
+    args = (
+        "read-tree",
+        *(["--empty"] if tree is None else ["--end-of-options", revision_arg(tree)]),
+    )
     env = _index_env(index)
     stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
 

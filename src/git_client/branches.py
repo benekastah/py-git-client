@@ -20,6 +20,7 @@ from git_client.client import (
 )
 from git_client.errors import GitError
 from git_client.performance import record_read
+from git_client.revisions import Rev, revision_arg
 
 # What `git branch --delete` prints of each branch it deleted, in English (see Git.process),
 # with core.abbrev=no: what it pointed at is a full id (a symbolic ref's target, or "broken").
@@ -44,7 +45,7 @@ class DeletedBranches:
 @dataclass(frozen=True)
 class CreateBranch:
     """`branch(create=...)`, `switch(create=...)` and `worktree_add(create=...)`'s branch:
-    `name`, at `start_point` (any revision; HEAD if None). With `force`, an existing branch of
+    `name`, at `start_point` (a `Rev`; HEAD if None). With `force`, an existing branch of
     that name is moved there (git refuses to move the branch checked out in a worktree);
     without, git refuses. `track`: whether the new branch's upstream is `start_point` (True,
     `--track`: a remote-tracking or local branch), none (False, `--no-track`),
@@ -52,7 +53,7 @@ class CreateBranch:
     says (None)."""
 
     name: str
-    start_point: str | None = None
+    start_point: Rev | None = None
     force: bool = False
     track: bool | Literal["inherit"] | None = None
 
@@ -153,7 +154,7 @@ def branch(
             *track_options(new.track),
             "--end-of-options",
             new.name,
-            *([] if new.start_point is None else [new.start_point]),
+            *([] if new.start_point is None else [revision_arg(new.start_point)]),
         ]
     elif delete is not None:
         return _delete(git, delete, timeout)

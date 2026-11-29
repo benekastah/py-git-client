@@ -14,6 +14,7 @@ from git_client import (
     GitError,
     IndexEntry,
     Message,
+    Peel,
     RefUpdate,
     TemporaryIndex,
     add,
@@ -143,16 +144,17 @@ def test_tag_takes_a_message_with_its_cleanup(repo: Git) -> None:
         assert cat_file.read(as_bytes, "tag")[1].endswith("\n\ncafé\n".encode())
 
 
-def test_create_tag_takes_a_name_and_target_that_look_like_options(repo: Git) -> None:
-    # Each refused for what it is, not taken as an option ("unknown switch").
+def test_create_tag_refuses_a_name_and_target_that_look_like_options(repo: Git) -> None:
+    # The name refused by git, not taken as an option ("unknown switch"); the target before
+    # any git starts.
     with pytest.raises(GitError, match="not a valid tag name"):
         tag(repo, "-x")
-    with pytest.raises(GitError, match="'-x'"):
+    with pytest.raises(ValueError, match="isn't a name"):
         tag(repo, "v1", "-x")
 
 
 def test_create_tag_of_a_tree(repo: Git) -> None:
-    tag(repo, "tree", "main^{tree}")
+    tag(repo, "tree", Peel("main", "tree"))
 
     assert (
         for_each_ref(repo, "refs/tags/tree")["refs/tags/tree"].object
@@ -323,8 +325,8 @@ def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path
     assert status(repo).entries == ()
 
 
-def test_read_tree_takes_a_tree_that_looks_like_an_option(repo: Git) -> None:
-    with pytest.raises(GitError, match="(?i)not a valid object name -x"):
+def test_read_tree_refuses_a_tree_that_looks_like_an_option(repo: Git) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
         read_tree(repo, "-x")
 
 

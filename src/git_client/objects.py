@@ -18,6 +18,7 @@ from git_client.client import (
 from git_client.diffs import TreeEntry
 from git_client.errors import GitError
 from git_client.history import Signature, raw_datetime
+from git_client.revisions import Rev, revision_arg
 
 
 def _tree_input(entries: Sequence[TreeEntry]) -> bytes:
@@ -105,8 +106,8 @@ def identity_variables(role: str, who: Signature) -> dict[str, str]:
 
 def commit_tree(
     git: Git,
-    tree: str,
-    parents: Sequence[str],
+    tree: Rev,
+    parents: Sequence[Rev],
     message: bytes | str,
     *,
     author: Signature | None = None,
@@ -114,8 +115,8 @@ def commit_tree(
     sign: bool | str = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> str:
-    """Write a commit of `tree` on `parents` (in order; none for a root commit), each a
-    revision that names one, to the object database, and return its id, with one `git
+    """Write a commit of `tree` on `parents` (in order; none for a root commit), each a `Rev`
+    that names one, to the object database, and return its id, with one `git
     commit-tree`: git has no form that writes many, so it's one process for each commit.
 
     The message is stored as it is: no newline is added and no cleanup made (git refuses a
@@ -143,16 +144,17 @@ def commit_tree(
     commit-tree doesn't read commit.gpgSign: a tool that follows it reads it (see
     `config_get`) and passes `sign=True`.
 
-    Runs no hook, and changes no index or ref. Raises ValueError for a tree that starts with
-    "-" (git would read an option), an identity with no date (None, and no `raw_date` that
+    Runs no hook, and changes no index or ref. Raises ValueError for a str tree or parent
+    that isn't only a name (see `Rev`), an identity with no date (None, and no `raw_date` that
     describes it), a date with no time zone or one that isn't whole minutes, and `sign=""`
     (give True for the default key); UnknownRevisionError for a tree or parent that names
     nothing, WrongTypeError for one that names another type of object, and GitError for any
     other failure (e.g. a date before 1970, a NUL in the message, or signing failed). A
     FakeGit test responds to `["commit-tree"]` with an id and a newline, or for a str
     message, to `["-c", "i18n.commitEncoding=UTF-8", "commit-tree"]`."""
-    if tree.startswith("-"):
-        raise ValueError(f"tree {tree!r} would be read as an option")
+    # None of which starts with "-", which commit-tree, with no --end-of-options, would read
+    # as an option.
+    named_tree, named_parents = revision_arg(tree), [revision_arg(parent) for parent in parents]
     if sign == "":
         raise ValueError("sign takes a key, or True for the default one, not ''")
     env: dict[str, str] = {}
@@ -161,7 +163,11 @@ def commit_tree(
             env |= identity_variables(role, who)
     # git labels a message by i18n.commitEncoding: a str's bytes are UTF-8.
     args = ["-c", "i18n.commitEncoding=UTF-8"] if isinstance(message, str) else []
-    args += ["commit-tree", tree, *(arg for parent in parents for arg in ("-p", parent))]
+    args += [
+        "commit-tree",
+        named_tree,
+        *(arg for parent in named_parents for arg in ("-p", parent)),
+    ]
     if sign is not False:
         args.append("-S" if sign is True else f"-S{sign}")
     args += ["-F", "-"]
@@ -175,28 +181,34 @@ def commit_tree(
 
 def replace(
     git: Git,
-    original: str,
-    replacement: str,
+    original: Rev,
+    replacement: Rev,
     *,
     force: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
-    """Have git read `replacement` wherever it reads `original` (`refs/replace/<original>`),
+    """Have git read `replacement` wherever it reads `original` (`refs/replace/<original>`;
+    each a `Rev`),
     with one `git replace`; with `force`, even if `original` is replaced already (`-f`).
     Raises GitError if git refuses: e.g. one replaced already ("already exists"), or objects of
     different types."""
-    args = ["replace", *(["-f"] if force else []), "--", original, replacement]
+    args = [
+        "replace",
+        *(["-f"] if force else []),
+        "--",
+        *map(revision_arg, (original, replacement)),
+    ]
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 
 
 def replace_delete(
-    git: Git, originals: Sequence[str], *, timeout: Timeout = CLIENT_TIMEOUT
+    git: Git, originals: Sequence[Rev], *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> None:
     """Stop replacing each of `originals`, with one `git replace -d` for them all; none starts
     no process. Raises GitError if git refuses: e.g. one that isn't replaced."""
     if not originals:
         return
-    args = ["replace", "-d", "--", *originals]
+    args = ["replace", "-d", "--", *map(revision_arg, originals)]
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 
 

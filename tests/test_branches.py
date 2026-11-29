@@ -10,6 +10,7 @@ from git_client import (
     Git,
     GitError,
     MoveBranch,
+    Peel,
     RefUpdate,
     SetUpstream,
     branch,
@@ -31,7 +32,7 @@ def make_branches(git: Git) -> None:
     """On make_repo's main: `merged` at main, with config of its own, `ahead` a commit past
     it, and `previous`, checked out before main (so `@{-1}` names it); a remote, `origin`
     (never fetched), with `topic`, at main's commit."""
-    ahead = commit_tree(git, "main^{tree}", ["main"], "ahead\n")
+    ahead = commit_tree(git, Peel("main", "tree"), ["main"], "ahead\n")
     branch(git, create="merged")
     git.write_configs(ConfigSet("branch.merged.note", "kept until deleted"))
     branch(git, create=CreateBranch("ahead", ahead))

@@ -16,6 +16,7 @@ from git_client import (
     GitError,
     Message,
     Parent,
+    Peel,
     ReadOnlyGit,
     ReflogEntry,
     RefUpdate,
@@ -85,7 +86,7 @@ def make_history(git: Git) -> None:
     _commit(git, "second\n\nbody ü\n".encode(), 2000, other)
     merge(git, "side", quiet=True, committer=_at(4000))
     switch(git, create=CreateBranch("copy", "first"), quiet=True)
-    cherry_pick(git, "side~", committer=_at(5000))
+    cherry_pick(git, Ancestor("side", 1), committer=_at(5000))
     switch(git, "main", quiet=True)
 
 
@@ -380,7 +381,7 @@ def make_moves(git: Git) -> None:
     """From make_repo's first commit: `topic`, made there by Test, then moved by Mover to a
     commit on it, `moved`; `quiet`, with no reflog; `-x`, a branch whose name starts with "-";
     and, with a reflog each, a remote-tracking ref, origin/main, and a tag, t."""
-    moved = commit_tree(git, "main^{tree}", ["main"], "moved\n")
+    moved = commit_tree(git, Peel("main", "tree"), ["main"], "moved\n")
     update_ref(git, [RefUpdate("refs/heads/topic", "main")], message="made: here")
     mover = {"GIT_COMMITTER_NAME": "Mover", "GIT_COMMITTER_EMAIL": "m@e"}
     git.run("update-ref", "-m", "déplacé: on", "refs/heads/topic", moved, env=mover)

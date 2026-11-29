@@ -58,7 +58,7 @@ def make_graph(git: Git) -> None:
         ("u2", ["main"]),
     ]:
         ids = [commits.get(parent, parent) for parent in parents]
-        commits[name] = commit_tree(git, "main^{tree}", ids, f"{name}\n")
+        commits[name] = commit_tree(git, Peel("main", "tree"), ids, f"{name}\n")
     refs = {"a": "a2", "b": "b1", "p": "p", "q": "q", "o": "o", "up": "u1", "topic": "t1"}
     for ref, commit in refs.items():
         update_ref(git, [RefUpdate(f"refs/heads/{ref}", commits[commit])])

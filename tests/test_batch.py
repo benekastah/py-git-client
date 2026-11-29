@@ -22,14 +22,18 @@ from git_client import (
     GitCache,
     GitError,
     IndexEntry,
+    IndexPath,
     NotARepositoryError,
+    Peel,
     ReadOnlyGit,
     Ref,
     RefUpdate,
+    Rev,
     Revisions,
     SetUpstream,
     Signature,
     Track,
+    TreePath,
     UnknownRevisionError,
     add,
     branch,
@@ -215,7 +219,7 @@ def _branches_that_track(git: Git) -> None:
     )
     update_ref(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
     tag(git, "v1", annotate="v1")
-    tag(git, "tree", "main^{tree}")
+    tag(git, "tree", Peel("main", "tree"))
 
 
 @pytest.fixture
@@ -313,6 +317,25 @@ def test_refs_says_an_ahead_behind_base_names_nothing_on_every_git(tracking: Git
         for_each_ref(tracking, ahead_behind="nothing")
 
 
+# A path names a blob or tree, never a commit: as a base (and so in the fallback's
+# <base>^{commit}, where git would read the rest as the path's), it's refused before git starts.
+@pytest.mark.parametrize("base", [TreePath("main", "a"), IndexPath("a")])
+def test_refs_refuses_a_path_as_an_ahead_behind_base(
+    tracking: Git, base: Rev, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(TypeError, match="names no commit"):
+        for_each_ref(tracking, ahead_behind=base)
+    with pytest.raises(TypeError, match="names no commit"):
+        _ahead_behind_alone(tracking, base, [])
+    assert git_calls == []
+
+
+def test_refs_counts_ahead_behind_an_object_base_alone_too(tracking: Git) -> None:
+    counted = _ahead_behind_alone(tracking, Ancestor("main", 0), for_each_ref(tracking).values())
+
+    assert counted["refs/heads/topic"] == (1, 1)
+
+
 def test_refs_refuses_an_ahead_behind_base_a_format_cant_hold(repo: Git) -> None:
     with pytest.raises(ValueError, match=r"\)"):
         for_each_ref(repo, ahead_behind="a)b")
@@ -362,7 +385,7 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     switch(repo, "main", quiet=True)
     # A commit of main's own first, so the cherry-pick has another parent, and so another id.
     commit(repo, "on main", quiet=True, allow_empty=True)
-    cherry_pick(repo, "topic~1")
+    cherry_pick(repo, Ancestor("topic", 1))
     topic, topic_1, main = (rev(repo, name) for name in ("topic", "topic~1", "main"))
     git_calls.clear()
 
@@ -417,7 +440,7 @@ def reverting(repo: Git) -> None:
         path.write_bytes(b"".join(lines))
         add(repo, ["f"])
         commit(repo, message, quiet=True)
-    revert(repo, "HEAD~1")
+    revert(repo, Ancestor("HEAD", 1))
 
 
 def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFrom) -> None:

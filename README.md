@@ -812,9 +812,9 @@ another client's function, it would mix the two repositories in one index.
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
-the others for many. Each takes names, paths and revisions after `--end-of-options` or `--`, so
-one that starts with `-` isn't read as an option. `remote_add` stores a relative path as given,
-which git reads from the top of the worktree. An annotated tag's message (`annotate`) is
+the others for many. Each takes names and paths after `--end-of-options` or `--`, so one that
+starts with `-` isn't read as an option, and revisions as `Rev`s (see "Revisions").
+`remote_add` stores a relative path as given, which git reads from the top of the worktree. An annotated tag's message (`annotate`) is
 cleaned up as `git tag` does by default, or as its `Message` says (see "Porcelain writes").
 `clone` runs the post-checkout hook, as git does; the others run none but the
 reference-transaction hook, for ref changes.
@@ -1165,7 +1165,7 @@ try:
     cherry_pick(git, "topic", record_origin=True)  # -x; several commits; ff, allow_empty
 except ConflictError:  # it stopped: resolved by the user, or given up with abort()
     abort(git, "cherry-pick")  # or skip(git, "cherry-pick"): on to the next commit
-reset(git, "HEAD~1", mode="hard")  # or "soft", "mixed" (the default), "keep" or "merge"
+reset(git, Ancestor("HEAD", 1), mode="hard")  # or "soft", "mixed" (the default), "keep", "merge"
 merge(git, "topic", ff="no", message="Merge topic")  # ff="only": fast-forward, or fail;
 # no_commit=True stops before committing; rebase(..., apply=True) uses the apply backend
 revert(git, "topic")  # with git's message; edit=True (with inherit_output) opens the editor
@@ -1174,7 +1174,7 @@ revert(git, "topic")  # with git's message; edit=True (with inherit_output) open
 merge(git, "topic", inherit_output=True, stdout=sys.stderr)
 # topic's commits that main lacks onto main~1, as `git rebase --onto main~1 main topic`.
 # update_refs=True moves the branches in between too (git 2.38), False never, None: the config.
-rebase(git, "main", "topic", onto="main~1", update_refs=False)
+rebase(git, "main", "topic", onto=Ancestor("main", 1), update_refs=False)
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's
 # sequence editor marking it "edit". root=True: from the root (--root).
 root_commit = rev_list(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
@@ -1269,8 +1269,8 @@ which isn't everywhere (git 2.36 to 2.56):
 With `inherit_output`, git's message goes to the tool's stderr, which the library doesn't read:
 a refusal is a plain `GitError`.
 
-`reset`, `cherry_pick` and `revert` raise ValueError for a commit starting with `-`, which git
-2.36 reads as an option; `switch`, `merge` and `rebase` read it as a name (`--end-of-options`).
+Each revision is a `Rev` (see "Revisions"): a str that isn't only a name, e.g. one starting
+with `-`, raises ValueError, starting no git.
 A `FakeGit` test responds to the command's name (e.g. `["merge"]`; `["-c",
 "rebase.updateRefs=false", "rebase"]` for `update_refs=False`), and to an `inherit_output` stop
 of a merge, cherry-pick, revert, rebase or skip (exit status 1) also to `["ls-files",
@@ -1381,7 +1381,7 @@ repack(git, all=True, delete=True)
 # bad_merge_base, a merge base marked bad (the bug was fixed, not introduced, after it).
 bisect = bisect_start(git)  # no bad or good commit yet: git waits (an empty first_step)
 bisect.bad("HEAD")  # its good(*commits), bad(commit), skip(*commits) each return the step
-step = bisect.good("HEAD~1")  # first_bad: HEAD, unless HEAD is a merge (then a next)
+step = bisect.good(Ancestor("HEAD", 1))  # first_bad: HEAD, unless HEAD is a merge (then a next)
 bisect.reset()  # back where it started; reset(commit) checks that out
 ```
 
@@ -1403,8 +1403,8 @@ and `skip` take many commits in it), which the `Bisect`'s methods call. Making a
 reads nothing: `Bisect(git)` is the one in progress (`in_progress` says whether
 one is), with an empty `first_step`. Without one in progress, `bisect_reset` does nothing, as
 git does. Each step is read from what git prints for people, in English (as git 2.36 to 2.56
-print it); a commit starting with `-` raises ValueError, as `git bisect` would read it as an
-option.
+print it); each commit is a `Rev`, and a str starting with `-` raises ValueError, as `git
+bisect` would read it as an option.
 
 ### Caching
 
