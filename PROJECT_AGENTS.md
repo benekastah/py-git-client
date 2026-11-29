@@ -127,7 +127,27 @@ the shape of the code or a rule here changes.
   return parsed results, from plumbing or documented machine-readable formats, covering the
   fields consumers need and extended as they need more. The raw runners (`Git.run`,
   `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`) become private once
-  every operation is typed.
+  every operation is typed. Plumbing a caller needs (the tests included: they use no raw
+  runner) becomes public API, typed like the rest.
+- **The public API is as small as it can be: one function per git command or subcommand,
+  named after it** (`tag`, `mv`, `remote_add`, `stash_push`, `worktree_lock`), git's options
+  as its arguments and keyword switches rather than more functions. A mode of one command
+  is an option of its function too, even where it returns something different (typed with
+  overloads: `git branch -d` reports what it deleted). A function that isn't one git command
+  (a composite or shortcut) needs a strong justification, such as an extremely common use
+  (`snapshot_tree`). Before adding a function, ask which git command it is, and name it so.
+- **A command's function takes every option the library supports for it** (`rebase`,
+  `diff_tree`, ...).
+- **No helpers that only call a more general function.** The exception is going on with a
+  stopped operation: `continue_`, `abort` and `skip` call `sequence`, which calls the
+  operation's own function (`rebase(action="continue")`). Such a function never builds the
+  command line itself.
+- **No raw environment in the API.** An environment variable git reads is an implementation
+  detail: each one a caller needs is an optional argument, named for what it does rather
+  than for the variable, of the function it affects (`index_file=` for `GIT_INDEX_FILE`), or
+  of `Git` and `ReadOnlyGit` for one that applies to every command a client runs. The one
+  exception is `hook_run(env=)`: a hook is the user's own program and may rely on any
+  variable, which the library can't model.
 - **Every typed function that git can batch batches.** Its signature always accepts one or
   more of the thing that can be batched (a sequence parameter; results keyed by or ordered
   like the input), never one function for the single case and another for the batch case.
@@ -177,7 +197,13 @@ the shape of the code or a rule here changes.
   records work separately so the lifetime of a persistent process can include idle time.
 - **Real git, not mocks, in this library's tests:** what it promises is how git behaves.
   `FakeGit` is for projects using it, to unit-test the commands they run, once this library
-  has shown how git answers them.
+  has shown how git answers them. Tests set up repositories and check results with the
+  typed public API. Where git's own answer is what a typed function is checked against (an
+  oracle: `rev-parse --show-prefix` against `prefix`), the test runs the real git with
+  `subprocess` through `tests/real_git.py`, not through the library, which would check the
+  function against itself, and not a mock, which only pins the command line and can't catch
+  a difference between git versions or systems. Tests of the runners themselves (timeouts,
+  encodings, process groups) go through `start_process` and `read_process`.
 - **Errors are the library's own**, never subprocess's: which `GitError` a failure raises is
   read from git's message (in English: commands whose output is read run with
   `GIT_TEXTDOMAINDIR` naming no directory, which leaves the user's locale to what git runs),
