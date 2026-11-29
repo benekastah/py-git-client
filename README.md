@@ -1443,14 +1443,14 @@ except NeedsGitError as error:
     print(error.reason)  # "libgit2 doesn't read '@{push}' as git does"
 ```
 
-So far libgit2 answers `rev_parse` (HEAD, full ids, names of refs with a `/` in them, `@`,
-`@{u}`, `@{<n>}` of HEAD, `^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git
-directory, the common one where there are no linked worktrees, and the worktree's top; but
-not `git_path`) and `CatFile`'s full SHA-1 ids; the rest is git's: e.g. a one-level name
-such as `main` or a short id, which git may also read from a file of that name in the git
-directory (`heads/main` or `refs/heads/main` is in-process). With `Backend.LIBGIT2`,
-`NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}` of a branch with
-no upstream, `@{<n>}` past the reflog's start), and outside a repository. In-process answers aren't kept in a
+So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD,
+`^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one
+where there are no linked worktrees, and the worktree's top; but not `git_path`) and
+`CatFile`'s full SHA-1 ids; the rest is git's (e.g. FETCH_HEAD, `@{push}`). It reads `foo`
+as a ref even where a lowercase file `.git/foo` exists, which git would read first: a
+difference accepted as insignificant. With `Backend.LIBGIT2`, `NeedsGitError` also comes
+where libgit2 finds nothing and git may (`@{u}` of a branch with no upstream, `@{<n>}` past
+the reflog's start), and outside a repository. In-process answers aren't kept in a
 `GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that answers
 every request after it, until it closes or exits. Each in-process read opens the repository afresh
 (once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the

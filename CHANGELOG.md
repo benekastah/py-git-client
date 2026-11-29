@@ -370,15 +370,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `move_forward.api.git`) become `rev_parse(git, git_dir=True)` and `rev_parse(git,
     git_common_dir=True)`.
 - `rev_parse` answers in-process (with `Backend.SMART` or `Backend.LIBGIT2`): names in the
-  syntax libgit2 reads as git does (HEAD, full ids, names of refs with a `/` in them, `@`,
-  `@{u}`, `@{<n>}` of HEAD, `^`, `~`, `^{<type>}`, `<rev>:<path>`), full ref names, the git
-  directory, the common one (without linked worktrees) and the top. Any other syntax in a
-  call (a one-level name such as `main` or a short id, which git may read from a file in the
-  git directory, `@{push}`, `@{-1}`, dates, `:/text`, ...) sends the whole call to git with
-  `Backend.SMART`, and raises `NeedsGitError` with `Backend.LIBGIT2`, as does a name libgit2
-  finds nothing for (`@{u}` with no upstream, `@{<n>}` past the reflog) and a directory
-  that's no repository. A tool that wants a branch's id in-process names it in full
-  (`refs/heads/main`) or as `heads/main`. A `Git` subclass that overrides `process` no longer sees those
+  syntax libgit2 reads as git does (refs, ids, `@`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
+  `^{<type>}`, `<rev>:<path>`), full ref names, the git directory, the common one (without
+  linked worktrees) and the top. Any other syntax in a call (FETCH_HEAD and the other
+  capitalized names git reads from files, `@{push}`, `@{-1}`, dates, `:/text`, ...) sends the
+  whole call to git with `Backend.SMART`, and raises `NeedsGitError` with `Backend.LIBGIT2`,
+  as does a name libgit2 finds nothing for (`@{u}` with no upstream, `@{<n>}` past the
+  reflog) and a directory that's no repository. One difference is accepted: a lowercase
+  file at the top of the git directory (`.git/foo`), which git reads first for the name
+  `foo` and libgit2 doesn't. A `Git` subclass that overrides `process` no longer sees those
   reads (use `Backend.GIT` to keep them git's), and they aren't kept in a `GitCache`: a tool
   that counted on a cache's stale answer (none known) passes `Backend.GIT`.
 

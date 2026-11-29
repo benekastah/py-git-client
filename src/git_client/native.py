@@ -244,12 +244,17 @@ def _refuse_replace_refs(repository: pygit2.Repository) -> None:
 #
 # - a base, then any `^`, `^<n>`, `~`, `~<n>` and `^{commit|tree|blob|tag|}`, then maybe
 #   `:<path>`: both peel and walk to the same objects, first parents for `~`.
-# - the base: a full id; or a ref's name, which both look up by the same rules in the same
+# - the base: a full id; a short one (both need a unique prefix of 4 or more; where it's
+#   ambiguous, git may still choose by context or core.disambiguate, but libgit2 raises, which
+#   sends the name to git); or a ref's name, which both look up by the same rules in the same
 #   order (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
-#   `refs/remotes/<name>/HEAD`). Not a one-level name but HEAD and a full id: git takes
-#   `<name>` from a file of that name in the git directory too (`.git/foo`, FETCH_HEAD, whose
-#   first line alone it reads), which libgit2 reads only for some, or as a ref; and not what
-#   looks like `git describe`'s output (git takes only a commit's id from it).
+#   `refs/remotes/<name>/HEAD`). Not a one-level name in capitals but HEAD (FETCH_HEAD,
+#   ORIG_HEAD, MERGE_HEAD...: git reads FETCH_HEAD's first line, libgit2 any such file as a
+#   ref), and not what looks like `git describe`'s output (git takes only a commit's id from
+#   it). Accepted as insignificant: git also reads a lowercase one-level name from a file of
+#   that name at the top of the git directory (`.git/foo`, which nothing git documents
+#   writes), first, and libgit2 doesn't, so where such a file exists, libgit2 gives the ref's
+#   object (or nothing) where git gives the file's.
 # - `@` for HEAD (git's shortcut; libgit2 takes it only alone, so it's given HEAD).
 # - `@{u}`, `@{upstream}`: both read branch.<name>.remote and .merge, and map them through the
 #   remote's fetch refspecs, of HEAD's branch (no name, or HEAD) or of a branch's name, which
@@ -275,7 +280,7 @@ _REVISION = re.compile(
     r"(?::(?P<path>.*))?",
     re.DOTALL,
 )
-_FULL_ID = re.compile(r"[0-9a-fA-F]{40}")
+_PSEUDO_REF = re.compile(r"[A-Z_]+")
 _DESCRIBED = re.compile(r".*-[0-9]+-g[0-9a-fA-F]+")
 _BAD_PATH = re.compile(r"^\.{1,2}/|^/|//|/$|(?:^|/)\.{1,2}(?:/|$)")
 
@@ -293,14 +298,8 @@ def _revision(name: str) -> str:
     if base is not None and (
         ".." in base
         or base.endswith((".", "/", ".lock"))
+        or (base != "HEAD" and _PSEUDO_REF.fullmatch(base))
         or _DESCRIBED.fullmatch(base)
-        # A file in the git directory, for git (but HEAD's, and an id's, which git prefers).
-        or (
-            "/" not in base
-            and base not in ("HEAD", "@")
-            and at not in _UPSTREAM
-            and not _FULL_ID.fullmatch(base)
-        )
     ):
         raise Unanswerable(why)
     if at is not None and at[2].isdigit() and base not in (None, "HEAD"):

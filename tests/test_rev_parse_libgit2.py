@@ -39,6 +39,7 @@ from git_client.testing import GitCall
 # `history` repository below, or nothing (the last few).
 IN_PROCESS = [
     "HEAD",
+    "main",
     "refs/heads/main",
     "heads/main~1",
     "@",
@@ -49,6 +50,7 @@ IN_PROCESS = [
     "HEAD^{tree}",
     "HEAD^{commit}",
     "HEAD^{}",
+    "v1^{}",
     "tags/v1^{}",
     "refs/tags/v1^{tag}",
     "HEAD:a",
@@ -62,6 +64,7 @@ IN_PROCESS = [
     "HEAD:no-such-file",
     "HEAD^3",
     "HEAD~9",
+    "no-such-branch",
     "1" * 40,
 ]
 
@@ -81,10 +84,6 @@ GIT_ALONE = [
     "ORIG_HEAD",
     "main..topic",
     "v1-1-gabcdef0",
-    # A one-level name but HEAD: git also reads a file of that name in the git directory.
-    "main",
-    "v1^{}",
-    "no-such-branch",
     # @{u} of a name git doesn't take for a branch's, where libgit2 expands it.
     "refs/heads/topic@{u}",
     "heads/topic@{upstream}",
@@ -108,8 +107,8 @@ def test_libgit2_answers_its_syntax_as_git_does_without_a_process(
     history: Git, git_calls: list[GitCall]
 ) -> None:
     expected = rev_parse(Git(history.directory, backend=Backend.GIT), *IN_PROCESS)
-    assert expected[-5:] == [None] * 5, expected
-    assert [n for n, e in zip(IN_PROCESS[:-5], expected, strict=False) if e is None] == []
+    assert expected[-6:] == [None] * 6, expected
+    assert [n for n, e in zip(IN_PROCESS[:-6], expected, strict=False) if e is None] == []
     git_calls.clear()
 
     assert rev_parse(Git(history.directory, backend=Backend.LIBGIT2), *IN_PROCESS) == expected
@@ -197,11 +196,18 @@ def test_a_branch_named_like_a_short_id_is_answered_as_git_does(repo: Git) -> No
     assert same_as_gits(repo, first[:7], f"heads/{first[:7]}") == [rev(repo, "HEAD")] * 2
 
 
-@pytest.mark.parametrize("name", ["foo", "main"])
-def test_a_file_in_the_git_directory_is_answered_as_git_does(repo: Git, name: str) -> None:
+def test_a_lowercase_file_in_the_git_directory_is_an_accepted_difference(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    # git reads `.git/main` for "main" first; libgit2 reads the branch, as the library
+    # accepts (see native._REVISION).
     commit(repo, "second", quiet=True, allow_empty=True)
-    (Path(repo.directory) / ".git" / name).write_text(rev(repo, "HEAD~1") + "\n", encoding="utf-8")
-    assert same_as_gits(repo, name) == [rev(repo, "HEAD~1")]
+    (Path(repo.directory) / ".git" / "main").write_text(
+        rev(repo, "HEAD~1") + "\n", encoding="utf-8"
+    )
+    git_calls.clear()
+    assert rev_parse(repo, "main") == [rev(repo, "refs/heads/main")]
+    assert not git_calls
 
 
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.LIBGIT2])
@@ -256,7 +262,7 @@ def test_symbolic_full_name_is_answered_in_process(history: Git, git_calls: list
     assert rev_parse(history, "HEAD", symbolic_full_name=True) == ["HEAD"]
 
 
-@pytest.mark.parametrize("name", ["main@{u}", "HEAD~1", "@", "main"])
+@pytest.mark.parametrize("name", ["main@{u}", "HEAD~1", "@"])
 def test_symbolic_full_name_of_more_than_a_ref_is_gits(history: Git, name: str) -> None:
     with pytest.raises(NeedsGitError):
         rev_parse(Git(history.directory, backend=Backend.LIBGIT2), name, symbolic_full_name=True)

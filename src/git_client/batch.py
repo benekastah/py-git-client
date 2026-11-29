@@ -502,10 +502,10 @@ def rev_parse(
       MissingObjectError if it's in a partial clone that couldn't fetch it (from a Git: a
       ReadOnlyGit's gives None), and GitError for another failure (e.g.
       NotARepositoryError). In-process (see the client's `backend`), for the revision syntax
-      libgit2 reads as git does (HEAD, full ids, names of refs with a `/` in them such as
-      `heads/main`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`, `^{<type>}`, `<rev>:<path>`: see
-      native._REVISION); for a name in any other (e.g. `main`, which git may also read from
-      a file in the git directory, a short id, `@{push}`, `@{-1}`, a date, `:/text`), a name
+      libgit2 reads as git does (names of refs and ids, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
+      `^{<type>}`, `<rev>:<path>`: see native._REVISION, and the lowercase file in the git
+      directory it accepts reading unlike git); for a name in any other (e.g. FETCH_HEAD,
+      an ambiguous short id, `@{push}`, `@{-1}`, a date, `:/text`), a name
       libgit2 finds nothing for where git may (`@{u}` of a branch with no upstream, `@{<n>}`
       past the reflog's start), or a repository libgit2 reads unlike git (e.g. with replace
       refs, a partial clone, SHA-256), or none, Backend.SMART asks git for all the call's
