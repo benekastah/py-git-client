@@ -1280,7 +1280,8 @@ patch's); `pull` a `committer`, and an `author` for a merge commit (not with `re
 and `sequence`, `continue_` and `skip` both, for the commits going on makes (an `author` only
 for a merge or a revert; an abort, which makes none, takes neither). They reach hooks as
 git's variables for them (`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann",
-"ann@example.com", datetime.now().astimezone()))`.
+"ann@example.com", datetime.now().astimezone()))`. Amending, git keeps the amended commit's
+author unless one is given, which replaces it (`--reset-author`).
 
 What a write returns is read from the repository, with the library's own reads, in-process
 where libgit2 answers (see "Backends"), so it's the same whatever the backend, and whether or

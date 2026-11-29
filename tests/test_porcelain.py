@@ -683,6 +683,15 @@ def test_an_operation_needs_what_it_works_on_or_an_action(
         write(repo)
 
 
+def test_rebase_takes_a_branch_only_with_an_upstream_or_root(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    # git would take the branch as the upstream.
+    with pytest.raises(ValueError, match="only with an upstream or root"):
+        rebase(repo, branch="b")
+    assert git_calls == []
+
+
 def test_rebase_from_the_root_takes_no_upstream(repo: Git) -> None:
     with pytest.raises(ValueError, match="takes no upstream"):
         rebase(repo, "main", root=True)
@@ -1450,6 +1459,18 @@ def test_commit_takes_its_author_and_committer_whatever_the_environment_says(
     assert head.author.date is not None and head.author.date.utcoffset() == timedelta(
         hours=5, minutes=30
     )
+
+
+def test_commit_amending_with_an_author_gives_it_the_author(repo: Git) -> None:
+    # git keeps the amended commit's author, whatever the environment says, unless told.
+    kept = _head(repo).author
+    commit(repo, "kept", amend=True, allow_empty=True, committer=COMMITTER)
+    assert _head(repo).author == kept
+
+    commit(repo, "given", amend=True, allow_empty=True, author=AUTHOR, committer=COMMITTER)
+
+    head = _head(repo)
+    assert (head.subject, head.author, head.committer) == ("given", AUTHOR, COMMITTER)
 
 
 def test_merge_and_revert_take_an_author_and_committer(repo: Git) -> None:

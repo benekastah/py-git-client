@@ -1244,6 +1244,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `commit(amend=..., author=...)` gives the commit that author (`--reset-author`): git kept
+  the amended commit's, ignoring the one given.
+- `rebase(git, branch=...)` with no `upstream` and no `root` raises ValueError, starting no
+  git: git took the branch as the upstream, rebasing HEAD onto it.
 - `Revisions` (an include or exclude), `blame` (`end`, `start`), and `cherry_pick`,
   `revert` and `reset` raise TypeError, starting no git, for a `TreePath` or `IndexPath`: a
   path names no commit, and these commands walk, so git read a `..` in its path as a range

@@ -718,7 +718,8 @@ def rebase(
     """Replay the commits of `branch` (switched to first; HEAD if None) that `upstream` lacks
     onto `onto` (`--onto`; `upstream` if None) with one `git rebase`; with `upstream` None,
     the branch's upstream, as git takes it; with `root`, every commit, from the root
-    (`--root`, with no `upstream`). `update_refs` True also moves the branches that
+    (`--root`, with no `upstream`). A `branch` needs an `upstream` or `root` (ValueError
+    otherwise: git would read it as the upstream). `update_refs` True also moves the branches that
     point into what's replayed (`--update-refs`, git 2.38: older git refuses it, raising
     GitError), False never does (`-c rebase.updateRefs=false`, which older git, which never
     does, ignores), and None does as `rebase.updateRefs` says.
@@ -768,6 +769,9 @@ def rebase(
     else:
         if root and upstream is not None:
             raise ValueError("a rebase from the root takes no upstream")
+        if branch is not None and upstream is None and not root:
+            # git would take the one revision it's given as the upstream.
+            raise ValueError("rebase takes a branch only with an upstream or root")
         for commit in stop_at:
             if not _FULL_ID.fullmatch(commit):
                 raise ValueError(f"stop_at takes full commit ids, not {commit!r}")
@@ -832,7 +836,8 @@ def commit(
     `merge` for `inherit_output`, `stdout` and what's raised. Raises ValueError without a
     message, unless `Amend(no_edit=True)`, with a message and that, and for one holding a NUL.
     `author` and `committer` are the commit's (see `merge`); amending, git's own `author` is
-    the amended commit's. Returns the new commit's id: HEAD's afterwards (see `merge` for
+    the amended commit's, and a given one replaces it (`--reset-author`, which takes it from
+    the environment the library sets). Returns the new commit's id: HEAD's afterwards (see `merge` for
     how it's read).
 
     A bytes message is given as it is, on stdin (`--file=-`): git labels it as
@@ -848,6 +853,8 @@ def commit(
         "--quiet": quiet,
         "--all": all,
         "--amend": isinstance(amend, Amend),
+        # Else git keeps the amended commit's author, whatever the environment says.
+        "--reset-author": isinstance(amend, Amend) and author is not None,
         "--allow-empty": allow_empty,
         "--no-verify": no_verify,
         "--no-edit": no_edit,
