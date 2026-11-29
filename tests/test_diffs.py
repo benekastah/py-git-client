@@ -44,7 +44,8 @@ def make_diffs(git: Git) -> None:
     a file, and adds a binary file, `*`, a path with a newline, one that isn't UTF-8, `:x`,
     `dir/f` and a submodule, `sub` (its message "add dir"); `m`, a merge of p1 and p0 with
     p1's tree; and `ann`, an annotated tag of p1."""
-    a0, a1, keep, kept, run, binary, other, link, gitl, fd, dx, target = hash_blobs(git,
+    a0, a1, keep, kept, run, binary, other, link, gitl, fd, dx, target = hash_blobs(
+        git,
         [b"a\n", b"x\ny\nz\n", KEEP, KEEP.replace(b"9", b"nine"), b"r\n",
          b"\0\1", b"o\n", b"l\n", b"g\n", b"fd\n", b"dx\n", b"target"],
     )  # fmt: skip

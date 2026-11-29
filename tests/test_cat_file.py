@@ -560,11 +560,10 @@ def chunks_read_ahead(output: Any) -> int:
 
 
 def test_reading_a_large_object_holds_it_once(
-    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reading: str
+    repo: Git, monkeypatch: pytest.MonkeyPatch, reading: str
 ) -> None:
     size = 8 * 1024 * 1024
-    (tmp_path / "large").write_bytes(b"x" * size)
-    blob = hash_blobs(repo, [(tmp_path / "large").read_bytes()])[0]
+    [blob] = hash_blobs(repo, [b"x" * size])
     read = cat_file_module.Output.read
     read_ahead: list[int] = []
 
@@ -590,11 +589,10 @@ def test_reading_a_large_object_holds_it_once(
 
 
 def test_closing_output_whose_thread_waits_for_room_lets_git_exit(
-    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read_with_a_thread(monkeypatch)
-    (tmp_path / "large").write_bytes(b"x" * (8 * 1024 * 1024))
-    blob = hash_blobs(repo, [(tmp_path / "large").read_bytes()])[0]
+    [blob] = hash_blobs(repo, [b"x" * (8 * 1024 * 1024)])
     process = repo.popen("cat-file", "--batch")
     assert process.stdin is not None and process.stdout is not None
     try:

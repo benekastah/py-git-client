@@ -779,7 +779,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
 
 
 def test_rebase_root_stops_at_the_root(chained: Git) -> None:
-    root = commits(chained, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
+    [root] = [found.id for found in commits(chained, Revisions("HEAD")) if not found.parents]
 
     rebase(chained, None, stop_at=[root])
 
