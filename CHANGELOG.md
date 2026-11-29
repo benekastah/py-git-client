@@ -81,6 +81,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `hash_object` runs: `hash_blobs(git, contents)` becomes `hash_object(git, contents,
   write=True)`, and `hash_blob_at(git, path, content, write=, paths_from_top=)` becomes
   `hash_object(git, [content], path=path, write=, paths_from_top=)[0]`.
+- `no_operation_in_progress` is gone: a tool checks `operations_in_progress(git)` (the same
+  one `git status`), e.g. `if found := operations_in_progress(git) - {"bisect"}:`, and
+  says or raises what it wants. `OperationInProgressError` no longer takes `operation=`: it
+  reads the operation from git's message only.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

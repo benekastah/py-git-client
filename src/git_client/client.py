@@ -813,12 +813,11 @@ def local_object(
 class ReadOnlyGit:
     """Reads a repository with git in `directory`, as `git -C <directory>` does, offering the
     library's reads alone, each a command the library fixes: `var`, `prefix`, `cdup` and
-    `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `for_each_ref`, `config_list`,
-    `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`,
-    `git_common_dir`, `toplevel`, `rev_list`, `reflog`, `merge_base`,
-    `diff_tree`, `patch_id`,
-    `ls_tree`, `status`, `worktree_list`, `repository_state`, `operations_in_progress`,
-    `no_operation_in_progress`, `stripspace` and `CatFile`).
+    `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `for_each_ref`,
+    `config_list`, `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`,
+    `git_dir`, `git_common_dir`, `toplevel`, `rev_list`, `reflog`, `merge_base`, `diff_tree`,
+    `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
+    `operations_in_progress`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),
     so a tool that only reads can show that it does by making one: what it doesn't offer, it
     can't be asked to run (the library's private helpers can, as anything private can be

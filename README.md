@@ -1168,9 +1168,8 @@ Two ways to ask what a worktree is in the middle of. `repository_state` asks lib
 tool's process (no git starts), and gives one `RepositoryState`, with libgit2's names.
 `operations_in_progress` asks git, with one `git status` (in English, its long format), and
 gives the set of operations it says are in progress: it sees every state git records, at the
-cost of a `git status`. `no_operation_in_progress` raises `OperationInProgressError` for the
-first of those, in the order rebase, `git am`, cherry-pick, revert, merge (a rebase stopped at a
-merge it replays is a rebase); a bisect alone isn't one. Each takes a `ReadOnlyGit`:
+cost of a `git status` (a rebase stopped at a merge it replays is in a rebase and a merge;
+a bisect goes on during other operations). Each takes a `ReadOnlyGit`:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1179,10 +1178,6 @@ reader = ReadOnlyGit("path/to/repo")
 assert repository_state(reader) == RepositoryState.NONE
 # Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
 assert operations_in_progress(reader) == frozenset()
-try:
-    no_operation_in_progress(reader)  # None if none is in progress
-except OperationInProgressError as error:
-    error.operation  # e.g. "rebase"; str(error): "a rebase is in progress"
 ```
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
@@ -1301,7 +1296,7 @@ and `object_id_length()`, and the functions that take one: `resolve`, `for_each_
 `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `toplevel`, `rev_list`, `reflog`, `diff_tree`,
 `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
-`operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
+`operations_in_progress` and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
 `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
 library doesn't try to tell from a command line whether git would write (that's git's to

@@ -68,8 +68,8 @@ class GitError(_CommandError):
     characters of the command line, ending with "…" when cut; `command` keeps all of it. It
     shows bytes that aren't UTF-8 (in a path, say) escaped, as `\xe9`, so it can be written
     anywhere; `command`, `stderr` and `stdout` keep them, as `decode` gives them. One the
-    library raises for what it found rather than for git's failure (`no_operation_in_progress`'s
-    OperationInProgressError, `repository_state`'s NotARepositoryError) has a message of its own.
+    library raises for what it found rather than for git's failure (`repository_state`'s
+    NotARepositoryError) has a message of its own.
 
     Not raised when git gives no answer (NoAnswerError), so `except GitError` handles git's
     no without taking a timeout or a tool that's stopping for one."""
@@ -208,9 +208,7 @@ class OperationInProgressError(GitError):
     """git refused to start because an earlier operation hasn't finished: a merge, cherry-pick,
     revert, rebase or `git am` stopped (on a conflict, say) and waiting for the user to
     `--continue` or `--abort` it. `operation` is the one git names. A refusal for unmerged
-    paths alone is an UnmergedPathsError. Also raised by `no_operation_in_progress`, from
-    what `git status` says: `operation` given, no exit status, and a message of its own
-    ("a rebase is in progress", "an am is in progress"), not a failure's.
+    paths alone is an UnmergedPathsError.
 
     Not every write refuses: see the README's "Porcelain writes" for which do, and when."""
 
@@ -220,19 +218,12 @@ class OperationInProgressError(GitError):
         returncode: int | None,
         stderr: str,
         stdout: str = "",
-        *,
-        operation: Operation | None = None,
     ) -> None:
-        message = None
-        if operation is not None and not stderr:
-            message = f"{'an' if operation == 'am' else 'a'} {operation} is in progress"
-        super().__init__(args, returncode, stderr, stdout, message=message)
-        if operation is None:
-            said = _IN_PROGRESS.search(stderr)
-            named = None if said is None else next((n for n in said.groups() if n), None)
-            # None only for a tool's own error, whose stderr git didn't write.
-            operation = None if named is None else _OPERATIONS[named]
-        self.operation: Operation | None = operation
+        super().__init__(args, returncode, stderr, stdout)
+        said = _IN_PROGRESS.search(stderr)
+        named = None if said is None else next((n for n in said.groups() if n), None)
+        # None only for a tool's own error, whose stderr git didn't write.
+        self.operation: Operation | None = None if named is None else _OPERATIONS[named]
 
 
 # What git names an operation in progress by, in the messages of _IN_PROGRESS.

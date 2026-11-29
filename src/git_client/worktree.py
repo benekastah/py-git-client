@@ -24,8 +24,6 @@ from git_client.client import (
 from git_client.errors import (
     GitError,
     NotARepositoryError,
-    Operation,
-    OperationInProgressError,
 )
 from git_client.native import read_repository_state
 from git_client.performance import record_read
@@ -397,23 +395,6 @@ def operations_in_progress(
                 _STATUS, 0, "", message=f"git status said {line!r}, of no operation it knows"
             )
     return frozenset(found)
-
-
-# The order no_operation_in_progress names them in: an operation before one it runs (a
-# rebase stopped at a merge with --rebase-merges is in a merge too), as the user continues it.
-_FIRST: tuple[Operation, ...] = ("rebase", "am", "cherry-pick", "revert", "merge")
-
-
-def no_operation_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
-    """Raise OperationInProgressError if a rebase, `git am`, cherry-pick, revert or merge is
-    in progress in the client's worktree, as `operations_in_progress` finds it (one `git
-    status`), its `operation` the first of them in that order (a rebase stopped at a merge is
-    a rebase); return None if none is. A bisect alone isn't one: git goes on with other
-    operations during a bisect."""
-    found = operations_in_progress(git, timeout=timeout)
-    for operation in _FIRST:
-        if operation in found:
-            raise OperationInProgressError(_STATUS, None, "", operation=operation)
 
 
 def worktree_add(

@@ -45,7 +45,7 @@ the shape of the code or a rule here changes.
   and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree is
   in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
   `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
-  headlines, which `no_operation_in_progress` raises for; `worktree_add`, `worktree_remove`,
+  headlines; `worktree_add`, `worktree_remove`,
   `worktree_prune` and `worktree_lock`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `hook_run` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `ls_remote` and
