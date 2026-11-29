@@ -13,6 +13,7 @@ import git_client.testing
 from git_client import (
     CLIENT_TIMEOUT,
     Arg,
+    Backend,
     CatFile,
     ConfigAdd,
     ConfigSet,
@@ -332,7 +333,7 @@ def test_git_calls_records_each_git_process_and_lets_it_run(
 def test_git_calls_records_a_read_only_clients_processes(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    git = ReadOnlyGit(repo.directory)
+    git = ReadOnlyGit(repo.directory, backend=Backend.GIT)
     rev_parse(git, "HEAD")
     with CatFile(git) as cat_file:
         cat_file.resolve("HEAD")

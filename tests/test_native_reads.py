@@ -87,16 +87,6 @@ def test_fake_git_reads_through_git() -> None:
     assert fake.read_only().backend is Backend.GIT
 
 
-@pytest.mark.parametrize("backend", list(Backend))
-def test_names_other_than_full_ids_run_git_with_any_backend(
-    repo: Git, git_calls: list[GitCall], backend: Backend
-) -> None:
-    commit = rev(repo, "HEAD")
-    git_calls.clear()
-    assert rev_parse(Git(repo.directory, backend=backend), "HEAD")[0] == commit
-    assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
-
-
 def test_client_environment_override_falls_back_or_raises(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
@@ -372,5 +362,5 @@ def test_in_process_reads_count_as_reads_and_fallback_also_counts_as_a_process(
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder)
     assert rev_parse(reader, commit)[0] == commit
-    assert rev_parse(reader, "HEAD")[0] == commit
+    assert rev_parse(reader, "@{push}")[0] is None  # git's alone
     assert [event.kind for event in recorder.events] == ["read", "read", "process"]

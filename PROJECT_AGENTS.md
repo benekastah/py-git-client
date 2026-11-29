@@ -25,15 +25,17 @@ the shape of the code or a rule here changes.
 - `src/git_client/native.py`: the libgit2 reads: `open_repository`, which opens a client's
   repository afresh for each call (so a read sees what git wrote before it) and raises
   `Unanswerable` for each case it detects libgit2 would read unlike git (documented there);
-  `read_local_objects`, objects named by full SHA-1 ids; and `read_repository_state`
+  `read_local_objects`, objects named by full SHA-1 ids; `rev_parse_names`,
+  `symbolic_full_names`, `git_dir`, `git_common_dir` and `show_toplevel` (`rev_parse`'s, the
+  syntax libgit2 reads as git does documented at `_REVISION`); and `read_repository_state`
   (`repository_state`'s). There are no libgit2 writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: reads and writes that each take one git process, but
   `rev_parse`, whose names take one more `git cat-file --batch-check` after each name cat-file
-  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one `git
-  patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
+  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one
+  `git patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log

@@ -7,6 +7,7 @@ import pytest
 from conftest import ALLOW_FILE_PROTOCOL
 
 from git_client import (
+    Backend,
     Git,
     GitCache,
     NotARepositoryError,
@@ -142,7 +143,7 @@ def test_a_directory_that_isnt_a_repository_raises_gits_error(tmp_path: Path) ->
 def test_one_process_answers_both_once(
     repo: Git, git_calls: list[GitCall], first: Callable[[ReadOnlyGit], Path]
 ) -> None:
-    git = Git(repo.directory, cache=GitCache())
+    git = Git(repo.directory, cache=GitCache(), backend=Backend.GIT)
     first(git)
     rev_parse(git, git_dir=True)
     rev_parse(git, git_common_dir=True)
@@ -203,7 +204,7 @@ def test_a_client_asks_again_once_it_points_elsewhere(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
     worktree_add(repo, str(tmp_path / "linked"), "HEAD")
-    git = Git(repo.directory, cache=GitCache())
+    git = Git(repo.directory, cache=GitCache(), backend=Backend.GIT)
     main = rev_parse(git, git_dir=True)
     git_calls.clear()
     git.directory = str(tmp_path / "linked")
@@ -213,7 +214,7 @@ def test_a_client_asks_again_once_it_points_elsewhere(
 
 
 def test_a_read_only_copy_shares_the_answers(repo: Git, git_calls: list[GitCall]) -> None:
-    git = Git(repo.directory, cache=GitCache())
+    git = Git(repo.directory, cache=GitCache(), backend=Backend.GIT)
     common = rev_parse(git, git_common_dir=True)
 
     assert rev_parse(git.read_only(), git_common_dir=True) == common

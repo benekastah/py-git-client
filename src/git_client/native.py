@@ -8,7 +8,9 @@ between calls."""
 
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import wraps
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from git_client.errors import GitError
@@ -78,6 +80,21 @@ class Unanswerable(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def _answers[**P, R](read: Callable[P, R]) -> Callable[P, R]:
+    """`read`, raising Unanswerable for whatever libgit2 fails at that `read` doesn't catch
+    itself (a pygit2.GitError, e.g. for a corrupt packed-refs): git says what's wrong."""
+
+    @wraps(read)
+    def answering(*args: P.args, **kwargs: P.kwargs) -> R:
+        pygit2 = _pygit2()
+        try:
+            return read(*args, **kwargs)
+        except (pygit2.GitError, OSError) as error:
+            raise Unanswerable(f"libgit2 failed: {error}") from error
+
+    return answering
 
 
 class NativeObject(NamedTuple):
@@ -175,8 +192,7 @@ def read_local_objects(
         # Once for all the names: listing the refs costs time in proportion to how many
         # there are. A replacement ref can use any hex case, and peeling can meet a
         # replacement beyond the requested id, e.g. at a commit's tree.
-        if any(ref.startswith(b"refs/replace/") for ref in repository.raw_listall_references()):
-            raise Unanswerable("the repository has replace refs, which libgit2 doesn't apply")
+        _refuse_replace_refs(repository)
         return [_read_object(repository, match, contents=contents) for match in matches if match]
     except (pygit2.GitError, KeyError, ValueError, OSError) as error:
         raise Unanswerable(f"libgit2 can't read the repository: {error}") from error
@@ -213,6 +229,237 @@ def _read_object(
     if requested_type is not None and requested_type != object_type:
         raise Unanswerable(f"{name} peels to a {object_type}")
     return NativeObject(str(oid), object_type, size, content)
+
+
+def _refuse_replace_refs(repository: pygit2.Repository) -> None:
+    """Raise Unanswerable if the repository has replace refs (`git replace`), which git applies
+    to every object it reads (a replaced commit's parents, tree and message are the
+    replacement's), and libgit2 never does."""
+    if any(ref.startswith(b"refs/replace/") for ref in repository.raw_listall_references()):
+        raise Unanswerable("the repository has replace refs, which libgit2 doesn't apply")
+
+
+# The revision syntax libgit2's revparse (revparse.c) answers as git's (sha1-name.c,
+# Documentation/revisions.txt) does, decided from both sources. Anything else is git's:
+#
+# - a base, then any `^`, `^<n>`, `~`, `~<n>` and `^{commit|tree|blob|tag|}`, then maybe
+#   `:<path>`: both peel and walk to the same objects, first parents for `~`.
+# - the base: a full id; a short one (both need a unique prefix of 4 or more; where it's
+#   ambiguous, git may still choose by context or core.disambiguate, but libgit2 raises, which
+#   sends the name to git); or a ref's name, which both look up by the same rules in the same
+#   order (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
+#   `refs/remotes/<name>/HEAD`). Not a one-level name in capitals but HEAD (FETCH_HEAD,
+#   ORIG_HEAD, MERGE_HEAD...: git reads FETCH_HEAD's first line, libgit2 any such file as a
+#   ref), and not what looks like `git describe`'s output (git takes only a commit's id from
+#   it). Accepted as insignificant: git also reads a lowercase one-level name from a file of
+#   that name at the top of the git directory (`.git/foo`, which nothing git documents
+#   writes), first, and libgit2 doesn't, so where such a file exists, libgit2 gives the ref's
+#   object (or nothing) where git gives the file's.
+# - `@` for HEAD (git's shortcut; libgit2 takes it only alone, so it's given HEAD).
+# - `@{u}`, `@{upstream}`: both read branch.<name>.remote and .merge, and map them through the
+#   remote's fetch refspecs, of HEAD's branch (no name, or HEAD) or of a branch's name, which
+#   git takes as a branch's alone (`refs/heads/<name>`): so only where libgit2 expands the name
+#   to that branch first (see _refuse_unlike_upstream; `heads/feat@{u}` is git's, which
+#   refuses it). `@{n}` (n > 0) of HEAD or the current branch (no name): both read
+#   the n-th entry of the same reflog. Not of another name (git reads the log of the first
+#   candidate that has one, without following a symbolic ref; libgit2 the resolved ref's), nor
+#   `@{0}` (git reads the newest entry, libgit2 the ref); and where libgit2 finds no entry, git
+#   answers (with n entries, git gives the oldest's old value).
+# - a path: as it's written. Not `./` or `../` (git takes them from the client's directory,
+#   libgit2 as written), nor `/`, `//`, a `.` or `..` part, or a trailing `/`.
+#
+# git's alone: `@{push}`, `@{-n}`, reflog dates (`@{yesterday}`: libgit2 doesn't read git's
+# approxidate as git does, nor take the oldest entry's old value before the log starts),
+# `^{/regex}` and `:/regex` (another regex flavor and walk), `:<path>` and `:<n>:<path>` (the
+# index), `^@`, `^!`, `^-`, ranges, and names libgit2 errs on where git might not.
+_REF_PART = r"(?:[^\x00-\x20\x7f~^:?*\[\\@{}]|@(?!\{))+"
+_REVISION = re.compile(
+    rf"(?P<base>{_REF_PART})?"
+    r"(?P<at>@\{(?:u|upstream|[1-9][0-9]*)\})?"
+    r"(?P<suffixes>(?:\^[0-9]*|~[0-9]*|\^\{(?:commit|tree|blob|tag|)\})*)"
+    r"(?::(?P<path>.*))?",
+    re.DOTALL,
+)
+_PSEUDO_REF = re.compile(r"[A-Z_]+")
+_DESCRIBED = re.compile(r".*-[0-9]+-g[0-9a-fA-F]+")
+_BAD_PATH = re.compile(r"^\.{1,2}/|^/|//|/$|(?:^|/)\.{1,2}(?:/|$)")
+
+
+def _revision(name: str) -> str:
+    """`name` as libgit2 is to read it (see _REVISION). Raises Unanswerable where only git
+    answers it as git does."""
+    match = _REVISION.fullmatch(name)
+    why = f"libgit2 doesn't read {name!r} as git does"
+    if match is None:
+        raise Unanswerable(why)
+    base, at, path = match["base"], match["at"], match["path"]
+    if base is None and (path is not None or not (at or match["suffixes"])):
+        raise Unanswerable(why)  # `:<path>`, `:/text`: the index, or a search
+    if base is not None and (
+        ".." in base
+        or base.endswith((".", "/", ".lock"))
+        or (base != "HEAD" and _PSEUDO_REF.fullmatch(base))
+        or _DESCRIBED.fullmatch(base)
+    ):
+        raise Unanswerable(why)
+    if at is not None and at[2].isdigit() and base not in (None, "HEAD"):
+        raise Unanswerable(why)
+    if path is not None and _BAD_PATH.search(path):
+        raise Unanswerable(why)
+    return "HEAD" + name[1:] if base == "@" else name
+
+
+_UPSTREAM = ("@{u}", "@{upstream}")
+
+
+def _refuse_unlike_upstream(repository: pygit2.Repository, revision: str) -> None:
+    """Raise Unanswerable where `revision` asks for the upstream (`@{u}`) of a name git takes
+    for a branch's (`refs/heads/<name>`) and libgit2 expands to another ref first, or to none
+    (`refs/heads/feat@{u}`, `heads/feat@{u}`, a tag's name): git refuses it, or takes the
+    branch."""
+    match = _REVISION.fullmatch(revision)
+    assert match is not None
+    base = match["base"]
+    if (
+        match["at"] in _UPSTREAM
+        and base not in (None, "HEAD")
+        and _candidates(repository, base)[:1] != [f"refs/heads/{base}"]
+    ):
+        raise Unanswerable(f"git takes {base!r} in {revision!r} for a branch's name")
+
+
+@_answers
+def rev_parse_names(
+    directory: str, env: Mapping[str, str | bytes], names: Sequence[str]
+) -> list[str | None]:
+    """The id of the object each of `names` names, or None (see batch.rev_parse), from
+    libgit2's revparse. A name of nothing (empty, a line ending, a NUL) is None. Raises
+    Unanswerable where libgit2 would answer differently from git, for the repository (see
+    open_repository, and replace refs) or for any name (see _REVISION), or where libgit2 errs
+    or finds no reflog entry or upstream (git says what's wrong, or answers)."""
+    revisions = [
+        None if not name or any(c in name for c in "\n\r\0") else _revision(name) for name in names
+    ]
+    repository = open_repository(directory, env)
+    _refuse_replace_refs(repository)
+    pygit2 = _pygit2()
+    found: list[str | None] = []
+    for revision in revisions:
+        if revision is None:
+            found.append(None)
+            continue
+        _refuse_unlike_upstream(repository, revision)
+        try:
+            found.append(str(repository.revparse_single(revision).id))
+        except KeyError:
+            if "@{" in revision:
+                raise Unanswerable(f"libgit2 found nothing for {revision!r}") from None
+            found.append(None)  # git finds nothing either
+        except (pygit2.GitError, ValueError, UnicodeError) as error:
+            raise Unanswerable(f"libgit2 can't read {revision!r}: {error}") from error
+    return found
+
+
+# How libgit2 expands a ref's short name (refs.c's git_reference_dwim), as git does (refs.c's
+# ref_rev_parse_rules), in order.
+_DWIM = (
+    "{}",
+    "refs/{}",
+    "refs/tags/{}",
+    "refs/heads/{}",
+    "refs/remotes/{}",
+    "refs/remotes/{}/HEAD",
+)
+
+
+@_answers
+def symbolic_full_names(
+    directory: str, env: Mapping[str, str | bytes], names: Sequence[str]
+) -> list[str | None]:
+    """Each name's full ref name, as `git rev-parse --verify --symbolic-full-name` gives it
+    (see batch.rev_parse), from libgit2: the ref the name expands to, resolved as git resolves
+    it, "HEAD" for a detached HEAD, or None for a name that names no ref, or a symbolic one that
+    names nothing (HEAD on an unborn branch). Raises Unanswerable for a name with more than a
+    ref's name (`main@{u}`, `HEAD~1`: git expands some), one that expands to several refs (git
+    says nothing of an ambiguous one; this leaves git to tell), and where open_repository does."""
+    for name in names:
+        if (
+            _REVISION.fullmatch(name) is None
+            or _revision(name) != name
+            or any(c in name for c in "@^~:")
+        ):
+            raise Unanswerable(f"libgit2 doesn't expand {name!r} as git does")
+    repository = open_repository(directory, env)
+    pygit2 = _pygit2()
+    # libgit2 reads past a damaged packed-refs looking up one ref (git fails), but not listing
+    # them all, which raises (see _answers).
+    repository.raw_listall_references()
+    found: list[str | None] = []
+    for name in names:
+        candidates = _candidates(repository, name)
+        if len(candidates) > 1:
+            raise Unanswerable(f"{name!r} names several refs")
+        try:
+            found.append(repository.lookup_reference_dwim(name).name if candidates else None)
+        except KeyError:
+            found.append(None)
+        except (pygit2.GitError, ValueError) as error:
+            raise Unanswerable(f"libgit2 can't expand {name!r}: {error}") from error
+    return found
+
+
+def _candidates(repository: pygit2.Repository, name: str) -> list[str]:
+    """The refs `name` expands to (see _DWIM), in order."""
+    found: list[str] = []
+    for rule in _DWIM:
+        try:
+            if repository.references.get(rule.format(name)) is not None:
+                found.append(rule.format(name))
+        except ValueError:  # pygit2's InvalidSpecError: no ref's name
+            pass
+    return found
+
+
+@_answers
+def git_dir(directory: str, env: Mapping[str, str | bytes]) -> Path:
+    """The client's own git directory, as `git rev-parse --path-format=absolute --git-dir`
+    gives it: libgit2's, which both resolve to a real path (libgit2's git_fs_path_prettify_dir,
+    git's strbuf_realpath). Raises Unanswerable where open_repository does."""
+    path = open_repository(directory, env).path
+    assert path is not None
+    return Path(path)
+
+
+@_answers
+def git_common_dir(directory: str, env: Mapping[str, str | bytes]) -> Path:
+    """The repository's common directory, as `git rev-parse --path-format=absolute
+    --git-common-dir` gives it: the git directory, where the repository has no linked
+    worktrees. Raises Unanswerable where it has some (pygit2 gives no common directory, so
+    libgit2 can't tell a linked worktree's from the main one's), and where open_repository
+    does."""
+    repository = open_repository(directory, env)
+    if repository.list_worktrees():
+        raise Unanswerable(
+            "the repository has linked worktrees, whose common directory pygit2 doesn't give"
+        )
+    assert repository.path is not None
+    return Path(repository.path)
+
+
+@_answers
+def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None:
+    """The top of the client's worktree, as `git rev-parse --show-toplevel` gives it: libgit2's
+    working directory (from discovery, or core.worktree, which both read alike, as a real
+    path), or None for a bare repository. Raises Unanswerable from in its git directory, where
+    git knows no worktree and libgit2 still gives one, and where open_repository does."""
+    repository = open_repository(directory, env)
+    assert repository.path is not None
+    if repository.is_bare:  # libgit2's: no working directory
+        return None
+    inside = Path(os.path.realpath(directory or "."))
+    if inside == Path(repository.path) or Path(repository.path) in inside.parents:
+        raise Unanswerable("the client's directory is in the git directory")
+    return Path(repository.workdir)
 
 
 # What makes git -C <directory> find another worktree's state than libgit2 would discover from

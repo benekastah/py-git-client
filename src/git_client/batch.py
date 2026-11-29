@@ -8,10 +8,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, overload
 
+from git_client import native
 from git_client.client import (
     CLIENT_TIMEOUT,
     DIR_QUESTIONS,
     GIT_NEEDED,
+    EnvValue,
     Git,
     LinesUnfit,
     ReadOnlyGit,
@@ -24,7 +26,8 @@ from git_client.client import (
     encode,
     error_from,
     git_path_question,
-    local_objects,
+    libgit2_env,
+    libgit2_read,
     location,
     object_header,
     read_output,
@@ -48,7 +51,6 @@ from git_client.errors import (
     WrongTypeError,
 )
 from git_client.history import Revisions, walk_arguments
-from git_client.native import is_full_sha1_name
 from git_client.performance import record_read
 
 # What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
@@ -500,20 +502,26 @@ def rev_parse(
       finds it. Raises CorruptObjectError if an object git reads for one is damaged,
       MissingObjectError if it's in a partial clone that couldn't fetch it (from a Git: a
       ReadOnlyGit's gives None), and GitError for another failure (e.g.
-      NotARepositoryError). Full SHA-1 ids (maybe with `^{<type>}`) are answered in-process
-      (see the client's `backend`), but in a repository libgit2 reads differently from git
-      (e.g. with replace refs, a partial clone, SHA-256): then, and for every other name,
-      one `git cat-file --batch-check` for all the names libgit2 didn't answer (none for
-      none), and one more for the names after each that git exits on rather than say it
-      names nothing (e.g. `@{u}` of a branch with no upstream). A FakeGit test responds to
-      `["cat-file", "--batch-check"]` with an answer for a name of all zeros (`<zeros>
-      missing`), which it sends first, then a line for each name.
+      NotARepositoryError). In-process (see the client's `backend`), for the revision syntax
+      libgit2 reads as git does (names of refs and ids, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
+      `^{<type>}`, `<rev>:<path>`: see native._REVISION, and the lowercase file in the git
+      directory it accepts reading unlike git); for a name in any other (e.g. FETCH_HEAD,
+      an ambiguous short id, `@{push}`, `@{-1}`, a date, `:/text`), a name
+      libgit2 finds nothing for where git may (`@{u}` of a branch with no upstream, `@{<n>}`
+      past the reflog's start), or a repository libgit2 reads unlike git (e.g. with replace
+      refs, a partial clone, SHA-256), or none, Backend.SMART asks git for all the call's
+      names (and Backend.LIBGIT2 raises NeedsGitError): one `git cat-file --batch-check`, and one
+      more for the names after each that git exits on rather than say it names nothing (e.g. `@{u}`
+      of a branch with no upstream). A FakeGit test responds to `["cat-file", "--batch-check"]` with
+      an answer for a name of all zeros (`<zeros> missing`), which it sends first, then a line for
+      each name.
     - `symbolic_full_name`: each name's full ref name, as `git rev-parse --symbolic-full-name`
       gives it ("refs/heads/main" for "main", or for HEAD on main; "HEAD" for a detached
       HEAD), or None where git gives none: a name that isn't a ref (e.g. an id, `HEAD~1`),
       names nothing (e.g. HEAD on a branch with no commits yet), or is ambiguous (e.g. HEAD
-      where there's a branch named HEAD). One `git rev-parse --verify` per name, as it takes
-      one.
+      where there's a branch named HEAD). In-process for names of refs (HEAD included); for
+      others (e.g. `main@{u}`), an ambiguous one, or a repository libgit2 reads unlike git,
+      one `git rev-parse --verify` per name, as it takes one.
     - `git_path`: where git keeps each of those names (paths in a git directory, e.g. "HEAD",
       "refs/heads", "hooks", "rebase-merge"), as absolute paths, in order, from one `git
       rev-parse --git-path`. Each is where git itself would look: in a linked worktree, its
@@ -521,24 +529,29 @@ def rev_parse(
       one for the rest (refs, objects, config); and where config or the environment move it
       (e.g. core.hooksPath, GIT_OBJECT_DIRECTORY). Raises ValueError for a name with a line
       ending, whose path couldn't be told from the next one's, and GitError if git fails (e.g.
-      NotARepositoryError). With a cache, names are kept for the current location, but for
-      "hooks" and paths below it, which core.hooksPath can move. A path with a newline in it
-      is asked of git in a process of its own. `timeout` is each git process's.
+      NotARepositoryError). Always git, whatever the backend: pygit2 gives no path in a git
+      directory, and where git keeps each is git's own rule. With a cache, names are kept for
+      the current location, but for "hooks" and paths below it, which core.hooksPath can move.
+      A path with a newline in it is asked of git in a process of its own. `timeout` is each
+      git process's.
     - `git_dir`: the client's own git directory, as `git rev-parse --path-format=absolute
       --git-dir` prints it: a checkout's (from any directory in it), a git directory itself,
       or, for a linked worktree, its own (its HEAD, index and rebase state), not the main
       repository's (see `git_common_dir`). Raises GitError if git fails (e.g.
-      NotARepositoryError for a directory in no repository). Asked of git with
-      `git_common_dir`, and with a cache, with other uncached metadata, in one process.
+      NotARepositoryError for a directory in no repository). In-process; in a repository
+      libgit2 reads unlike git, asked of git with `git_common_dir`, and with a cache, with
+      other uncached metadata, in one process.
     - `git_common_dir`: the directory with the repository's refs, objects and config, as `git
       rev-parse --path-format=absolute --git-common-dir` prints it: `git_dir`'s, but for a
       linked worktree, whose common directory is the main repository's. As `git_dir` for the
-      rest.
+      rest, but a repository with linked worktrees is git's (pygit2 gives no common
+      directory).
     - `show_toplevel`: the top of the client's worktree, as `git rev-parse --show-toplevel`
       prints it: an absolute path, with symlinks resolved, also where the directory is outside
       the worktree git knows (e.g. GIT_WORK_TREE names it); None where git knows none (a bare
       repository, or a git directory). Raises GitError if git fails otherwise (e.g.
-      NotARepositoryError). One process of its own, as git fails `--show-toplevel` where it
+      NotARepositoryError). In-process, but from in a git directory, or a repository libgit2
+      reads unlike git: then one process of its own, as git fails `--show-toplevel` where it
       knows no worktree, which would fail the other questions asked with it (see `cdup()`);
       with a cache, kept for the client's location.
     """
@@ -559,15 +572,39 @@ def rev_parse(
         raise ValueError(f"rev_parse takes no names with {modes[0]}")
     if git_path is not None:
         return _git_paths(git, git_path, timeout)
-    if git_dir:
-        return _git_dirs(git)[0]
-    if git_common_dir:
-        return _git_dirs(git)[1]
-    if show_toplevel:
+
+    def where() -> tuple[str, dict[str, EnvValue]]:
+        # Asked only as libgit2 reads: libgit2_env calls a Git's environment().
+        return git.directory, libgit2_env(git)
+
+    # What a cache holds wins, as the cache promises (see GitCache).
+    if (git_dir or git_common_dir) and recall_where(git, location(git), *DIR_QUESTIONS):
+        return _git_dirs(git)[0 if git_dir else 1]
+    if show_toplevel and recall_where(git, location(git), "--show-toplevel"):
         return _toplevel(git)
+    if git_dir:
+        found = libgit2_read(git, _DIRS, lambda: native.git_dir(*where()))
+        return _git_dirs(git)[0] if found is GIT_NEEDED else found
+    if git_common_dir:
+        found = libgit2_read(git, _DIRS, lambda: native.git_common_dir(*where()))
+        return _git_dirs(git)[1] if found is GIT_NEEDED else found
+    if show_toplevel:
+        top = libgit2_read(git, _TOPLEVEL, lambda: native.show_toplevel(*where()))
+        return _toplevel(git) if top is GIT_NEEDED else top
     if symbolic_full_name:
-        return [_symbolic_full_name(git, name, timeout) for name in names]
-    return _resolve(git, names, timeout)
+        refs = libgit2_read(git, _SYMBOLIC, lambda: native.symbolic_full_names(*where(), names))
+        if refs is GIT_NEEDED:
+            return [_symbolic_full_name(git, name, timeout) for name in names]
+        return refs
+    ids = libgit2_read(git, _CHECK, lambda: native.rev_parse_names(*where(), names))
+    return _resolve(git, names, timeout) if ids is GIT_NEEDED else ids
+
+
+# The commands rev_parse's modes run, for NotStartedError where libgit2 answers.
+_DIRS = ("rev-parse", "--git-dir", "--git-common-dir")
+_TOPLEVEL = ("rev-parse", "--show-toplevel")
+_SYMBOLIC = ("rev-parse", "--symbolic-full-name")
+_CHECK = ("cat-file", "--batch-check")
 
 
 def _resolve(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[str | None]:
@@ -575,17 +612,10 @@ def _resolve(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[s
     found: list[str | None] = [None] * len(names)
     args = ("cat-file", "--batch-check")
     asked: list[tuple[int, bytes]] = []  # the names cat-file is to answer, by index
-    full_ids: list[tuple[int, bytes]] = []  # those libgit2 may answer, in one read
     for index, name in enumerate(names):
-        if (line := batch_line(name)) is not None:
-            (full_ids if is_full_sha1_name(name) else asked).append((index, line))
-    if full_ids:
-        local = local_objects(git, [names[index] for index, _ in full_ids], args)
-        if local is GIT_NEEDED:
-            asked = sorted(asked + full_ids)
-        else:
-            for (index, _), item in zip(full_ids, local, strict=True):
-                found[index] = None if item is None else item.id
+        if (line := batch_line(name)) is None:
+            continue
+        asked.append((index, line))
     while asked:
         lines = _PROBE_LINE + b"".join(line for _, line in asked)
         result = read_process(git, *args, capture_output=True, input=lines, timeout=timeout)

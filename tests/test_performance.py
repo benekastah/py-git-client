@@ -7,6 +7,7 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    Backend,
     CatFile,
     ConfigSet,
     Git,
@@ -98,7 +99,7 @@ def test_shared_recorder_records_each_thread(repo: Git) -> None:
     recorder = PerformanceRecorder()
 
     def head(_: int) -> str | None:
-        return rev_parse(Git(repo.directory, performance=recorder), "HEAD")[0]
+        return rev_parse(Git(repo.directory, performance=recorder, backend=Backend.GIT), "HEAD")[0]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         answers = list(pool.map(head, range(8)))
@@ -127,7 +128,7 @@ def test_read_stopped_before_launch_records_no_events(repo: Git) -> None:
 
 def test_copy_keeps_recorder_but_unpickling_starts_a_new_one(repo: Git) -> None:
     recorder = PerformanceRecorder()
-    reader = ReadOnlyGit(repo.directory, performance=recorder)
+    reader = ReadOnlyGit(repo.directory, performance=recorder, backend=Backend.GIT)
     rev_parse(copy.deepcopy(reader), "HEAD")
     assert [event.kind for event in recorder.events] == ["read", "process"]
     restored = pickle.loads(pickle.dumps(reader))
