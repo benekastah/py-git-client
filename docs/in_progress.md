@@ -79,7 +79,7 @@ stopping:
 | 1 | [Reads through libgit2](#1-reads-through-libgit2) | nothing | 5, 7 |
 | 2 | [Typed tests](#2-typed-tests) | nothing | 6 |
 | 3 | [Argument modes and the API audit](#3-argument-modes-and-the-api-audit) | 2 (stacked on it) | 4, 5, 6 |
-| 3b | Revision objects (see "Revisions are objects" above): built, every function but `resolve` (step 1's) takes them | 1, 3 | 4, 6 |
+| 3b | Revision objects (see "Revisions are objects" above): built, every function but `rev_parse` (step 1's) takes them | 1, 3 | 4, 6 |
 | 3c | Typed results (see "Typed results" above) | 1, 4, 5 | 6 |
 | 4 | [Removing `env=`](#4-removing-env) | 3 (author and committer use its `Signature` modes) | 6 |
 | 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | 6 |

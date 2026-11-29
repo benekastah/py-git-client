@@ -468,10 +468,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `plugins/git/actions.py:167` (`f"{sha}^{{commit}}"`) → `Peel(sha, "commit")`.
   - What a user typed (git-recommit's `GitClient.resolve_commit`, `git.py:120`, for the
     command line's revisions, e.g. `HEAD~6`, verifying `f"{rev}^{{commit}}"` to report git's
-    reason) goes to `resolve(git, rev)` first, the one function that takes git's syntax (to
-    `rev_parse` with step 1 of `docs/in_progress.md`), then `CatFile.verify(Peel(id,
-    "commit"))`, which raises WrongTypeError, with git's message, for an id that isn't a
-    commit. `resolve` gives None for text that names nothing, without git's reason (e.g.
+    reason) goes to `rev_parse(git, rev)` first, the one function that takes git's syntax,
+    then `CatFile.verify(Peel(id, "commit"))`, which raises WrongTypeError, with git's
+    message, for an id that isn't a commit. `rev_parse` gives None for text that names
+    nothing, without git's reason (e.g.
     "no upstream configured for branch 'main'"): through it, that reason is lost, and the
     tool can only say the text names nothing. While the raw runners are public,
     `Git.run("rev-parse", "--verify", "--end-of-options", rev)` raises UnknownRevisionError
@@ -505,8 +505,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   - `f"{m}^"` (git-stack's `adapters/git.py:196`; git-recommit's `edit_commit.py:21`, above)
     → `Parent(m)`.
   - A range or revision a user types (git-recommit's `revisions.py` and its `HEAD~6`
-    argument) stays git's syntax only as far as `resolve`, as above; its ids then go to the
-    typed functions. git-stack's own `is_branch_name` (`git.py:123`) need not change.
+    argument) stays git's syntax only as far as `rev_parse`, as above; its ids then go to
+    the typed functions. git-stack's own `is_branch_name` (`git.py:123`) need not change.
 
 ### Added
 
