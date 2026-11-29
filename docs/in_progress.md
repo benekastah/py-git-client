@@ -4,7 +4,7 @@ What's being built now, what each piece blocks, and the order to finish it in. `
 has what's left to build after this, and `issues.md` what's wrong with what's built. Each PR
 that finishes a step removes it here, and each decision that changes the plan updates it.
 
-All of it leads to one breaking release, 0.0.3, after which git-stack, git-recommit and
+All of it leads to one breaking release, 0.1.0 (the maintainer's choice over 0.0.3: the API changes throughout), after which git-stack, git-recommit and
 move-forward migrate once. The goal: a small public API of typed functions, one per git
 command, named after it; no raw command lines or environment from callers; as few git
 processes as possible, with pygit2 answering in-process wherever it can; and then a `Plan`
@@ -23,8 +23,10 @@ stopping:
 - **Process:** each PR goes through a review loop (fresh reviewer agents, Sonnet), merges once
   it's clean and CI passes, bottom of the stack first. The maintainer authorized the merges and
   `--force` pushes (with leases) this needs.
-- **git-stack's lock marker:** a small git-stack PR moves `GIT_STACK_LOCK_HELD` into the lock
-  file's contents, so step 4 can drop `env=` from writes.
+- **The tools aren't changed here.** git-stack, git-recommit and move-forward move to 0.1.0
+  later, on their own. So every change's CHANGELOG entry says, in enough detail to act on,
+  what each tool must change: e.g. git-stack keeps its lock holder in the lock file's
+  contents instead of passing `GIT_STACK_LOCK_HELD` in `env=`, which step 4 removes.
 - **Backend:** `Git(..., backend=Backend.SMART)`, with `Backend.GIT`, `Backend.LIBGIT2` and
   `Backend.SMART`, on `Git` and `ReadOnlyGit`, replacing `native=`. Under `LIBGIT2` a function
   with no libgit2 path at all (a hook-running write, `status`) still runs git, and its
@@ -58,7 +60,7 @@ stopping:
 | 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | 6 |
 | 6 | [Private raw runners](#6-private-raw-runners) | 2, 3, 4, 5 | 8 |
 | 7 | [The Plan](#7-the-plan) | 6 (the final API), 1 (which reads cost a process) | nothing |
-| 8 | [Release 0.0.3 and the tools' migration](#8-release-003-and-the-tools-migration) | 6 | nothing |
+| 8 | [Release 0.1.0 and the tools' migration](#8-release-010-and-the-tools-migration) | 6 | nothing |
 
 Steps 2 and 3 are built already and wait on review, which can run while step 1 is built.
 Step 1 is built on step 3's branch, so it uses the renamed API rather than conflicting with
@@ -260,9 +262,9 @@ is untracked in the main checkout.
 - Designed, not built: commit points with rollback to the last one, and the cost model's
   per-system costs (see `docs/plan.md`).
 
-## 8. Release 0.0.3 and the tools' migration
+## 8. Release 0.1.0 and the tools' migration
 
 **To finish:**
-- The maintainer runs `python3 dev.py release 0.0.3` (an agent never does).
+- The maintainer runs `python3 dev.py release 0.1.0` (an agent never does).
 - git-stack, git-recommit and move-forward re-pin and migrate, each a PR, following the
   CHANGELOG's "What a tool may need to change".
