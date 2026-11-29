@@ -1776,10 +1776,9 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
   ```python
   git = FakeGit()
-  git.respond(["rev-parse", "--abbrev-ref", "HEAD"], stdout="main\n")
-  git.respond(["push"])
-  publish(git)  # your code
-  assert git.commands[-1] == ["push", "origin", "main"]
+  git.respond(["-c", "core.abbrev=no", "push", "--porcelain"])  # what push runs
+  publish(git)  # your code: push(git, "origin", [PushUpdate("refs/heads/main", "main")])
+  assert git.commands[-1][-2:] == ["origin", "main:refs/heads/main"]
   ```
 
   For code that only reads, give it the fake's `read_only()`: a `ReadOnlyGit` that answers
@@ -1794,8 +1793,8 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
   ```python
   class MyGit(Git):  # your tool's
-      def output(self, *args: str) -> str:
-          return self.run(*args)
+      def author(self) -> str | None:
+          return self.var("GIT_AUTHOR_IDENT")
 
 
   class FakeMyGit(MyGit, FakeGit):
@@ -1803,8 +1802,8 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
 
   git = FakeMyGit()
-  git.respond(["rev-parse"], stdout="main\n")
-  assert git.output("rev-parse", "--abbrev-ref", "HEAD") == "main"
+  git.respond(["var", "GIT_AUTHOR_IDENT"], stdout="A U Thor <a@example.com> 1 +0000\n")
+  assert git.author() == "A U Thor <a@example.com> 1 +0000"
   ```
 
 ## Development

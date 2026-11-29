@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import ANY
 
 import pytest
-from conftest import pushed, rev
+from conftest import ALLOW_FILE_PROTOCOL, pushed, rev
 
 from git_client import (
     Arg,
@@ -32,6 +32,7 @@ from git_client import (
     remote,
     remote_add,
     rev_parse,
+    submodule_add,
     symbolic_ref,
     update_ref,
 )
@@ -487,7 +488,7 @@ def make_superproject(git: Git) -> None:
     top = Path(git.directory).parent
     init(Git(top), "super")
     sup = Git(top / "super")
-    sup.run(*allow, "submodule", "--quiet", "add", "../repo", "sub")
+    submodule_add(Git(sup.directory, config=ALLOW_FILE_PROTOCOL), "../repo", "sub")
     commit(sup, "add sub", quiet=True)
     Git(top).run(*allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
     Git(top / "clone").write_configs(ConfigSet("protocol.file.allow", "always"))

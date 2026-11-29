@@ -10,30 +10,38 @@ from pathlib import Path
 from typing import IO
 
 import pytest
+from conftest import rev
 
 from git_client import (
+    CatFile,
     Changed,
     ConfigSet,
+    ConflictError,
     EnvValue,
     Git,
     GitError,
     IndexEntry,
     NotARepositoryError,
+    Status,
     TemporaryIndex,
     Timeout,
     Untracked,
     add,
     clone,
     commit,
+    decode,
     hash_object,
     init,
     ls_tree,
+    merge,
     read_tree,
     rev_parse,
     snapshot_tree,
     stash_create,
     status,
+    switch,
     update_index,
+    worktree_add,
     write_tree,
 )
 from git_client.client import CLIENT_TIMEOUT, Arg
@@ -50,24 +58,24 @@ def _write(git: Git, path: str, text: str | bytes) -> None:
 
 def _files(git: Git, tree: str) -> dict[str, str]:
     """Each file of `tree`, by path, with its content."""
-    return {
-        entry.path: git.run("cat-file", "blob", entry.id)
-        for entry in ls_tree(git, tree, recursive=True)
-        if entry.type == "blob"
-    }
+    with CatFile(git) as cat_file:
+        return {
+            entry.path: decode(cat_file.read(entry.id, "blob")[1]).strip()
+            for entry in ls_tree(git, tree, recursive=True)
+            if entry.type == "blob"
+        }
 
 
-def _state(git: Git) -> tuple[bytes, bytes]:
+def _state(git: Git) -> tuple[bytes, Status]:
     """The real index and what `git status` says: what a snapshot mustn't change."""
-    index = Path(git.run("rev-parse", "--absolute-git-dir")) / "index"
-    return index.read_bytes(), git.run_bytes("status", "--porcelain=v2", "-z")
+    return (rev_parse(git, git_dir=True) / "index").read_bytes(), status(git)
 
 
 def test_a_snapshot_is_what_git_stash_makes(repo: Git) -> None:
     _write(repo, "b", "b\n")
     _write(repo, "gone", "gone\n")
     add(repo, ["b", "gone"])
-    repo.run("commit", "--quiet", "-m", "more")
+    commit(repo, "more", quiet=True)
     _write(repo, "a", "changed\n")  # unstaged
     _write(repo, "b", "staged\n")
     add(repo, ["b"])
@@ -80,14 +88,14 @@ def test_a_snapshot_is_what_git_stash_makes(repo: Git) -> None:
     tree = snapshot_tree(repo)
 
     stash = stash_create(repo)
-    assert tree == repo.run("rev-parse", f"{stash}^{{tree}}")
+    assert tree == rev(repo, f"{stash}^{{tree}}")
     assert _files(repo, tree) == {"a": "changed", "b": "staged, then edited", "new": "staged new"}
 
 
 def test_untracked_files_only_on_request_but_not_ignored_ones(repo: Git) -> None:
     _write(repo, ".gitignore", "ignored\n")
     add(repo, [".gitignore"])
-    repo.run("commit", "--quiet", "-m", "ignore")
+    commit(repo, "ignore", quiet=True)
     _write(repo, "untracked", "u\n")
     _write(repo, "dir/nested", "n\n")
     _write(repo, "ignored", "i\n")
@@ -113,7 +121,7 @@ def test_it_changes_neither_the_index_nor_the_worktree(repo: Git) -> None:
 
 
 def test_nothing_changed_is_heads_tree(repo: Git) -> None:
-    assert snapshot_tree(repo) == repo.run("rev-parse", "HEAD^{tree}")
+    assert snapshot_tree(repo) == rev(repo, "HEAD^{tree}")
 
 
 @pytest.mark.skipif(
@@ -152,13 +160,14 @@ def test_a_file_changed_in_the_index_files_last_tick_is_read_again(repo: Git) ->
 
 
 def test_an_unmerged_path_takes_the_worktrees_file(repo: Git) -> None:
-    repo.run("switch", "--quiet", "-c", "other")
+    switch(repo, create="other", quiet=True)
     _write(repo, "a", "other\n")
-    repo.run("commit", "--quiet", "-am", "other")
-    repo.run("switch", "--quiet", "main")
+    commit(repo, "other", all=True, quiet=True)
+    switch(repo, "main", quiet=True)
     _write(repo, "a", "main\n")
-    repo.run("commit", "--quiet", "-am", "main")
-    assert repo.process("merge", "other", capture_output=True).returncode != 0
+    commit(repo, "main", all=True, quiet=True)
+    with pytest.raises(ConflictError):
+        merge(repo, "other")
     _write(repo, "a", "resolved\n")
 
     assert _files(repo, snapshot_tree(repo)) == {"a": "resolved"}
@@ -184,7 +193,7 @@ def test_a_name_that_is_not_utf8(repo: Git) -> None:
 
 
 def test_a_linked_worktree_and_a_subdirectory(repo: Git, tmp_path: Path) -> None:
-    repo.run("worktree", "add", "--quiet", "--detach", str(tmp_path / "linked"))
+    worktree_add(repo, tmp_path / "linked", "HEAD", detach=True)
     linked = Git(tmp_path / "linked")
     _write(linked, "a", "linked\n")
     _write(linked, "sub/u", "u\n")

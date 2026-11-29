@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from oracle import git_output
 
 from git_client import (
     CatFile,
@@ -66,7 +67,7 @@ def pytest_report_to_serializable(
 @functools.cache
 def _git_version() -> tuple[int, int, int]:
     """The tests' git's version, e.g. (2, 56, 0): "git version 2.56.0.windows.4" too."""
-    found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", Git(".").run("version"))
+    found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", git_output(".", "version"))
     assert found, "git's version isn't one"
     return int(found[1]), int(found[2]), int(found[3])
 

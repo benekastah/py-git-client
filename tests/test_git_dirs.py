@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from conftest import ALLOW_FILE_PROTOCOL
+from oracle import git_bytes
 
 from git_client import (
     Backend,
@@ -19,6 +20,7 @@ from git_client import (
     submodule_add,
     worktree_add,
 )
+from git_client.client import added_environment
 from git_client.testing import GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -35,10 +37,10 @@ def common_dir(git: ReadOnlyGit) -> Path:
 
 def git_says(git: ReadOnlyGit, option: str) -> Path:
     """What git prints for one rev-parse option, asked on its own, as a path."""
-    # A Git as it is; a ReadOnlyGit's settings, which these tests give none, are a Git's.
-    oracle = git if isinstance(git, Git) else Git(git.directory)
-    output = oracle.run_bytes("rev-parse", "--path-format=absolute", option)
-    # Not run's, which would strip a trailing space from the path.
+    output = git_bytes(
+        git.directory, "rev-parse", "--path-format=absolute", option, env=added_environment(git)
+    )
+    # Not stripped, which would strip a trailing space from the path.
     return Path(os.fsdecode(output.removesuffix(b"\n")))
 
 
