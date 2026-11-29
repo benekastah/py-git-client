@@ -11,24 +11,24 @@ what git-stack, git-recommit and move-forward share for that:
 - **One long-lived `git cat-file --batch-command`** (`CatFile`) for resolving names and
   reading objects, which keeps answering after git exits on a name (e.g. `@{u}` without an
   upstream).
-- **Batched reads and writes**, each one process: every config entry (`config`), refs with
-  their upstreams, symbolic refs, HEAD and typed tracking fields (`refs`), patch ids for many
-  walks and diffs (`patch_ids`, one `git patch-id` for all), where git keeps many files in the
+- **Batched reads and writes**, each one process: every config entry (`config_list`), refs with
+  their upstreams, symbolic refs, HEAD and typed tracking fields (`for_each_ref`), patch ids for many
+  walks and diffs (`patch_id`, one `git patch-id` for all), where git keeps many files in the
   git directory (`git_paths`), the git directory and the common one (`git_dir`,
   `git_common_dir`), blobs as they are (`hash_blobs`), and ref updates in one transaction
   (`update_refs`; `ref_transaction` to prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
-  (`remote_refs`), and the URLs git fetches each from and pushes it to (`remotes`).
+  (`ls_remote`), and the URLs git fetches each from and pushes it to (`remote`).
 - **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
   through its filters (`hash_blob_at`), a three-way merge of contents (`merge_file`), and
   branches created, renamed, deleted (many in one process) and given upstreams.
-- **Merges of many pairs of commits in one process** (`merge_trees`, git 2.39's `git
+- **Merges of many pairs of commits in one process** (`merge_tree`, git 2.39's `git
   merge-tree --stdin`; on git 2.38, one each), each with a merge base of its own if given
   (git 2.40), as for a cherry-pick: each merge's tree and conflicted paths, or why git
   couldn't merge that pair.
 
 It depends on `pygit2` (libgit2, installed as a wheel: no compiler needed), and needs Python
-3.15 or newer and git 2.36 or newer (for `git cat-file --batch-command`; 2.38 for `merge_trees`).
+3.15 or newer and git 2.36 or newer (for `git cat-file --batch-command`; 2.38 for `merge_tree`).
 
 ## Installing
 
@@ -48,9 +48,9 @@ from git_client import (
     Git,
     ObjectType,
     RefUpdate,
-    color_enabled,
-    config,
-    config_values,
+    config_get_colorbool,
+    config_list,
+    config_get,
     git_common_dir,
     git_dir,
     git_paths,
@@ -58,10 +58,10 @@ from git_client import (
     hash_blob_at,
     hash_blobs,
     merge_file,
-    refs,
+    for_each_ref,
     resolve,
     toplevel,
-    update_refs,
+    update_ref,
 )
 
 # The git on PATH (wrappers such as git-ai included), unless $MY_TOOL_GIT names another:
@@ -104,39 +104,39 @@ with CatFile(git) as cat_file:  # one process for every lookup in the block
     wanted: ObjectType = "tree"  # or "blob", "commit", "tag"
     _, tree = cat_file.read(upstream, wanted)  # its tree; WrongTypeError if it has none
 
-remotes = config(git)["remote.origin.url"]  # every value of each key
+remotes = config_list(git)["remote.origin.url"]  # every value of each key
 # Keys exactly as `git config --list -z` prints them: section and name in lower case, the
-# subsection as written. config(git).get("init.defaultBranch") finds nothing, with no error.
+# subsection as written. config_list(git).get("init.defaultBranch") finds nothing, with no error.
 # For a key a user typed, run `git config --get <key>` (one process).
-default_branch = config(git).get("init.defaultbranch")
-push_remote = config(git).get("branch.Topic.pushremote")
+default_branch = config_list(git).get("init.defaultbranch")
+push_remote = config_list(git).get("branch.Topic.pushremote")
 # Values read by git as a type ("bool", "int", "bool-or-int", "bool-or-str", "path",
 # "expiry-date", "color"; none: as written), the last of each key's, or None if it isn't set:
 # {"commit.gpgsign": True, "merge.verifysignatures": None}. One git per call, so one per type;
-# keys as config() gives them. GitError for a value git can't read as the type.
-signing = config_values(git, "commit.gpgsign", "merge.verifysignatures", type="bool")
+# keys as config_list() gives them. GitError for a value git can't read as the type.
+signing = config_get(git, "commit.gpgsign", "merge.verifysignatures", type="bool")
 # Whether to color output, as git decides for a setting, color.ui, and "auto" on a terminal.
-colored = color_enabled(git, "color.stack", stdout_is_tty=sys.stdout.isatty())
-for ref in refs(git, "refs/heads/").values():
+colored = config_get_colorbool(git, "color.stack", stdout_is_tty=sys.stdout.isatty())
+for ref in for_each_ref(git, "refs/heads/").values():
     print(ref.name, ref.object, ref.upstream, ref.head)
 # Typed attributes, each read only if asked (None otherwise), in the same one process: how
 # each branch stands against its upstream and what it pushes to, as git says it (a Track:
 # ahead, behind, or gone; None with none), the upstream's remote ("." for a local branch) and
 # name there, git's push destination and its remote, the committer date, and commits ahead of
 # and behind a base (git 2.41's %(ahead-behind:...); before, one more process per ref).
-both = refs(git, "refs/heads/", track=True, push_track=True, remotes=True, dates=True)
-counted = refs(git, "refs/heads/", ahead_behind="refs/heads/main")
+both = for_each_ref(git, "refs/heads/", track=True, push_track=True, remotes=True, dates=True)
+counted = for_each_ref(git, "refs/heads/", ahead_behind="refs/heads/main")
 print(both["refs/heads/main"].track, counted["refs/heads/a"].ahead_behind)  # Track(), (0, 0)
 # For showing, each name and its upstream's ("" if none) as git shortens them: "main",
 # "origin/main", or "heads/v1" where a tag is named v1 too.
-shown = refs(git, "refs/heads/", short_names=True)["refs/heads/main"].short_name  # "main"
+shown = for_each_ref(git, "refs/heads/", short_names=True)["refs/heads/main"].short_name  # "main"
 # for-each-ref's filters (contains, no_contains, merged, no_merged, points_at) and order:
 # the branches main has, newest first, then by name; the first 10.
-done = refs(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
+done = for_each_ref(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
 
 # Give git full ref names: a short one is ambiguous when a tag has the same name.
-old = refs(git, "refs/heads/old")["refs/heads/old"].object
-update_refs(git, [RefUpdate("refs/heads/old", None, old=old)])  # all or none; only if unmoved
+old = for_each_ref(git, "refs/heads/old")["refs/heads/old"].object
+update_ref(git, [RefUpdate("refs/heads/old", None, old=old)])  # all or none; only if unmoved
 
 # Absolute Paths, where git itself looks: in a linked worktree, HEAD is its own and refs the
 # main repository's; config such as core.hooksPath moves hooks.
@@ -170,15 +170,15 @@ merged, conflicts = merge_file(
 
 ```python
 # Needs git 2.38.
-from git_client import Git, merge_trees, refs
+from git_client import Git, merge_tree, for_each_ref
 
 # Merges of commits, by their full ids (each pair as `git merge-tree --write-tree` merges it),
 # with one git for all of them: whether each is clean, its tree and its conflicted paths (from
 # git.directory), or, if git couldn't merge a pair (clean is None), why.
 git = Git("path/to/repo")
-heads = refs(git, "refs/heads/")
+heads = for_each_ref(git, "refs/heads/")
 a, b = heads["refs/heads/a"].object, heads["refs/heads/b"].object
-for merge in merge_trees(git, [(a, b), (b, a)]):
+for merge in merge_tree(git, [(a, b), (b, a)]):
     if merge.clean is None:
         print(merge.error)  # e.g. UnknownRevisionError, or histories that share nothing
     else:
@@ -187,7 +187,7 @@ for merge in merge_trees(git, [(a, b), (b, a)]):
 
 ```python
 # Needs git 2.40.
-from git_client import Git, Merge, merge_trees, refs
+from git_client import Git, Merge, merge_tree, for_each_ref
 
 # A Merge gives the merge base (pairs and Merges mix, still in one git). Cherry-picking a
 # commit onto a is merging it into a with its parent as the base: Merge(a, commit,
@@ -195,9 +195,9 @@ from git_client import Git, Merge, merge_trees, refs
 # trees. merge-ort's result can differ from `git apply --3way` of `git show`'s patch: it finds
 # renames, and for a merge commit brings in its second parent's changes.
 git = Git("path/to/repo")
-heads = refs(git, "refs/heads/")
+heads = for_each_ref(git, "refs/heads/")
 a, b, main = (heads[f"refs/heads/{name}"].object for name in ("a", "b", "main"))
-[picked] = merge_trees(git, [Merge(a, b, base=main)])
+[picked] = merge_tree(git, [Merge(a, b, base=main)])
 print(picked.clean, picked.tree)  # e.g. True, "<a tree id>"
 ```
 
@@ -213,7 +213,7 @@ filesystem's encoding; text, as str, which reaches git as UTF-8 whatever the loc
 encoding. Both go for arguments and for values in `env`. Output is decoded as UTF-8 with
 surrogateescape, so bytes that aren't UTF-8 survive a round trip through `encode`. Those
 surrogates can't be written as UTF-8 (to a file, a web page, JSON), so for a tool that stores
-or shows text, `printable(text)`, for what `run`, `config` or `refs` gave, replaces each with
+or shows text, `printable(text)`, for what `run`, `config_list` or `for_each_ref` gave, replaces each with
 U+FFFD. Commands whose output the library reads run with `GIT_TEXTDOMAINDIR` naming no
 directory, so git finds no translation and its messages are in English whatever the user's
 language, which is how the library tells its failures apart. The user's locale (`LC_ALL`,
@@ -281,17 +281,17 @@ it's closed, though one that has to start (again) raises. `FakeGit` takes it too
 
 ### Commits
 
-`commits` lists the commits git's revision walk finds, with what each says of itself, from one
+`rev_list` lists the commits git's revision walk finds, with what each says of itself, from one
 `git rev-list`; `count` and `any_commit` ask the same of git without listing them:
 
 ```python
 from datetime import UTC, datetime
 
-from git_client import Git, Revisions, any_commit, commits, count
+from git_client import Git, Revisions, any_commit, rev_list, count
 
 git = Git("path/to/repo")
 # git's main..a: reachable from a (or each of several) and from none of the excludes.
-for commit in commits(git, Revisions("a", exclude="main"), reverse=True):  # oldest first
+for commit in rev_list(git, Revisions("a", exclude="main"), reverse=True):  # oldest first
     commit.id, commit.parents, commit.subject  # full ids; a merge's first parent first
     commit.author.name, commit.author.email, commit.author.date  # an aware datetime, or None
     commit.committer  # a Signature too; commit.message: None, unless messages=True
@@ -306,11 +306,11 @@ mine = Revisions(
 count(git, mine)  # how many
 any_commit(git, Revisions("a", exclude="main", merges=True))  # whether any: stops at the first
 # Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
-commits(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
+rev_list(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
 # Only the commits given, each once, and none of their ancestors (--no-walk; no name
 # holding "..", "^!" or "^-" or starting with "^": resolve a message search to an id),
 # each with its id as git abbreviates it (%h: core.abbrev, longer where needed to be unique).
-for commit in commits(git, Revisions(["a", "main"], no_walk=True), short_ids=True):
+for commit in rev_list(git, Revisions(["a", "main"], no_walk=True), short_ids=True):
     print(commit.short_id, commit.subject)
 ```
 
@@ -323,14 +323,14 @@ datetime can't hold (a bad zone, a year past 9999), which git takes and fsck onl
 
 ### Reflogs
 
-`reflogs` reads where refs have been, from their reflogs, with one `git log --walk-reflogs`
+`reflog` reads where refs have been, from their reflogs, with one `git log --walk-reflogs`
 for all of them:
 
 ```python
-from git_client import Git, reflogs
+from git_client import Git, reflog
 
 git = Git("path/to/repo")
-for ref, entries in reflogs(git, "refs/heads/b", "HEAD").items():  # by each ref as given
+for ref, entries in reflog(git, "refs/heads/b", "HEAD").items():  # by each ref as given
     for entry in entries:  # newest first; [] for a ref with no reflog
         entry.index  # its place: the ref's @{index}, 0 the newest
         entry.id, entry.message  # the commit the ref moved to, and why, as git wrote it
@@ -343,7 +343,7 @@ they might not match the name given. So do names holding `~`, `^` or `:` (no ref
 so git reads a revision, e.g. `refs/heads/main~1`, and prints nothing), `..` (a range), `@{`
 or a NUL. A ref that names nothing raises
 `UnknownRevisionError`, for the whole call. git prints neither an
-entry's old id nor, beside its index, its date, so an entry has neither. `reflogs` runs `git
+entry's old id nor, beside its index, its date, so an entry has neither. `reflog` runs `git
 log --walk-reflogs -z --no-show-signature --format=<fields> --end-of-options <refs> --`, so a
 `FakeGit` test responds to `["log", "--walk-reflogs"]` with each entry's selector, id, name,
 email and message, each ended by a NUL.
@@ -369,7 +369,7 @@ fork_point(git, "refs/heads/main", "a")
 ```
 
 Each runs one `git merge-base`, so `is_ancestor` takes one process a pair: git has no form for
-many pairs (to test many refs against one commit, `refs(git, merged=...)` asks once).
+many pairs (to test many refs against one commit, `for_each_ref(git, merged=...)` asks once).
 `independent` takes as many commits as fit on a command line. A name that names nothing
 raises `UnknownRevisionError`, and one that names no commit (e.g. a tree) `WrongTypeError`.
 `fork_point` gives None for a full id the repository lacks, as git says nothing of it, as when
@@ -390,7 +390,7 @@ from git_client import ReadOnlyGit, changed_paths, line_changes
 reader = ReadOnlyGit("path/to/repo")
 # A commit, against its parent (a root commit against nothing; a merge isn't diffed, as git
 # does by default: give (merge.parents[0], merge.id) for its first parent's), or a pair,
-# (old, new), of commits or trees: any revision, e.g. commit.id from commits(), "main",
+# (old, new), of commits or trees: any revision, e.g. commit.id from rev_list(), "main",
 # "a^{tree}", "main:src", ":/fix the bug".
 for changes in changed_paths(reader, ["main", ("main", "a")]):  # one list each
     for change in changes:  # in git's order, recursing into directories; [] if none
@@ -434,19 +434,19 @@ newline, a carriage return or a NUL raises ValueError; one that names nothing,
 the plugin's repository templates), and checks the processes it starts with `git_calls`. Merges'
 combined diffs (`-c`, `--cc`, `-m`) and copies (`-C`) aren't supported.
 
-`tree_entries` lists a tree's entries, from one `git ls-tree -z` (which takes one tree, so it's
+`ls_tree` lists a tree's entries, from one `git ls-tree -z` (which takes one tree, so it's
 one process for each):
 
 ```python
-from git_client import ReadOnlyGit, tree_entries
+from git_client import ReadOnlyGit, ls_tree
 
 reader = ReadOnlyGit("path/to/repo")
-for entry in tree_entries(reader, "main"):  # a tree, or a commit's; its top, in git's order
+for entry in ls_tree(reader, "main"):  # a tree, or a commit's; its top, in git's order
     entry.mode, entry.type, entry.id, entry.path  # "100644", "blob" ("tree", "commit"), ...
-tree_entries(reader, "main", recursive=True)  # every file, in every directory (none of those)
+ls_tree(reader, "main", recursive=True)  # every file, in every directory (none of those)
 # Only these paths, from the top, literally: a directory's own entry, or with recursive=True
 # or a path ending in "/", its files.
-tree_entries(reader, "main", ["README.md", "src/"])
+ls_tree(reader, "main", ["README.md", "src/"])
 ```
 
 A name that names nothing raises `UnknownRevisionError`, and one of a blob `WrongTypeError`. A
@@ -454,17 +454,17 @@ A name that names nothing raises `UnknownRevisionError`, and one of a blob `Wron
 
 ### Patch ids
 
-`patch_ids` gives the patch id (`git patch-id --stable`) of each patch of many specs, a
+`patch_id` gives the patch id (`git patch-id --stable`) of each patch of many specs, a
 `CommitPatches` (each commit a `Revisions` walks, from one `git log -p` each) or a `DiffPatch`
 (a `Diff`, all of them from one `git diff-tree -p --stdin`, after a `CatFile` resolves their
 names), with one `git patch-id` for all. Two patches with the same id make the same change, as
 `git cherry` sees it:
 
 ```python
-from git_client import CommitPatches, DiffPatch, ReadOnlyGit, Revisions, patch_ids
+from git_client import CommitPatches, DiffPatch, ReadOnlyGit, Revisions, patch_id
 
 reader = ReadOnlyGit("path/to/repo")
-landed, squashed, reverted = patch_ids(
+landed, squashed, reverted = patch_id(
     reader,
     [
         # main's commits that branch a doesn't have, newest first, only those changing these
@@ -485,7 +485,7 @@ for patch_id, zeros in squashed:  # a pair's commit is all zeros; [] if it chang
 Whatever the user's diff and log config says, every patch covers the whole repository and every
 submodule (each as the commits it moves between), with git's usual `a/` and `b/` prefixes,
 renames, the context asked for (3 lines by default, and none more between hunks), the myers
-algorithm and no textconv, none for a merge, and a walk is the one `commits` takes: so the ids
+algorithm and no textconv, none for a merge, and a walk is the one `rev_list` takes: so the ids
 are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
 commit, a diff of it, and a reversed revert of it. The attributes git reads still apply (the
 worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes`
@@ -531,15 +531,15 @@ can override `cdup`.
 
 ### Writing trees and commits
 
-`write_trees` writes many trees from their entries with one `git mktree -z --batch`, and
-`write_commit` a commit of a tree with one `git commit-tree` (git has no form that writes many
+`mktree` writes many trees from their entries with one `git mktree -z --batch`, and
+`commit_tree` a commit of a tree with one `git commit-tree` (git has no form that writes many
 commits), without an index:
 
 ```python
 from datetime import UTC, datetime
 
-from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, resolve, update_refs
-from git_client import write_commit, write_trees
+from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, resolve, update_ref
+from git_client import commit_tree, mktree
 
 git = Git("path/to/repo")
 [blob] = hash_blobs(git, [b"print('hello')\n"])
@@ -548,11 +548,11 @@ git = Git("path/to/repo")
 # is (git hash-object)
 # Each entry is one name, in any order (git sorts them). A tree that holds another needs its
 # id: one call for each depth, each writing that depth's trees for any number of commits.
-[src] = write_trees(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
-[top, empty] = write_trees(git, [[TreeEntry("040000", "tree", src, "src")], []])
+[src] = mktree(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
+[top, empty] = mktree(git, [[TreeEntry("040000", "tree", src, "src")], []])
 [head] = resolve(git, "HEAD")
 assert head is not None
-commit = write_commit(
+commit = commit_tree(
     git,
     top,
     [head],  # in order; [] for a root commit
@@ -561,7 +561,7 @@ commit = write_commit(
     committer=None,  # git's own (user.name, GIT_COMMITTER_NAME, ...), now
     sign=False,  # True: -S, with the default key; "KEY": -SKEY
 )
-update_refs(git, [RefUpdate("refs/heads/new", commit)])  # putting it on a branch is a write too
+update_ref(git, [RefUpdate("refs/heads/new", commit)])  # putting it on a branch is a write too
 ```
 
 They run no hook and change no index or ref (building trees on a temporary index runs the
@@ -569,7 +569,7 @@ They run no hook and change no index or ref (building trees on a temporary index
 given is set for that one process (`GIT_AUTHOR_NAME`, `_EMAIL` and `_DATE`), whole, whatever
 the environment says; one not given is git's. Its date is needed (for now,
 `datetime.now().astimezone()`), with a time zone of whole minutes, from 1970 on. A `Signature`
-from `commits()` carries git's date as printed (`raw_date`), which `write_commit` writes while
+from `rev_list()` carries git's date as printed (`raw_date`), which `commit_tree` writes while
 `date` still describes it, so a commit read and written again keeps a date a datetime can't
 hold (e.g. past the year 9999). A str message is stored as UTF-8 and labeled so; bytes are
 labeled as `i18n.commitEncoding` says. commit-tree doesn't read `commit.gpgSign`: a tool that
@@ -780,22 +780,22 @@ commits a fetched superproject commit needs), and on older git `fetch` passes
 `--no-recurse-submodules` to match. A tool that wants them runs `git submodule update`, or
 fetches in each submodule.
 
-`remote_refs` asks a remote what refs it has, with one `git ls-remote` (a remote each), and
+`ls_remote` asks a remote what refs it has, with one `git ls-remote` (a remote each), and
 raises GitError if git can't (e.g. it can't reach the remote):
 
 ```python
 git = Git("path/to/repo")  # or a ReadOnlyGit
-found = remote_refs(git, "origin", symrefs=True)  # every ref, and where HEAD points
+found = ls_remote(git, "origin", symrefs=True)  # every ref, and where HEAD points
 found.refs  # {"HEAD": "<id>", "refs/heads/main": "<id>", ...}
 found.symrefs  # {"HEAD": "refs/heads/main"}
 # Branches that end with one of the patterns, at a "/" ("main" matches refs/heads/main).
-remote_refs(git, "origin", ["refs/heads/main", "refs/heads/gone"], heads=True).refs
+ls_remote(git, "origin", ["refs/heads/main", "refs/heads/gone"], heads=True).refs
 ```
 
 `env` (e.g. a `GIT_CONFIG_COUNT` config change) is added to git's environment. A `FakeGit`
 test responds to `["ls-remote"]`.
 
-`remotes` gives the URLs git fetches each remote from and pushes it to, as git rewrites them
+`remote` gives the URLs git fetches each remote from and pushes it to, as git rewrites them
 (`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from `git remote get-url --all`
 and `get-url --push --all`: a process for each remote and kind of URL asked for, as git asks
 one remote at a time (`git remote -v` lists them all at once, but only each remote's first
@@ -805,15 +805,15 @@ fetch URL).
 git = Git("path/to/repo")  # or a ReadOnlyGit
 # By name, in order: RemoteUrls(fetch=("git@github.com:me/repo.git",), push=(...)), each push
 # URL its pushurls, else its URLs. Two processes; [] gives {}, with none.
-remotes(git, ["origin"])["origin"].push
-remotes(git, push_urls=False)  # every remote's fetch URLs (push=()): 1 + 1 a remote
+remote(git, ["origin"])["origin"].push
+remote(git, push_urls=False)  # every remote's fetch URLs (push=()): 1 + 1 a remote
 # Every remote's name, as `git remote` lists them, from that one process (URLs all ()).
-names = list(remotes(git, fetch_urls=False, push_urls=False))
+names = list(remote(git, fetch_urls=False, push_urls=False))
 ```
 
 git prints a URL a line each, as it is, so one with a newline in it reads as two. A remote named
 that the repository's own config doesn't name raises GitError: git ignores one set only in the
-global or system config, by `-c` or by the environment (which `fetch` and `remote_refs` take);
+global or system config, by `-c` or by the environment (which `fetch` and `ls_remote` take);
 with no names and URLs to ask, such a remote, which `git remote` lists, is left out (asking
 names alone keeps it). A `FakeGit` test responds to `["remote"]` (for the names) and
 `["remote", "get-url"]`.
@@ -830,7 +830,7 @@ from git_client import (
     delete_branches,
     rename_branch,
     set_upstream,
-    valid_branch_name,
+    check_ref_format,
 )
 
 git = Git("path/to/repo")
@@ -841,7 +841,7 @@ create_branch(git, "mine", "origin/main", track=False)
 set_upstream(git, "mine", "origin/main")  # branch.mine.remote and .merge
 set_upstream(git, "mine", None)  # no upstream (GitError if it has none)
 rename_branch(git, "mine", "ours")  # with its config and reflog; force=True replaces one
-valid_branch_name(git, "a..b")  # False, as git's check-ref-format --branch says; a ReadOnlyGit too
+check_ref_format(git, "a..b")  # False, as git's check-ref-format --branch says; a ReadOnlyGit too
 # One git for all of them: it deletes each it can (with its config), says why not of others.
 result = delete_branches(git, ["topic", "ours", "missing"])  # force=True: even unmerged
 result.deleted  # {"topic": "<full id>", "ours": "<full id>"}: by name, what each pointed at
@@ -852,7 +852,7 @@ Names go to git after `--end-of-options`, so a name starting with `-` is a name,
 refuses as a branch's. git decides what a valid name is and whether a branch can be deleted,
 created, renamed or tracked, and raises GitError when it refuses (`delete_branches` only for a
 failure not of a single branch, e.g. not a repository, as its result says which it deleted).
-`valid_branch_name` says no to a name git expands rather than takes as it is (`@{-1}`, the
+`check_ref_format` says no to a name git expands rather than takes as it is (`@{-1}`, the
 branch checked out before), as git-stack checked with a second `check-ref-format`. A `FakeGit`
 test responds to `["-c", "core.abbrev=no", "branch"]` for `delete_branches`, with a line
 `Deleted branch <name> (was <id>).` for each branch deleted, to `["branch"]` for the other
@@ -896,7 +896,7 @@ stops). And stopped while committing, git may have made some changes and not oth
 
 ### Status and worktrees
 
-`status` reads a worktree's status from one `git status --porcelain=v2 -z`, and `worktrees`
+`status` reads a worktree's status from one `git status --porcelain=v2 -z`, and `worktree_list`
 lists a repository's worktrees from one `git worktree list --porcelain -z`. Both take a
 `ReadOnlyGit`:
 
@@ -922,7 +922,7 @@ assert found.branch is not None
 found.branch.head, found.branch.upstream  # "main", "origin/main"; None if detached, or none
 found.branch.ahead_behind  # (0, 0); None without an upstream
 
-for worktree in worktrees(reader):  # the main one first
+for worktree in worktree_list(reader):  # the main one first
     worktree.path, worktree.head, worktree.branch  # branch: "refs/heads/main"; None if detached
     worktree.locked, worktree.prunable  # git's reason ("" if none), or None
 ```
@@ -934,37 +934,37 @@ repository whose index is stale pays for that at each call. A `ReadOnlyGit`'s
 A `FakeGit` test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` and
 to `["worktree", "list", "--porcelain", "-z"]` with git's output.
 
-`add_worktree`, `remove_worktree` and `prune_worktrees` are `git worktree`'s writes, one process
+`worktree_add`, `worktree_remove` and `worktree_prune` are `git worktree`'s writes, one process
 each, which take a `Git`:
 
 ```python
 git = Git("path/to/repo")
 # A path from the client's directory; a commit, or a branch, checked out there unless detach.
-add_worktree(git, "../scratch", "main", detach=True)  # git runs the post-checkout hook
-remove_worktree(git, "../scratch", force=True)  # even with changes (not if it's locked)
-prune_worktrees(git)  # forget those git would prune, e.g. whose directory is gone
+worktree_add(git, "../scratch", "main", detach=True)  # git runs the post-checkout hook
+worktree_remove(git, "../scratch", force=True)  # even with changes (not if it's locked)
+worktree_prune(git)  # forget those git would prune, e.g. whose directory is gone
 ```
 
 Each raises `GitError` for what git refuses (`UnknownRevisionError` for a commit that names
 nothing), e.g. a branch checked out in another worktree, or changes without `force`. A failing
-post-checkout hook makes `add_worktree` raise too, but git has added the worktree by then: the
+post-checkout hook makes `worktree_add` raise too, but git has added the worktree by then: the
 caller removes it if it doesn't want it.
 
 ### Hooks and messages
 
-`run_hook` runs one of the repository's hooks with one `git hook run`, and `stripspace` cleans a
+`hook_run` runs one of the repository's hooks with one `git hook run`, and `stripspace` cleans a
 message up as git does, with one `git stripspace`:
 
 ```python
 git = Git("path/to/repo")
 # Wherever git finds it (core.hooksPath, ...); none: success, unless ignore_missing=False.
-result = run_hook(git, "commit-msg", "path/to/message", ignore_missing=True, env=None)
+result = hook_run(git, "commit-msg", "path/to/message", ignore_missing=True, env=None)
 result.returncode, result.stderr  # its answer, and all it printed (git sends stdout there)
 stripspace(git.read_only(), "Subject  \n\n\n# a comment\n", strip_comments=True)  # "Subject\n"
 stripspace(git, "Subject\n; a comment\n", strip_comments=True, comment_char=";")
 ```
 
-`run_hook` returns a hook's failure rather than raise: it's the hook's answer. It raises
+`hook_run` returns a hook's failure rather than raise: it's the hook's answer. It raises
 `GitError` when git runs no hook and says why: without one and `ignore_missing=False`, or for a
 name newer git doesn't know as a hook's. git's other failures (e.g. 2.36's outside a
 repository) come back as a result, as their exit status can't be told from a hook's. A
@@ -1003,7 +1003,7 @@ merge(git, "topic", inherit_output=True, stdout=sys.stderr)
 rebase(git, "main", "topic", onto="main~1", update_refs=False)
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's
 # sequence editor marking it "edit". root=True: from the root (--root).
-root_commit = commits(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
+root_commit = rev_list(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
 rebase(git, root=True, stop_at=[root_commit])
 try:
     switch(git, "topic")  # which git refuses: the rebase hasn't finished
@@ -1211,10 +1211,10 @@ takes precedence over cached data.
 
 A tool that only reads can show that it does with a `ReadOnlyGit`, which takes the same
 arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
-and `object_id_length()`, and the functions that take one: `resolve`, `refs`, `config`,
-`config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
-`git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `changed_paths`,
-`line_changes`, `patch_ids`, `tree_entries`, `status`, `worktrees`, `repository_state`,
+and `object_id_length()`, and the functions that take one: `resolve`, `for_each_ref`, `config_list`,
+`config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
+`git_common_dir`, `toplevel`, `rev_list`, `count`, `any_commit`, `reflog`, `changed_paths`,
+`line_changes`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
 `operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
 `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
@@ -1227,7 +1227,7 @@ of `run` on one. A tool that reads with other commands (`log`, `diff`, ...) runs
 ```python
 reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
 resolve(reader, "HEAD")
-refs(reader, "refs/heads/")
+for_each_ref(reader, "refs/heads/")
 with CatFile(reader) as cat_file:
     cat_file.resolve("main@{upstream}")
 ```
@@ -1242,7 +1242,7 @@ every process gives its reads the `Git` itself.
 
 ```python
 git = Git("path/to/repo")
-refs(git.read_only(), "refs/heads/")
+for_each_ref(git.read_only(), "refs/heads/")
 ```
 
 A `ReadOnlyGit`'s git gets `GIT_NO_LAZY_FETCH=1`, so in a partial clone a missing object isn't

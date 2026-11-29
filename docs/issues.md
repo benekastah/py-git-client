@@ -4,7 +4,7 @@ What's wrong with what's built: bugs, and gaps against the rules in `AGENTS.md` 
 `PROJECT_AGENTS.md`, most severe first. New work is in [roadmap.md](roadmap.md). When a change
 fixes one, remove it in the same change; when a change leaves something wrong, add it.
 
-- **`patch_ids` ids change with the attributes git reads.** git reads them from the worktree's
+- **`patch_id` ids change with the attributes git reads.** git reads them from the worktree's
   `.gitattributes` (uncommitted edits too, not the diffed commits'), `info/attributes` and
   `core.attributesFile`, so a file marked `binary` or `-diff` there (or with a
   `diff.<driver>.binary` driver) is hashed by its blobs' ids, not its lines: the same change

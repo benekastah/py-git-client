@@ -21,15 +21,15 @@ from git_client import (
     any_commit,
     cherry_pick,
     commit,
-    commits,
+    commit_tree,
     count,
     hash_object,
     merge,
-    reflogs,
+    reflog,
+    rev_list,
     switch,
     tag,
-    update_refs,
-    write_commit,
+    update_ref,
 )
 from git_client.history import walk_arguments
 from git_client.testing import FakeGit, GitCall
@@ -88,7 +88,7 @@ def subjects(found: list[Commit]) -> list[str]:
 
 
 def test_commits_lists_a_range_newest_first_with_what_git_says_of_each(history: Git) -> None:
-    merge, second = commits(history.read_only(), Revisions("main", exclude="side"))
+    merge, second = rev_list(history.read_only(), Revisions("main", exclude="side"))
 
     assert merge.subject == "Merge branch 'side'"
     assert merge.parents == (second.id, rev(history, "side"))
@@ -102,7 +102,7 @@ def test_commits_lists_a_range_newest_first_with_what_git_says_of_each(history: 
         "Test", "test@example.com", datetime.fromtimestamp(EPOCH + 2000, UTC)
     )
     assert second.message is None
-    [_, s1] = commits(history, Revisions("side", exclude="first"))
+    [_, s1] = rev_list(history, Revisions("side", exclude="first"))
     west = timezone(-timedelta(hours=7, minutes=30))
     assert s1.author.date
     assert s1.author.date == datetime(2023, 11, 14, 14, 43, 20, 0, west)
@@ -128,7 +128,7 @@ def test_a_date_a_datetime_cant_hold_is_none(history: Git, date: str) -> None:
     content = f"tree {tree}\nparent {first}\nauthor {ident}\ncommitter C <c@e> {EPOCH} +0000\n\nx\n"
     [made] = hash_object(history, [content.encode()], type="commit", literally=True, write=True)
 
-    [commit] = commits(history, Revisions(made, exclude="first"))
+    [commit] = rev_list(history, Revisions(made, exclude="first"))
 
     assert (commit.author.name, commit.author.email, commit.author.date) == ("A", "a@e", None)
     assert commit.committer.date == datetime.fromtimestamp(EPOCH, UTC)
@@ -137,7 +137,7 @@ def test_a_date_a_datetime_cant_hold_is_none(history: Git, date: str) -> None:
 def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) -> None:
     history.write_configs(ConfigSet("i18n.logOutputEncoding", "ISO-8859-1"))
 
-    [second] = commits(history, Revisions("main^", exclude="first"), messages=True)
+    [second] = rev_list(history, Revisions("main^", exclude="first"), messages=True)
 
     assert (second.subject, second.message) == ("second", "second\n\nbody ü\n")
 
@@ -146,47 +146,47 @@ def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) ->
     history.write_configs(ConfigSet("core.abbrev", "9"))
     tips = Revisions(["main", "main~"], no_walk=True)
 
-    merge, second = commits(history, tips, short_ids=True, messages=True)
+    merge, second = rev_list(history, tips, short_ids=True, messages=True)
 
     assert (merge.short_id, second.short_id) == tuple(
         history.run("rev-parse", "--short", tip) for tip in ("main", "main~")
     )
     assert len(second.short_id or "") == 9
     assert second.message == "second\n\nbody ü\n"
-    assert commits(history, tips)[0].short_id is None
-    assert commits(history, tips, short_ids=True) == commits(history, tips)
+    assert rev_list(history, tips)[0].short_id is None
+    assert rev_list(history, tips, short_ids=True) == rev_list(history, tips)
 
 
 def test_commits_filters_merges_and_first_parents(history: Git) -> None:
     since_first = Revisions("main", exclude="first")
-    assert subjects(commits(history, since_first)) == ["Merge branch 'side'", "s3", "second", "s1"]
+    assert subjects(rev_list(history, since_first)) == ["Merge branch 'side'", "s3", "second", "s1"]
     merges_only = Revisions("main", exclude="first", merges=True)
-    assert subjects(commits(history, merges_only)) == ["Merge branch 'side'"]
+    assert subjects(rev_list(history, merges_only)) == ["Merge branch 'side'"]
     no_merges = Revisions("main", exclude="first", merges=False)
-    assert subjects(commits(history, no_merges)) == ["s3", "second", "s1"]
+    assert subjects(rev_list(history, no_merges)) == ["s3", "second", "s1"]
     first_parent = Revisions("main", exclude="first", first_parent=True)
-    assert subjects(commits(history, first_parent)) == ["Merge branch 'side'", "second"]
+    assert subjects(rev_list(history, first_parent)) == ["Merge branch 'side'", "second"]
 
 
 def test_commits_limits_then_reverses_and_orders_by_topology(history: Git) -> None:
     since_first = Revisions("main", exclude="first")
 
     # As git does: the newest two, then oldest first.
-    assert subjects(commits(history, since_first, max_count=2, reverse=True)) == [
+    assert subjects(rev_list(history, since_first, max_count=2, reverse=True)) == [
         "s3",
         "Merge branch 'side'",
     ]
     # No line's commits between another's, whatever their dates.
-    assert subjects(commits(history, since_first, topo_order=True)) in (
+    assert subjects(rev_list(history, since_first, topo_order=True)) in (
         ["Merge branch 'side'", "s3", "s1", "second"],
         ["Merge branch 'side'", "second", "s3", "s1"],
     )
 
 
 def test_commits_leaves_out_patches_the_excluded_side_has_when_asked(history: Git) -> None:
-    assert subjects(commits(history, Revisions("side", exclude="copy"))) == ["s3", "s1"]
+    assert subjects(rev_list(history, Revisions("side", exclude="copy"))) == ["s3", "s1"]
     picked = Revisions("side", exclude="copy", cherry_pick=True)
-    assert subjects(commits(history, picked)) == ["s3"]
+    assert subjects(rev_list(history, picked)) == ["s3"]
     assert count(history, picked) == 1
 
 
@@ -197,7 +197,7 @@ def test_cherry_pick_takes_one_revision_on_each_side() -> None:
 
 def test_commits_by_author_text_and_committer_date(history: Git) -> None:
     def found(revisions: Revisions) -> list[str]:
-        return subjects(commits(history, revisions))
+        return subjects(rev_list(history, revisions))
 
     assert found(Revisions("main", author="<o@e>")) == ["second"]
     # A fixed string, not a pattern, which "o.e" would be.
@@ -234,7 +234,7 @@ def test_commits_that_change_paths_from_the_top_taken_literally(
     monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
 
     def found(git: ReadOnlyGit, *paths: str) -> list[str]:
-        return subjects(commits(git, Revisions("main", exclude="first", paths=paths)))
+        return subjects(rev_list(git, Revisions("main", exclude="first", paths=paths)))
 
     for git in (history, history.read_only()):
         assert found(git, "src") == ["s3", "s1"]
@@ -247,13 +247,13 @@ def test_commits_that_change_paths_from_the_top_taken_literally(
 # Taken literally, as git reports no path with them, these match nothing: the top is "".
 @pytest.mark.parametrize("path", [".", "./b", "src/.", "src/../src", ".."])
 def test_a_path_with_a_dot_part_matches_nothing(history: Git, path: str) -> None:
-    assert commits(history, Revisions("main", paths=[path])) == []
+    assert rev_list(history, Revisions("main", paths=[path])) == []
 
 
 def test_many_revisions_take_one_process(history: Git, git_calls: list[GitCall]) -> None:
     tips = ["main", "side", "copy", *(f"main~{n}" for n in range(1, 3))]
 
-    found = commits(history, Revisions(tips, exclude=["first", "copy~"]))
+    found = rev_list(history, Revisions(tips, exclude=["first", "copy~"]))
 
     assert sorted(subjects(found)) == ["Merge branch 'side'", "s1", "s1", "s3", "second"]
     assert [call[0] for call in git_calls] == ["rev-list"]
@@ -273,7 +273,7 @@ def test_a_revision_is_never_read_as_something_else(name: str) -> None:
 
 def test_an_unknown_revision_raises(history: Git) -> None:
     with pytest.raises(UnknownRevisionError):
-        commits(history, Revisions("main", exclude="nothing"))
+        rev_list(history, Revisions("main", exclude="nothing"))
 
 
 def test_count_and_any_commit(history: Git) -> None:
@@ -289,8 +289,8 @@ def test_no_walk_lists_only_the_commits_given_in_one_process(
     given = Revisions(["side~", "main~", "main~"], no_walk=True)
 
     # Newest first, each once, and none of their parents.
-    assert subjects(commits(history, given)) == ["second", "s1"]
-    assert subjects(commits(history, given, reverse=True)) == ["s1", "second"]
+    assert subjects(rev_list(history, given)) == ["second", "s1"]
+    assert subjects(rev_list(history, given, reverse=True)) == ["s1", "second"]
     assert count(history.read_only(), given) == 2
     assert [call[0] for call in git_calls] == ["rev-list"] * 3
 
@@ -298,7 +298,7 @@ def test_no_walk_lists_only_the_commits_given_in_one_process(
 def test_no_walk_still_filters_the_commits_given(history: Git) -> None:
     def found(**filters: Any) -> list[str]:
         tips = ["main", "main~", "side", "side~"]
-        return subjects(commits(history, Revisions(tips, no_walk=True, **filters)))
+        return subjects(rev_list(history, Revisions(tips, no_walk=True, **filters)))
 
     assert found(merges=True) == ["Merge branch 'side'"]
     assert found(merges=False) == ["s3", "second", "s1"]
@@ -347,13 +347,13 @@ def make_moves(git: Git) -> None:
     """From make_repo's first commit: `topic`, made there by Test, then moved by Mover to a
     commit on it, `moved`; `quiet`, with no reflog; `-x`, a branch whose name starts with "-";
     and, with a reflog each, a remote-tracking ref, origin/main, and a tag, t."""
-    moved = write_commit(git, "main^{tree}", ["main"], "moved\n")
-    update_refs(git, [RefUpdate("refs/heads/topic", "main")], message="made: here")
+    moved = commit_tree(git, "main^{tree}", ["main"], "moved\n")
+    update_ref(git, [RefUpdate("refs/heads/topic", "main")], message="made: here")
     mover = {"GIT_COMMITTER_NAME": "Mover", "GIT_COMMITTER_EMAIL": "m@e"}
     git.run("update-ref", "-m", "déplacé: on", "refs/heads/topic", moved, env=mover)
     git.run("-c", "core.logAllRefUpdates=false", "update-ref", "refs/heads/quiet", "main")
-    update_refs(git, [RefUpdate("refs/heads/-x", "main")], message="dash")
-    update_refs(git, [RefUpdate("refs/remotes/origin/main", "main")], message="fetched")
+    update_ref(git, [RefUpdate("refs/heads/-x", "main")], message="dash")
+    update_ref(git, [RefUpdate("refs/remotes/origin/main", "main")], message="fetched")
     always = ("-c", "core.logAllRefUpdates=always")  # git logs no tag's moves by default
     git.run(*always, "update-ref", "-m", "tagged", "refs/tags/t", "main")
 
@@ -366,7 +366,7 @@ def moves(repo_from: RepoFrom) -> Git:
 def test_reflogs_reads_many_refs_newest_first_with_one_process(
     moves: Git, git_calls: list[GitCall]
 ) -> None:
-    found = reflogs(moves.read_only(), "refs/heads/topic", "refs/heads/main", "refs/heads/quiet")
+    found = reflog(moves.read_only(), "refs/heads/topic", "refs/heads/main", "refs/heads/quiet")
 
     assert [call[0] for call in git_calls] == ["log"]
     first, moved = rev(moves, "main"), rev(moves, "topic")
@@ -384,7 +384,7 @@ def test_reflogs_reads_many_refs_newest_first_with_one_process(
 
 def test_reflogs_gives_each_ref_once_as_given(moves: Git) -> None:
     refs = ["refs/heads/topic", "HEAD", "refs/heads/topic", "refs/heads/-x"]
-    found = reflogs(moves, *refs, "refs/remotes/origin/main", "refs/tags/t")
+    found = reflog(moves, *refs, "refs/remotes/origin/main", "refs/tags/t")
 
     assert {ref: [entry.message for entry in entries] for ref, entries in found.items()} == {
         "refs/heads/topic": ["déplacé: on", "made: here"],
@@ -400,14 +400,14 @@ def test_reflogs_prints_no_signature_whatever_the_config(moves: Git) -> None:
     signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n"
     content = f"tree {tree}\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\n{signature}\ns\n"
     [signed] = hash_object(moves, [content.encode()], type="commit", write=True)
-    update_refs(moves, [RefUpdate("refs/heads/signed", signed)], message="signed")
+    update_ref(moves, [RefUpdate("refs/heads/signed", signed)], message="signed")
     moves.write_configs(
         ConfigSet("log.showSignature", "true"),
         # Which prints its usage, as gpg would its verdict, among the entries.
         ConfigSet("gpg.program", "git"),
     )
 
-    found = reflogs(moves, "refs/heads/signed")
+    found = reflog(moves, "refs/heads/signed")
 
     assert found == {
         "refs/heads/signed": [ReflogEntry(0, signed, "Test", "test@example.com", "signed")]
@@ -415,13 +415,13 @@ def test_reflogs_prints_no_signature_whatever_the_config(moves: Git) -> None:
 
 
 def test_reflogs_of_no_refs_starts_no_git(git_calls: list[GitCall]) -> None:
-    assert reflogs(FakeGit()) == {}
+    assert reflog(FakeGit()) == {}
     assert git_calls == []
 
 
 def test_reflogs_of_an_unknown_ref_raises(moves: Git) -> None:
     with pytest.raises(UnknownRevisionError):
-        reflogs(moves, "HEAD", "refs/heads/nothing")
+        reflog(moves, "HEAD", "refs/heads/nothing")
 
 
 # What git would print another ref's name for, in its selectors (a short name of what it
@@ -449,7 +449,7 @@ def test_reflogs_of_an_unknown_ref_raises(moves: Git) -> None:
 )
 def test_reflogs_refuses_what_isnt_a_full_ref_name(name: str) -> None:
     with pytest.raises(ValueError, match="not a full ref name"):
-        reflogs(FakeGit(), "HEAD", name)
+        reflog(FakeGit(), "HEAD", name)
 
 
 REFLOG = ["log", "--walk-reflogs"]
@@ -472,4 +472,4 @@ def test_reflogs_raises_for_output_git_doesnt_document(output: bytes) -> None:
     git.respond(REFLOG, output)
 
     with pytest.raises(GitError, match="log printed"):
-        reflogs(git, "HEAD")
+        reflog(git, "HEAD")

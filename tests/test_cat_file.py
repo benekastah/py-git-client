@@ -30,15 +30,15 @@ from git_client import (
     UnknownRevisionError,
     WrongTypeError,
     commit,
+    commit_tree,
     encode,
+    for_each_ref,
     hash_blob_at,
     hash_blobs,
     init,
-    refs,
     replace,
     tag,
-    update_refs,
-    write_commit,
+    update_ref,
 )
 from git_client import cat_file as cat_file_module
 from git_client.client import FATAL, object_header
@@ -172,8 +172,8 @@ def test_info_keeps_a_warning_that_quotes_a_name_with_a_line_break_whole(
 ) -> None:
     name = f"a{char}b"
     head = rev(repo, "HEAD")
-    update_refs(repo, [RefUpdate(f"refs/heads/{name}", head)])
-    update_refs(repo, [RefUpdate(f"refs/tags/{name}", head)])
+    update_ref(repo, [RefUpdate(f"refs/heads/{name}", head)])
+    update_ref(repo, [RefUpdate(f"refs/tags/{name}", head)])
 
     with CatFile(repo) as cat_file:
         info = cat_file.info(name)
@@ -187,7 +187,7 @@ def test_verify_keeps_a_reason_that_quotes_a_name_with_a_line_break_whole(
     repo: Git, char: str
 ) -> None:
     name = f"a{char}b"
-    update_refs(repo, [RefUpdate(f"refs/heads/{name}", rev(repo, "HEAD"))])
+    update_ref(repo, [RefUpdate(f"refs/heads/{name}", rev(repo, "HEAD"))])
 
     with CatFile(repo) as cat_file, pytest.raises(UnknownRevisionError) as raised:
         cat_file.verify(f"{name}@{{u}}")
@@ -510,7 +510,7 @@ def test_sees_refs_as_they_are_when_asked(repo: Git) -> None:
 
 def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
     head = rev(repo, "HEAD")
-    replacement = write_commit(repo, f"{head}^{{tree}}", [], "replacement\n")
+    replacement = commit_tree(repo, f"{head}^{{tree}}", [], "replacement\n")
     with CatFile(repo) as cat_file:
         before = cat_file.read(head)
         replace(repo, head, replacement)
@@ -644,7 +644,7 @@ def test_reading_an_object_that_isnt_there_fails(repo: Git) -> None:
 
 
 def test_a_corrupt_object_isnt_taken_for_a_missing_one(damaged_repo: Git) -> None:
-    commit = refs(damaged_repo, "refs/heads/main")["refs/heads/main"].object  # not read
+    commit = for_each_ref(damaged_repo, "refs/heads/main")["refs/heads/main"].object  # not read
     top = Path(damaged_repo.directory)
     blob = hash_blob_at(damaged_repo, "a", (top / "a").read_bytes())  # HEAD:a would read the commit
 

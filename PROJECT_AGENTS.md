@@ -23,37 +23,37 @@ the shape of the code or a rule here changes.
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: reads and writes that each take one git process, but `resolve`,
-  which takes one more after each name cat-file exits on, and `patch_ids`, which takes one `git
+  which takes one more after each name cat-file exits on, and `patch_id`, which takes one `git
   patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
-- `src/git_client/history.py`: `commits`, `count` and `any_commit`, a `git rev-list` each for
-  the commits a `Revisions` describes, parsed into `Commit`s; and `reflogs`, one `git log
+- `src/git_client/history.py`: `rev_list`, `count` and `any_commit`, a `git rev-list` each for
+  the commits a `Revisions` describes, parsed into `Commit`s; and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
 - `src/git_client/ancestry.py`: `is_ancestor`, `merge_bases`, `independent` and
   `fork_point`, each one `git merge-base`.
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
-  --stdin` for many diffs, after a CatFile resolves their names; and `tree_entries`, a `git
+  --stdin` for many diffs, after a CatFile resolves their names; and `ls_tree`, a `git
   ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
-  splitting at headers) are `patch_ids`' too: a change to them changes patch ids.
+  splitting at headers) are `patch_id`' too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
-- `src/git_client/merging.py`: `merge_trees`, many `git merge-tree --write-tree` in one
+- `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one
   process.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktrees`, the repository's (`git worktree list --porcelain -z`); what a worktree is
+  and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree is
   in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
   `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
-  headlines, which `no_operation_in_progress` raises for; `add_worktree`, `remove_worktree`,
-  `prune_worktrees` and `worktree_lock`, `git worktree`'s writes.
-- `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
-- `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
-  `remotes`; `remote_add` and `remote_set_head`.
+  headlines, which `no_operation_in_progress` raises for; `worktree_add`, `worktree_remove`,
+  `worktree_prune` and `worktree_lock`, `git worktree`'s writes.
+- `src/git_client/hooks.py`: `hook_run` (`git hook run`) and `stripspace` (`git stripspace`).
+- `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `ls_remote` and
+  `remote`; `remote_add` and `remote_set_head`.
 - `src/git_client/repository.py`: `init` and `clone`, one git each.
 - `src/git_client/tags.py`: `tag`, one `git tag` each.
-- `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
-  `write_commit` (`git commit-tree`, one process each); `replace`, and `replace_delete` (one
+- `src/git_client/objects.py`: `mktree` (one `git mktree --batch` for many trees) and
+  `commit_tree` (`git commit-tree`, one process each); `replace`, and `replace_delete` (one
   `git replace -d` for many); and `hash_object` (`git hash-object`).
 - `src/git_client/stash.py`: `stash_push`, `stash_pop` and `stash_create`, a `git stash`
   subcommand each.
@@ -67,7 +67,7 @@ the shape of the code or a rule here changes.
   `read_tree`, `write_tree` and `ls_files`.
 - `src/git_client/branches.py`: `Git`'s typed branch writes, each one `git branch`
   (`delete_branches`, `create_branch`, `rename_branch`, `set_upstream`), `symbolic_ref`
-  (`git symbolic-ref`), and `valid_branch_name`, a `git check-ref-format --branch`.
+  (`git symbolic-ref`), and `check_ref_format`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,

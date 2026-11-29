@@ -27,12 +27,12 @@ from git_client import (
     Timeout,
     add,
     commit,
-    commits,
-    config,
+    config_list,
     find_git,
     init,
     remote_add,
     resolve,
+    rev_list,
     status,
 )
 from git_client import clone as clone_repo
@@ -42,7 +42,7 @@ pytest_plugins = ["pytester"]
 
 
 def test_git_sees_the_tests_config_not_the_users(repo: Git, git_config: Path) -> None:
-    assert config(repo)["user.name"] == ["Test"]
+    assert config_list(repo)["user.name"] == ["Test"]
     assert git_config.is_file()
 
 
@@ -71,7 +71,7 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
 
         import pytest
 
-        from git_client import Git, GitError, Revisions, commits
+        from git_client import Git, GitError, Revisions, rev_list
 
 
         def test_inside(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
             assert not (tmp_path / ".git" / "reftable").exists()
             # An editor that leaves the message as it is.
             git.run("commit", "--quiet", "--allow-empty", "--edit", "-m", "first")
-            [first] = commits(git, Revisions("HEAD"))
+            [first] = rev_list(git, Revisions("HEAD"))
             assert (first.author.name, first.committer.name) == ("Test", "Test")
             git.run("rebase", "--quiet", "--interactive", "HEAD")
             # No network, and no asking for a password.
@@ -195,7 +195,7 @@ def test_each_test_has_a_config_of_its_own_with_the_projects_entries(
         """
         from pathlib import Path
 
-        from git_client import Git, config
+        from git_client import Git, config_list
 
 
         def test_first(tmp_path: Path) -> None:
@@ -204,7 +204,7 @@ def test_each_test_has_a_config_of_its_own_with_the_projects_entries(
 
         def test_second(tmp_path: Path) -> None:
             Git(tmp_path).run("init", "--quiet")
-            entries = config(Git(tmp_path))
+            entries = config_list(Git(tmp_path))
             assert "leak.x" not in entries
             assert entries["commit.gpgsign"] == ["false"]
             assert entries["user.name"] == ["Test"]
@@ -307,7 +307,7 @@ def test_templates_build_under_the_sessions_config(
     repo_templates.build("under-session-config", make)
 
     copy = repo_templates.copy("under-session-config", tmp_path / "copy") / "repo"
-    assert commits(Git(copy), Revisions("HEAD"), max_count=1)[0].author.name == "Test"
+    assert rev_list(Git(copy), Revisions("HEAD"), max_count=1)[0].author.name == "Test"
 
 
 def test_git_calls_records_each_git_process_and_lets_it_run(
@@ -437,12 +437,14 @@ def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
     pushed(Git(first / "clone"), "origin", [PushUpdate("refs/heads/main", "HEAD")])
 
     assert (
-        commits(Git(first / "origin.git"), Revisions("main"), max_count=1)[0].subject
+        rev_list(Git(first / "origin.git"), Revisions("main"), max_count=1)[0].subject
         == "only in first"
     )
-    assert commits(Git(second / "origin.git"), Revisions("main"), max_count=1)[0].subject == "first"
     assert (
-        commits(
+        rev_list(Git(second / "origin.git"), Revisions("main"), max_count=1)[0].subject == "first"
+    )
+    assert (
+        rev_list(
             Git(repo_templates.root / "origin-and-clone" / "origin.git"),
             Revisions("HEAD"),
             max_count=1,
@@ -524,7 +526,7 @@ def test_repoints_every_url_of_a_repository_however_deep(
     copy = repo_templates.copy("nested", tmp_path / "copy")
 
     work = Git(copy / "deep" / "down" / "work")
-    urls = [url for url in config(work)["remote.origin.url"] if url is not None]
+    urls = [url for url in config_list(work)["remote.origin.url"] if url is not None]
 
     assert [Path(url) for url in urls] == [copy / "up #1.git", copy / "up #1.git"]
     assert config_value(work, "remote.elsewhere.url") == "https://example.org/x.git"

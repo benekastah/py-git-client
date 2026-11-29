@@ -35,7 +35,7 @@ def _tree_input(entries: Sequence[TreeEntry]) -> bytes:
     return b"".join(line + b"\0" for line in lines) + b"\0"
 
 
-def write_trees(
+def mktree(
     git: Git,
     trees: Sequence[Sequence[TreeEntry]],
     *,
@@ -103,7 +103,7 @@ def _identity(role: str, who: Signature) -> dict[str, str]:
     return {f"GIT_{role}_NAME": who.name, f"GIT_{role}_EMAIL": who.email, f"GIT_{role}_DATE": date}
 
 
-def write_commit(
+def commit_tree(
     git: Git,
     tree: str,
     parents: Sequence[str],
@@ -129,7 +129,7 @@ def write_commit(
     `author` and `committer` default to git's own (user.name, GIT_AUTHOR_NAME and the like,
     and now); one given is git's for this commit alone (its variables are set for this
     process, not the client's), whole, whatever the environment says. Its date is its
-    `raw_date` if it has one that `date` still describes (as `commits` gives it), so a commit
+    `raw_date` if it has one that `date` still describes (as `rev_list` gives it), so a commit
     read and written again keeps a date a datetime can't hold (e.g. past the year 9999);
     else its `date`, stored to the second, in its own time zone. git writes no zone it can't
     read back as hours and minutes: "-0000", which it reads as "+0000", stays "+0000", and
@@ -141,7 +141,7 @@ def write_commit(
     `sign` signs it as git's `-S` does (True: with the default key, user.signingKey; or a key
     given), through the program git's config names (gpg.format, gpg.program and the like).
     commit-tree doesn't read commit.gpgSign: a tool that follows it reads it (see
-    `config_values`) and passes `sign=True`.
+    `config_get`) and passes `sign=True`.
 
     Runs no hook, and changes no index or ref. Raises ValueError for a tree that starts with
     "-" (git would read an option), an identity with no date (None, and no `raw_date` that

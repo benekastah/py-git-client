@@ -11,7 +11,6 @@ from git_client import (
     GitCache,
     NotARepositoryError,
     ReadOnlyGit,
-    add_worktree,
     clone,
     commit,
     git_common_dir,
@@ -20,6 +19,7 @@ from git_client import (
     git_paths_and_head,
     init,
     submodule_add,
+    worktree_add,
 )
 from git_client.testing import GitCall
 
@@ -60,7 +60,7 @@ def test_a_subdirectory_of_a_checkout(repo: Git) -> None:
 
 
 def test_a_linked_worktree_has_its_own_and_the_main_ones(repo: Git, tmp_path: Path) -> None:
-    add_worktree(repo, str(tmp_path / "linked"), "HEAD")
+    worktree_add(repo, str(tmp_path / "linked"), "HEAD")
     linked = Git(tmp_path / "linked")
 
     assert_as_git_says(linked)
@@ -68,7 +68,7 @@ def test_a_linked_worktree_has_its_own_and_the_main_ones(repo: Git, tmp_path: Pa
 
 
 def test_a_read_only_client_runs_the_command_itself(repo: Git, tmp_path: Path) -> None:
-    add_worktree(repo, str(tmp_path / "linked"), "HEAD")
+    worktree_add(repo, str(tmp_path / "linked"), "HEAD")
 
     assert_as_git_says(ReadOnlyGit(tmp_path / "linked"))
 
@@ -181,7 +181,7 @@ def test_a_git_directory_whose_path_holds_a_newline(
 def test_a_client_asks_again_once_it_points_elsewhere(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    add_worktree(repo, str(tmp_path / "linked"), "HEAD")
+    worktree_add(repo, str(tmp_path / "linked"), "HEAD")
     git = Git(repo.directory, cache=GitCache())
     main = git_dir(git)
     git_calls.clear()

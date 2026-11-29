@@ -55,7 +55,7 @@ _SAYS_OF_THE_PAIR = re.compile(
 
 @dataclass(frozen=True)
 class Merge:
-    """A merge for `merge_trees`, by full object ids: theirs into ours, as `git merge-tree
+    """A merge for `merge_tree`, by full object ids: theirs into ours, as `git merge-tree
     --write-tree [--merge-base=<base>] <ours> <theirs>` merges them. With no `base`, git finds
     their merge base, as for a pair (ours, theirs). With one, git takes it as their only merge
     base: a cherry-pick of commit C onto ours is `Merge(ours, C, base=<C's parent>)`. From git
@@ -68,7 +68,7 @@ class Merge:
 
 @dataclass(frozen=True)
 class MergeResult:
-    """What `merge_trees` gives for one pair, as `git merge-tree --write-tree` gives it.
+    """What `merge_tree` gives for one pair, as `git merge-tree --write-tree` gives it.
     `clean`: whether the merge had no conflicts (True or False), or None if git couldn't merge
     the pair at all, in which case `error` says why. `tree`: the id of the merged tree (None
     if git couldn't merge), with conflict markers in conflicted files, which name the commits
@@ -84,7 +84,7 @@ class MergeResult:
     error: GitError | None = None
 
 
-def merge_trees(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeResult]:
+def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeResult]:
     """Merge each pair of commits (ours, theirs), given by their full object ids, as `git
     merge-tree --write-tree <ours> <theirs>` does, or each Merge (which can give a merge base),
     and give a MergeResult for each, in order, with one `git merge-tree --stdin` for them all,

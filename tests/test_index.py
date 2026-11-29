@@ -25,10 +25,10 @@ from git_client import (
     commit,
     git_paths,
     init,
+    ls_tree,
     snapshot_tree,
     stash_create,
     status,
-    tree_entries,
     write_tree,
 )
 from git_client.client import CLIENT_TIMEOUT, Arg
@@ -47,7 +47,7 @@ def _files(git: Git, tree: str) -> dict[str, str]:
     """Each file of `tree`, by path, with its content."""
     return {
         entry.path: git.run("cat-file", "blob", entry.id)
-        for entry in tree_entries(git, tree, recursive=True)
+        for entry in ls_tree(git, tree, recursive=True)
         if entry.type == "blob"
     }
 
@@ -116,7 +116,7 @@ def test_nothing_changed_is_heads_tree(repo: Git) -> None:
 )
 def test_a_mode_change(repo: Git) -> None:
     (Path(repo.directory) / "a").chmod(0o755)
-    modes = {e.path: e.mode for e in tree_entries(repo, snapshot_tree(repo), recursive=True)}
+    modes = {e.path: e.mode for e in ls_tree(repo, snapshot_tree(repo), recursive=True)}
     assert modes == {"a": "100755"}
 
 

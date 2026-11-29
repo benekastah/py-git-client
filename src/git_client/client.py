@@ -140,7 +140,7 @@ _NOT_A_BYTE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
 
 
 def printable(text: str) -> str:
-    """Text from decode (as `run`, `config` and `refs` give it) with each byte that isn't
+    """Text from decode (as `run`, `config_list` and `for_each_ref` give it) with each byte that isn't
     UTF-8 replaced by U+FFFD, and any other surrogate too (`\\ud800`), as a tool that stores
     or shows text needs: decode keeps such bytes as surrogates, which can't be written as
     UTF-8 (to a file, a web page, JSON). Only for what's shown or stored: what printable
@@ -491,7 +491,7 @@ def read_process(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one of the library's reads, a command it fixes, through `git`: the way every typed
-    read (e.g. `refs`, `config`, `resolve`) starts a process. A Git's goes through its own
+    read (e.g. `for_each_ref`, `config_list`, `resolve`) starts a process. A Git's goes through its own
     `process`, which a subclass may override; a ReadOnlyGit offers no such method. `env` is
     added to the client's environment, as Git.process adds it."""
     return git._process(  # pyright: ignore[reportPrivateUsage]
@@ -813,11 +813,11 @@ def local_object(
 class ReadOnlyGit:
     """Reads a repository with git in `directory`, as `git -C <directory>` does, offering the
     library's reads alone, each a command the library fixes: `var`, `prefix`, `cdup` and
-    `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `refs`, `config`,
-    `config_values`, `color_enabled`, `git_paths`, `git_paths_and_head`, `git_dir`,
-    `git_common_dir`, `toplevel`, `commits`, `count`, `any_commit`, `reflogs`, `is_ancestor`,
-    `merge_bases`, `independent`, `fork_point`, `changed_paths`, `line_changes`, `patch_ids`,
-    `tree_entries`, `status`, `worktrees`, `repository_state`, `operations_in_progress`,
+    `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `for_each_ref`, `config_list`,
+    `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`,
+    `git_common_dir`, `toplevel`, `rev_list`, `count`, `any_commit`, `reflog`, `is_ancestor`,
+    `merge_bases`, `independent`, `fork_point`, `changed_paths`, `line_changes`, `patch_id`,
+    `ls_tree`, `status`, `worktree_list`, `repository_state`, `operations_in_progress`,
     `no_operation_in_progress`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),
     so a tool that only reads can show that it does by making one: what it doesn't offer, it
@@ -849,7 +849,7 @@ class ReadOnlyGit:
     given, is the repository's, which `object_id_length()` then returns without starting git:
     for a tool that knows it some other way than asking git. It's trusted, not checked (that
     would start the process it saves): a wrong one makes what reads ids by it (e.g.
-    `patch_ids`) fail.
+    `patch_id`) fail.
 
     Give `cache` a GitCache to reuse repository locations and object formats across calls.
     A Git and its `read_only()` view share that cache. It keeps answers until cleared
@@ -1044,7 +1044,7 @@ class Git(ReadOnlyGit):
     `process` and `popen`) and writes, and without the variables and `-c` a ReadOnlyGit gives
     git. How it finds git, and stops one past its timeout, is ReadOnlyGit's (see there).
 
-    Every process it starts, its reads' too (`resolve`, `refs`, `config`, `CatFile`, ...),
+    Every process it starts, its reads' too (`resolve`, `for_each_ref`, `config_list`, `CatFile`, ...),
     starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
     each) sees them all; but not those of the ReadOnlyGit its `read_only()` gives, a client of
     its own."""

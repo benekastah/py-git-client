@@ -17,14 +17,14 @@ from git_client import (
     Revisions,
     add,
     commit,
-    commits,
     create_branch,
+    for_each_ref,
     init,
-    refs,
     resolve,
+    rev_list,
     switch,
     tag,
-    worktrees,
+    worktree_list,
 )
 from git_client import clone as clone_repo
 from git_client.testing import RepoTemplates
@@ -395,8 +395,7 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
         'version = "0.0.1"', 'version = "0.0.2"'
     )
     assert blob_text(origin, f"{start}:uv.lock") == 'version = "0.0.2"\n'
-
-    assert commits(origin, Revisions(start), max_count=1)[0].subject == (
+    assert rev_list(origin, Revisions(start), max_count=1)[0].subject == (
         "Start version 0.0.2, after releasing 0.0.1"
     )
     [(branch, title, body)] = github.prs
@@ -404,13 +403,13 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     assert body.startswith("Opened by `python3 dev.py release 0.0.1`")
     clone = Git(repos / "clone")
     assert not github.locked[0].exists()
-    assert len(worktrees(clone)) == 1
+    assert len(worktree_list(clone)) == 1
     assert resolve(clone, "refs/heads/start-0.0.2") == [None]
 
 
 def tag_names(git: Git) -> str:
     """The repository's tags' names, a line each, sorted, as `git tag` lists them."""
-    return "\n".join(name.removeprefix("refs/tags/") for name in refs(git, "refs/tags/"))
+    return "\n".join(name.removeprefix("refs/tags/") for name in for_each_ref(git, "refs/tags/"))
 
 
 def test_release_refuses_another_version(repos: Path, github: FakeGitHub) -> None:
@@ -517,7 +516,7 @@ def test_release_says_how_to_finish_when_the_next_version_fails(
         dev_project.publish(repos / "clone", "0.0.1")
     assert "gh release create" not in str(e.value)  # published already
     assert object_type(Git(repos / "origin.git"), "v0.0.1") == "tag"
-    assert len(worktrees(Git(repos / "clone"))) == 1
+    assert len(worktree_list(Git(repos / "clone"))) == 1
 
 
 def test_release_command_names_a_missing_tool(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -569,7 +568,7 @@ def test_release_says_how_to_finish_when_interrupted_after_the_tag(
     with pytest.raises(KeyboardInterrupt):
         dev_project.publish(repos / "clone", "0.0.1")
     assert re.search(r"(?s)pushed v0\.0\.1.*by hand", capsys.readouterr().err)
-    assert len(worktrees(Git(repos / "clone"))) == 1
+    assert len(worktree_list(Git(repos / "clone"))) == 1
 
 
 def test_release_drops_the_tag_it_couldnt_push(repos: Path, github: FakeGitHub) -> None:

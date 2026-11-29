@@ -12,16 +12,16 @@ from git_client import (
     Revisions,
     UnknownRevisionError,
     WrongTypeError,
-    commits,
+    commit_tree,
     encode,
     fork_point,
     hash_blobs,
     independent,
     is_ancestor,
     merge_bases,
+    rev_list,
     tag,
-    update_refs,
-    write_commit,
+    update_ref,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -46,11 +46,11 @@ def make_graph(git: Git) -> None:
         ("u2", ["main"]),
     ]:
         ids = [commits.get(parent, parent) for parent in parents]
-        commits[name] = write_commit(git, "main^{tree}", ids, f"{name}\n")
+        commits[name] = commit_tree(git, "main^{tree}", ids, f"{name}\n")
     refs = {"a": "a2", "b": "b1", "p": "p", "q": "q", "o": "o", "up": "u1", "topic": "t1"}
     for ref, commit in refs.items():
-        update_refs(git, [RefUpdate(f"refs/heads/{ref}", commits[commit])])
-    update_refs(git, [RefUpdate("refs/heads/up", commits["u2"])])
+        update_ref(git, [RefUpdate(f"refs/heads/{ref}", commits[commit])])
+    update_ref(git, [RefUpdate("refs/heads/up", commits["u2"])])
 
 
 @pytest.fixture
@@ -60,7 +60,7 @@ def graph(repo_from: RepoFrom) -> Git:
 
 def message(git: Git, name: str) -> str:
     """The subject of the commit `name` names."""
-    return commits(git, Revisions(name), max_count=1)[0].subject
+    return rev_list(git, Revisions(name), max_count=1)[0].subject
 
 
 def test_is_ancestor_asks_one_merge_base_per_pair(graph: Git, git_calls: list[GitCall]) -> None:
@@ -74,7 +74,7 @@ def test_is_ancestor_asks_one_merge_base_per_pair(graph: Git, git_calls: list[Gi
 
 
 def messages(git: Git, commits: list[str]) -> list[str]:
-    """The subjects of `commits`, sorted."""
+    """The subjects of `rev_list`, sorted."""
     return sorted(message(git, commit) for commit in commits)
 
 
@@ -171,7 +171,7 @@ def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git
 
 
 def test_a_name_starting_with_a_dash_is_a_revision(graph: Git) -> None:
-    update_refs(graph, [RefUpdate("refs/heads/-x", "a")])
+    update_ref(graph, [RefUpdate("refs/heads/-x", "a")])
 
     assert is_ancestor(graph, "main", "-x")
     assert messages(graph, merge_bases(graph, "-x", "b")) == ["first"]

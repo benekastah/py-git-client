@@ -15,14 +15,14 @@ from git_client import (
     RefUpdate,
     clone,
     commit,
+    commit_tree,
     create_branch,
     fetch,
+    for_each_ref,
     init,
     push,
-    refs,
     remote_add,
-    update_refs,
-    write_commit,
+    update_ref,
 )
 from git_client.pushing import _destinations  # pyright: ignore[reportPrivateUsage]
 from git_client.testing import FakeGit, GitCall
@@ -38,7 +38,7 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
     for destination in (first, second):
         clone(repo, ".", str(destination), bare=True)
         repo.write_configs(ConfigAdd("remote.mirrors.pushurl", str(destination)))
-    update_refs(Git(second), [RefUpdate("refs/heads/main", earlier, old)])
+    update_ref(Git(second), [RefUpdate("refs/heads/main", earlier, old)])
     commit(repo, "publish", allow_empty=True, quiet=True)
     published = rev(repo, "HEAD")
 
@@ -300,10 +300,10 @@ def diverge(repo: Git, destination: Path, *branches: str) -> None:
     other = Git(destination)
     tree = rev(other, "main^{tree}")
     for branch in branches:
-        commit = write_commit(other, tree, [branch], "theirs\n")
-        update_refs(other, [RefUpdate(f"refs/heads/{branch}", commit)])
-        ours = write_commit(repo, tree, [branch], "ours\n")
-        update_refs(repo, [RefUpdate(f"refs/heads/{branch}", ours)])
+        commit = commit_tree(other, tree, [branch], "theirs\n")
+        update_ref(other, [RefUpdate(f"refs/heads/{branch}", commit)])
+        ours = commit_tree(repo, tree, [branch], "ours\n")
+        update_ref(repo, [RefUpdate(f"refs/heads/{branch}", ours)])
 
 
 def test_push_updates_many_refs_in_one_process(
@@ -377,7 +377,7 @@ def test_atomic_push_updates_nothing_when_git_rejects_one(
 ) -> None:
     destination = tmp_path / "remote"
     diverge(repo, destination, "forced", "kept")
-    before = refs(Git(destination))
+    before = for_each_ref(Git(destination))
     git_calls.clear()
 
     result = push(
@@ -394,7 +394,7 @@ def test_atomic_push_updates_nothing_when_git_rejects_one(
     assert result.returncode == 1
     (reported,) = result.destinations
     assert {ref.status for ref in reported.refs} == {PushStatus.REJECTED}
-    assert refs(Git(destination)) == before
+    assert for_each_ref(Git(destination)) == before
 
 
 def test_push_skips_the_pre_push_hook_only_if_asked(repo: Git, tmp_path: Path) -> None:

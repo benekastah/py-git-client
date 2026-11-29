@@ -30,8 +30,7 @@ from git_client import (
     am,
     cherry_pick,
     commit,
-    commits,
-    config_values,
+    config_get,
     continue_,
     count,
     create_branch,
@@ -46,6 +45,7 @@ from git_client import (
     reset,
     resolve,
     restore,
+    rev_list,
     revert,
     sequence,
     skip,
@@ -141,7 +141,7 @@ def test_switch_track_sets_the_new_branchs_upstream(
 
     switch(repo, "new", create=True, start_point="c", track=track)
 
-    assert (config_values(repo, "branch.new.merge")["branch.new.merge"] or "") == upstream
+    assert (config_get(repo, "branch.new.merge")["branch.new.merge"] or "") == upstream
 
 
 def test_switch_reads_a_name_like_an_option_as_a_name(repo: Git) -> None:
@@ -277,7 +277,7 @@ def test_merge_never_opens_an_editor_unless_asked(repo: Git, tmp_path: Path) -> 
 
     merge(repo, "c", env={"GIT_EDITOR": editor, "GIT_MERGE_AUTOEDIT": "yes"})
     assert not edited.exists()
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "Merge branch 'c'"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "Merge branch 'c'"
 
     reset(repo, "HEAD^", mode="hard", quiet=True)
     merge(
@@ -377,7 +377,7 @@ def test_cherry_pick_allow_empty_keeps_an_empty_commit(repo: Git) -> None:
     assert rev(repo, "HEAD") == rev(repo, "main")
 
     cherry_pick(repo, empty, allow_empty=True)
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "empty"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "empty"
 
 
 @pytest.mark.parametrize("git_stacks", [False, True])  # its `cherry-pick -x --allow-empty`
@@ -448,7 +448,7 @@ def test_abort_with_nothing_to_abort_raises(repo: Git) -> None:
 
 
 def _subjects(git: Git, count: int) -> list[str]:
-    return [found.subject for found in commits(git, Revisions("HEAD"), max_count=count)]
+    return [found.subject for found in rev_list(git, Revisions("HEAD"), max_count=count)]
 
 
 def _resolve_a(git: Git) -> None:
@@ -485,7 +485,7 @@ def test_continue_commits_a_merge_once_resolved(repo: Git) -> None:
 
     continue_(repo, "merge")
 
-    [merged] = commits(repo, Revisions("HEAD"), max_count=1)
+    [merged] = rev_list(repo, Revisions("HEAD"), max_count=1)
     assert len(merged.parents) == 2
 
 
@@ -636,7 +636,7 @@ def test_revert_makes_the_reverting_commit_without_an_editor(repo: Git, tmp_path
     revert(repo, "HEAD", env={"GIT_EDITOR": editor})
 
     assert not edited.exists()
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == 'Revert "m"'
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == 'Revert "m"'
     assert text(repo, "a") == "a\n"
 
     revert(
@@ -681,7 +681,7 @@ def test_commit_of_nothing_raises_unless_empty_allowed(repo: Git) -> None:
     assert "nothing to commit" in raised.value.stdout
 
     commit(repo, "empty", allow_empty=True)
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "empty"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "empty"
 
 
 def test_commit_amend_keeps_or_replaces_the_message(repo: Git) -> None:
@@ -689,11 +689,11 @@ def test_commit_amend_keeps_or_replaces_the_message(repo: Git) -> None:
     add(repo, ["a"])
 
     commit(repo, amend=True, env={"GIT_EDITOR": "false"})  # which would fail it
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
     assert rev(repo, "HEAD^") == rev(repo, "main@{1}^")
 
     commit(repo, "reworded", amend=True)
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "reworded"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "reworded"
 
 
 def test_commit_needs_a_message_unless_amending(repo: Git) -> None:
@@ -707,15 +707,15 @@ def test_commit_refused_by_a_hook_is_an_error_unless_no_verify(repo: Git, name: 
 
     with pytest.raises(GitError):
         commit(repo, "hooked", allow_empty=True)
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
 
     commit(repo, "hooked", allow_empty=True, no_verify=True)
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "hooked"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "hooked"
 
 
 def test_commit_message_like_an_option_is_the_message(repo: Git) -> None:
     commit(repo, "--amend", allow_empty=True)
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "--amend"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "--amend"
 
 
 def test_commit_on_an_unborn_branch(repo: Git) -> None:
@@ -849,12 +849,12 @@ def chained(repo_from: RepoFrom) -> Git:
 
 def last_subjects(git: Git, count: int) -> str:
     """The subjects of HEAD's last `count` commits, a line each, newest first."""
-    return "\n".join(commit.subject for commit in commits(git, Revisions("HEAD"), max_count=count))
+    return "\n".join(commit.subject for commit in rev_list(git, Revisions("HEAD"), max_count=count))
 
 
 def last_message(git: Git) -> str:
     """HEAD's commit message, without the newlines it ends in."""
-    message = commits(git, Revisions("HEAD"), max_count=1, messages=True)[0].message
+    message = rev_list(git, Revisions("HEAD"), max_count=1, messages=True)[0].message
     assert message is not None  # asked for
     return message.rstrip("\n")
 
@@ -866,7 +866,7 @@ def last_body(git: Git) -> str:
 
 
 def subjects(git: Git, revision: str) -> str:
-    return "\n".join(commit.subject for commit in commits(git, Revisions(revision)))
+    return "\n".join(commit.subject for commit in rev_list(git, Revisions(revision)))
 
 
 def rebasing(git: Git) -> bool:
@@ -966,7 +966,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
 
 
 def test_rebase_root_stops_at_the_root(chained: Git) -> None:
-    [root] = [found.id for found in commits(chained, Revisions("HEAD")) if not found.parents]
+    [root] = [found.id for found in rev_list(chained, Revisions("HEAD")) if not found.parents]
 
     rebase(chained, root=True, stop_at=[root])
 

@@ -28,7 +28,7 @@ class HookResult:
     stderr: str
 
 
-def run_hook(
+def hook_run(
     git: Git,
     name: str,
     *args: Arg,

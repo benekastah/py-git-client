@@ -15,7 +15,7 @@ from git_client import (
     NotStartedError,
     PerformanceRecorder,
     ReadOnlyGit,
-    config,
+    config_list,
     git_paths,
     resolve,
 )
@@ -29,13 +29,13 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
     git.write_configs(ConfigSet("test.value", "value"))
     assert reader.prefix() == ""
     assert reader.cdup() == ""
-    assert config(git=reader)["test.value"] == ["value"]
+    assert config_list(git=reader)["test.value"] == ["value"]
 
     assert [(event.kind, event.name) for event in recorder.events] == [
         ("process", "git"),
         ("read", "ReadOnlyGit.prefix"),
         ("process", "git"),
-        ("read", "config"),
+        ("read", "config_list"),
         ("process", "git"),
     ]
     for event in recorder.events:
@@ -112,7 +112,7 @@ def test_fake_does_not_record_backend_work() -> None:
     recorder = PerformanceRecorder()
     fake = FakeGit(performance=recorder)
     fake.respond(["config"], stdout=b"test.value\nvalue\x00")
-    assert config(fake.read_only()) == {"test.value": ["value"]}
+    assert config_list(fake.read_only()) == {"test.value": ["value"]}
     assert recorder.events == ()
 
 

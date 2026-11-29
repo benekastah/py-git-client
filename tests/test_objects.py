@@ -14,14 +14,14 @@ from git_client import (
     TreeEntry,
     UnknownRevisionError,
     WrongTypeError,
-    commits,
+    commit_tree,
     encode,
     hash_blobs,
     hash_object,
+    ls_tree,
+    mktree,
     resolve,
-    tree_entries,
-    write_commit,
-    write_trees,
+    rev_list,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -36,7 +36,7 @@ def blob(git: Git, content: bytes) -> str:
 
 def test_write_trees_writes_every_tree_with_one_mktree(repo: Git, git_calls: list[GitCall]) -> None:
     x, y = blob(repo, b"x\n"), blob(repo, b"y\n")
-    [inner] = write_trees(repo, [[TreeEntry("100755", "blob", y, "tool")]])
+    [inner] = mktree(repo, [[TreeEntry("100755", "blob", y, "tool")]])
     git_calls.clear()
 
     trees = [
@@ -45,23 +45,23 @@ def test_write_trees_writes_every_tree_with_one_mktree(repo: Git, git_calls: lis
         [],
         [TreeEntry("120000", "blob", x, "link"), TreeEntry("160000", "commit", MISSING, "sub")],
     ]
-    first, empty, last = write_trees(repo, trees)
+    first, empty, last = mktree(repo, trees)
 
     assert [call[call.index("mktree") :] for call in git_calls] == [["mktree", "-z", "--batch"]]
-    assert tree_entries(repo, first) == sorted(trees[0], key=lambda e: e.path)
+    assert ls_tree(repo, first) == sorted(trees[0], key=lambda e: e.path)
     assert empty == EMPTY_TREE
-    assert tree_entries(repo, last) == trees[2]
-    assert tree_entries(repo, first, recursive=True)[0] == TreeEntry("100755", "blob", y, "d/tool")
+    assert ls_tree(repo, last) == trees[2]
+    assert ls_tree(repo, first, recursive=True)[0] == TreeEntry("100755", "blob", y, "d/tool")
 
 
 def test_write_trees_of_nothing_starts_no_git(repo: Git, git_calls: list[GitCall]) -> None:
-    assert write_trees(repo, []) == []
+    assert mktree(repo, []) == []
     assert git_calls == []
 
 
 def test_write_trees_writes_an_empty_tree_last(repo: Git) -> None:
     x = blob(repo, b"x\n")
-    assert write_trees(repo, [[TreeEntry("100644", "blob", x, "a")], []])[1] == EMPTY_TREE
+    assert mktree(repo, [[TreeEntry("100644", "blob", x, "a")], []])[1] == EMPTY_TREE
 
 
 @pytest.mark.parametrize(
@@ -78,26 +78,26 @@ def test_write_trees_refuses_what_mktree_would_read_otherwise(
     repo: Git, git_calls: list[GitCall], entry: TreeEntry, says: str
 ) -> None:
     with pytest.raises(ValueError, match=says):
-        write_trees(repo, [[entry]])
+        mktree(repo, [[entry]])
     assert git_calls == []
 
 
 def test_write_trees_raises_what_git_refuses(repo: Git) -> None:
     x = blob(repo, b"x\n")
     with pytest.raises(GitError, match="contains slash"):
-        write_trees(repo, [[TreeEntry("100644", "blob", x, "a/b")]])
+        mktree(repo, [[TreeEntry("100644", "blob", x, "a/b")]])
     with pytest.raises(GitError, match="doesn't match mode type"):
-        write_trees(repo, [[TreeEntry("040000", "blob", x, "a")]])
+        mktree(repo, [[TreeEntry("040000", "blob", x, "a")]])
     with pytest.raises(GitError, match="is unavailable"):
-        write_trees(
+        mktree(
             repo,
             [[TreeEntry("100644", "blob", x, "ok")], [TreeEntry("100644", "blob", MISSING, "a")]],
         )
 
 
 def test_write_trees_takes_missing_objects_when_asked(repo: Git) -> None:
-    [tree] = write_trees(repo, [[TreeEntry("100644", "blob", MISSING, "a")]], missing=True)
-    assert tree_entries(repo, tree) == [TreeEntry("100644", "blob", MISSING, "a")]
+    [tree] = mktree(repo, [[TreeEntry("100644", "blob", MISSING, "a")]], missing=True)
+    assert ls_tree(repo, tree) == [TreeEntry("100644", "blob", MISSING, "a")]
 
 
 @pytest.mark.parametrize("stdout", [b"", f"{EMPTY_TREE}\n{EMPTY_TREE}\n".encode(), b"not an id\n"])
@@ -105,7 +105,7 @@ def test_write_trees_raises_for_output_mktree_doesnt_document(stdout: bytes) -> 
     git = FakeGit()
     git.respond(["mktree"], stdout)
     with pytest.raises(GitError, match="mktree printed"):
-        write_trees(git, [[TreeEntry("100644", "blob", MISSING, "a")]])
+        mktree(git, [[TreeEntry("100644", "blob", MISSING, "a")]])
 
 
 AUTHOR = Signature(
@@ -130,7 +130,7 @@ def headers(git: Git, commit: str) -> tuple[list[str], bytes]:
 
 def test_write_commit_writes_a_root_commit_with_identities_and_message_as_given(repo: Git) -> None:
     message = b"Subject\n\n  kept as it is, without a newline at its end  "
-    commit = write_commit(repo, EMPTY_TREE, [], message, author=AUTHOR, committer=COMMITTER)
+    commit = commit_tree(repo, EMPTY_TREE, [], message, author=AUTHOR, committer=COMMITTER)
 
     lines, stored = headers(repo, commit)
     assert lines == [
@@ -144,8 +144,8 @@ def test_write_commit_writes_a_root_commit_with_identities_and_message_as_given(
 def test_write_commit_gives_parents_in_order(repo: Git) -> None:
     first = resolve(repo, "HEAD")[0]
     assert first is not None
-    second = write_commit(repo, EMPTY_TREE, [first], "second")
-    merge = write_commit(repo, "HEAD^{tree}", [second, first], "merge\n")
+    second = commit_tree(repo, EMPTY_TREE, [first], "second")
+    merge = commit_tree(repo, "HEAD^{tree}", [second, first], "merge\n")
 
     lines, stored = headers(repo, merge)
     assert lines[1:3] == [f"parent {second}", f"parent {first}"]
@@ -160,8 +160,8 @@ def test_write_commit_takes_identities_from_one_call_alone(
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Env Author")
     monkeypatch.setenv("GIT_AUTHOR_DATE", "@1000000000 +0000")
     monkeypatch.setenv("GIT_COMMITTER_EMAIL", "env@example.com")
-    given = write_commit(repo, EMPTY_TREE, [], "m", author=AUTHOR)
-    default = write_commit(repo, EMPTY_TREE, [], "m")
+    given = commit_tree(repo, EMPTY_TREE, [], "m", author=AUTHOR)
+    default = commit_tree(repo, EMPTY_TREE, [], "m")
 
     author, committer = headers(repo, given)[0][1:3]
     assert author == "author Ann Author <ann@example.com> 1614814567 +0530"
@@ -174,7 +174,7 @@ def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Gi
     # Which would otherwise label the UTF-8 bytes as Latin-1.
     repo.write_configs(ConfigSet("i18n.commitEncoding", "ISO-8859-1"))
 
-    commit = write_commit(repo, EMPTY_TREE, [], "café ✓\n")
+    commit = commit_tree(repo, EMPTY_TREE, [], "café ✓\n")
 
     lines, stored = headers(repo, commit)
     assert stored == "café ✓\n".encode()
@@ -184,12 +184,12 @@ def test_write_commit_encodes_a_str_message_as_utf8_whatever_the_config(repo: Gi
 def test_write_commit_labels_bytes_by_the_config(repo: Git) -> None:
     repo.write_configs(ConfigSet("i18n.commitEncoding", "ISO-8859-1"))
 
-    commit = write_commit(repo, EMPTY_TREE, [], b"caf\xe9\n")
+    commit = commit_tree(repo, EMPTY_TREE, [], b"caf\xe9\n")
 
     lines, stored = headers(repo, commit)
     assert stored == b"caf\xe9\n"
     assert "encoding ISO-8859-1" in lines
-    assert commits(repo, Revisions(commit), max_count=1)[0].subject == "café"
+    assert rev_list(repo, Revisions(commit), max_count=1)[0].subject == "café"
 
 
 def raw_commit(git: Git, date: str) -> str:
@@ -213,9 +213,9 @@ def raw_commit(git: Git, date: str) -> str:
     ],
 )
 def test_write_commit_keeps_a_read_commits_dates(repo: Git, stored: str, written: str) -> None:
-    [old] = commits(repo, Revisions(raw_commit(repo, stored)), max_count=1)
+    [old] = rev_list(repo, Revisions(raw_commit(repo, stored)), max_count=1)
 
-    copy = write_commit(repo, EMPTY_TREE, [], "m", author=old.author, committer=old.committer)
+    copy = commit_tree(repo, EMPTY_TREE, [], "m", author=old.author, committer=old.committer)
 
     assert headers(repo, copy)[0][1:3] == [
         f"author A <a@example.com> {written}",
@@ -226,23 +226,23 @@ def test_write_commit_keeps_a_read_commits_dates(repo: Git, stored: str, written
 @pytest.mark.parametrize("stored", ["garbage", "-5 +0000", "1700000000"])
 def test_write_commit_refuses_a_read_date_git_doesnt_print(repo: Git, stored: str) -> None:
     # git prints no raw date for these, so there's none to write.
-    [old] = commits(repo, Revisions(raw_commit(repo, stored)), max_count=1)
+    [old] = rev_list(repo, Revisions(raw_commit(repo, stored)), max_count=1)
     assert old.author.raw_date is None
     with pytest.raises(ValueError, match="no date"):
-        write_commit(repo, EMPTY_TREE, [], "m", author=old.author)
+        commit_tree(repo, EMPTY_TREE, [], "m", author=old.author)
 
 
 def test_write_commit_takes_a_new_date_over_the_one_read(repo: Git) -> None:
-    [old] = commits(repo, Revisions(raw_commit(repo, "1700000000 +0130")), max_count=1)
+    [old] = rev_list(repo, Revisions(raw_commit(repo, "1700000000 +0130")), max_count=1)
     author = replace(old.author, date=AUTHOR.date)
 
-    copy = write_commit(repo, EMPTY_TREE, [], "m", author=author)
+    copy = commit_tree(repo, EMPTY_TREE, [], "m", author=author)
 
     assert headers(repo, copy)[0][1] == "author A <a@example.com> 1614814567 +0530"
     # The same instant, in another zone.
     assert old.author.date is not None
     author = replace(old.author, date=old.author.date.astimezone(UTC))
-    copy = write_commit(repo, EMPTY_TREE, [], "m", author=author)
+    copy = commit_tree(repo, EMPTY_TREE, [], "m", author=author)
     assert headers(repo, copy)[0][1] == "author A <a@example.com> 1700000000 +0000"
 
 
@@ -253,14 +253,14 @@ def test_write_commit_signs_when_asked(sign: bool | str, switch: list[str]) -> N
     git = FakeGit()
     git.respond(["commit-tree"], f"{'2' * 40}\n")
 
-    assert write_commit(git, EMPTY_TREE, ["p"], b"m", sign=sign) == "2" * 40
+    assert commit_tree(git, EMPTY_TREE, ["p"], b"m", sign=sign) == "2" * 40
     assert git.commands == [["commit-tree", EMPTY_TREE, "-p", "p", *switch, "-F", "-"]]
 
 
 def test_write_commit_gives_git_a_str_message_as_utf8() -> None:
     git = FakeGit()
     git.respond(["-c", "i18n.commitEncoding=UTF-8", "commit-tree"], f"{'2' * 40}\n")
-    assert write_commit(git, EMPTY_TREE, [], "m") == "2" * 40
+    assert commit_tree(git, EMPTY_TREE, [], "m") == "2" * 40
 
 
 def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) -> None:
@@ -277,7 +277,7 @@ def test_write_commit_signs_with_git_signing_program(repo: Git, tmp_path: Path) 
     gpg.chmod(0o755)
     repo.write_configs(ConfigSet("gpg.program", gpg.as_posix()))
 
-    commit = write_commit(repo, EMPTY_TREE, [], "signed\n", sign="KEY1")
+    commit = commit_tree(repo, EMPTY_TREE, [], "signed\n", sign="KEY1")
 
     assert headers(repo, commit)[0][3:5] == ["gpgsig -----BEGIN PGP SIGNATURE-----", " fake"]
     assert Path(f"{gpg}.args").read_text(encoding="utf-8").endswith(" KEY1\n")
@@ -289,7 +289,7 @@ def test_write_commit_leaves_signing_to_the_caller_whatever_the_config(repo: Git
         ConfigSet("commit.gpgSign", "true"),
         ConfigSet("gpg.program", "no-such-gpg"),
     )
-    commit = write_commit(repo, EMPTY_TREE, [], "m")
+    commit = commit_tree(repo, EMPTY_TREE, [], "m")
     assert not any(line.startswith("gpgsig") for line in headers(repo, commit)[0])
 
 
@@ -301,27 +301,27 @@ def test_write_commit_refuses_what_git_would_read_otherwise(
         "A", "a@example.com", datetime(2021, 1, 1, tzinfo=timezone(timedelta(seconds=30)))
     )
     with pytest.raises(ValueError, match="option"):
-        write_commit(repo, "-tree", [], "m")
+        commit_tree(repo, "-tree", [], "m")
     with pytest.raises(ValueError, match="time zone"):
-        write_commit(repo, EMPTY_TREE, [], "m", author=naive)
+        commit_tree(repo, EMPTY_TREE, [], "m", author=naive)
     with pytest.raises(ValueError, match="whole minutes"):
-        write_commit(repo, EMPTY_TREE, [], "m", committer=seconds)
+        commit_tree(repo, EMPTY_TREE, [], "m", committer=seconds)
     with pytest.raises(ValueError, match="key"):
-        write_commit(repo, EMPTY_TREE, [], "m", sign="")
+        commit_tree(repo, EMPTY_TREE, [], "m", sign="")
     with pytest.raises(ValueError, match="no date"):
-        write_commit(repo, EMPTY_TREE, [], "m", author=Signature("A", "a@example.com", None))
+        commit_tree(repo, EMPTY_TREE, [], "m", author=Signature("A", "a@example.com", None))
     assert git_calls == []
 
 
 def test_write_commit_raises_what_git_refuses(repo: Git) -> None:
     with pytest.raises(UnknownRevisionError):
-        write_commit(repo, "no-such-tree", [], "m")
+        commit_tree(repo, "no-such-tree", [], "m")
     with pytest.raises(UnknownRevisionError):
-        write_commit(repo, EMPTY_TREE, ["no-such-parent"], "m")
+        commit_tree(repo, EMPTY_TREE, ["no-such-parent"], "m")
     with pytest.raises(GitError, match="empty ident name"):
-        write_commit(repo, EMPTY_TREE, [], "m", author=replace(AUTHOR, name=""))
+        commit_tree(repo, EMPTY_TREE, [], "m", author=replace(AUTHOR, name=""))
     with pytest.raises(GitError, match="invalid date format"):  # git takes none before 1970
-        write_commit(
+        commit_tree(
             repo,
             EMPTY_TREE,
             [],
@@ -329,12 +329,12 @@ def test_write_commit_raises_what_git_refuses(repo: Git) -> None:
             author=replace(AUTHOR, date=datetime(1969, 12, 31, tzinfo=UTC)),
         )
     with pytest.raises(GitError, match="NUL byte"):
-        write_commit(repo, EMPTY_TREE, [], b"a\0b")
+        commit_tree(repo, EMPTY_TREE, [], b"a\0b")
     with pytest.raises(WrongTypeError) as raised:
-        write_commit(repo, "HEAD", [], "m")  # a commit for the tree
+        commit_tree(repo, "HEAD", [], "m")  # a commit for the tree
     assert raised.value.expected == "tree"
     with pytest.raises(WrongTypeError) as raised:
-        write_commit(repo, EMPTY_TREE, [EMPTY_TREE], "m")  # a tree for a parent
+        commit_tree(repo, EMPTY_TREE, [EMPTY_TREE], "m")  # a tree for a parent
     assert raised.value.expected == "commit"
 
 
@@ -345,13 +345,13 @@ def test_write_commit_raises_for_output_git_doesnt_document(stdout: bytes) -> No
     git = FakeGit()
     git.respond(["commit-tree"], stdout)
     with pytest.raises(GitError, match="commit-tree printed"):
-        write_commit(git, EMPTY_TREE, [], b"m")
+        commit_tree(git, EMPTY_TREE, [], b"m")
 
 
 def test_write_commit_refuses_a_nul_in_an_identity(repo: Git) -> None:
     # Python refuses it in a variable, which would end there.
     with pytest.raises(ValueError, match="null"):
-        write_commit(repo, EMPTY_TREE, [], "m", author=replace(AUTHOR, name="A\0B"))
+        commit_tree(repo, EMPTY_TREE, [], "m", author=replace(AUTHOR, name="A\0B"))
 
 
 # hash_object

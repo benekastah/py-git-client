@@ -22,7 +22,6 @@ from git_client import (
     Unmerged,
     Untracked,
     add,
-    add_worktree,
     clone,
     commit,
     create_branch,
@@ -30,13 +29,14 @@ from git_client import (
     init,
     merge,
     mv,
-    prune_worktrees,
-    remove_worktree,
     set_upstream,
     status,
     switch,
+    worktree_add,
+    worktree_list,
     worktree_lock,
-    worktrees,
+    worktree_prune,
+    worktree_remove,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -207,16 +207,16 @@ def same(path: str | Path) -> Path:
 def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
     head = rev(repo, "HEAD")
     create_branch(repo, "topic")
-    add_worktree(repo, str(tmp_path / "linked"), "topic")
-    add_worktree(repo, str(tmp_path / "detached"), "HEAD", detach=True)
+    worktree_add(repo, str(tmp_path / "linked"), "topic")
+    worktree_add(repo, str(tmp_path / "detached"), "HEAD", detach=True)
     worktree_lock(repo, tmp_path / "detached", reason="on a\nstick")
-    add_worktree(repo, str(tmp_path / "gone"), "HEAD", detach=True)
+    worktree_add(repo, str(tmp_path / "gone"), "HEAD", detach=True)
     worktree_lock(repo, tmp_path / "gone")
     shutil.rmtree(tmp_path / "gone")
 
     found = [
         (same(w.path), w.head, w.branch, w.detached, w.locked, w.prunable is not None)
-        for w in worktrees(repo.read_only())
+        for w in worktree_list(repo.read_only())
     ]
     found[1:] = sorted(found[1:])  # the main one first, the others in no order git promises
 
@@ -229,10 +229,10 @@ def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
 
 
 def test_worktrees_says_why_one_is_prunable(repo: Git, tmp_path: Path) -> None:
-    add_worktree(repo, str(tmp_path / "gone"), "HEAD", detach=True)
+    worktree_add(repo, str(tmp_path / "gone"), "HEAD", detach=True)
     shutil.rmtree(tmp_path / "gone")
 
-    gone = worktrees(repo)[1]
+    gone = worktree_list(repo)[1]
 
     assert gone.prunable == "gitdir file points to non-existent location"
     assert not gone.bare
@@ -241,7 +241,7 @@ def test_worktrees_says_why_one_is_prunable(repo: Git, tmp_path: Path) -> None:
 def test_worktrees_lists_a_bare_repository(repo: Git, tmp_path: Path) -> None:
     clone(repo, ".", str(tmp_path / "bare"), bare=True)
 
-    (bare,) = worktrees(Git(tmp_path / "bare"))
+    (bare,) = worktree_list(Git(tmp_path / "bare"))
 
     assert (same(bare.path), bare.head, bare.branch, bare.bare, bare.detached) == (
         same(tmp_path / "bare"),
@@ -255,7 +255,7 @@ def test_worktrees_lists_a_bare_repository(repo: Git, tmp_path: Path) -> None:
 def test_worktrees_has_no_head_on_an_unborn_branch(tmp_path: Path) -> None:
     init(Git(tmp_path), "unborn", initial_branch="new")
 
-    (unborn,) = worktrees(Git(tmp_path / "unborn"))
+    (unborn,) = worktree_list(Git(tmp_path / "unborn"))
 
     assert (unborn.head, unborn.branch) == (None, "refs/heads/new")
 
@@ -308,10 +308,10 @@ def test_add_worktree_checks_out_a_commit_or_a_branch(
     create_branch(repo, "topic")
     head = rev(repo, "HEAD")
 
-    add_worktree(repo, tmp_path / "detached", "topic", detach=True)
-    add_worktree(repo, tmp_path / "on-topic", "topic")
+    worktree_add(repo, tmp_path / "detached", "topic", detach=True)
+    worktree_add(repo, tmp_path / "on-topic", "topic")
 
-    found = sorted((same(w.path), w.branch, w.detached) for w in worktrees(repo)[1:])
+    found = sorted((same(w.path), w.branch, w.detached) for w in worktree_list(repo)[1:])
     assert found == [
         (same(tmp_path / "detached"), None, True),
         (same(tmp_path / "on-topic"), "refs/heads/topic", False),
@@ -325,44 +325,44 @@ def test_add_worktree_checks_out_a_commit_or_a_branch(
 
 def test_worktrees_are_added_and_removed_at_paths_from_the_clients_directory(repo: Git) -> None:
     # One that starts with "-", which git would otherwise read as an option.
-    add_worktree(repo, "-linked", "HEAD", detach=True)
+    worktree_add(repo, "-linked", "HEAD", detach=True)
     assert (Path(repo.directory) / "-linked" / "a").exists()
 
-    remove_worktree(repo, "-linked")
+    worktree_remove(repo, "-linked")
     assert not (Path(repo.directory) / "-linked").exists()
 
 
 def test_add_worktree_raises_what_git_refuses(repo: Git, tmp_path: Path) -> None:
     with pytest.raises(UnknownRevisionError):
-        add_worktree(repo, tmp_path / "linked", "no-such-commit", detach=True)
+        worktree_add(repo, tmp_path / "linked", "no-such-commit", detach=True)
     with pytest.raises(GitError, match="already"):  # main is checked out in repo
-        add_worktree(repo, tmp_path / "linked", "main")
+        worktree_add(repo, tmp_path / "linked", "main")
 
 
 def test_remove_worktree_removes_one_with_changes_only_when_forced(
     repo: Git, tmp_path: Path
 ) -> None:
     linked = tmp_path / "linked"
-    add_worktree(repo, linked, "HEAD", detach=True)
+    worktree_add(repo, linked, "HEAD", detach=True)
     (linked / "a").write_bytes(b"changed\n")
 
     with pytest.raises(GitError, match="contains modified or untracked files"):
-        remove_worktree(repo, linked)
+        worktree_remove(repo, linked)
     assert linked.exists()
-    remove_worktree(repo, linked, force=True)
+    worktree_remove(repo, linked, force=True)
 
     assert not linked.exists()
-    assert len(worktrees(repo)) == 1
+    assert len(worktree_list(repo)) == 1
 
 
 def test_prune_worktrees_forgets_one_whose_directory_is_gone(repo: Git, tmp_path: Path) -> None:
-    add_worktree(repo, tmp_path / "kept", "HEAD", detach=True)
-    add_worktree(repo, tmp_path / "gone", "HEAD", detach=True)
+    worktree_add(repo, tmp_path / "kept", "HEAD", detach=True)
+    worktree_add(repo, tmp_path / "gone", "HEAD", detach=True)
     shutil.rmtree(tmp_path / "gone")
 
-    prune_worktrees(repo)
+    worktree_prune(repo)
 
-    assert [same(w.path) for w in worktrees(repo)[1:]] == [same(tmp_path / "kept")]
+    assert [same(w.path) for w in worktree_list(repo)[1:]] == [same(tmp_path / "kept")]
 
 
 def test_add_worktree_raises_when_post_checkout_fails_but_leaves_the_worktree(
@@ -374,7 +374,7 @@ def test_add_worktree_raises_when_post_checkout_fails_but_leaves_the_worktree(
     hook.chmod(0o755)
 
     with pytest.raises(GitError) as raised:
-        add_worktree(repo, tmp_path / "linked", "HEAD", detach=True)
+        worktree_add(repo, tmp_path / "linked", "HEAD", detach=True)
 
     assert raised.value.returncode == 7
-    assert [same(w.path) for w in worktrees(repo)[1:]] == [same(tmp_path / "linked")]
+    assert [same(w.path) for w in worktree_list(repo)[1:]] == [same(tmp_path / "linked")]

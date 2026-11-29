@@ -92,7 +92,7 @@ def create_branch(
     new branch's upstream is `start_point` (True, `--track`: a remote-tracking or local
     branch), none (False, `--no-track`), `start_point`'s own upstream ("inherit"), or as
     git's config `branch.autoSetupMerge` says (None). Raises GitError if git refuses, e.g.
-    for a name git doesn't take as a branch's (see `valid_branch_name`)."""
+    for a name git doesn't take as a branch's (see `check_ref_format`)."""
     switches = {"--force": force, "--track": track is True, "--no-track": track is False}
     git.run(
         "branch",
@@ -112,7 +112,7 @@ def rename_branch(
     """Rename the branch `old` to `new`, with its config and reflog, with one `git branch
     --move` (in a worktree it's checked out in, it stays checked out). With `force`, a branch
     named `new` is replaced; without, it raises GitError. Raises GitError if git refuses,
-    e.g. for a name git doesn't take as a branch's (see `valid_branch_name`)."""
+    e.g. for a name git doesn't take as a branch's (see `check_ref_format`)."""
     move = "-M" if force else "--move"
     git.run("branch", move, "--end-of-options", old, new, timeout=timeout)
 
@@ -132,7 +132,7 @@ def set_upstream(
 
 
 @record_read("git")
-def valid_branch_name(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+def check_ref_format(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
     """Whether a branch can have the name `name`, as git decides it (`git check-ref-format
     --branch`): not `HEAD`, nor starting with `-`, and a valid ref name under `refs/heads/`.
     A name that git expands (`@{-1}`, the branch checked out before) isn't one, though it

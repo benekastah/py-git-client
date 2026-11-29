@@ -8,6 +8,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- Functions are named after the git command they run (the rule in `PROJECT_AGENTS.md`), so
+  these are renamed, with no other change; this section's entries below use the old names:
+  `add_worktree` → `worktree_add`, `remove_worktree` → `worktree_remove`, `prune_worktrees` →
+  `worktree_prune`, `worktrees` → `worktree_list`, `run_hook` → `hook_run`,
+  `valid_branch_name` → `check_ref_format`, `refs` → `for_each_ref`, `reflogs` → `reflog`,
+  `tree_entries` → `ls_tree`, `remote_refs` → `ls_remote`, `remotes` → `remote`,
+  `write_trees` → `mktree`, `write_commit` → `commit_tree`, `merge_trees` → `merge_tree`,
+  `update_refs` → `update_ref`, `patch_ids` → `patch_id`, `config` → `config_list`,
+  `config_values` → `config_get`, `color_enabled` → `config_get_colorbool`, and `commits` →
+  `rev_list`. The module `git_client.remote` is `git_client.remotes`, as `remote` is now a
+  function's name.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

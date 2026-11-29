@@ -19,13 +19,12 @@ from git_client import (
     Revisions,
     Untracked,
     add,
-    add_worktree,
     am,
     bisect_start,
     cherry_pick,
     clone,
     commit,
-    commits,
+    for_each_ref,
     format_patch,
     git_paths,
     hash_blobs,
@@ -37,13 +36,13 @@ from git_client import (
     pull,
     push,
     rebase,
-    refs,
     repack,
     replace,
     replace_delete,
     repository_state,
     resolve,
     restore,
+    rev_list,
     stash_create,
     stash_pop,
     stash_push,
@@ -51,8 +50,9 @@ from git_client import (
     submodule_add,
     switch,
     verify_pack,
+    worktree_add,
+    worktree_list,
     worktree_lock,
-    worktrees,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -91,7 +91,7 @@ def test_stash_push_untracked_files_too_with_a_message(repo: Git) -> None:
     stash_push(repo, include_untracked=True, message="wip")
 
     assert _entries(repo) == set()
-    assert commits(repo, Revisions("refs/stash"), max_count=1)[0].subject.endswith(": wip")
+    assert rev_list(repo, Revisions("refs/stash"), max_count=1)[0].subject.endswith(": wip")
 
 
 def test_stash_pop_of_nothing_raises(repo: Git) -> None:
@@ -107,7 +107,7 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
 
     assert made is not None
     assert _entries(repo) == {("a", ".", "M")}
-    assert refs(repo, "refs/stash") == {}
+    assert for_each_ref(repo, "refs/stash") == {}
     assert resolve(repo, f"{made}^1") == resolve(repo, "HEAD")
 
 
@@ -120,12 +120,12 @@ def test_replace_and_replace_delete(repo: Git) -> None:
     replace(repo, original, replacement)
     replace(repo, other, replacement)
 
-    assert set(refs(repo, "refs/replace/")) == {
+    assert set(for_each_ref(repo, "refs/replace/")) == {
         f"refs/replace/{original}",
         f"refs/replace/{other}",
     }
     replace_delete(repo, [original, other])
-    assert refs(repo, "refs/replace/") == {}
+    assert for_each_ref(repo, "refs/replace/") == {}
 
 
 def test_replace_of_one_replaced_raises_unless_forced(repo: Git) -> None:
@@ -136,7 +136,7 @@ def test_replace_of_one_replaced_raises_unless_forced(repo: Git) -> None:
         replace(repo, original, second)
     replace(repo, original, second, force=True)
 
-    assert refs(repo, "refs/replace/")[f"refs/replace/{original}"].object == second
+    assert for_each_ref(repo, "refs/replace/")[f"refs/replace/{original}"].object == second
 
 
 def test_replace_delete_of_none_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
@@ -200,7 +200,7 @@ def test_format_patch_and_am(repo: Git) -> None:
     assert mailbox.count(b"\nSubject: ") == 2
     assert b"Subject: [PATCH] add b" in one
     am(repo, mailbox)
-    assert [c.subject for c in commits(repo, Revisions("HEAD"), max_count=2)] == ["add c", "add b"]
+    assert [c.subject for c in rev_list(repo, Revisions("HEAD"), max_count=2)] == ["add c", "add b"]
 
 
 def test_format_patch_of_one_commit_is_that_commit_not_since_it(repo: Git) -> None:
@@ -270,7 +270,7 @@ def test_pack_refs_packs_every_ref(repo: Git) -> None:
     pack_refs(repo, all=True)
 
     assert not loose.exists()
-    assert set(refs(repo, "refs/heads/")) == {"refs/heads/main"}
+    assert set(for_each_ref(repo, "refs/heads/")) == {"refs/heads/main"}
 
 
 def test_verify_pack_of_two_packs_gives_each_its_objects(repo: Git) -> None:
@@ -351,18 +351,18 @@ def test_verify_pack_of_none_starts_no_process(repo: Git, git_calls: list[GitCal
 
 
 def test_worktree_lock_with_and_without_a_reason(repo: Git, tmp_path: Path) -> None:
-    add_worktree(repo, tmp_path / "one", "HEAD", detach=True)
-    add_worktree(repo, tmp_path / "two", "HEAD", detach=True)
+    worktree_add(repo, tmp_path / "one", "HEAD", detach=True)
+    worktree_add(repo, tmp_path / "two", "HEAD", detach=True)
 
     worktree_lock(repo, tmp_path / "one", reason="on a\nstick")
     worktree_lock(repo, tmp_path / "two")
 
-    locked = {Path(w.path).name: w.locked for w in worktrees(repo)[1:]}
+    locked = {Path(w.path).name: w.locked for w in worktree_list(repo)[1:]}
     assert locked == {"one": "on a\nstick", "two": ""}
 
 
 def test_worktree_lock_of_one_locked_raises(repo: Git, tmp_path: Path) -> None:
-    add_worktree(repo, tmp_path / "one", "HEAD", detach=True)
+    worktree_add(repo, tmp_path / "one", "HEAD", detach=True)
     worktree_lock(repo, tmp_path / "one")
 
     with pytest.raises(GitError, match="already locked"):
@@ -437,7 +437,7 @@ def test_commit_no_edit_takes_the_message_git_prepared(repo: Git) -> None:
 
     commit(repo, all=True, no_edit=True, quiet=True)
 
-    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "from topic"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "from topic"
 
 
 def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:

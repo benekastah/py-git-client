@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from git_client import ConfigSet, Git, GitError, HookResult, decode, encode, run_hook, stripspace
+from git_client import ConfigSet, Git, GitError, HookResult, decode, encode, hook_run, stripspace
 from git_client.testing import FakeGit, GitCall
 
 
@@ -20,7 +20,7 @@ def test_run_hook_gives_the_hooks_exit_status_and_output(
     # git sends a hook's stdout to its stderr, all of it in HookResult.stderr.
     hook(repo, "commit-msg", 'echo "out $*"; echo err >&2; exit 3\n')
 
-    result = run_hook(repo, "commit-msg", "-x", b"second arg")
+    result = hook_run(repo, "commit-msg", "-x", b"second arg")
 
     assert result == HookResult(3, "out -x second arg\nerr\n")
     assert [call[call.index("hook") :] for call in git_calls] == [
@@ -33,7 +33,7 @@ def test_run_hook_lets_the_hook_change_a_file_it_was_given(repo: Git, tmp_path: 
     message.write_bytes(b"subject\n")
     hook(repo, "commit-msg", 'printf "\\nSigned-off-by: Hook\\n" >> "$1"\n')
 
-    assert run_hook(repo, "commit-msg", str(message)).returncode == 0
+    assert hook_run(repo, "commit-msg", str(message)).returncode == 0
     assert message.read_bytes() == b"subject\n\nSigned-off-by: Hook\n"
 
 
@@ -44,13 +44,13 @@ def test_run_hook_follows_git_config_to_the_hook(repo: Git, tmp_path: Path) -> N
     (hooks / "pre-commit").chmod(0o755)
     repo.write_configs(ConfigSet("core.hooksPath", hooks.as_posix()))
 
-    assert run_hook(repo, "pre-commit").returncode == 5
+    assert hook_run(repo, "pre-commit").returncode == 5
 
 
 def test_run_hook_without_a_hook(repo: Git) -> None:
-    assert run_hook(repo, "commit-msg") == HookResult(0, "")
+    assert hook_run(repo, "commit-msg") == HookResult(0, "")
     with pytest.raises(GitError, match="cannot find a hook named commit-msg"):
-        run_hook(repo, "commit-msg", ignore_missing=False)
+        hook_run(repo, "commit-msg", ignore_missing=False)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no executable bit to leave off")
@@ -59,17 +59,17 @@ def test_run_hook_raises_without_a_hook_git_would_run(repo: Git) -> None:
     hook(repo, "commit-msg", "exit 0\n")
     (Path(repo.directory) / ".git" / "hooks" / "commit-msg").chmod(0o644)
 
-    assert run_hook(repo, "commit-msg").returncode == 0
+    assert hook_run(repo, "commit-msg").returncode == 0
     with pytest.raises(GitError, match="cannot find a hook named commit-msg"):
-        run_hook(repo, "commit-msg", ignore_missing=False)
+        hook_run(repo, "commit-msg", ignore_missing=False)
 
 
 def test_run_hook_and_a_name_git_doesnt_know(repo: Git, git_version: tuple[int, int, int]) -> None:
     if git_version >= (2, 56):  # git refuses it, rather than run a hook
         with pytest.raises(GitError, match="unknown hook event 'mine'"):
-            run_hook(repo, "mine")
+            hook_run(repo, "mine")
     elif git_version < (2, 37):  # git runs it, as any other, and there is none
-        assert run_hook(repo, "mine") == HookResult(0, "")
+        assert hook_run(repo, "mine") == HookResult(0, "")
     else:
         pytest.skip("which git between 2.37 and 2.56 began to refuse it isn't pinned here")
 
@@ -84,18 +84,18 @@ def test_run_hook_raises_when_git_refuses_the_name() -> None:
         returncode=1,
     )
     with pytest.raises(GitError, match="unknown hook event"):
-        run_hook(git, "mine")
+        hook_run(git, "mine")
 
 
 def test_run_hook_refuses_a_name_git_would_read_as_an_option(git_calls: list[GitCall]) -> None:
     with pytest.raises(ValueError, match="option"):
-        run_hook(FakeGit(), "--ignore-missing")
+        hook_run(FakeGit(), "--ignore-missing")
     assert git_calls == []
 
 
 def test_run_hook_passes_env_to_the_hook(repo: Git) -> None:
     hook(repo, "pre-commit", 'echo "$MY_VALUE" >&2\n')
-    assert run_hook(repo, "pre-commit", env={"MY_VALUE": "given"}).stderr == "given\n"
+    assert hook_run(repo, "pre-commit", env={"MY_VALUE": "given"}).stderr == "given\n"
 
 
 @pytest.mark.parametrize(

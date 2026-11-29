@@ -14,15 +14,15 @@ from git_client import (
     NotARepositoryError,
     NotStartedError,
     RefUpdate,
+    commit_tree,
     create_branch,
     ref_transaction,
-    reflogs,
+    reflog,
     resolve,
     symbolic_ref,
-    update_refs,
-    write_commit,
+    update_ref,
 )
-from git_client import refs as refs_of
+from git_client import for_each_ref as refs_of
 from git_client.client import Arg
 from git_client.testing import GitCall
 
@@ -34,7 +34,7 @@ def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
     create_branch(git, "a")
-    create_branch(git, "b", write_commit(git, "main^{tree}", ["main"], "b\n"))
+    create_branch(git, "b", commit_tree(git, "main^{tree}", ["main"], "b\n"))
     symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
 
 
@@ -63,7 +63,7 @@ def test_commit_makes_every_change_with_one_process(refs: Git, git_calls: list[G
     assert [tip(refs, name) for name in ("a", "new", "b")] == [b, a, None]
     updates = [call for call in git_calls if call[0] == "update-ref"]
     assert updates == [["update-ref", "-m", "moved by a test", "--stdin", "-z"]]
-    assert reflogs(refs, "refs/heads/a")["refs/heads/a"][0].message == "moved by a test"
+    assert reflog(refs, "refs/heads/a")["refs/heads/a"][0].message == "moved by a test"
 
 
 def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
@@ -75,7 +75,7 @@ def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
         transaction.prepare()
         # Prepared, the ref is locked: nothing else can change it.
         with pytest.raises(GitError):
-            update_refs(refs, [RefUpdate("refs/heads/a", b)])
+            update_ref(refs, [RefUpdate("refs/heads/a", b)])
         transaction.abort()
     with ref_transaction(refs) as transaction:
         transaction.update("refs/heads/a", b)
@@ -85,7 +85,7 @@ def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
         raise KeyError
 
     assert tip(refs, "a") == a
-    update_refs(refs, [RefUpdate("refs/heads/a", b)])  # no lock left
+    update_ref(refs, [RefUpdate("refs/heads/a", b)])  # no lock left
 
 
 def test_prepare_raises_when_a_ref_isnt_where_its_said_to_be(refs: Git) -> None:

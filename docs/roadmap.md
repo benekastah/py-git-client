@@ -7,7 +7,7 @@ is done, remove it in the same change. What's wrong with what's built is in
 - **A template that stands in for an existing repository.** `RepoTemplates.copy` copies only
   what `build` made, so a test module that wants its own template on top of a `repo` already
   made (e.g. a per-module fixture) needs extra plumbing; git-recommit's tests hit this.
-- **Batched ahead/behind counts of pairs.** `refs(ahead_behind=)` counts many refs against one
+- **Batched ahead/behind counts of pairs.** `for_each_ref(ahead_behind=)` counts many refs against one
   base, and `push_track` against where git would push each; move-forward still runs one `git
   rev-list --left-right --count` per branch that tracks a local branch (rare), each against
   its own base (`<remote>/<branch>`, which git's `%(push)` names only under some
