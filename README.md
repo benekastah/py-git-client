@@ -718,8 +718,9 @@ with TemporaryIndex(git) as index:
 ```
 
 A `TemporaryIndex` given no path is only in its `with` block (ValueError outside it, and for a
-second block); one given a path is used as it is, with or without a block, and kept. Either
-starts empty, until git writes it.
+second block); one given a path is used as it is, with or without a block (any number of
+them), and kept. Either starts empty, until git writes it. An index is its client's: given to
+another client's function, it would mix the two repositories in one index.
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of

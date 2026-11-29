@@ -207,9 +207,9 @@ to every command a client runs. The one exception is `hook_run(env=)`: a hook is
 own program and may rely on any variable, which the library can't model.
 
 **State:** `update_index`, `read_tree`, `write_tree` and `add` take `index=`, a
-`TemporaryIndex` (step 5). `env=` remains on `Git` and `ReadOnlyGit`, and on `commit`, `merge`, `cherry_pick`, `revert`,
-`rebase`, `am`, `switch`, `reset`, `sequence` and its actions, `push`, `fetch` and
-`ls_remote`.
+`TemporaryIndex` (step 5). `env=` remains on `Git` and `ReadOnlyGit`, and on `commit`,
+`merge`, `cherry_pick`, `revert`, `rebase`, `am`, `switch`, `reset`, `sequence` and its
+actions, `push`, `fetch` and `ls_remote`.
 
 **To finish:**
 - Inventory what git-stack, git-recommit and move-forward pass in `env` (most pass a mapping

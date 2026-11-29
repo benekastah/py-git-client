@@ -451,12 +451,27 @@ def test_a_temporary_index_is_removed_after_its_block(
     assert list((tmp_path / "tmp").iterdir()) == []
 
 
+def test_a_temporary_index_is_removed_when_its_block_raises(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+
+    with pytest.raises(GitError), TemporaryIndex(repo) as index:
+        index.read_tree("HEAD")
+        index.read_tree("missing")
+
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
 def test_a_given_path_is_from_the_clients_directory_and_kept(repo: Git) -> None:
     index = TemporaryIndex(repo, "../kept-index")  # usable without a block
 
     index.read_tree("HEAD")
     with index:
         pass
+    with index:  # and in any number of blocks
+        index.read_tree("HEAD")
 
     assert index.path.is_absolute()
     assert index.path.samefile(Path(repo.directory).parent / "kept-index")

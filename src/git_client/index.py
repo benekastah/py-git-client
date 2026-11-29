@@ -40,12 +40,18 @@ class TemporaryIndex:
             index.update_index([IndexEntry("100644", blob, "tool.py")])
             tree = index.write_tree()
 
-    It starts empty, as no file is, for git, until git writes it. Its `path` outside the block
-    (without a path given) raises ValueError, and so does a second block."""
+    It starts empty, as no file is, for git, until git writes it. Given a path, it's used
+    with or without a block, and in any number of them; without, its `path` outside its block
+    raises ValueError, and so does a second block.
+
+    An index is its client's: given to another client's function (`read_tree(other, tree,
+    index=index)`), that client's repository reads and writes it, mixing the two
+    repositories' objects and paths in one index."""
 
     def __init__(self, git: Git, path: str | os.PathLike[str] | None = None) -> None:
         self.git = git
         self._path = None if path is None else Path(os.path.abspath(Path(git.directory, path)))
+        self._temporary = path is None
         self._scratch: TemporaryDirectory[str] | None = None
         self._entered = False
 
@@ -57,10 +63,10 @@ class TemporaryIndex:
         return self._path
 
     def __enter__(self) -> Self:
-        if self._entered:
-            raise ValueError("a temporary index's with block runs once")
-        self._entered = True
-        if self._path is None:
+        if self._temporary:
+            if self._entered:
+                raise ValueError("a temporary index's with block runs once")
+            self._entered = True
             import tempfile  # here: importing it costs milliseconds every tool would pay at start
 
             self._scratch = tempfile.TemporaryDirectory()
@@ -229,8 +235,8 @@ def update_index(
     """Set each entry in the index (adding the path if it isn't there) or remove it, in order,
     with one `git update-index -z --index-info` for them all; none starts no process. git takes
     the ids as they are: a blob's needn't exist yet, nor a submodule's commit. `index` is the
-    index to change in place of the repository's. Raises ValueError for an empty path or one with a NUL, or a mode or
-    id with a space, tab or NUL; GitError for what git refuses."""
+    index to change in place of the repository's. Raises ValueError for an empty path or one
+    with a NUL, or a mode or id with a space, tab or NUL; GitError for what git refuses."""
     if not entries:
         return
     lines: list[bytes] = []
@@ -258,9 +264,9 @@ def read_tree(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
     """Make the index `tree`'s (a revision naming a tree or a commit), or empty, given None,
-    with one `git read-tree` (`--empty`); the worktree is left as it is. `index` is
-    the index to fill in place of the repository's. Raises GitError
-    if git fails (e.g. UnknownRevisionError)."""
+    with one `git read-tree` (`--empty`); the worktree is left as it is. `index` is the index
+    to fill in place of the repository's. Raises GitError if git fails (e.g.
+    UnknownRevisionError)."""
     args = ("read-tree", *(["--empty"] if tree is None else ["--end-of-options", tree]))
     env = _index_env(index)
     stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
@@ -273,7 +279,8 @@ def write_tree(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> str:
     """Write the index's tree (and the trees in it) to the object database, and return its id,
-    with one `git write-tree`. `index` is the index to write in place of the repository's. Raises GitError if git refuses: e.g. an index with a conflict."""
+    with one `git write-tree`. `index` is the index to write in place of the repository's.
+    Raises GitError if git refuses: e.g. an index with a conflict."""
     args = ("write-tree",)
     env = _index_env(index)
     written = stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
