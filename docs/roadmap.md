@@ -127,3 +127,17 @@ is done, remove it in the same change. What's wrong with what's built is in
   its content too.
 - **Fold `repository_state` into the `*_in_progress` reads**, if the API audit agrees: they
   answer as git does from the same libgit2 state.
+- **A plan's rounds in O(n · r) in the typical case** (low priority until a large plan is
+  seen; [plan.md](plan.md), Complexity): index the waiting nodes by resource, so a node is
+  compared only with earlier waiting nodes sharing a resource, keeping undeclared nodes
+  (which conflict with everything) in a list of their own; hooks (`commute_class`) keep
+  today's semantics. The randomized soundness tests are the oracle, comparing the indexed
+  rounds with today's. First, benchmark the per-check cost, with in-process fake nodes in
+  chains of 50, 100, 200 and 400 of both shapes: each node conflicting with every other
+  (about n²/2 checks), and each conflicting only with the one before it (about n³/6), to
+  replace the 1 µs estimate.
+- **Whether a plan's independent groups should overlap.** A round's groups run one after
+  another, as each node calls a typed function that waits for its git ([plan.md](plan.md),
+  What 0.1.0 changed). Overlapping their processes (pushes to two remotes, say) needs typed
+  functions that start git and return before it ends, or threads; decide by the costs
+  ([plan.md](plan.md), Planned: threads), measuring first.

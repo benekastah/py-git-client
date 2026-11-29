@@ -1241,6 +1241,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   tool whose filter can come out empty (`merged=the_branches_it_found`) says what it means for
   that case rather than get them all. An empty `no_contains` or `no_merged` keeps every ref,
   which is what excluding none of them means.
+- `git_client.plan` (not exported from `git_client`): a `Plan` collects operations as a
+  graph of nodes (`Map`, `Value`, and node classes of a tool's own, subclassing `Node` or
+  `Effect`) and runs them as if one at a time in the order they were added, but in as few
+  git processes as it can: each node declares what it reads and writes, reads run as early
+  as the writes before them allow, and each round's nodes of one class and batch key run as
+  one group. The first failure halts the plan (`ExecutionException`, with a `PlanState` of
+  what ran, failed, didn't run or was interrupted), and `execute()` again resumes. A
+  `CostReport` weighs it, by system and by the client's backend (an in-process read costs no
+  process). See `docs/plan.md`. No tool has to change.
 
 ### Changed
 

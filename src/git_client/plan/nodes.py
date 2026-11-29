@@ -1,0 +1,286 @@
+"""A plan's nodes: what every node has, plain values, derived ones, and effects."""
+
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+
+from git_client.plan import cost as plan_cost
+from git_client.plan.resources import Resource
+
+if TYPE_CHECKING:
+    from git_client.plan.running import Plan
+
+
+class PlanError(Exception):
+    """What a plan raises for itself, rather than git."""
+
+
+class NotExecuted(PlanError):
+    """`get()` on a node that has no result: it hasn't run, or it failed (chained from its
+    error)."""
+
+
+@dataclass(frozen=True)
+class PlanState:
+    """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
+    ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
+    error), those that didn't run (`not_run`), and those a Ctrl-C stopped as they ran
+    (`interrupted`: what they did is unknown; a push may have updated the remote, or some
+    of its branches), each in program order (but Values); `irreversible` are the nodes
+    that ran, or may have, that can't be undone (e.g. a push); `initial_cost` and
+    `optimized_cost` are the plan's (see Plan.report). A retry runs the interrupted nodes
+    again, as it does the ones that failed."""
+
+    ran: tuple[Node[object], ...]
+    failed: Mapping[Node[object], Exception]
+    not_run: tuple[Node[object], ...]
+    initial_cost: float = 0.0
+    optimized_cost: float = 0.0
+    interrupted: tuple[Node[object], ...] = ()
+
+    @property
+    def irreversible(self) -> tuple[Node[object], ...]:
+        """The nodes that ran, or were interrupted as they ran, whose class says they can't
+        be undone (Node.irreversible)."""
+        return tuple(node for node in self.ran + self.interrupted if type(node).irreversible)
+
+
+class ExecutionException(PlanError):
+    """A node failed, and the plan halted (see Plan): `node` is the first that failed in
+    program order, and `group` the nodes it ran with; the exception is chained from its
+    error. `state` says what ran, failed and didn't run (`failures` is its `failed`). A
+    node's `batch_key`, `reads` or `writes` that raises fails that node; what its `check`
+    or `settle` raises propagates out of `Plan.execute` as it is."""
+
+    def __init__(self, node: Node[object], group: Sequence[Node[object]], state: PlanState) -> None:
+        super().__init__(f"{node!r} failed: {state.failed[node]}")
+        self.node = node
+        self.group = tuple(group)
+        self.state = state
+
+    @property
+    def failures(self) -> Mapping[Node[object], Exception]:
+        """Each node that failed, and its error."""
+        return self.state.failed
+
+
+class Node[T]:
+    """One value or operation of a plan, giving a `T` once it has run.
+
+    A subclass says which nodes it reads (`inputs`), which resources it reads and writes
+    (`reads`, `writes`), which nodes may run together (`batch_key`, and the class: nodes of
+    different classes never share a group), and how a group runs (`execute_group`, which
+    calls the library's typed functions). Nodes compare by identity, frozen ones too.
+    """
+
+    reported: ClassVar[bool] = True
+    """Whether PlanState lists the node (not a Value, done from the start)."""
+
+    irreversible: ClassVar[bool] = False
+    """Whether the node's operation can't be undone (e.g. a push): see PlanState."""
+
+    runs_hooks: ClassVar[bool] = False
+    """Whether any hook can run as part of the node's operation (see githooks): with
+    `Plan(safe_hooks=False)`, such a node conflicts with every node, but those of its own
+    `commute_class`."""
+
+    commute_class: ClassVar[str | None] = None
+    """Nodes that run hooks but still commute among themselves with
+    `Plan(safe_hooks=False)` (pushes: a batched push runs its pre-push hook once, which is
+    accepted), as their declared resources say."""
+
+    _done: bool = False
+    _error: Exception | None = None
+    _result: object = None
+
+    def inputs(self) -> Iterable[Node[object]]:
+        """The nodes this one reads, which run before it."""
+        return ()
+
+    def batch_key(self, plan: Plan) -> Hashable:
+        """Nodes of this class with equal keys run as one group. Asked only once the inputs
+        are done. By default, each node is a group of its own."""
+        del plan
+        return id(self)
+
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        """What the node reads, asked once its inputs are done, so the plan knows which nodes
+        it may run it before (see Plan). None, the default: undeclared, as if it read and
+        wrote everything, so nothing moves past it."""
+        del plan
+        return None
+
+    def writes(self, plan: Plan) -> Iterable[Resource] | None:
+        """What the node writes, as `reads`."""
+        del plan
+        return None
+
+    def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
+        """Raise (a PlanError, say), before anything runs, if the plan is wrong as written,
+        given the nodes before this one in program order (`before`; see `Plan.access`).
+        Asked of a node whose inputs are done then. What it raises propagates out of
+        `Plan.execute` as it is. Nothing, by default."""
+        del plan, before
+
+    def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
+        """Give the node its outcome without running it (`plan.set_result`, `fail` or
+        `copy_outcome`), if the nodes before it in program order (`before`, which have all
+        run or won't: see `Plan.access`) tell it, and say whether it did. Asked once the node
+        may run, in both modes, so what it gives is part of the class's meaning. What it
+        raises propagates out of `Plan.execute` as it is. False, by default."""
+        del plan, before
+        return False
+
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        """Whether running a group of the class starts a git process, for the plan's costs
+        (see plan.cost): True by default. A read libgit2 answers in-process (under the
+        client's Backend.SMART or LIBGIT2) starts none."""
+        del plan
+        return True
+
+    @classmethod
+    def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
+        """How many small disk reads running `nodes` (of this class) as one group makes
+        in-process (libgit2's, where the client's backend lets it answer), for the plan's
+        costs: 0 by default."""
+        del nodes, plan
+        return 0
+
+    def weight(self, plan: Plan) -> float:
+        """What running the node alone weighs, in nanoseconds (see plan.cost): its disk I/O
+        and process start, if any, plus the base every node weighs."""
+        return self.group_cost([self], plan)
+
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        """What running `nodes` as one group weighs: one process start, if they start one,
+        their in-process disk reads, and each one's base."""
+        start = plan_cost.process_start() if cls.starts_process(plan) else 0
+        io = plan_cost.disk_io() * cls.disk_reads(nodes, plan)
+        return start + io + plan_cost.node_base_cost * len(nodes)
+
+    # Its nodes are Any so that a subclass can take Sequence[Self]: basedpyright refuses a
+    # Self parameter's override.
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        """Run the group (nodes of this class), through the library's typed functions with
+        `plan.git`, and give each member its result (`plan.set_result`) or its own error
+        (`plan.fail`). An exception it raises fails every member left without either."""
+        raise NotImplementedError
+
+    def get(self) -> T:
+        """The result. Raises NotExecuted if there's none (see NotExecuted)."""
+        if self._error is not None:
+            raise NotExecuted(f"{self!r} failed") from self._error
+        if not self._done:
+            raise NotExecuted(f"{self!r} hasn't run")
+        return cast(T, self._result)
+
+    @property
+    def done(self) -> bool:
+        """Whether the node has its result (see get)."""
+        return self._done
+
+    @property
+    def error(self) -> Exception | None:
+        """Why the node failed, if it did (and hasn't run again since)."""
+        return self._error
+
+
+def set_outcome(
+    node: Node[object], *, done: bool, result: object = None, error: Exception | None = None
+) -> None:
+    """Set the node's outcome: Plan.set_result, fail and copy_outcome, and a Value's."""
+    # It takes any result: a T parameter would keep T from being covariant. object's own
+    # setattr, as a frozen dataclass refuses its fields'.
+    object.__setattr__(node, "_done", done)
+    object.__setattr__(node, "_result", result)
+    object.__setattr__(node, "_error", error)
+
+
+@dataclass(frozen=True, eq=False)
+class Value[T](Node[T]):
+    """A value known already: done from the start."""
+
+    reported = False
+    value: T
+
+    def __post_init__(self) -> None:
+        set_outcome(self, done=True, result=self.value)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return False
+
+
+def lift[T](value: T | Node[T]) -> Node[T]:
+    """`value` if it's a node already, else a Value of it."""
+    if isinstance(value, Node):
+        return cast(Node[T], value)
+    return Value(value)
+
+
+class Map[T](Node[T]):
+    """`fn` of the values of `inputs`, computed in-process once they're done: a derived value
+    (e.g. a branch name built from others), never one of git's decisions (config syntax,
+    ref names, ...), which git makes. It can't add ops to the plan. It's never batched, and
+    an exception it raises fails it like any other failure. `fn`'s parameters aren't typed
+    against `inputs`: Python can't map each input's type to `Node[...]`. `fn` must be pure:
+    it reads and writes nothing but its arguments and result, as Map declares."""
+
+    def __init__(self, fn: Callable[..., T], *inputs: Node[object]) -> None:
+        self.fn = fn
+        self._inputs = inputs
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return self._inputs
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return False
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            plan.set_result(node, node.fn(*(input.get() for input in node._inputs)))
+
+    @override
+    def __repr__(self) -> str:
+        return f"Map({self.fn!r})"
+
+
+class Effect[T](Node[T]):
+    """A node that changes something, which can be ordered after other nodes with `after`,
+    on top of what it reads (see Plan.sequence). A subclass's constructor calls
+    `super().__init__(after)`."""
+
+    def __init__(self, after: Iterable[Node[object]] = ()) -> None:
+        self.after = list(after)
+
+    def _reads(self) -> Iterable[Node[object]]:
+        return ()
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (*self._reads(), *self.after)

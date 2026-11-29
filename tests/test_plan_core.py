@@ -1,0 +1,422 @@
+# So the checks fail if a type error a test expects (an ignore below) goes away:
+# pyright: reportUnnecessaryTypeIgnoreComment=true
+import graphlib
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, assert_type, override
+
+import pytest
+
+from git_client import Git
+from git_client.plan import (
+    ExecutionException,
+    Map,
+    Node,
+    NotExecuted,
+    Plan,
+    PlanError,
+    Resource,
+    Value,
+    lift,
+)
+from tests.plan_helpers import (
+    Barrier,
+    Broken,
+    Cell,
+    FailingWrite,
+    Interrupting,
+    Lasting,
+    Put,
+    Take,
+    fail,
+)
+
+
+def test_lift_wraps_a_value_and_keeps_a_node() -> None:
+    value = lift("x")
+    node = Map(str, Value(1))
+
+    assert_type(value, Node[str])
+    assert isinstance(value, Value)
+    assert value.get() == "x"
+    assert lift(node) is node
+
+
+def test_get_before_execute_says_so() -> None:
+    with pytest.raises(NotExecuted, match="hasn't run"):
+        Map(str, Value(1)).get()
+
+
+def test_types_catch_a_node_of_the_wrong_type() -> None:
+    cells: dict[str, int] = {}
+    Put(cells, Map(str, Value(1)), Map(str, Value(1)))  # pyright: ignore[reportArgumentType]
+    Put(cells, Map(str, Value(1)), Map(int, Value("1")))
+    number: Node[int] = Take(cells, "x")
+    assert_type(number.get, Callable[[], int])
+
+
+def test_graph_crawls_a_diamond_once_and_runs_it_in_order(repo: Git) -> None:
+    ran: list[str] = []
+
+    def record(name: str) -> Callable[..., str]:
+        def run(*values: object) -> str:
+            ran.append(name)
+            return f"{name}{values}"
+
+        return run
+
+    base = Value(1)
+    left, right = Map(record("left"), base), Map(record("right"), base)
+    top = Map(record("top"), left, right)
+    plan = Plan(repo)
+    plan.add(top)
+
+    assert plan.ops == (top,)  # a tuple: add() is the way to change it
+    assert plan.order() == [base, left, right, top]
+    plan.execute()
+    assert sorted(ran[:2]) == ["left", "right"]
+    assert ran[2:] == ["top"]
+    assert top.get() == "top('left(1,)', 'right(1,)')"
+
+
+def test_a_cycle_runs_nothing(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    first = Put(cells, Value("x"), Value(1))
+    second = Put(cells, Value("y"), Value(1), after=[first])
+    first.after.append(second)
+    plan = Plan(repo)
+    plan.add(first)
+
+    with pytest.raises(graphlib.CycleError):
+        plan.execute()
+    assert cells == {}
+
+
+def test_sequence_runs_effects_one_after_another(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    groups: list[int] = []
+
+    class Counted(Put):
+        @override
+        @classmethod
+        def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+            groups.append(len(nodes))
+            super().execute_group(nodes, plan)
+
+    first, second = plan.sequence(
+        Counted(cells, Value("x"), Value(0)), Counted(cells, Value("y"), Value(0))
+    )
+
+    plan.execute()
+
+    assert groups == [1, 1]  # never one group
+    assert second.after == [first]
+
+
+def test_the_first_failure_halts_the_plan(repo: Git) -> None:
+    # The failing Map and the read are in the first round: the Map fails as it runs, so the
+    # read, after it, doesn't run, as in program order; nor does anything later.
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    failing = plan.add(Map(fail))
+    read = plan.add(Take(cells, "x"))
+    written = plan.add(Put(cells, Value("y"), Value(1)))
+    later = plan.add(Map(str, failing))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    assert raised.value.group == (failing,)
+    assert isinstance(raised.value.__cause__, ZeroDivisionError)
+    state = raised.value.state
+    assert (state.ran, state.not_run) == ((), (read, written, later))
+    assert dict(state.failed) == {failing: raised.value.__cause__}
+    with pytest.raises(NotExecuted, match="failed"):
+        failing.get()
+    with pytest.raises(NotExecuted, match="hasn't run"):
+        written.get()
+    assert cells == {}
+
+
+def test_the_state_says_which_nodes_that_ran_cant_be_undone(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    lasting = plan.add(Lasting())
+    written = plan.add(Put(cells, Value("x"), Value(1)))
+    failing = plan.add(Map(int, lasting, written))  # int() of 0 and 2 fails
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    state = raised.value.state
+    assert (state.ran, list(state.failed), state.not_run) == ((lasting, written), [failing], ())
+    assert state.irreversible == (lasting,)
+    assert plan.state() == state
+
+
+def test_a_plan_runs_again_what_failed(repo: Git) -> None:
+    runs: list[int] = []
+
+    def fail_once() -> int:
+        runs.append(len(runs))
+        if len(runs) == 1:
+            raise ZeroDivisionError
+        return len(runs)
+
+    flaky = Map(fail_once)
+    dependent = Map(str, flaky)
+    plan = Plan(repo)
+    plan.add(dependent)
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    plan.execute()
+
+    assert (flaky.get(), dependent.get()) == (2, "2")
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_a_node_whose_question_fails_fails_itself(repo: Git, hook: str) -> None:
+    broken = Broken(hook)
+    plan = Plan(repo)
+    plan.add(broken)
+    fine = plan.add(Map(str, Value(1)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is broken
+    assert isinstance(raised.value.__cause__, ZeroDivisionError)
+    assert raised.value.state.not_run == (fine,)  # after it, so it halts first
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_asking_the_state_changes_nothing(repo: Git, hook: str) -> None:
+    plan = Plan(repo)
+    broken = plan.add(Broken(hook))
+    plan.add(Map(str, Value(1)))
+
+    first, second = plan.state(), plan.state()
+
+    assert first == second
+    assert broken in first.not_run
+
+
+def test_nothing_moves_past_a_node_that_declares_nothing(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    plan.add(Put(cells, Value("x"), Value(1)))
+    plan.add(Barrier())
+    read = plan.add(Take(cells, "y"))  # would run first, but for the barrier
+    plan.add(Put(cells, Value("y"), Value(5)))
+
+    plan.execute()
+
+    assert read.get() == 0
+
+
+def test_a_read_waits_for_an_earlier_write_that_isnt_ready_yet(repo: Git) -> None:
+    # The write waits for another, and the read added after it mustn't run first, though
+    # the write isn't ready yet (its resources unknown) when the read is.
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    first = plan.add(Put(cells, Value("z"), Value(0)))
+    plan.add(Put(cells, Map(str, Map(str, Value("x"))), Value(5), after=[first]))
+    read = plan.add(Take(cells, "x"))
+
+    plan.execute()
+
+    assert read.get() == 6
+
+
+def test_a_retry_resumes_where_the_plan_halted(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    runs: list[int] = []
+
+    def fail_once(value: int) -> int:
+        runs.append(value)
+        if len(runs) == 1:
+            raise ZeroDivisionError
+        return value
+
+    plan = Plan(repo)
+    read = plan.add(Take(cells, "x"))
+    flaky = plan.add(Put(cells, Value("y"), Map(fail_once, read)))
+    later = plan.add(Put(cells, Value("x"), Value(5)))
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+    assert (raised.value.state.ran, raised.value.state.not_run) == ((read,), (flaky, later))
+
+    plan.execute()
+
+    # What failed, then the rest; the read, which succeeded, isn't repeated.
+    assert (read.get(), flaky.get(), later.get()) == (0, 1, 6)
+    assert runs == [0, 0]
+
+
+def test_a_group_failing_starts_no_later_group_of_its_round(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    failing = plan.add(FailingWrite())
+    written = plan.add(Put(cells, Value("x"), Value(1)))  # same round: nothing between them
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    assert raised.value.state.not_run == (written,)
+    assert cells == {}
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_a_node_whose_question_fails_runs_nothing_after_it(repo: Git, hook: str) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    broken = plan.add(Broken(hook))
+    written = plan.add(Put(cells, Value("x"), Value(1)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is broken
+    assert raised.value.state.not_run == (written,)
+    assert cells == {}
+
+
+class SetTwice(Map[int]):
+    """A Map whose group gives each member a result twice."""
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        for node in nodes:
+            plan.set_result(node, 1)
+            plan.set_result(node, 2)
+
+
+def test_only_a_running_node_without_an_outcome_is_given_one(repo: Git) -> None:
+    plan, other = Plan(repo), Plan(repo)
+    node = plan.add(Map(int, Value("1")))
+    waiting = plan.add(Map(int, Value("2")))
+    with pytest.raises(PlanError, match="isn't running"):
+        plan.set_result(waiting, 2)  # not running: no run yet
+    plan.execute()
+
+    with pytest.raises(PlanError, match="isn't running"):
+        other.fail(node, ValueError())  # another plan's
+    with pytest.raises(PlanError, match="isn't running"):
+        plan.fail(node, ValueError())  # done, and not running
+    with pytest.raises(PlanError, match="isn't running"):
+        plan.copy_outcome(node, waiting)
+    twice = plan.add(SetTwice(int, Value("3")))
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert node.get() == 1
+    assert raised.value.node is twice
+    assert isinstance(raised.value.__cause__, PlanError)
+    assert "outcome already" in str(raised.value.__cause__)
+
+
+class GivesNothing(Map[int]):
+    """A Map whose group gives its members nothing."""
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        pass
+
+
+def test_a_node_its_group_gave_nothing_fails(repo: Git) -> None:
+    plan = Plan(repo)
+    node = plan.add(GivesNothing(int))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is node
+    assert "given no result" in str(raised.value.__cause__)
+
+
+@pytest.mark.filterwarnings("error::git_client.plan.PlanCostWarning")
+def test_an_interrupted_groups_nodes_have_no_known_outcome(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    written = plan.add(Put(cells, Value("x"), Value(1)))
+    interrupted = plan.add(Interrupting())
+    later = plan.add(Put(cells, Value("y"), Value(1)))
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
+    state = plan.state()
+    assert (state.ran, state.interrupted, state.not_run) == ((written,), (interrupted,), (later,))
+    assert state.irreversible == (interrupted,)  # what it did is unknown: it may have
+    plan.execute()  # a retry runs it again
+    assert (interrupted.get(), later.get(), plan.state().interrupted) == (0, 2, ())
+
+
+class Commuting(Take):
+    """A Take whose operation may run a hook, but that commutes with others of its class,
+    whatever their hooks do."""
+
+    runs_hooks = True
+    commute_class = "commuting"
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (Cell(f"written by {self.name}"),)
+
+
+@pytest.mark.parametrize("safe_hooks", [True, False])
+def test_a_node_that_runs_hooks_is_a_barrier_unless_hooks_are_safe(
+    repo: Git, safe_hooks: bool
+) -> None:
+    cells: dict[str, int] = {}
+    events: list[str] = []
+
+    class Hooked(Put):
+        runs_hooks = True
+
+        @override
+        @classmethod
+        def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+            events.append("hooked")
+            super().execute_group(nodes, plan)
+
+    class Read(Take):
+        @override
+        @classmethod
+        def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+            events.append("read")
+            super().execute_group(nodes, plan)
+
+    plan = Plan(repo, safe_hooks=safe_hooks)
+    plan.add(Hooked(cells, Value("h"), Value(1)))  # its hook may touch anything, unless safe
+    plan.add(Read(cells, "y"))  # declares nothing it writes
+
+    plan.execute()
+
+    assert events == (["read", "hooked"] if safe_hooks else ["hooked", "read"])
+
+
+@pytest.mark.parametrize("safe_hooks", [True, False])
+def test_nodes_of_a_commute_class_batch_whatever_the_hooks(repo: Git, safe_hooks: bool) -> None:
+    cells: dict[str, int] = {}
+    groups: list[int] = []
+
+    class Counted(Commuting):
+        @override
+        @classmethod
+        def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+            groups.append(len(nodes))
+            super().execute_group(nodes, plan)
+
+    plan = Plan(repo, safe_hooks=safe_hooks)
+    for name in "abc":
+        plan.add(Counted(cells, name))
+
+    plan.execute()
+
+    assert groups == [3]
