@@ -646,6 +646,23 @@ def independent(directory: str, env: Mapping[str, str | bytes], names: Sequence[
     ]
 
 
+@_answers
+def branch_heads(directory: str, env: Mapping[str, str | bytes]) -> dict[str, str]:
+    """Each branch's object, by full name (`refs/heads/...`), as `git for-each-ref refs/heads/`
+    gives its objectname (a symbolic ref's target's), loose or packed, from libgit2's refs.
+    Raises Unanswerable where open_repository does, and for a symbolic ref libgit2 can't
+    resolve (git says what it makes of one)."""
+    repository = open_repository(directory, env)
+    found: dict[str, str] = {}
+    for name in repository.references:
+        if name.startswith("refs/heads/"):
+            try:
+                found[name] = str(repository.references[name].resolve().target)
+            except KeyError as error:
+                raise Unanswerable(f"libgit2 can't resolve {name}") from error
+    return found
+
+
 def system_config_files() -> list[str]:
     """Where libgit2 looks for the system-wide config file: `gitconfig` in each directory of
     its search path, in order (sysdir.c, as it started: /etc off Windows), of which it reads

@@ -1284,12 +1284,14 @@ not git's output is captured: HEAD (`rev_parse`) after `commit`, `reset` and `sw
 and after `merge` (and what it merges), to tell the `MergeKind`, with `no_commit` also whether
 HEAD has the commit where it didn't move (`merge_base`); before `cherry_pick`, `revert` and
 `am`, and after, walking back from HEAD (`HEAD~0`, `HEAD~1`, ...) to it; for `rebase`, the
-branches before (one `git for-each-ref`, unless `update_refs=False`), and HEAD, those branches
-and, if one moved, HEAD's branch after; and for `pull`, HEAD before, and HEAD, FETCH_HEAD (the
-commit it merged) and HEAD's parent after, in one `git cat-file --batch-check` whatever the
-backend, as only git reads FETCH_HEAD. `restore` returns nothing. A stopped operation's
-`continue_` and `skip` return what the operation does (a merge's continue, kind MERGE), read the
-same way, and `abort` None, reading nothing. A write that raises reads nothing after git.
+branches before (unless `update_refs=False`), and HEAD, those branches and, if one moved,
+HEAD's branch after; and for `pull`, HEAD before, and HEAD, FETCH_HEAD (the commit it merged)
+and HEAD's parent after, in one `git cat-file --batch-check` whatever the backend, as only git
+reads FETCH_HEAD, and where HEAD is that commit, whether it has HEAD before (`merge_base`). A
+commit merged or pulled is peeled to its commit (an annotated tag's). `restore` returns
+nothing. A stopped operation's `continue_` and `skip` return what the operation does (a merge's
+continue, kind MERGE), read the same way, and `abort` None, reading nothing. A write that
+raises reads nothing after git.
 
 `switch` passes its arguments to git as they are, and git decides what they mean: a target
 that names no branch but a remote's (`origin/feat` for `"feat"`) makes git create that branch
@@ -1346,24 +1348,23 @@ With `inherit_output`, git's message goes to the tool's stderr, which the librar
 a refusal is a plain `GitError`.
 
 Each revision is a `Rev` (see "Revisions"): a str that isn't only a name, e.g. one starting
-with `-`, raises ValueError, starting no git.
-A `FakeGit` test responds to the command's name (e.g. `["merge"]`; `["-c",
-"rebase.updateRefs=false", "rebase"]` for `update_refs=False`), and to an `inherit_output` stop
-of a merge, cherry-pick, revert, rebase or skip (exit status 1) also to `["ls-files",
-"--unmerged", "-z", "--", ":/"]`, whose stdout, empty or not, says whether it was a conflict.
-A `FakeGit` reads through git (`Backend.GIT`), so it responds to the reads above too: each
-`rev_parse` of names is `["cat-file", "--batch-check"]` (see `rev_parse`; `respond(...,
-once=True)` gives the answer before git runs, a later response the one after); `merge` asks
-`HEAD` and its commit before and `HEAD` after; `cherry_pick` and `revert` `HEAD` before and
-`HEAD~0` to `HEAD~<n>` after, for n commits (going on, and `am`, `HEAD~0` to `HEAD~7`, then
-`HEAD~8` to `HEAD~23`, and so on, until HEAD before is among them); `rebase` `["for-each-ref"]`
-(unless `update_refs=False`), then `HEAD` and each branch, and, where one moved,
-`["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD"]`; `merge(no_commit=True)`
-`["merge-base", "--is-ancestor"]` where HEAD didn't move; and `pull` `HEAD` before and `HEAD`,
-`FETCH_HEAD` and `HEAD^` after.
-Not supported: `commit`'s signing and paths, `reset`'s paths, `merge`'s
-`--squash` and several commits, `rebase`'s `--exec` and other interactive edits, and the
-operations' `--continue`.
+with `-`, raises ValueError, starting no git. A `FakeGit` test responds to the command's name
+(e.g. `["merge"]`; `["-c", "rebase.updateRefs=false", "rebase"]` for `update_refs=False`), and
+to an `inherit_output` stop of a merge, cherry-pick, revert, rebase or skip (exit status 1)
+also to `["ls-files", "--unmerged", "-z", "--", ":/"]`, whose stdout, empty or not, says
+whether it was a conflict. A `FakeGit` reads through git (`Backend.GIT`), so it responds to the
+reads above too: each `rev_parse` of names is `["cat-file", "--batch-check"]` (see `rev_parse`;
+`respond(..., once=True)` gives the answer before git runs, a later response the one after);
+`merge` asks `HEAD` and its commit (`<commit>^{commit}`) before and `HEAD` after; `cherry_pick`
+and `revert` `HEAD` before and `HEAD~0` to `HEAD~<n>` after, for n commits (going on, and `am`,
+`HEAD~0` to `HEAD~7`, then `HEAD~8` to `HEAD~23`, and so on, until HEAD before is among them);
+`rebase` `["for-each-ref"]` (unless `update_refs=False`), then `HEAD` and each branch, and,
+where one moved, `["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD"]`;
+`merge(no_commit=True)` `["merge-base", "--is-ancestor"]` where HEAD didn't move; and `pull`
+`HEAD` before and `HEAD`, `FETCH_HEAD^{commit}` and `HEAD^` after (and `["merge-base",
+"--is-ancestor"]` where HEAD is the commit pulled). Not supported: `commit`'s signing and
+paths, `reset`'s paths, `merge`'s `--squash` and several commits, `rebase`'s `--exec` and other
+interactive edits, and the operations' `--continue`.
 
 ### Operations in progress
 

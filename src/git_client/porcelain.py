@@ -11,23 +11,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Literal, overload
 
+from git_client import native
 from git_client.ancestry import IsAncestor, merge_base
 from git_client.batch import for_each_ref, resolve_with_git, rev_parse
 from git_client.branches import CreateBranch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
+    GIT_NEEDED,
     Arg,
     EnvValue,
     Git,
     Timeout,
+    added_environment,
     encode,
     error_from,
     git_process,
+    libgit2_read,
 )
 from git_client.errors import ConflictError, GitError
 from git_client.history import Signature
 from git_client.objects import identity_variables
-from git_client.revisions import Ancestor, Parent, Rev, revision_arg
+from git_client.revisions import Ancestor, Parent, Peel, Rev, revision_arg
 
 type Stdout = int | IO[bytes] | IO[str] | None
 """Where git's stdout goes with `inherit_output` (None: the tool's), e.g. sys.stderr."""
@@ -191,8 +195,16 @@ def _new_commits(git: Git, before: str | None, given: int | None, timeout: Timeo
 
 
 def _branches(git: Git) -> dict[str, str]:
-    """Each branch's commit, by full name, from one `git for-each-ref`."""
-    return {name: ref.object for name, ref in for_each_ref(git, "refs/heads/").items()}
+    """Each branch's commit, by full name: in-process (see the client's `backend`), else from
+    one `git for-each-ref`."""
+    found = libgit2_read(
+        git,
+        ("for-each-ref", "refs/heads/"),
+        lambda: native.branch_heads(git.directory, added_environment(git)),
+    )
+    if found is GIT_NEEDED:
+        return {name: ref.object for name, ref in for_each_ref(git, "refs/heads/").items()}
+    return found
 
 
 def _rebased(git: Git, before: dict[str, str] | None, timeout: Timeout) -> RebaseResult:
@@ -424,12 +436,15 @@ def merge(
     reach what git runs (hooks) as git's variables for them (GIT_AUTHOR_NAME, ...).
 
     Returns a `MergeResult`: HEAD's commit afterwards, and the `MergeKind`, from what HEAD
-    and `commit` name before git runs and HEAD after, each read with `rev_parse`: in-process
-    (see the client's `backend`), else one `git cat-file --batch-check` before and one after;
-    with `no_commit`, where HEAD didn't move, whether it has the commit (`merge_base`'s
-    `is_ancestor`; else the merge is in progress, kind MERGE). The writes all read what they return this way, so
-    it's the same whatever the backend, and whether or not git's output is captured; they
-    never read what git printed but for an error's message.
+    and `commit` (peeled to its commit: an annotated tag's) name before git runs and HEAD
+    after, each read with `rev_parse`: in-process (see the client's `backend`), else one `git
+    cat-file --batch-check` before and one after; with `no_commit`, where HEAD didn't move,
+    whether it has the commit (`merge_base`'s `is_ancestor`; else the merge is in progress,
+    kind MERGE).
+
+    The writes all read what they return this way, so it's the same whatever the backend, and
+    whether or not git's output is captured. They never read what git printed but for an
+    error's message.
 
     With `inherit_output`, git's input and output are the tool's (its stdout going to `stdout`
     if given), as `git_passthrough` gives them, for git to show its progress and ask the user
@@ -488,7 +503,8 @@ def merge(
         "--end-of-options",
         revision_arg(commit),
     )
-    before, merged = rev_parse(git, "HEAD", commit, timeout=timeout)
+    # Its commit, peeled: an annotated tag's object is the tag, which HEAD never is.
+    before, merged = rev_parse(git, "HEAD", Peel(commit, "commit"), timeout=timeout)
     _write(
         git,
         args,
@@ -724,16 +740,16 @@ def rebase(
     commit's (see `merge`); each keeps its author.
 
     Returns a `RebaseResult`: HEAD's commit afterwards, and the other branches it moved,
-    each to its new commit. Those are read as `merge` reads (HEAD, each branch, and, if one
-    moved, HEAD's branch, with `rev_parse`'s `symbolic_full_name`), but the branches before
-    git runs, which take one `git for-each-ref` (refs/heads/), unless `update_refs` is False,
-    as then git moves none. git moves them as the rebase finishes, so one stopped (at a
+    each to its new commit, read as `merge` reads: the branches before git runs (from libgit2,
+    else one `git for-each-ref refs/heads/`; not with `update_refs` False, as then git moves
+    none), then HEAD and each branch, and, if one moved, HEAD's branch (`rev_parse`'s
+    `symbolic_full_name`). git moves them as the rebase finishes, so one stopped (at a
     `stop_at`) has moved none yet: the `continue_` that finishes it returns them.
 
     With `action`, go on with ("continue"), abort or skip a stopped rebase instead (see
     `sequence`), taking none of the arguments above. Going on returns a `RebaseResult`, read
-    as above (with the `git for-each-ref`, as whether the rebase moves branches isn't known),
-    and "abort" None, reading nothing."""
+    as above (the branches always, as whether the rebase moves them isn't known), and "abort"
+    None, reading nothing."""
     _refuse_with_action(
         action, upstream=upstream, branch=branch, root=root, onto=onto,
         update_refs=update_refs is not None, stop_at=stop_at, apply=apply,
@@ -1290,11 +1306,15 @@ def pull(
 
     Returns a `MergeResult`: HEAD's commit afterwards, and the `MergeKind`: UP_TO_DATE where
     HEAD didn't move, FAST_FORWARD where it moved to the commit pulled (FETCH_HEAD's first,
-    which git merges), MERGE where HEAD's first parent is HEAD before (a merge commit), and
-    REBASE otherwise (whether git rebased because `rebase` said so or pull.rebase did). Read
-    as `merge` reads, HEAD before git runs and HEAD, FETCH_HEAD and HEAD's first parent after,
-    but as only git reads FETCH_HEAD, those three take one `git cat-file --batch-check`
-    whatever the backend, as part of the pull (so Backend.LIBGIT2 doesn't refuse them)."""
+    which git merges, peeled to its commit) and has HEAD before, MERGE where HEAD's first
+    parent is HEAD before (a merge commit), and REBASE otherwise (whether git rebased because
+    `rebase` said so or pull.rebase did; also where a rebase dropped every local commit, as
+    each was upstream's already, leaving HEAD at the commit pulled). Read as `merge` reads:
+    HEAD before git runs (in-process where libgit2 answers), and whether HEAD has it where
+    HEAD is the commit pulled (`merge_base`'s `is_ancestor`, in-process too). But as only
+    git reads FETCH_HEAD, HEAD, FETCH_HEAD and HEAD's first parent after take one `git
+    cat-file --batch-check` whatever the backend, as part of the pull (so Backend.LIBGIT2
+    doesn't refuse them): one process more than the other writes."""
     if branches and remote is None:
         raise ValueError("pull takes branches only from a remote it's given")
     if author is not None and rebase is True:
@@ -1318,11 +1338,20 @@ def pull(
         git, args, inherit_output=inherit_output, stdout=stdout, env=env, timeout=timeout,
         can_conflict=True,
     )  # fmt: skip
-    names = [revision_arg(name) for name in ("HEAD", "FETCH_HEAD", Parent("HEAD"))]
+    pulled_commit = Peel("FETCH_HEAD", "commit")  # an annotated tag's commit, as for merge
+    names = [revision_arg(name) for name in ("HEAD", pulled_commit, Parent("HEAD"))]
     head, pulled, parent = resolve_with_git(git, names, timeout)
     if head is None:
         raise GitError(("rev-parse", "HEAD"), None, "HEAD names no commit after git pull")
     kind = _kind(before, head, pulled)
     if kind is MergeKind.MERGE and parent != before:
+        kind = MergeKind.REBASE
+    elif (
+        kind is MergeKind.FAST_FORWARD
+        and before is not None
+        and not merge_base(git, is_ancestor=IsAncestor(before, head), timeout=timeout)
+    ):
+        # A rebase that dropped every local commit (each already upstream): HEAD is the
+        # commit pulled, but what HEAD was isn't in it.
         kind = MergeKind.REBASE
     return MergeResult(head, kind)

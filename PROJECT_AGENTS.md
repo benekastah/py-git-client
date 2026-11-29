@@ -29,7 +29,8 @@ the shape of the code or a rule here changes.
   `symbolic_full_names`, `git_dir`, `git_common_dir` and `show_toplevel` (`rev_parse`'s, the
   syntax libgit2 reads as git does documented at `_REVISION`); `read_object_info` (CatFile's
   names), `ls_tree` and `config_list`; `merge_base`, `is_ancestor` and `independent`
-  (`merge_base`'s); `operation_state`; and `read_repository_state`
+  (`merge_base`'s); `branch_heads` (porcelain's `rebase`, as `for_each_ref` gives them);
+  `operation_state`; and `read_repository_state`
   (`repository_state`'s). There are no libgit2 writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
@@ -108,9 +109,9 @@ the shape of the code or a rule here changes.
   answers) before and after git runs, never from git's output: the new HEAD (`commit`,
   `reset`, `switch`), the commits made (`cherry_pick`, `revert`, `am`), a `MergeResult`
   (`merge`, `pull`: HEAD and a `MergeKind`) or a `RebaseResult` (HEAD and the branches
-  `update_refs` moved, from a `for_each_ref` before); `_sequence_editor.py`, the script
-  `rebase(stop_at=)` gives git as its sequence editor, which marks those commits "edit" in the
-  todo list.
+  `update_refs` moved, against the branches before, `native.branch_heads`');
+  `_sequence_editor.py`, the script `rebase(stop_at=)` gives git as its sequence editor, which
+  marks those commits "edit" in the todo list.
 - `src/git_client/bisect.py`: `bisect_start`, which returns a `Bisect` (holding its `Git`,
   its methods calling the others), and `bisect_good`, `bisect_bad`, `bisect_skip` and
   `bisect_reset`, a `git bisect` each, each step parsed into a `BisectStep` from what git

@@ -648,9 +648,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   a write's `stdout` or `stderr` reads the result instead, or runs with `inherit_output` to
   show git's output; captured output is still in an error's message. The reads add no process
   but where libgit2 can't answer them as git would (then one `git cat-file --batch-check`
-  before and one after), and for `rebase` (one `git for-each-ref` before, unless
-  `update_refs=False`) and `pull` (one `git cat-file --batch-check` after, as only git reads
-  FETCH_HEAD). A `FakeGit` test of a write responds to those reads too (see the README's
+  before and one after, and for `rebase` one `git for-each-ref` before), and for `pull` (one
+  `git cat-file --batch-check` after, as only git reads FETCH_HEAD). A `FakeGit` test of a write responds to those reads too (see the README's
   "Porcelain writes"; `respond(..., once=True)` answers a read before git runs differently from
   the one after). None of git-stack, git-recommit and move-forward calls these functions yet,
   or reads what the commands they become printed (their raw calls discard it: `run("merge",

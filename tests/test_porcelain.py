@@ -61,6 +61,7 @@ from git_client import (
     stash_push,
     status,
     switch,
+    tag,
 )
 from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
@@ -375,6 +376,12 @@ def test_merge_no_commit_is_a_merge_left_in_progress(repo: Git) -> None:
     assert merge(repo, "ahead", no_commit=True) == MergeResult(
         rev(repo, "ahead"), MergeKind.FAST_FORWARD
     )
+
+
+def test_merge_of_an_annotated_tag_fast_forwards_to_its_commit(repo: Git) -> None:
+    tag(repo, "v1", "ahead", annotate="v1")
+
+    assert merge(repo, "v1", ff="only") == MergeResult(rev(repo, "ahead"), MergeKind.FAST_FORWARD)
 
 
 def test_merge_conflict_raises_conflict_error(repo: Git) -> None:
@@ -718,6 +725,25 @@ def test_revert_returns_each_reverting_commit_oldest_first(repo: Git) -> None:
     assert _subjects(repo, 2) == ['Revert "first"', 'Revert "m"']
 
 
+def test_am_returns_every_commit_it_made_however_many(repo: Git) -> None:
+    # More than the first 8 it asks for, as it doesn't count the patches.
+    switch(repo, create=CreateBranch("many", "main"), quiet=True)
+    for n in range(10):
+        (Path(repo.directory) / f"many{n}").write_bytes(b"x\n")
+        add(repo, [f"many{n}"])
+        commit(repo, f"many {n}", quiet=True)
+    mailbox = format_patch(repo, Revisions("many", exclude="main"))
+    before = switch(repo, "main", quiet=True)
+    assert before is not None
+
+    made = am(repo, mailbox)
+
+    assert made == [
+        found.id for found in rev_list(repo, Revisions("HEAD", exclude=before), reverse=True)
+    ]
+    assert len(made) == 10
+
+
 def test_am_returns_each_commit_it_made_oldest_first(repo: Git) -> None:
     mailbox = format_patch(repo, Revisions("ahead", exclude="main"))
     reset(repo, Parent("HEAD"), mode="hard", quiet=True)
@@ -753,9 +779,9 @@ def test_a_writes_reads_start_no_process_where_libgit2_answers(
     assert [call[0] for call in git_calls] == ["merge", "cherry-pick", "-c"]
     git_calls.clear()
 
-    # Which branches a rebase moves takes one git for-each-ref before it.
+    # Which branches a rebase moves: in-process too.
     rebase(repo, "main", "c")
-    assert [call[0] for call in git_calls] == ["for-each-ref", "rebase"]
+    assert [call[0] for call in git_calls] == ["rebase"]
 
 
 @pytest.mark.parametrize("write", [cherry_pick, revert])
@@ -973,7 +999,7 @@ def test_fake_git_answers_a_write() -> None:
     with pytest.raises(ConflictError):
         merge(git, "b")
     assert [command[0] for command in git.commands] == ["cat-file", "merge"]
-    assert git.calls[0].input == f"{ZEROS}\nHEAD\nb\n".encode()
+    assert git.calls[0].input == f"{ZEROS}\nHEAD\nb^{{commit}}\n".encode()
 
 
 def test_fake_git_answers_a_writes_reads_before_and_after_it() -> None:
@@ -985,7 +1011,7 @@ def test_fake_git_answers_a_writes_reads_before_and_after_it() -> None:
 
     assert merge(git, "b") == MergeResult(MERGED, MergeKind.MERGE)
     assert [call.input for call in git.calls if call.args == check] == [
-        f"{ZEROS}\nHEAD\nb\n".encode(),
+        f"{ZEROS}\nHEAD\nb^{{commit}}\n".encode(),
         f"{ZEROS}\nHEAD\n".encode(),
     ]
 
@@ -1059,6 +1085,22 @@ def test_rebase_update_refs_moves_the_branches_between(chained: Git) -> None:
 
     assert result == RebaseResult(rev(chained, "y"), {"refs/heads/x": rev(chained, "x")})
     assert subjects(chained, "x") == "x\ne\nm\nfirst"
+
+
+@pytest.mark.needs_git(2, 38, reason="--update-refs")
+def test_a_detached_rebase_returns_every_branch_it_moved(chained: Git) -> None:
+    switch(chained, "y", detach=True, quiet=True)
+    before = {name: rev(chained, name) for name in ("x", "y", "main")}
+
+    result = rebase(chained, "main", onto="ahead", update_refs=True)
+
+    moved = {
+        f"refs/heads/{name}": rev(chained, name)
+        for name, old in before.items()
+        if rev(chained, name) != old
+    }
+    assert "refs/heads/x" in moved  # HEAD's branch is none, so every moved branch is listed
+    assert result == RebaseResult(rev(chained, "HEAD"), moved)
 
 
 @pytest.mark.needs_git(2, 38, reason="--update-refs")

@@ -57,6 +57,7 @@ from git_client import (
     status,
     submodule_add,
     switch,
+    tag,
     verify_pack,
     worktree_add,
     worktree_list,
@@ -526,6 +527,34 @@ def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool, kind: M
         assert (last.subject, last.parents) == ("local", (rev(repo, "HEAD"),))
     else:
         assert len(last.parents) == 2
+
+
+def test_pull_of_an_annotated_tag_fast_forwards_to_its_commit(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    upstream = commit(repo, "upstream", allow_empty=True, quiet=True)
+    tag(repo, "v1", annotate="v1")
+
+    result = pull(cloned, "origin", ["refs/tags/v1"], ff="only", quiet=True)
+
+    assert result == MergeResult(upstream, MergeKind.FAST_FORWARD)
+
+
+def test_a_rebasing_pull_that_drops_every_local_commit_is_a_rebase(
+    repo: Git, tmp_path: Path
+) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    for git in (repo, cloned):  # the same change on both: the local commit is upstream's
+        _write(git, "a", "same\n")
+        commit(git, f"same, in {Path(git.directory).name}", all=True, quiet=True)
+    upstream = rev(repo, "HEAD")
+    assert rev(cloned, "HEAD") != upstream
+
+    result = pull(cloned, "origin", ["main"], rebase=True, quiet=True)
+
+    # HEAD is the commit pulled, but the local one was dropped: not a fast-forward.
+    assert result == MergeResult(upstream, MergeKind.REBASE)
 
 
 def test_pull_as_the_config_says_tells_a_rebase_from_a_merge(repo: Git, tmp_path: Path) -> None:
