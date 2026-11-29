@@ -53,11 +53,13 @@ the shape of the code or a rule here changes.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree
-  is in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
-  `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
-  headlines; `worktree_add`, `worktree_remove`, `worktree_prune` and `worktree_lock`, `git
-  worktree`'s writes.
+  and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree is
+  in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
+  `native.read_repository_state`); `rebase_in_progress` and the other `*_in_progress`, git's
+  answer from libgit2's state where it can tell (`_LIBGIT2_ORDER`, through
+  `native.operation_state`); and `in_progress`, from `git status`'s
+  headlines; `worktree_add`, `worktree_remove`,
+  `worktree_prune` and `worktree_lock`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `hook_run` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `ls_remote` and
   `remote`; `remote_add` and `remote_set_head`.
@@ -140,7 +142,7 @@ the shape of the code or a rule here changes.
   `Backend.SMART`, through `libgit2_read`. A read with no libgit2 path yet runs git under every
   backend, and says so. `FakeGit` uses `Backend.GIT`, as it can't fake in-process reads.
   `repository_state` is libgit2's own answer by the maintainer's choice, beside
-  `operations_in_progress`, git's. Some differences can't be detected without
+  `in_progress`, git's. Some differences can't be detected without
   reimplementing git, so those stay git processes: the network (push, fetch), hooks (libgit2
   runs none, hooks are never skipped, and finding out in Python whether one is installed
   would itself reimplement git), signing, filters, merge strategy (libgit2's merge isn't

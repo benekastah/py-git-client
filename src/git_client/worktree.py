@@ -10,14 +10,17 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Literal
 
+from git_client import native
 from git_client.branches import CreateBranch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
+    GIT_NEEDED,
     Git,
     ReadOnlyGit,
     Timeout,
     decode,
     libgit2_env,
+    libgit2_read,
     read_output,
     refuse_if_stopping,
     stdout_of,
@@ -296,7 +299,7 @@ def repository_state(git: ReadOnlyGit) -> RepositoryState:
     libgit2 sees a cherry-pick or revert only while CHERRY_PICK_HEAD or REVERT_HEAD exists, so
     it says NONE for one of several commits that stopped before changing anything (a file in
     the way) or whose conflict was resolved with `git commit`, not `--continue`, where git
-    leaves only its sequencer state: `operations_in_progress` sees those. And it gives one
+    leaves only its sequencer state: `in_progress` sees those. And it gives one
     state, the first of rebase, `git am`, merge, revert, cherry-pick and bisect: a merge
     stopped during a bisect is MERGE. See the README's "Operations in progress"."""
     refuse_if_stopping(git, ("repository_state",))
@@ -311,7 +314,7 @@ def repository_state(git: ReadOnlyGit) -> RepositoryState:
 type InProgress = Literal["merge", "cherry-pick", "revert", "rebase", "am", "bisect"]
 """An operation `git status` says is in progress in a worktree."""
 
-# What operations_in_progress has git status run with: its long format's headlines, as git
+# What in_progress has git status run with: its long format's headlines, as git
 # prints them with neither comment prefix nor color, and nothing it needn't work out
 # (untracked files, renames, how far the branch is from its upstream, the stash, submodules).
 _STATUS = (
@@ -360,9 +363,7 @@ _SAYS_IN_PROGRESS = re.compile(r"You are (?:currently|in the middle)|in progress
 
 
 @record_read("git")
-def operations_in_progress(
-    git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> frozenset[InProgress]:
+def in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> frozenset[InProgress]:
     """The operations stopped in the client's worktree, as one `git status` (its long format,
     in English) says: "merge", "cherry-pick", "revert", "rebase" (either backend, interactive,
     at a `break` or a failed `exec`), "am" and "bisect"; empty if none. That's what git itself
@@ -397,6 +398,116 @@ def operations_in_progress(
                 _STATUS, 0, "", message=f"git status said {line!r}, of no operation it knows"
             )
     return frozenset(found)
+
+
+# The order libgit2 looks for operations in (repository.c's git_repository_state), giving the
+# first it finds, and the operation each of its states is, as git status sees it: libgit2 and
+# git look for the same files (rebase-merge, rebase-apply and its `applying`, MERGE_HEAD,
+# REVERT_HEAD, CHERRY_PICK_HEAD, BISECT_LOG), but for the sequencer state alone, by which git
+# also sees a cherry-pick or revert. So libgit2's state answers for its own operation (True)
+# and those after it in this order (False), but not those before it: they're git's, as is a
+# cherry-pick or revert where there's a sequencer directory and libgit2 found neither.
+_LIBGIT2_ORDER: tuple[InProgress, ...] = (
+    "rebase",
+    "am",
+    "merge",
+    "revert",
+    "cherry-pick",
+    "bisect",
+)
+_OPERATION_OF: dict[str, InProgress] = {
+    "REBASE": "rebase",
+    "REBASE_INTERACTIVE": "rebase",
+    "REBASE_MERGE": "rebase",
+    # rebase-apply without `applying`: git takes it for a rebase too.
+    "APPLY_MAILBOX_OR_REBASE": "rebase",
+    "APPLY_MAILBOX": "am",
+    "MERGE": "merge",
+    "REVERT": "revert",
+    "REVERT_SEQUENCE": "revert",
+    "CHERRYPICK": "cherry-pick",
+    "CHERRYPICK_SEQUENCE": "cherry-pick",
+    "BISECT": "bisect",
+}
+
+
+def _libgit2_says(git: ReadOnlyGit, operation: InProgress) -> bool:
+    """Whether `operation` is in progress, from libgit2 (see _LIBGIT2_ORDER). Raises
+    Unanswerable where it can't tell as git would."""
+    state, sequencer = native.operation_state(git.directory, libgit2_env(git))
+    found = _OPERATION_OF.get(state)
+    if found == operation:
+        return True
+    if found is not None and _LIBGIT2_ORDER.index(found) < _LIBGIT2_ORDER.index(operation):
+        raise native.Unanswerable(
+            f"libgit2 gives one state, {state}, so it can't say whether a {operation} is in"
+            " progress too"
+        )
+    # A sequencer directory is a cherry-pick's or a revert's, the one libgit2 found, if any.
+    sequenced = ("revert", "cherry-pick")
+    if sequencer and operation in sequenced and found not in sequenced:
+        raise native.Unanswerable(f"git's sequencer state alone can say a {operation} is")
+    return False
+
+
+def _one_in_progress(git: ReadOnlyGit, operation: InProgress, timeout: Timeout) -> bool:
+    """Whether `operation` is in progress, from libgit2, or from in_progress (one git status)
+    where libgit2 can't tell as git would (see the client's `backend`)."""
+    found = libgit2_read(git, _STATUS, lambda: _libgit2_says(git, operation))
+    return operation in in_progress(git, timeout=timeout) if found is GIT_NEEDED else found
+
+
+@record_read("git")
+def rebase_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+    """Whether a rebase (either backend, interactive or not) is stopped in the client's
+    worktree, as `in_progress` would say. In-process: libgit2 looks for a rebase first, as
+    git does; one `git status` only in a repository libgit2 reads unlike git (see the
+    client's `backend`)."""
+    return _one_in_progress(git, "rebase", timeout)
+
+
+@record_read("git")
+def am_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+    """Whether a `git am` is stopped in the client's worktree, as `in_progress` would say.
+    In-process; one `git status` (see `in_progress`) during a rebase, or in a repository
+    libgit2 reads unlike git (see the client's `backend`)."""
+    return _one_in_progress(git, "am", timeout)
+
+
+@record_read("git")
+def merge_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+    """Whether a merge is stopped in the client's worktree (MERGE_HEAD; not a `--squash`
+    one, which git doesn't record), as `in_progress` would say. In-process; one `git status`
+    (see `in_progress`) during a rebase or `git am` (a rebase with --rebase-merges stops in
+    merges), or in a repository libgit2 reads unlike git (see the client's `backend`)."""
+    return _one_in_progress(git, "merge", timeout)
+
+
+@record_read("git")
+def revert_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+    """Whether a revert is stopped in the client's worktree, as `in_progress` would say.
+    In-process; one `git status` (see `in_progress`) during a rebase, `git am` or merge,
+    where git has sequencer state (a revert of several commits may leave only that), or in a
+    repository libgit2 reads unlike git (see the client's `backend`)."""
+    return _one_in_progress(git, "revert", timeout)
+
+
+@record_read("git")
+def cherry_pick_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+    """Whether a cherry-pick is stopped in the client's worktree, as `in_progress` would say.
+    In-process; one `git status` (see `in_progress`) during a rebase, `git am`, merge or
+    revert, where git has sequencer state (a cherry-pick of several commits may leave only
+    that), or in a repository libgit2 reads unlike git (see the client's `backend`)."""
+    return _one_in_progress(git, "cherry-pick", timeout)
+
+
+@record_read("git")
+def bisect_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
+    """Whether a bisect is under way in the client's worktree, as `in_progress` would say.
+    In-process, where nothing else is in progress; one `git status` (see `in_progress`)
+    during another operation (libgit2 looks for a bisect last), or in a repository libgit2
+    reads unlike git (see the client's `backend`)."""
+    return _one_in_progress(git, "bisect", timeout)
 
 
 def worktree_add(

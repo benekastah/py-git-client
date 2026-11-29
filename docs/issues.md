@@ -17,7 +17,7 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   repository git refuses (e.g. with a broken `HEAD`) as NONE, where `git status` raises
   NotARepositoryError; a repository libgit2 can't open (reftable, SHA-256) raises a plain
   `GitError`, where git reads it. It reads the repository `GIT_DIR` names, but refuses
-  GIT_COMMON_DIR and GIT_WORK_TREE (ValueError). The README says to use `operations_in_progress` where that matters. Fix, if a tool needs it:
+  GIT_COMMON_DIR and GIT_WORK_TREE (ValueError). The README says to use `in_progress` where that matters. Fix, if a tool needs it:
   ask libgit2 for the sequencer state too, once pygit2 offers it.
 - **`RepoTemplates.build` reuses a template of the same name silently.** Two test modules
   that each build a template `name` with a different `make` share whichever ran first in that

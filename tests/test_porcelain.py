@@ -41,8 +41,8 @@ from git_client import (
     continue_,
     decode,
     format_patch,
+    in_progress,
     merge,
-    operations_in_progress,
     porcelain,
     rebase,
     reset,
@@ -488,7 +488,7 @@ def test_continue_goes_on_with_a_cherry_pick_once_resolved(repo: Git) -> None:
     continue_(repo, "cherry-pick")  # no editor opens: b's message is kept
 
     assert _subjects(repo, 3) == ["c", "b", "m"]
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
 
 
 def test_continue_goes_on_with_a_rebase_once_resolved(repo: Git) -> None:
@@ -555,7 +555,7 @@ def test_continue_goes_on_with_a_revert_once_resolved(repo: Git) -> None:
     continue_(repo, "revert")
 
     assert _subjects(repo, 2) == ['Revert "b"', "m"]
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
 
 
 def _stopped_am(git: Git) -> None:
@@ -563,7 +563,7 @@ def _stopped_am(git: Git) -> None:
     mailbox = format_patch(git, Revisions("b", "main"))
     with pytest.raises(GitError):
         am(git, mailbox)
-    assert operations_in_progress(git) == {"am"}
+    assert in_progress(git) == {"am"}
 
 
 def test_continue_goes_on_with_an_am_once_resolved(repo: Git) -> None:
@@ -573,7 +573,7 @@ def test_continue_goes_on_with_an_am_once_resolved(repo: Git) -> None:
     continue_(repo, "am")
 
     assert _subjects(repo, 2) == ["b", "m"]
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
 
 
 @pytest.mark.parametrize("action", [abort, skip])
@@ -585,7 +585,7 @@ def test_abort_and_skip_end_an_am_leaving_head(
 
     action(repo, "am")
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == before
 
 

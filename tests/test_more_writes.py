@@ -29,10 +29,10 @@ from git_client import (
     for_each_ref,
     format_patch,
     hash_object,
+    in_progress,
     init,
     ls_files,
     merge,
-    operations_in_progress,
     pack_refs,
     pull,
     push,
@@ -237,7 +237,7 @@ def test_am_that_doesnt_apply_raises_and_stops(repo: Git) -> None:
     with pytest.raises(GitError):
         am(repo, mailbox)
 
-    assert operations_in_progress(repo) == {"am"}
+    assert in_progress(repo) == {"am"}
 
 
 # pack_refs, repack and verify_pack
@@ -380,7 +380,7 @@ def test_merge_no_commit_leaves_the_merge_in_progress(repo: Git) -> None:
 
     merge(repo, "topic", no_commit=True, ff="no")
 
-    assert operations_in_progress(repo) == {"merge"}
+    assert in_progress(repo) == {"merge"}
     assert _entries(repo) == {("b", "A", ".")}
 
 

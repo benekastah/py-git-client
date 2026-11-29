@@ -1137,7 +1137,7 @@ except OperationInProgressError as error:
 # an object holding the client, whose methods call those functions, passing inherit_output,
 # stdout and timeout (and edit to a merge's and a revert's continue_), but no env:
 # StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and StoppedAm.
-if "rebase" in operations_in_progress(git):
+if "rebase" in in_progress(git):
     StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
 restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
@@ -1170,7 +1170,7 @@ branch named, and `start_point` without `create`, or `detach` with it, are usage
 
 A stopped operation's object (`StoppedRebase(git)`, ...) is a handle, not a check: making one
 reads nothing, and its methods raise as their functions do, a plain `GitError` if no such
-operation is in progress. `operations_in_progress` says which is.
+operation is in progress. `in_progress` says which is.
 
 A failure raises `GitError`, as `run` does, a hook's refusal too, and a conflict that stops a
 merge, cherry-pick, revert or rebase (git's exit status 1) raises `ConflictError`, the stopped
@@ -1229,12 +1229,19 @@ operations' `--continue`.
 
 ### Operations in progress
 
-Two ways to ask what a worktree is in the middle of. `repository_state` asks libgit2, in the
-tool's process (no git starts), and gives one `RepositoryState`, with libgit2's names.
-`operations_in_progress` asks git, with one `git status` (in English, its long format), and
-gives the set of operations it says are in progress: it sees every state git records, at the
-cost of a `git status` (a rebase stopped at a merge it replays is in a rebase and a merge;
-a bisect goes on during other operations). Each takes a `ReadOnlyGit`:
+Three ways to ask what a worktree is in the middle of. `rebase_in_progress`,
+`am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
+`bisect_in_progress` each say whether that one operation is in progress, as git status would
+say, from libgit2, in-process, wherever libgit2 can tell as git would. libgit2 gives one
+state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
+that order, so it can't say whether an operation it looks for earlier is in progress too; and
+it misses a cherry-pick or revert that git's sequencer state alone records. There, and where
+git knows no worktree (a bare repository, or from in the git directory), these take one `git
+status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
+status` (in English, its long format), and gives the set of operations it says are in
+progress: it sees every state git records, at the cost of a `git status`. `repository_state`
+gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
+takes a `ReadOnlyGit`:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1242,16 +1249,18 @@ reader = ReadOnlyGit("path/to/repo")
 # REBASE_INTERACTIVE, REBASE_MERGE, APPLY_MAILBOX or APPLY_MAILBOX_OR_REBASE.
 assert repository_state(reader) == RepositoryState.NONE
 # Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
-assert operations_in_progress(reader) == frozenset()
+assert in_progress(reader) == frozenset()
+assert not rebase_in_progress(reader)  # in-process here
 ```
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
 repository, each raises `NotARepositoryError`; in a bare repository, `repository_state` says
-NONE, and `git status`, which needs a worktree, raises `GitError`.
+NONE, and `git status`, which needs a worktree, raises `GitError` (as `in_progress` and the
+`*_in_progress` do).
 
 What each says of each stopped state, with git 2.36 to 2.56:
 
-| Stopped                                         | repository_state    | operations_in_progress |
+| Stopped                                         | repository_state    | in_progress            |
 |-------------------------------------------------|---------------------|------------------------|
 | merge: conflict, or `--no-commit` (or detached) | MERGE               | merge                  |
 | cherry-pick of one commit: conflict             | CHERRYPICK          | cherry-pick            |
@@ -1278,15 +1287,15 @@ of one commit refused for a file in the way (it changes nothing, and leaves noth
 continue).
 
 So where those gaps don't matter, `repository_state` costs nothing; where they do (e.g. after a
-cherry-pick of several commits that failed), `operations_in_progress` is the one git agrees
+cherry-pick of several commits that failed), `in_progress` is the one git agrees
 with. `repository_state` reads the repository the client's `git_dir` (or the environment's
 GIT_DIR) names, as git does (a relative one from the client's directory), and raises ValueError
 for a client's `work_tree`, or GIT_COMMON_DIR or GIT_WORK_TREE in the environment, which would
 point git elsewhere than libgit2. It raises
-`GitError` for a repository libgit2 can't open (reftable or SHA-256), where `operations_in_progress`
+`GitError` for a repository libgit2 can't open (reftable or SHA-256), where `in_progress`
 works. It reads the repository on disk even for a `FakeGit`, which fakes git's output alone:
 give the `FakeGit` the directory of a real one.
-`operations_in_progress` raises `GitError` for a line of git's that says something is in
+`in_progress` raises `GitError` for a line of git's that says something is in
 progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to `["-c",
 "status.displayCommentPrefix=false"]` (the start of its arguments) with git's output, e.g. `"On
 branch main\nYou have unmerged paths.\n"`.
@@ -1337,7 +1346,7 @@ to be told; given a bad one and good ones, it checks out a commit to test, the `
 `first_step` (or names the first bad commit, if they're adjacent). `bisect_good`,
 `bisect_bad`, `bisect_skip` and `bisect_reset` are its steps, each one `git bisect` (`good`
 and `skip` take many commits in it), which the `Bisect`'s methods call. Making a `Bisect`
-reads nothing: `Bisect(git)` is the one in progress (`operations_in_progress` says whether
+reads nothing: `Bisect(git)` is the one in progress (`in_progress` says whether
 one is), with an empty `first_step`. Without one in progress, `bisect_reset` does nothing, as
 git does. Each step is read from what git prints for people, in English (as git 2.36 to 2.56
 print it); a commit starting with `-` raises ValueError, as `git bisect` would read it as an
@@ -1380,7 +1389,7 @@ arguments as `Git` and offers the library's fixed read operations: `var`, `prefi
 and `object_id_length()`, and the functions that take one: `rev_parse`, `for_each_ref`,
 `config_list`, `config_get`, `config_get_colorbool`, `stripspace`, `rev_list`, `reflog`,
 `diff_tree`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
-`operations_in_progress` and `CatFile`. It has no public way
+`in_progress`, the `*_in_progress` of each operation, and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
 `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
 library doesn't try to tell from a command line whether git would write (that's git's to
