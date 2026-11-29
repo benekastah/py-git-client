@@ -101,7 +101,8 @@ until a review finds no bug or should-fix, the full suite run locally (`python3 
 and `python3 dev.py static`) on the branch rebased onto origin/main, then pushed straight to
 `main` as one squashed commit per branch (title, then a list of the branch's commits). CI
 failures on other systems get a PR of their own, as #120 fixed Windows and git 2.36. The
-maintainer authorized force pushes with leases and merging; the release (`python3 dev.py release 0.1.0`) is theirs to run.
+maintainer authorized force pushes with leases and merging; the release (`python3 dev.py
+release 0.1.0`) is theirs to run.
 
 ## 9. Whole-code review
 
