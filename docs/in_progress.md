@@ -89,7 +89,7 @@ git are in `roadmap.md`.
 
 | Step | Work | Blocked by | Blocks |
 |---|---|---|---|
-| 9 | [Whole-code review](#9-whole-code-review) | nothing | 8 |
+| 9 | [Whole-code review fixes](#9-whole-code-review-fixes) | nothing | 8 |
 | 7 | [The Plan](#7-the-plan) | nothing | nothing |
 | 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 9 | nothing |
 
@@ -100,19 +100,57 @@ built by Opus agents on local branches (one worktree each), reviewed by fresh So
 until a review finds no bug or should-fix, the full suite run locally (`python3 dev.py tests`,
 and `python3 dev.py static`) on the branch rebased onto origin/main, then pushed straight to
 `main` as one squashed commit per branch (title, then a list of the branch's commits). CI
-failures on other systems get a PR of their own, as #120 fixed Windows and git 2.36. The
-maintainer authorized force pushes with leases and merging; the release (`python3 dev.py
-release 0.1.0`) is theirs to run.
+failures on other systems get a PR of their own, as #120 fixed Windows and git 2.36 (`main`'s
+CI is green on every job since). The maintainer authorized force pushes with leases and
+merging; the release (`python3 dev.py release 0.1.0`) is theirs to run.
 
-## 9. Whole-code review
+## 9. Whole-code review fixes
 
-As AGENTS.md says, after a run of merges: several fresh agents review the whole code at one
-commit of `main`, each one part (each module, the tests, the tooling and CI, the docs against
-the code), reporting to the lead agent, which fixes what it should and records the rest in
-`issues.md`. Known small items to include: `parse_revisions("^@^@")` parses where git refuses
-it; `native.operation_state` checks for the `sequencer` directory itself (against "never read
-the git directory", recorded in `issues.md`); each in-process `CatFile` request lists every ref
-(about 8 ms with 20,000 refs).
+Five fresh agents reviewed `main` at bf9538e, one part each (client core, reads, writes, tests,
+docs and tooling). Their findings are being fixed on branch `review-fixes` (pushed; 14
+commits on c9aee36, unreviewed; static clean, full suite 1948 passed).
+
+**Done on `review-fixes`:**
+- Security: `blame` takes `--no-textconv`, so a `ReadOnlyGit` blame of an untrusted repository
+  runs no textconv program (the other diff reads already ran none; a test checks all four).
+- Option injection: config writes put `--end-of-options` before keys and section names;
+  `var()` refuses a name starting with "-"; `update_ref` refuses an empty ref or a NUL;
+  `verify_pack` passes `--`; `PushUpdate.target` and `FetchRefspec.destination` refuse ""
+  or ":"; a path object in a walk, blame's start/end, `cherry_pick`, `revert` or `reset`
+  raises TypeError (`commit_arg`).
+- Bugs: `commit(amend=True, author=...)` takes the author (`--reset-author`); `rebase` refuses
+  a branch with neither upstream nor root; `CatFile.read` of a SHA-256 id under
+  `Backend.LIBGIT2` raises `NeedsGitError`; `NeedsGitError` pickles; skip sets
+  `GIT_EDITOR=":"`; one place validates sequence actions; `parse_revisions("^@^@")` is refused.
+- `fetch` raises on failure as `push` does: `FetchRejectedError` (new) with the report as
+  `.result` for rejected refs, the `GitError` git's message names otherwise.
+- `stash_create`'s exit-1 branch is real (a stale index) and now tested.
+- Recorded, not fixable: `status` through a `ReadOnlyGit` runs a `filter.<driver>.clean`
+  program on files whose stat changed (no option stops it): in `issues.md` and the README.
+
+**To finish (numbers from the review brief):**
+- Tests: the config-lock tests wait git's 1 s lock timeout each (about 14 s of a 16 s suite):
+  give them `config={"core.configLockTimeout": "0"}` as `tests/test_errors.py`'s line-279
+  test does; cover the system-config probe's pre-2.42 fallback and `_NO_AHEAD_BEHIND`
+  (`batch.py`), each `Unanswerable` reason in `native.py` (a parametrized test showing the
+  read falls back to git), and `errors.py`'s config-lock parsing branches;
+  `RepoTemplates.build` raises when a name is built with a different make; move
+  `make_revisions` out of `tests/test_revisions.py`; one helper for the two `german` locale
+  fixtures.
+- Docs: in the CHANGELOG's 0.1.0 section, mark the entries later ones supersede (patching
+  `Git.process`, `ReadOnlyError`/any `env`, `git.run("config", ...)`, `resolve`, the
+  "Changed" section's wording) and trim superseded text, since the section (about 104 KB) is
+  near GitHub's 125,000-character release-notes limit; make `dev.py release` refuse notes
+  over it; drop the CHANGELOG mapping of git-stack's `--cherry-pick --right-only a...b`
+  (no typed form yet); PROJECT_AGENTS.md: the batching rule's "shape-audit PR is planned"
+  (done) and `batch.py`'s shape line; `roadmap.md`'s "step 3b's SymmetricDifference".
+- Minor: `format_patch` recorded as a read; `timeout=` on `config_list`, `config_get`,
+  `config_get_colorbool`, `for_each_ref` and `merge_tree`; `for_each_ref`'s `contains` and the
+  like take several; peel types from `typing.get_args(PeelType)`; a NUL in `diff_tree`,
+  `Revisions` or `blame` paths raises ValueError; a generator where a sequence is expected
+  raises a clear TypeError; `hash_object` uses `pathlib`.
+- Then: a fresh review of the branch's commits, the full suite, push to `main`, and remove
+  this step.
 
 ## 7. The Plan
 
@@ -120,23 +158,42 @@ the git directory", recorded in `issues.md`); each in-process `CatFile` request 
 git processes: it batches what git can batch, hoists reads up to the nearest earlier write
 that affects them, and merges pushes to one remote.
 
-**State:** PR #74 (draft, branch `plan-prototype`, worktree `../py-git-client-plan`), with
-config reads and pushes as its first nodes and `docs/plan.md`. Its last fixes (a repeat check
-keeping tracking refs, pushes by URL, round selection stopping at a failure, result-API
-validation) haven't been re-reviewed. The maintainer's own draft, `src/git_client/plan.py`,
-is untracked in the main checkout.
+**State:** being ported from the prototype (PR #74, branch `plan-prototype`, unchanged) onto
+the 0.1.0 API, on branch `plan-on-0.1` (pushed; 3 commits on main, about 2100 lines,
+unreviewed; static clean, full suite 1956 passed). Ported: the core
+(`src/git_client/plan/`: nodes, resources, cost, running), tests with fake nodes (including
+300 random seeds per cost profile), `docs/plan.md` for the core with a "What 0.1.0 changed"
+section, and three fixes found in re-reviewing the prototype's last fixes (a failing node's
+round runs the writes before it; a settle without an outcome fails the node; an interrupted
+run counts as failed for the cost check).
+
+**What 0.1.0 changed (open question for the maintainer):** nodes call typed functions only, and
+those block, so a round's independent groups run one after another, where the prototype ran
+them at once without threads (e.g. pushes to two remotes no longer overlap). The process count
+is the same. Getting the overlap back needs non-blocking typed functions or threads. Also: the
+plan's `ConfigValue` and `Push` clash with the exported `git_client.ConfigValue` and
+`git_client.Push` (a revision); fine while the plan isn't exported, listed under "Before
+export" in `docs/plan.md`.
 
 **To finish:**
-- Re-review #74's last fixes; rebase it on the renamed API.
-- Every typed function as a node.
-- Reads through libgit2 cost no process, which changes the cost model and what's worth
-  batching.
-- Designed, not built: commit points with rollback to the last one, and the cost model's
-  per-system costs (see `docs/plan.md`).
+- `plan-config` (on `plan-on-0.1`): `ConfigValue` reading every key in one `config_list`
+  (in-process under SMART), `TypedConfig` through `config_get(type=)`, `WriteConfig` through
+  `write_configs`; a `CONFIG` resource; backend-dependent costs; the prototype's config tests
+  with typed setup; the README and plan.md sections.
+- `plan-pushes`: `Push` through the typed `push` (per-node outcomes from
+  `PushRejectedError.result`; any other error fails the group), tracking refs and their
+  probe (nearly free under SMART), `ConflictingPushes`, repeat settling, the random real-git
+  test; re-check the prototype's repeat-check (b96d986) and push-by-URL (3f2a0f5) fixes;
+  push tests that relied on concurrency rewritten for sequential groups.
+- A fresh review of each branch, the full suite, push to `main`.
+- After the Plan: declared costs checked by tests (`roadmap.md`).
+- Designed, not built: commit points with rollback, the cost model's per-system costs.
 
 ## 8. Release 0.1.0 and the tools' migration
 
 **To finish:**
+- Date CHANGELOG's "## 0.1.0 (unreleased)" in a commit first: `dev.py release` refuses an
+  undated section.
 - The maintainer runs `python3 dev.py release 0.1.0` (an agent never does).
 - git-stack, git-recommit and move-forward re-pin and migrate, each a PR, following the
   CHANGELOG's "What a tool may need to change".
