@@ -32,6 +32,7 @@ from git_client import (
     diff_tree,
     hash_object,
     ls_tree,
+    merge_base,
     mktree,
     tag,
 )
@@ -214,7 +215,7 @@ def test_diff_tree_raw_takes_any_revision(diffs: Git) -> None:
     assert tree == []
 
 
-def test_diff_tree_raw_diffs_from_a_merge_base_with_one_more_process(
+def test_diff_tree_raw_diffs_from_merge_bases_libgit2_answers_in_process(
     diffs: Git, git_calls: list[GitCall]
 ) -> None:
     # p0 is p1's parent: from p0 to p1, and from p0 to p0.
@@ -226,11 +227,49 @@ def test_diff_tree_raw_diffs_from_a_merge_base_with_one_more_process(
     assert backward == []
 
 
-def test_diff_tree_raw_raises_for_a_merge_base_of_no_common_history(diffs: Git) -> None:
+def test_diff_tree_raw_diffs_from_merge_bases_git_answers_with_one_process_for_all(
+    diffs: Git, git_calls: list[GitCall]
+) -> None:
+    by_git = Git(diffs.directory, backend=Backend.GIT)
+
+    found = diff_tree(by_git, [MergeBase("p0", "p1"), MergeBase("p1", "p0")])
+
+    assert commands(git_calls) == ["rev-parse", "cat-file", "diff-tree"]
+    assert found == diff_tree(diffs, [("p0", "p1"), ("p0", "p0")])
+
+
+def test_diff_tree_raw_diffs_from_the_merge_base_git_merge_base_picks(diffs: Git) -> None:
+    # A criss-cross: x and y each merge b1 and b2, whose trees differ, so they have two merge
+    # bases, and the diff to y (b1's tree) shows which one it starts from.
+    t0, t1 = rev(diffs, "p0^{tree}"), rev(diffs, "p1^{tree}")
+    root = commit_tree(diffs, t0, [], "root\n")
+    b1 = commit_tree(diffs, t0, [root], "b1\n")
+    b2 = commit_tree(diffs, t1, [root], "b2\n")
+    x = commit_tree(diffs, t0, [b1, b2], "x\n")
+    y = commit_tree(diffs, t0, [b2, b1], "y\n")
+    assert sorted(merge_base(diffs, x, y, all=True)) == sorted([b1, b2])
+    [x_y] = merge_base(diffs, x, y)
+    [y_x] = merge_base(diffs, y, x)
+
+    found = diff_tree(diffs, [MergeBase("p0", "p1"), MergeBase(x, y), MergeBase(y, x)])
+
+    assert found == diff_tree(diffs, [("p0", "p1"), (x_y, y), (y_x, x)])
+
+
+# libgit2 says there's none in-process; git, in the one rev-parse, before any other process.
+@pytest.mark.parametrize(("backend", "ran"), [(Backend.SMART, []), (Backend.GIT, ["rev-parse"])])
+def test_diff_tree_raw_raises_for_a_merge_base_of_no_common_history(
+    diffs: Git, git_calls: list[GitCall], backend: Backend, ran: list[str]
+) -> None:
     unrelated = commit_tree(diffs, rev(diffs, "p0^{tree}"), [], "unrelated\n")
+    git_calls.clear()
 
     with pytest.raises(GitError, match="no merge base"):
-        diff_tree(diffs, [MergeBase("p1", unrelated)])
+        diff_tree(
+            Git(diffs.directory, backend=backend),
+            [MergeBase("p0", "p1"), MergeBase("p1", unrelated), "p1"],
+        )
+    assert commands(git_calls) == ran
 
 
 def test_diff_tree_raw_raises_for_a_name_that_names_nothing(diffs: Git) -> None:
@@ -245,6 +284,13 @@ def test_diff_tree_raw_raises_for_a_name_that_names_nothing(diffs: Git) -> None:
         diff_tree(diffs, [("p0", TreePath("p0", "a"))])  # a blob, where a tree is diffed
     with pytest.raises(WrongTypeError):
         diff_tree(diffs, [Peel("p0", "tree")])  # a tree, where a commit is diffed
+    with pytest.raises(UnknownRevisionError, match="nope"):
+        diff_tree(diffs, [MergeBase("p0", "nope")])
+    with pytest.raises(UnknownRevisionError, match="nope2"):
+        # A MergeBase's names are resolved first, all at once, before the other diffs'.
+        diff_tree(diffs, ["nope1", MergeBase("p0", "nope2")])
+    with pytest.raises(WrongTypeError):
+        diff_tree(diffs, [MergeBase(Peel("p0", "tree"), "p1")])  # a merge base of commits
 
 
 @pytest.mark.parametrize("name", ["", "p0\np1", "p0\r", "p0\0", "p0~1", "p0..p1"])

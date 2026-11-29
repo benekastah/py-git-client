@@ -52,9 +52,10 @@ the shape of the code or a rule here changes.
   `native.merge_base`) or one `git merge-base`, in its modes too
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
-  numstat or a `Patch`), after a CatFile resolves their names; and `ls_tree`, libgit2's
-  (`native.ls_tree`) or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts`
-  (and `_Output`'s splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
+  numstat or a `Patch`), after a CatFile resolves their names (and libgit2, or one `git
+  rev-parse`, their `MergeBase`s' merge bases); and `ls_tree`, libgit2's (`native.ls_tree`)
+  or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and
+  `_Output`'s splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
 - `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one
   process.

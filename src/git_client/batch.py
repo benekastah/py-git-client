@@ -953,7 +953,7 @@ def _diff_patches(
 ) -> list[bytes]:
     """Each spec's patches, as patch_id reads them: after a line naming the commit (a pair's
     all zeros), what diff-tree printed for it."""
-    lines = diff_tree_lines(git, [spec.diff for spec in specs]) if specs else []
+    lines = diff_tree_lines(git, [spec.diff for spec in specs], timeout) if specs else []
     groups: dict[tuple[bool, int], list[int]] = {}
     for i, spec in enumerate(specs):
         groups.setdefault((spec.reverse, spec.context), []).append(i)

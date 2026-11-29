@@ -507,7 +507,7 @@ reader = ReadOnlyGit("path/to/repo")
 # does by default: give (merge.parents[0], merge.id) for its first parent's), or a pair,
 # (old, new), of commits or trees: any revision, e.g. commit.id from rev_list(), "main",
 # Peel("a", "tree"), TreePath("main", "src"); or MergeBase("main", "a"), git diff's main...a,
-# from their merge base to a (one more process each, a git merge-base).
+# from their merge base to a (one more process for all of them, a git rev-parse).
 for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]):
     for change in changes:  # in git's order, recursing into directories; [] if none
         change.status, change.path  # "A", "D", "M", "R", "T", ...; from the top

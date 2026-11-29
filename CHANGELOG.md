@@ -442,8 +442,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   syntax). `CatFile` raises ValueError for a str that isn't a name ("", or with a line
   break or a NUL), where it gave None, or `UnknownRevisionError` from `verify`; and a name
   starting with `-` (e.g. `merge_base(git, "-x", ...)`) is given in full (`refs/heads/-x`).
-  A `Diff` can be a `MergeBase(a, b)`, git diff's `a...b`, which takes one `git merge-base`
-  more.
+  A `Diff` can be a `MergeBase(a, b)`, git diff's `a...b`: one `git rev-parse` more for all
+  of them.
 
 ### Added
 

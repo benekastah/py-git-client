@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Literal, NoReturn, cast, overload
 
 from git_client import native
-from git_client.ancestry import merge_base
 from git_client.cat_file import CatFile
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -191,13 +190,16 @@ def diff_tree(
 
     Two processes for all of them: a CatFile (`git cat-file --batch-command`) to resolve the
     names and peel each to a commit (or, in a pair, a tree), within the client's timeout, then
-    one `git diff-tree --stdin`, within `timeout`; none for no diffs; and before them, one `git
-    merge-base` for each MergeBase, as diff-tree takes no `a...b` and merge-base no more than
-    one pair. Raises ValueError, starting no git, for a str that isn't only a name (see
-    `Rev`); UnknownRevisionError for a name that names nothing, WrongTypeError for one that
-    names what isn't a commit (or in a pair, a tree): the first such name's; and GitError for
-    a MergeBase of commits with no history in common. As it uses a CatFile, a FakeGit can't
-    answer it."""
+    one `git diff-tree --stdin`, within `timeout`; none for no diffs; and before them, as
+    diff-tree takes no `a...b`, each MergeBase's merge base (the one `git merge-base a b`
+    picks, where there are several): libgit2's, in-process, where it answers as git does (see
+    `native.merge_base`), and for the rest, one `git rev-parse a1...b1 a2...b2 ...` for all
+    of them, within `timeout`. Raises ValueError, starting no git, for a str that isn't
+    only a name (see `Rev`); UnknownRevisionError for a name that names nothing,
+    WrongTypeError for one that names what isn't a commit (or in a pair, a tree), and GitError
+    for a MergeBase of commits with no history in common: the MergeBases' errors first (git's
+    for the first bad name among them, or the first with no merge base), then the first bad
+    name of the others, in order. As it uses a CatFile, a FakeGit can't answer it."""
     if isinstance(output, Patch):
         formats = ["--raw", "--numstat", "-p", "--full-index", f"-U{output.context}"]
         formats += ["--binary"] if output.binary else []
@@ -321,7 +323,7 @@ def _diff_tree(
         raise TypeError(f"diffs is a sequence of diffs, not one: [{diffs!r}]")
     if not diffs:
         return _Output(b"", [], (), "")
-    lines = diff_tree_lines(git, diffs)
+    lines = diff_tree_lines(git, diffs, timeout)
     # A commit's header is the commit, with --always even if it changes nothing, ended by a
     # NUL, as -z ends each field; two trees' header is their line, ended by a newline.
     headers = [
@@ -372,30 +374,77 @@ def of_commit(diff: Diff) -> bool:
     return not isinstance(diff, tuple | MergeBase)
 
 
-def diff_tree_lines(git: ReadOnlyGit, diffs: Sequence[Diff]) -> list[bytes]:
+def diff_tree_lines(git: ReadOnlyGit, diffs: Sequence[Diff], timeout: Timeout) -> list[bytes]:
     """The line `git diff-tree --stdin` reads for each of `diffs`, a commit's id or two
     trees', from one CatFile (see _resolve), which git prints back as the diff's header (a
-    commit's, with `--always`, even if it changes nothing), after a `git merge-base` for each
-    MergeBase. Raises as `diff_tree` says."""
+    commit's, with `--always`, even if it changes nothing), after one `git rev-parse` for
+    every MergeBase (see _merge_bases), within `timeout`. Raises as `diff_tree` says."""
     for diff in diffs:
         revs = (diff.a, diff.b) if isinstance(diff, MergeBase) else diff
         # Raises for a str that isn't a name, before any git starts.
         for rev in revs if isinstance(revs, tuple) else (revs,):
             revision_arg(rev)
+    bases = iter(_merge_bases(git, [d for d in diffs if isinstance(d, MergeBase)], timeout))
     names: list[tuple[Rev, Literal["commit", "tree"]]] = []
     for diff in diffs:
         if isinstance(diff, MergeBase):
-            bases = merge_base(git, diff.a, diff.b)
-            if not bases:
-                ran = ("merge-base", "--end-of-options", *map(revision_arg, (diff.a, diff.b)))
-                raise GitError(ran, 1, f"{diff!r}: no merge base")
-            names.extend([(bases[0], "tree"), (diff.b, "tree")])
+            names.extend([(next(bases), "tree"), (diff.b, "tree")])
         elif isinstance(diff, tuple):
             names.extend([(rev, "tree") for rev in diff])
         else:
             names.append((diff, "commit"))
     ids = iter(_resolve(git, names))
     return [next(ids) if of_commit(diff) else next(ids) + b" " + next(ids) for diff in diffs]
+
+
+def _merge_bases(git: ReadOnlyGit, diffs: list[MergeBase], timeout: Timeout) -> list[str]:
+    """The merge base of each of `diffs`, the one `git merge-base` picks: libgit2's where it
+    answers as git does (see `native.merge_base`), and for the rest, one `git rev-parse
+    a1...b1 a2...b2 ...` (none if libgit2 answers all): for each, git prints b's id, a's,
+    then `^<base>` for each of their merge bases, the one merge-base picks first. Raises
+    GitError for commits with no history in common."""
+    names = [(revision_arg(diff.a), revision_arg(diff.b)) for diff in diffs]
+    bases: list[str | None] = []
+    for diff, (a, b) in zip(diffs, names, strict=True):
+        found = libgit2_read(
+            git,
+            ("rev-parse",),
+            lambda a=a, b=b: native.merge_base(git.directory, libgit2_env(git), a, b),
+        )
+        if found is not GIT_NEEDED and not found:
+            raise GitError(("rev-parse", f"{a}...{b}"), 0, f"{diff!r}: no merge base")
+        bases.append(None if found is GIT_NEEDED else found[0])
+    asked = [i for i, base in enumerate(bases) if base is None]
+    by_git = _merge_bases_by_git(git, [diffs[i] for i in asked], timeout)
+    for i, base in zip(asked, by_git, strict=True):
+        bases[i] = base
+    return [base for base in bases if base is not None]
+
+
+def _merge_bases_by_git(git: ReadOnlyGit, diffs: list[MergeBase], timeout: Timeout) -> list[str]:
+    """The merge base of each of `diffs`, as `_merge_bases` says, from one `git rev-parse`."""
+    if not diffs:
+        return []
+    ranges = [f"{revision_arg(diff.a)}...{revision_arg(diff.b)}" for diff in diffs]
+    # --revs-only and "--": every argument a revision, never a path, and git prints only them.
+    args = ("rev-parse", "--revs-only", *ranges, "--")
+    lines = decode(read_output(git, *args, timeout=timeout)).splitlines()
+    bases: list[str] = []
+    at = 0
+    for diff in diffs:
+        if len(lines) < at + 2 or any(line.startswith("^") for line in lines[at : at + 2]):
+            raise GitError(args, 0, f"rev-parse printed what it doesn't document: {lines!r}")
+        at += 2
+        found: list[str] = []
+        while at < len(lines) and lines[at].startswith("^"):
+            found.append(lines[at].removeprefix("^"))
+            at += 1
+        if not found:
+            raise GitError(args, 0, f"{diff!r}: no merge base")
+        bases.append(found[0])
+    if at != len(lines):
+        raise GitError(args, 0, f"rev-parse printed what it doesn't document: {lines!r}")
+    return bases
 
 
 def _resolve(git: ReadOnlyGit, names: list[tuple[Rev, Literal["commit", "tree"]]]) -> list[bytes]:
