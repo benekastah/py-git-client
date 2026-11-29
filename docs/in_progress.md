@@ -235,12 +235,13 @@ methods call the general functions (`StoppedRebase.continue_()` calls `continue_
 never building a command line themselves.
 
 **State:** `RefTransaction` (from `ref_transaction`) and `CatFile` exist, and the stopped
-operations' objects (`StoppedRebase(git)`, ...: a handle, which reads nothing as it's made).
+operations' objects (`StoppedRebase(git)`, ...: a handle, which reads nothing as it's made),
+and `Bisect`, from `bisect_start`.
 
 **To finish:**
 - Step 1's per-operation reads return them: `rebase_in_progress(git)` gives
   `StoppedRebase(git)` or None (they need a `Git`, which a `ReadOnlyGit` read can't give).
-- `Bisect`, from `bisect_start`, and a `TemporaryIndex` replacing `index_file=`.
+- A `TemporaryIndex` replacing `index_file=`.
 
 ## 6. Private raw runners
 

@@ -1,5 +1,5 @@
 """stash_push, stash_pop and stash_create; replace and replace_delete; submodule_add;
-bisect_start; format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
+format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
 against real git."""
 
 from pathlib import Path
@@ -22,7 +22,6 @@ from git_client import (
     Untracked,
     add,
     am,
-    bisect_start,
     clone,
     commit,
     for_each_ref,
@@ -159,31 +158,6 @@ def test_submodule_add(repo: Git, tmp_path: Path) -> None:
 
     assert (Path(repo.directory) / "mod" / "a").read_bytes() == b"a\n"
     assert {path for path, _, _ in _entries(repo)} == {".gitmodules", "mod"}
-
-
-# bisect_start
-
-
-def test_bisect_start(repo: Git) -> None:
-    bisect_start(repo)
-
-    assert operations_in_progress(repo) == {"bisect"}
-
-
-def test_bisect_start_with_bad_and_good_checks_out_the_commit_between(repo: Git) -> None:
-    commit(repo, "second", allow_empty=True, quiet=True)
-    commit(repo, "third", allow_empty=True, quiet=True)
-    middle = rev(repo, "HEAD~1")
-
-    bisect_start(repo, "HEAD", ["HEAD~2"])
-
-    assert operations_in_progress(repo) == {"bisect"}
-    assert rev(repo, "HEAD") == middle
-
-
-def test_bisect_start_refuses_good_commits_without_a_bad_one(repo: Git) -> None:
-    with pytest.raises(ValueError, match="only after a bad one"):
-        bisect_start(repo, None, ["HEAD"])
 
 
 # format_patch and am

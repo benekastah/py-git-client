@@ -711,23 +711,6 @@ def skip(
     )  # fmt: skip
 
 
-def bisect_start(
-    git: Git,
-    bad: str | None = None,
-    good: Sequence[str] = (),
-    *,
-    timeout: Timeout = CLIENT_TIMEOUT,
-) -> CommandOutput:
-    """Start a bisect, with one `git bisect start`: given `bad` (a commit with the bug) and any
-    `good` ones (without), git checks out the commit halfway; given no good commit, it waits
-    to be told. Raises ValueError for good commits without a bad one; GitError if git fails
-    (e.g. a bisect already in progress, or a revision that names nothing)."""
-    if good and bad is None:
-        raise ValueError("bisect_start takes good commits only after a bad one")
-    args = ("bisect", "start", *([] if bad is None else [bad]), *good)
-    return _write(git, args, inherit_output=False, stdout=None, env=None, timeout=timeout)
-
-
 def am(
     git: Git,
     mailbox: bytes | None = None,

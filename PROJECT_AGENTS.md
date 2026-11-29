@@ -73,13 +73,17 @@ the shape of the code or a rule here changes.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,
-  `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull`, `bisect_start`, `am`), one
+  `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull`, `am`), one
   git each; `Message`, a message and its cleanup, which `commit`, `merge` and `tags.tag` take,
   and `Amend`, `commit`'s `amend`; and `sequence`, which goes on with, aborts or skips a
   stopped operation through its function's `action=` (`continue_`, `abort` and `skip` call it),
   their output captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script
   `rebase(stop_at=)` gives git as its sequence editor, which marks those commits "edit" in the
   todo list.
+- `src/git_client/bisect.py`: `bisect_start`, which returns a `Bisect` (holding its `Git`,
+  its methods calling the others), and `bisect_good`, `bisect_bad`, `bisect_skip` and
+  `bisect_reset`, a `git bisect` each, each step parsed into a `BisectStep` from what git
+  prints for people (it has no machine-readable form).
 - `src/git_client/stopped.py`: a stopped operation as an object holding its `Git`
   (`StoppedRebase`, `StoppedCherryPick`, `StoppedRevert`, `StoppedMerge`, `StoppedAm`), whose
   methods call porcelain's `continue_`, `abort` and `skip`; making one reads nothing.
