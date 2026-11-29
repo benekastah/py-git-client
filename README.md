@@ -1087,7 +1087,8 @@ except OperationInProgressError as error:
 # Each stopped operation goes on, is aborted or skipped through its own function, given an
 # action: rebase(git, action="abort"), or sequence(git, "rebase", "abort"), which calls it;
 # continue_(git, op), abort(git, op) and skip(git, op) are sequence with each action. Or as
-# an object holding the client, whose methods call those functions with the same options:
+# an object holding the client, whose methods call those functions, passing inherit_output,
+# stdout and timeout (and edit to a merge's and a revert's continue_), but no env:
 # StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and StoppedAm.
 if "rebase" in operations_in_progress(git):
     StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too

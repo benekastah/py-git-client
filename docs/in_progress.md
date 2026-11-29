@@ -54,8 +54,10 @@ stopping:
   `format_patch`, `hook_run`'s hook output). Failures keep git's message in the error.
 - **Scoped objects:** `rebase_in_progress(git) -> StoppedRebase | None` (and one for each
   operation) gives the object, whose `continue_()`, `abort()` and `skip()` call those
-  functions, which stay. Named `Stopped*` as `Merge` is `merge_tree`'s already. `bisect_start` returns a `Bisect`. The porcelain functions still raise `ConflictError`
-  when git stops; their return types don't change.
+  functions, which stay, passing `inherit_output`, `stdout` and `timeout` (and `edit` to a
+  merge's and a revert's `continue_`), but not `env`. Named `Stopped*` as `Merge` is
+  `merge_tree`'s already. `bisect_start` returns a `Bisect`. The porcelain functions still
+  raise `ConflictError` when git stops; their return types don't change.
 - **Temporary index:** a `TemporaryIndex` (a path, with methods calling `read_tree`,
   `update_index`, `add` and `write_tree`) replaces `index_file=`; `snapshot_tree` uses it.
 - **Message:** one `Message(text, cleanup=...)` group for `commit`, `tag(annotate=...)` and
