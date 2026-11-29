@@ -340,27 +340,48 @@ type GoingOn = Literal["continue", "skip"]
 """The actions that go on with a stopped operation, making commits (all but "abort")."""
 
 
+def _check_action(
+    operation: SequenceOperation,
+    action: SequenceAction,
+    *,
+    edit: bool,
+    author: Signature | None,
+    committer: Signature | None,
+) -> None:
+    """Raises ValueError for what `git <operation> --<action>` doesn't take: the one place
+    `sequence` and each operation's function (through `_action`) check it."""
+    if action == "skip" and operation == "merge":
+        raise ValueError("git merge has no --skip")
+    if edit and action != "continue":
+        raise ValueError(f"edit opens the editor for a commit, which --{action} doesn't make")
+    if edit and operation not in ("merge", "revert"):
+        raise ValueError(f"edit isn't for continuing a {operation}")
+    if action == "abort" and (author is not None or committer is not None):
+        raise ValueError("--abort makes no commit: give no author or committer")
+    if author is not None and operation not in ("merge", "revert"):
+        raise ValueError(f"a {operation}'s commits keep their author: give no author")
+
+
 def _action(
     operation: SequenceOperation,
     action: SequenceAction,
     *,
     edit: bool,
     inherit_output: bool,
-    identities: dict[str, str] | None,
+    author: Signature | None,
+    committer: Signature | None,
 ) -> tuple[tuple[str, str], dict[str, str] | None]:
     """`git <operation> --<action>`'s arguments and environment, for a general function given
-    `action` (see `sequence`), with `identities` (`_identities`'), for the commits it makes.
-    Raises ValueError for what the action doesn't take."""
-    if action == "skip" and operation == "merge":
-        raise ValueError("git merge has no --skip")
-    if action != "continue" and edit:
-        raise ValueError(f"edit opens the editor for a commit, which --{action} doesn't make")
-    if action == "abort" and identities:
-        raise ValueError("--abort makes no commit: give no author or committer")
+    `action` (see `sequence`), with `author` and `committer` for the commits it makes. Raises
+    ValueError for what the action doesn't take (`_check_action`), and as `_identities` does.
+    Going on opens no editor (GIT_EDITOR=":") unless `edit`: --continue would for the message
+    of the commit it makes, and --skip for the next one a revert or cherry-pick makes."""
+    _check_action(operation, action, edit=edit, author=author, committer=committer)
     _refuse_edit(edit, inherit_output)
-    no_editor = action == "continue" and not edit
-    env = {**(identities or {}), "GIT_EDITOR": ":"} if no_editor else identities
-    return (operation, f"--{action}"), env
+    identities = _identities(author, committer)
+    if action == "abort" or edit:
+        return (operation, f"--{action}"), identities
+    return (operation, f"--{action}"), {**(identities or {}), "GIT_EDITOR": ":"}
 
 
 def _refuse_with_action(action: SequenceAction | None, **given: object) -> None:
@@ -476,7 +497,7 @@ def merge(
     env = _identities(author, committer)
     if action is not None:
         args, env = _action("merge", action, edit=edit, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=author, committer=committer)  # fmt: skip
         _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env,
                timeout=timeout, can_conflict=action != "abort")  # fmt: skip
         if action == "abort":
@@ -586,7 +607,7 @@ def cherry_pick(
     given = None
     if action is not None:
         args, env = _action("cherry-pick", action, edit=False, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=None, committer=committer)  # fmt: skip
     else:
         named = _commits("cherry_pick", commits)
         switches = {"--ff": ff, "-x": record_origin, "--allow-empty": allow_empty}
@@ -664,7 +685,7 @@ def revert(
     given = None
     if action is not None:
         args, env = _action("revert", action, edit=edit, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=author, committer=committer)  # fmt: skip
     else:
         named = _commits("revert", commits)
         _refuse_edit(edit, inherit_output)
@@ -761,7 +782,7 @@ def rebase(
     env = _identities(None, committer)
     if action is not None:
         args, env = _action("rebase", action, edit=False, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=None, committer=committer)  # fmt: skip
         if action == "abort":
             _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env,
                    timeout=timeout)  # fmt: skip
@@ -969,15 +990,13 @@ def sequence(
     `committer` is each commit's that going on makes (see `merge`), and `author` too, for a
     merge's or a revert's (ValueError for another's, whose commits keep their author, and for
     an abort, which makes none)."""
+    # Checked before the operation's function is chosen, as some take no author or edit.
+    _check_action(operation, action, edit=edit, author=author, committer=committer)
     if action != "abort":
         return _go_on(
             git, operation, action, edit=edit, author=author, committer=committer,
             inherit_output=inherit_output, stdout=stdout, timeout=timeout,
         )  # fmt: skip
-    if edit:
-        raise ValueError("edit opens the editor for a commit, which --abort doesn't make")
-    if author is not None or committer is not None:
-        raise ValueError("--abort makes no commit: give no author or committer")
     aborting = {"merge": merge, "revert": revert, "cherry-pick": cherry_pick,
                 "rebase": rebase, "am": am}[operation]  # fmt: skip
     return aborting(
@@ -997,15 +1016,11 @@ def _go_on(
     committer: Signature | None,
     timeout: Timeout,
 ) -> MergeResult | RebaseResult | list[str]:
-    """`sequence` for "continue" and "skip", through the operation's function."""
-    if edit and operation not in ("merge", "revert"):
-        raise ValueError(f"edit isn't for continuing a {operation}")
-    if author is not None and operation not in ("merge", "revert"):
-        raise ValueError(f"a {operation}'s commits keep their author: give no author")
+    """`sequence` for "continue" and "skip", through the operation's function, once
+    `_check_action` has checked them."""
     match operation:
         case "merge":
-            if action == "skip":
-                raise ValueError("git merge has no --skip")
+            assert action == "continue"  # git merge has no --skip
             return merge(
                 git,
                 action=action,
@@ -1236,7 +1251,7 @@ def am(
     env = _identities(None, committer)
     if action is not None:
         args, env = _action("am", action, edit=False, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=None, committer=committer)  # fmt: skip
         return _pick(git, args, None, action, inherit_output, stdout, env, timeout)
     if mailbox is None:
         raise ValueError("am needs a mailbox, or an action")

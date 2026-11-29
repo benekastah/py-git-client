@@ -1244,6 +1244,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `skip` (and `sequence(..., "skip")`, and each operation's `action="skip"`) opens no editor
+  (`GIT_EDITOR=":"`), as `continue_` already didn't: going on past a revert started with
+  `edit`, git opened the editor on each commit after.
 - `commit(amend=..., author=...)` gives the commit that author (`--reset-author`): git kept
   the amended commit's, ignoring the one given.
 - `rebase(git, branch=...)` with no `upstream` and no `root` raises ValueError, starting no
