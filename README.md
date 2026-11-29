@@ -1301,7 +1301,8 @@ branch named, and `start_point` without `create`, or `detach` with it, are usage
 
 A stopped operation's object (`StoppedRebase(git)`, ...) is a handle, not a check: making one
 reads nothing, and its methods raise as their functions do, a plain `GitError` if no such
-operation is in progress. `in_progress` says which is.
+operation is in progress. `rebase_in_progress` and the like give the one in progress (see
+"Operations in progress").
 
 A failure raises `GitError`, a hook's refusal too, and a conflict that stops a
 merge, cherry-pick, revert or rebase (git's exit status 1) raises `ConflictError`, the stopped
@@ -1371,8 +1372,10 @@ interactive edits, and the operations' `--continue`.
 
 Three ways to ask what a worktree is in the middle of. `rebase_in_progress`,
 `am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
-`bisect_in_progress` each say whether that one operation is in progress, as git status would
-say, from libgit2, in-process, wherever libgit2 can tell as git would. libgit2 gives one
+`bisect_in_progress` each give that one operation if it's in progress, as git status would
+say, as its object (a `StoppedRebase`, ..., a `Bisect`: see "Porcelain writes"), holding the
+client to go on with it or abort it, or None; from libgit2, in-process, wherever libgit2 can
+tell as git would. libgit2 gives one
 state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
 that order, so it can't say whether an operation it looks for earlier is in progress too; and
 it misses a cherry-pick or revert that git's sequencer state alone records. There, and where
@@ -1380,8 +1383,8 @@ git knows no worktree (a bare repository, or from in the git directory), these t
 status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
 status` (in English, its long format), and gives the set of operations it says are in
 progress: it sees every state git records, at the cost of a `git status`. `repository_state`
-gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
-takes a `ReadOnlyGit`:
+gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Those two
+take a `ReadOnlyGit`, and the `*_in_progress` a `Git`, as the objects they give write:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1390,7 +1393,10 @@ reader = ReadOnlyGit("path/to/repo")
 assert repository_state(reader) == RepositoryState.NONE
 # Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
 assert in_progress(reader) == frozenset()
-assert not rebase_in_progress(reader)  # in-process here
+assert rebase_in_progress(Git("path/to/repo")) is None  # in-process here
+# Or, during a rebase, its StoppedRebase, e.g. to abort it:
+if stopped := rebase_in_progress(Git("path/to/repo")):
+    stopped.abort()
 ```
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
@@ -1531,8 +1537,8 @@ arguments as `Git` and offers the library's fixed read operations: `var`, `prefi
 and `object_id_length()`, and the functions that take one: `rev_parse`, `for_each_ref`,
 `config_list`, `config_get`, `config_get_colorbool`, `stripspace`, `rev_list`, `reflog`,
 `diff_tree`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
-`in_progress`, the `*_in_progress` of each operation, and `CatFile`. The functions that
-write take a `Git`, so a type checker flags a write given a `ReadOnlyGit`, and neither client
+`in_progress`, and `CatFile`. The functions that write take a `Git` (and so do the
+`*_in_progress` of each operation, which give an object that writes), so a type checker flags a write given a `ReadOnlyGit`, and neither client
 runs a command line of the caller's: the library doesn't try to tell from a command line
 whether git would write (that's git's to decide, and it has no read-only mode to ask), it
 just doesn't take one. `Git` extends it, so a function that only reads takes a

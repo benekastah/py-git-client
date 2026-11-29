@@ -14,6 +14,7 @@ from conftest import make_repo, rev
 from git_client import (
     Ancestor,
     Backend,
+    Bisect,
     CreateBranch,
     Git,
     GitError,
@@ -24,6 +25,11 @@ from git_client import (
     ReadOnlyGit,
     RepositoryState,
     Revisions,
+    StoppedAm,
+    StoppedCherryPick,
+    StoppedMerge,
+    StoppedRebase,
+    StoppedRevert,
     add,
     am,
     am_in_progress,
@@ -170,11 +176,12 @@ SEQUENCER_ONLY = {"picks-committed", "picks-blocked", "reverts-blocked"}
 
 
 @pytest.fixture
-def stopped(repo_templates: RepoTemplates) -> Callable[[str], ReadOnlyGit]:
-    """A reader of one of make_stopped's worktrees, by name ("repo" for the main one). The
-    template itself, not a copy: the tests only read it."""
+def stopped(repo_templates: RepoTemplates) -> Callable[[str], Git]:
+    """A client of one of make_stopped's worktrees, by name ("repo" for the main one). The
+    template itself, not a copy: the tests only read it (a Git, as the *_in_progress reads
+    give a stopped operation's object, which holds one)."""
     directory = repo_templates.build("stopped", make_stopped)
-    return lambda name: ReadOnlyGit(directory / name)
+    return lambda name: Git(directory / name)
 
 
 @pytest.mark.parametrize(("worktree", "state", "operations"), STATES)
@@ -243,9 +250,9 @@ def test_no_worktree_is_gits_to_refuse(tmp_path: Path, place: str) -> None:
     init(Git(tmp_path), "bare.git", bare=True)
     init(Git(tmp_path), "work")
     with pytest.raises(GitError, match="must be run in a work tree"):
-        rebase_in_progress(ReadOnlyGit(tmp_path / place))
+        rebase_in_progress(Git(tmp_path / place))
     with pytest.raises(NeedsGitError, match="knows no worktree"):
-        rebase_in_progress(ReadOnlyGit(tmp_path / place, backend=Backend.LIBGIT2))
+        rebase_in_progress(Git(tmp_path / place, backend=Backend.LIBGIT2))
 
 
 def test_outside_a_repository(outside_any_repository: Path) -> None:
@@ -394,13 +401,14 @@ def test_output_git_status_does_not_give_raises(stdout: str) -> None:
         in_progress(git)
 
 
-ONE_EACH: dict[InProgress, Callable[..., bool]] = {
-    "rebase": rebase_in_progress,
-    "am": am_in_progress,
-    "merge": merge_in_progress,
-    "revert": revert_in_progress,
-    "cherry-pick": cherry_pick_in_progress,
-    "bisect": bisect_in_progress,
+# Each read, and the object it gives for its operation in progress.
+ONE_EACH: dict[InProgress, tuple[Callable[[Git], object], Callable[[Git], object]]] = {
+    "rebase": (rebase_in_progress, StoppedRebase),
+    "am": (am_in_progress, StoppedAm),
+    "merge": (merge_in_progress, StoppedMerge),
+    "revert": (revert_in_progress, StoppedRevert),
+    "cherry-pick": (cherry_pick_in_progress, StoppedCherryPick),
+    "bisect": (bisect_in_progress, Bisect),
 }
 
 # Where libgit2 can't tell as git would, by worktree: what a git status answers.
@@ -428,23 +436,24 @@ NEEDS_GIT: dict[str, frozenset[InProgress]] = {
 
 @pytest.mark.parametrize(("worktree", "operations"), [(w, o) for w, _, o in STATES])
 def test_each_operation_as_git_status_says_it_from_libgit2_where_it_can(
-    stopped: Callable[[str], ReadOnlyGit],
+    stopped: Callable[[str], Git],
     git_calls: list[GitCall],
     worktree: str,
     operations: set[InProgress],
 ) -> None:
     git = stopped(worktree)
-    strict = ReadOnlyGit(git.directory, backend=Backend.LIBGIT2)
-    for operation, read in ONE_EACH.items():
+    strict = Git(git.directory, backend=Backend.LIBGIT2)
+    for operation, (read, made) in ONE_EACH.items():
         git_calls.clear()
-        assert read(git) == (operation in operations), operation
+        # The operation's object, holding the client, or None.
+        assert read(git) == (made(git) if operation in operations else None), operation
         needs_git = operation in NEEDS_GIT.get(worktree, frozenset())
         assert len(git_calls) == needs_git, operation
         if needs_git:
             with pytest.raises(NeedsGitError):
                 read(strict)
         else:
-            assert read(strict) == (operation in operations)
+            assert read(strict) == (made(strict) if operation in operations else None)
 
 
 def test_an_operation_in_a_repository_libgit2_reads_unlike_git_is_gits(
@@ -453,7 +462,7 @@ def test_an_operation_in_a_repository_libgit2_reads_unlike_git_is_gits(
     init(Git(tmp_path), "sha256", object_format="sha256")
     git = Git(tmp_path / "sha256")
     git_calls.clear()
-    assert not merge_in_progress(git)
+    assert merge_in_progress(git) is None
     assert len(git_calls) == 1
     with pytest.raises(NeedsGitError):
         merge_in_progress(Git(git.directory, backend=Backend.LIBGIT2))

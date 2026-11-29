@@ -55,8 +55,8 @@ stopping:
 - **Typed results, not output.** A write returns what it did, read from the repository
   afterwards (in-process, from libgit2), never git's printed text, so its type is the same
   under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,
-  kind)`, `kind` an enum (up to date, fast-forward, merge); `cherry_pick`, `revert` and `am`
-  the new commits' ids; `rebase` always a `RebaseResult(head, moved_refs=...)`, whether or not
+  kind)`, `kind` an enum (up to date, fast-forward, merge, and for a rebasing pull, rebase);
+  `cherry_pick`, `revert` and `am` the new commits' ids; `rebase` always a `RebaseResult(head, moved_refs=...)`, whether or not
   `update_refs` moved any; `reset`, `switch` and `restore` the new HEAD where useful, else
   None; `bisect_*` a `BisectStep` (maintainer, confirmed each). Text stays only where it is the
   answer (`stripspace`, `format_patch`, `hook_run`'s hook output). Failures keep git's message
@@ -82,16 +82,16 @@ stopping:
 Done and on `main`: reads through libgit2 (`Backend`, `rev_parse`, the `*_in_progress` reads,
 `CatFile`/`ls_tree`/config/`merge_base` in-process), the typed tests, argument modes and the
 API audit, revision objects (`Name`, `parse_revision`), removing `env=`, scoped objects
-(`Stopped*`, `Bisect`, `TemporaryIndex`) and private raw runners. The reads left on git are in
-`roadmap.md`.
+(`Stopped*`, `Bisect`, `TemporaryIndex`), private raw runners, and typed results (the writes
+return what they did; the `*_in_progress` reads give the `Stopped*` object). The reads left on
+git are in `roadmap.md`.
 
 | Step | Work | Blocked by | Blocks |
 |---|---|---|---|
-| 3c | [Typed results](#3c-typed-results): built, one review round fixed | nothing | 9 |
-| 9 | [Whole-code review](#9-whole-code-review) | 3c | 10 |
+| 9 | [Whole-code review](#9-whole-code-review) | nothing | 10 |
 | 10 | [Tests on Windows and git 2.36](#10-tests-on-windows-and-git-236) | nothing | 8 |
 | 7 | [The Plan](#7-the-plan) | nothing | nothing |
-| 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 3c, 9, 10 | nothing |
+| 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 9, 10 | nothing |
 
 The Plan (7) can go before or after the release: its nodes wrap the typed functions.
 
@@ -102,22 +102,6 @@ and `python3 dev.py static`) on the branch rebased onto origin/main, then pushed
 `main` as one squashed commit per branch (title, then a list of the branch's commits). CI
 failures on other systems wait for step 10's one PR. The maintainer authorized force pushes
 with leases and merging; the release (`python3 dev.py release 0.1.0`) is theirs to run.
-
-## 3c. Typed results
-
-**State:** built on two branches, pushed to origin (not `main`): `typed-results` (fb4c2a3:
-`MergeTreeResult` rename, `FakeGit.respond(once=True)`, the writes' results, and fixes for the
-first review: annotated tags peeled, a rebasing pull that drops every local commit is
-`REBASE`, `rebase`'s branch snapshot in-process) and `typed-results-stopped` (759d636, on it:
-the `Stopped*` methods pass `author`/`committer`; `rebase_in_progress(git: C) ->
-StoppedRebase[C] | None` and the others, generic over the client, a `ReadOnlyGit` included,
-whose writing methods need a `Git` (`TypeError` otherwise); `bisect_in_progress` gives a
-`Bisect[C]`). The full suite passes at each tip (1863 and 1876). The maintainer accepted
-`MergeTreeResult` and `MergeKind.REBASE`.
-
-**To finish:**
-- A fresh review of the fix commits fb4c2a3 and 759d636; fix and review again until clean.
-- Rebase both onto origin/main, run the full suite, push to `main` as two commits.
 
 ## 9. Whole-code review
 

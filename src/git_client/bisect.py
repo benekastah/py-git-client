@@ -57,8 +57,8 @@ class Bisect:
     (`good` calls `bisect_good`, ...). `first_step` is what git said as `bisect_start` started
     it: the commit to test, or the first bad commit if what it was told already says; it
     stays as it was, and each method returns its own step. Making one reads nothing, so
-    `Bisect(git)` is the bisect in progress (see `in_progress`), its `first_step`
-    empty."""
+    `Bisect(git)` is the bisect in progress, its `first_step` empty, as `bisect_in_progress`
+    gives it where there is one."""
 
     git: Git
     first_step: BisectStep = BisectStep()

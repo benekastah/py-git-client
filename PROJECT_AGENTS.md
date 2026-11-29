@@ -69,7 +69,8 @@ the shape of the code or a rule here changes.
   in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
   `native.read_repository_state`); `rebase_in_progress` and the other `*_in_progress`, git's
   answer from libgit2's state where it can tell (`_LIBGIT2_ORDER`, through
-  `native.operation_state`); and `in_progress`, from `git status`'s
+  `native.operation_state`), as the operation's object (`stopped.py`'s, or a `Bisect`) or
+  None, so they take a `Git`; and `in_progress`, from `git status`'s
   headlines; `worktree_add`, `worktree_remove`,
   `worktree_prune` and `worktree_lock`, `git worktree`'s writes.
 - `src/git_client/hooks.py`: `hook_run` (`git hook run`) and `stripspace` (`git stripspace`).
