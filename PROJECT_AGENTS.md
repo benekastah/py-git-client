@@ -74,6 +74,9 @@ the shape of the code or a rule here changes.
 
 ## Rules for this project
 
+- **`docs/in_progress.md` is the plan for the work in flight**: what each piece is for, its
+  state, what blocks what, and the order to finish it in. A PR that finishes a step, or a
+  decision that changes the plan, updates it in the same change.
 - **Keep runtime dependencies few and justified.** The maintainer isn't worried about them,
   but each needs a reason and the maintainer's go-ahead before it's added. Today one is
   required: `pygit2` (libgit2, from wheels), for the reads libgit2 answers in-process (the
