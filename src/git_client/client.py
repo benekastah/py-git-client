@@ -350,7 +350,7 @@ def _stdin(input: bytes | None, capture_output: bool) -> int | None:
     """git's stdin: a pipe for `input`; else nothing (DEVNULL) for a command whose output is
     captured, so one that would read stdin (e.g. `shortlog` with no revision, or
     `hash-object --stdin`) doesn't wait on, or take, the tool's; else the tool's, for a
-    command run for the user (passthrough)."""
+    command run for the user (`git_passthrough`)."""
     if input is not None:
         return subprocess.PIPE
     return subprocess.DEVNULL if capture_output else None
