@@ -439,7 +439,10 @@ def _real(path: str | None) -> Path:
     """`path`, a git directory or worktree libgit2 gives, which git gives as a real path (its
     strbuf_realpath, which resolves symbolic links). Raises Unanswerable on Windows where
     it isn't one: libgit2 resolves links on Linux and macOS (git_fs_path_prettify_dir, with
-    realpath(3)), but not on Windows (with GetFullPathNameW), where Git for Windows does."""
+    realpath(3)), but not on Windows (with GetFullPathNameW), where Git for Windows does.
+    A real path spelled otherwise there (e.g. with an 8.3 short name, such as RUNNER~1) goes
+    to git too, deliberately: git's spelling of it is git's to say, and asking costs a
+    process, never a wrong answer."""
     assert path is not None
     found = Path(path)
     if sys.platform == "win32" and found != Path(os.path.realpath(found)):

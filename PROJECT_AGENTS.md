@@ -309,8 +309,8 @@ the shape of the code or a rule here changes.
 - **`ci.yml`'s time limits are this project's**, lower than the template's 5 minutes: static
   and coverage 1 minute, the tests 2 on Linux and macOS (about 15 to 40 seconds of tests) and 4
   on Windows, set by `matrix.os` in the tests job's `timeout-minutes`: there process starts
-  are slow, so its job takes about 3 minutes (2.5 to 2.85 in late November 2026, pytest 135
-  to 151 seconds of it, plus checkout and setup), and runs were cancelled at 3 minutes by the
+  are slow, so its job takes about 2.2 to 2.85 minutes (late November 2026, pytest 120 to
+  151 seconds of it, plus checkout and setup), and runs were cancelled at 3 minutes by the
   old limit, with no one slow test to fix (the slowest is 2 seconds on Linux). Where an update
   changes one of those lines, keep this project's limit. `project.yml`'s
   `oldest-git` has 2 too: about a minute when it builds git, 15 seconds from its cache.
