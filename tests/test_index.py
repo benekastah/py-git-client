@@ -1,5 +1,5 @@
-"""snapshot_tree (the working tree as a tree, made in a temporary index) and add,
-against real git."""
+"""snapshot_tree (the working tree as a tree, made in a temporary index), add, and
+TemporaryIndex, against real git."""
 
 import os
 import subprocess
@@ -17,18 +17,23 @@ from git_client import (
     EnvValue,
     Git,
     GitError,
+    IndexEntry,
     NotARepositoryError,
+    TemporaryIndex,
     Timeout,
     Untracked,
     add,
     clone,
     commit,
     git_paths,
+    hash_object,
     init,
     ls_tree,
+    read_tree,
     snapshot_tree,
     stash_create,
     status,
+    update_index,
     write_tree,
 )
 from git_client.client import CLIENT_TIMEOUT, Arg
@@ -385,18 +390,98 @@ def test_add_of_a_missing_path_raises(repo: Git) -> None:
 
 
 @pytest.mark.parametrize(
-    "switches",
-    [{"update": True, "all": True}, {"update": True, "intent_to_add": True},
-     {"all": True, "intent_to_add": True}],
-)  # fmt: skip
+    ("update", "all", "intent_to_add"),
+    [(True, True, False), (True, False, True), (False, True, True)],
+)
 def test_add_takes_one_of_update_all_and_intent_to_add(
-    repo: Git, switches: dict[str, bool]
+    repo: Git, update: bool, all: bool, intent_to_add: bool
 ) -> None:
     with pytest.raises(ValueError, match="one of"):
-        add(repo, ["a"], **switches)
+        add(repo, ["a"], update=update, all=all, intent_to_add=intent_to_add)
 
 
 @pytest.mark.parametrize("path", ["", "a\0b"])
 def test_add_refuses_a_path_git_cant_take(repo: Git, path: str) -> None:
     with pytest.raises(ValueError, match="empty or holds a NUL"):
         add(repo, [path])
+
+
+# TemporaryIndex
+
+
+def test_a_temporary_index_leaves_the_real_one_alone(repo: Git) -> None:
+    head_tree = write_tree(repo)
+    [blob] = hash_object(repo, [b"b\n"], write=True)
+    _write(repo, "c", "c\n")
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree("HEAD")
+        index.update_index([IndexEntry("100644", blob, "b")])
+        index.add(["c"])
+        tree = index.write_tree()
+
+    assert _files(repo, tree) == {"a": "a", "b": "b", "c": "c"}
+    assert write_tree(repo) == head_tree
+    assert status(repo).entries == (Untracked("c"),)
+
+
+def test_the_functions_take_a_temporary_index(repo: Git) -> None:
+    [blob] = hash_object(repo, [b"b\n"], write=True)
+
+    with TemporaryIndex(repo) as index:
+        read_tree(repo, None, index=index)  # --empty
+        update_index(repo, [IndexEntry("100644", blob, "b")], index=index)
+        _write(repo, "c", "c\n")
+        add(repo, ["c"], index=index)
+
+        assert _files(repo, write_tree(repo, index=index)) == {"b": "b", "c": "c"}
+    assert status(repo).entries == (Untracked("c"),)
+
+
+def test_a_temporary_index_is_removed_after_its_block(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree("HEAD")
+        assert index.path.is_file()
+
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_a_temporary_index_is_removed_when_its_block_raises(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+
+    with pytest.raises(GitError), TemporaryIndex(repo) as index:
+        index.read_tree("HEAD")
+        index.read_tree("missing")
+
+    assert list((tmp_path / "tmp").iterdir()) == []
+
+
+def test_a_given_path_is_from_the_clients_directory_and_kept(repo: Git) -> None:
+    index = TemporaryIndex(repo, "../kept-index")  # usable without a block
+
+    index.read_tree("HEAD")
+    with index:
+        pass
+    with index:  # and in any number of blocks
+        index.read_tree("HEAD")
+
+    assert index.path.is_absolute()
+    assert index.path.samefile(Path(repo.directory).parent / "kept-index")
+
+
+def test_a_temporary_index_has_no_path_outside_its_block(repo: Git) -> None:
+    index = TemporaryIndex(repo)
+    with pytest.raises(ValueError, match="with block"):
+        index.write_tree()
+    with index, pytest.raises(ValueError, match="once"):
+        index.__enter__()
+    with pytest.raises(ValueError, match="with block"):
+        index.write_tree()

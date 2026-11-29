@@ -206,10 +206,10 @@ what it does, of the function it affects, or of `Git` and `ReadOnlyGit` for one 
 to every command a client runs. The one exception is `hook_run(env=)`: a hook is the user's
 own program and may rely on any variable, which the library can't model.
 
-**State:** `update_index`, `read_tree` and `write_tree` take `index_file=` (#109). `env=`
-remains on `Git` and `ReadOnlyGit`, and on `commit`, `merge`, `cherry_pick`, `revert`,
-`rebase`, `am`, `switch`, `reset`, `sequence` and its actions, `push`, `fetch` and
-`ls_remote`.
+**State:** `update_index`, `read_tree`, `write_tree` and `add` take `index=`, a
+`TemporaryIndex` (step 5). `env=` remains on `Git` and `ReadOnlyGit`, and on `commit`,
+`merge`, `cherry_pick`, `revert`, `rebase`, `am`, `switch`, `reset`, `sequence` and its
+actions, `push`, `fetch` and `ls_remote`.
 
 **To finish:**
 - Inventory what git-stack, git-recommit and move-forward pass in `env` (most pass a mapping
@@ -236,12 +236,13 @@ never building a command line themselves.
 
 **State:** `RefTransaction` (from `ref_transaction`) and `CatFile` exist, and the stopped
 operations' objects (`StoppedRebase(git)`, ...: a handle, which reads nothing as it's made),
-and `Bisect`, from `bisect_start`.
+`Bisect`, from `bisect_start`, and `TemporaryIndex`, which replaced `index_file=`.
+`RefTransaction` fits the same shape (an object holding its `Git`, from a function that
+starts it) and is unchanged.
 
 **To finish:**
 - Step 1's per-operation reads return them: `rebase_in_progress(git)` gives
   `StoppedRebase(git)` or None (they need a `Git`, which a `ReadOnlyGit` read can't give).
-- A `TemporaryIndex` replacing `index_file=`.
 
 ## 6. Private raw runners
 

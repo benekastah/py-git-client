@@ -15,6 +15,7 @@ from git_client import (
     IndexEntry,
     Message,
     RefUpdate,
+    TemporaryIndex,
     add,
     clone,
     commit,
@@ -308,16 +309,16 @@ def test_update_index_refuses_a_path_git_cant_take(repo: Git) -> None:
 
 
 def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:
-    index = tmp_path / "index"
+    index = TemporaryIndex(repo, tmp_path / "index")
     [blob] = hash_object(repo, [b"b\n"], write=True)
 
-    read_tree(repo, "HEAD", index_file=index)
-    update_index(repo, [IndexEntry("100644", blob, "b")], index_file=index)
-    tree = write_tree(repo, index_file=index)
-    read_tree(repo, None, index_file=index)  # --empty
+    read_tree(repo, "HEAD", index=index)
+    update_index(repo, [IndexEntry("100644", blob, "b")], index=index)
+    tree = write_tree(repo, index=index)
+    read_tree(repo, None, index=index)  # --empty
 
     assert sorted(e.path for e in ls_tree(repo, tree)) == ["a", "b"]
-    assert write_tree(repo, index_file=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    assert write_tree(repo, index=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     # The real index is as it was.
     assert write_tree(repo) == resolve(repo, "HEAD^{tree}")[0]
     assert status(repo).entries == ()

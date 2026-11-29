@@ -110,6 +110,7 @@ from git_client.history import (
 from git_client.hooks import HookResult, hook_run, stripspace
 from git_client.index import (
     IndexEntry,
+    TemporaryIndex,
     add,
     ls_files,
     mv,
@@ -303,6 +304,7 @@ __all__ = [
     "StoppedRebase",
     "StoppedRevert",
     "SubmoduleState",
+    "TemporaryIndex",
     "Timeout",
     "Track",
     "TreeChange",

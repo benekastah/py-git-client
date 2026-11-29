@@ -667,7 +667,8 @@ only the files that changed), then `git add --update` (or `--all`) and `git writ
 `git rev-parse --git-path index` and two more processes, and nothing is committed. The real
 index and the working tree are left as they were. A path unmerged in the index takes the
 working tree's file. `add` is one `git add` for all its paths, given on stdin, and none
-for none (unless `update` or `all`, which then stage the whole worktree). With
+for none (unless `update` or `all`, which then stage the whole worktree), in the
+repository's index or a `TemporaryIndex` (`index=`; see below). With
 `intent_to_add`, the index gets an empty entry for each untracked file, so `git diff` and `git
 status` show it as new (` A`) and not as untracked. Neither runs a hook. A `FakeGit` test
 responds to `["rev-parse", "--path-format=absolute", "--git-path", "index"]` with a path,
@@ -677,12 +678,14 @@ responds to `["rev-parse", "--path-format=absolute", "--git-path", "index"]` wit
 
 `init` and `clone` make repositories, `tag` a tag, `remote_add` and `remote_set_head` a
 remote and its HEAD, and `symbolic_ref` a symbolic ref; `mv`, `update_index`,
-`read_tree` and `write_tree` change an index or write its tree:
+`read_tree` and `write_tree` change an index or write its tree, the repository's or a
+`TemporaryIndex`:
 
 ```python
 from git_client import (
     Git,
     IndexEntry,
+    TemporaryIndex,
     clone,
     hash_object,
     init,
@@ -703,13 +706,21 @@ remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing f
 # remote's HEAD says, asking it (over the network for a URL).
 remote_set_head(git, "origin", None, auto=True)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
-# A tree made in a temporary index, leaving the real one as it is:
-index = "../temporary-index"  # from the client's directory
+# A tree made in a temporary index, leaving the real one as it is: in a temporary directory
+# the block removes, or TemporaryIndex(git, path) (from the client's directory), kept.
 [blob] = hash_object(git, [b"print('hi')\n"], write=True)
-read_tree(git, "HEAD", index_file=index)  # None: an empty index
-update_index(git, [IndexEntry("100755", blob, "tool.py")], index_file=index)  # mode "0" removes
-tree = write_tree(git, index_file=index)
+with TemporaryIndex(git) as index:
+    read_tree(git, "HEAD", index=index)  # None: an empty index
+    update_index(git, [IndexEntry("100755", blob, "tool.py")], index=index)  # mode "0" removes
+    tree = write_tree(git, index=index)
+    # Or its methods, which call those with its client: index.read_tree("HEAD"),
+    # index.update_index(entries), index.add(paths, ...) and index.write_tree().
 ```
+
+A `TemporaryIndex` given no path is only in its `with` block (ValueError outside it, and for a
+second block); one given a path is used as it is, with or without a block (any number of
+them), and kept. Either starts empty, until git writes it. An index is its client's: given to
+another client's function, it would mix the two repositories in one index.
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
