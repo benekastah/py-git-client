@@ -91,6 +91,26 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   the commit to test from its `stdout` reads `bisect_start(...).first_step.next`. It moved
   from `git_client.porcelain` to `git_client.bisect` (`from git_client import bisect_start`
   is unchanged). git-stack, git-recommit and move-forward don't call it.
+- `update_index`, `read_tree` and `write_tree` take `index=`, a `TemporaryIndex`, in place
+  of `index_file=` (a path), and `add` takes it too: `read_tree(git, tree,
+  index_file=path)` becomes `read_tree(git, tree, index=TemporaryIndex(git, path))` (a
+  relative path still from the client's directory), or, for a file the library makes and
+  removes, `with TemporaryIndex(git) as index:` and `read_tree(git, tree, index=index)` or
+  `index.read_tree(tree)` (`index.update_index(entries)`, `index.add(paths, ...)` and
+  `index.write_tree()` too). The same goes for a tool that sets `GIT_INDEX_FILE` in `env=`
+  for these commands, which step 4 removes:
+  - git-recommit's `Session` (`git_recommit/session.py:430`: `read-tree`, then for each
+    commit `update-index -z --index-info` and `write-tree`, in a `tempfile` directory's
+    `index`) becomes `with TemporaryIndex(self.git) as index:`, `index.read_tree(self.base)`,
+    and for each commit `index.update_index([IndexEntry(mode, blob, path), ...])` (its
+    `entry()`'s lines; mode "0" with a zero id removes a path) and `tree =
+    index.write_tree()`. Its `commit-tree` needs no index: it drops `| env`.
+  - git-recommit's `worktree_commit` (`git_recommit/revisions.py:141`: a copy of the real
+    index, `git add --all` or `--update -- :/`, `write-tree`) becomes `tree =
+    snapshot_tree(git, include_untracked=include_untracked)`, then its `commit-tree`.
+  - git-stack's `is_rebased_copy` (`git_stack/git.py:1344`) can make its `read-tree` and
+    `write-tree` a `TemporaryIndex`'s, but its `git apply --cached --3way` in that index has
+    no typed function yet (see `docs/roadmap.md`), so it keeps `GIT_INDEX_FILE` there.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.
@@ -801,6 +821,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   client and what git said as it started (`first_step`, which stays as it was), whose `good`,
   `bad`, `skip` and `reset` call those; `Bisect(git)` is the one in progress. No tool has to
   change.
+- `TemporaryIndex(git, path=None)`: an index other than the repository's for `add`,
+  `update_index`, `read_tree` and `write_tree` (see "What a tool may need to change").
 
 ### Changed
 

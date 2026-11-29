@@ -65,7 +65,9 @@ the shape of the code or a rule here changes.
   of the real index: the one place the library copies a file in a git directory); `add`
   (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`), `mv`
   (`git mv`) and `update_index` (`--index-info`), each one process for many; and
-  `read_tree`, `write_tree` and `ls_files`.
+  `read_tree`, `write_tree` and `ls_files`; `TemporaryIndex`, an index other than the
+  repository's (a path, or a temporary file its `with` block makes), which `add`,
+  `update_index`, `read_tree` and `write_tree` take as `index=`, and whose methods call them.
 - `src/git_client/branches.py`: `branch`, one `git branch` in the mode it's given (`create`,
   `delete`, `move` or `set_upstream`: a name, or a `CreateBranch`, `DeleteBranches`,
   `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take `CreateBranch` too),
@@ -173,7 +175,8 @@ the shape of the code or a rule here changes.
   command line itself.
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
-  than for the variable, of the function it affects (`index_file=` for `GIT_INDEX_FILE`), or
+  than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for
+  `GIT_INDEX_FILE`), or
   of `Git` and `ReadOnlyGit` for one that applies to every command a client runs. The one
   exception is `hook_run(env=)`: a hook is the user's own program and may rely on any
   variable, which the library can't model.
