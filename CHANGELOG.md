@@ -1254,6 +1254,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `update_index` raises `GitError` for a path git can't have in an index (e.g. one under
+  `.git`, or on Windows one with a newline), where it returned as if it had set it: `git
+  update-index --index-info` skips such a path, saying "Ignoring path", and exits 0. It still
+  sets the other entries.
 - `rev_parse(..., symbolic_full_name=True)` of an `Upstream` or `Push` that names nothing
   (e.g. a branch with no upstream) gives None on git before 2.41 too, where it raised
   `GitError`: that git exits 128 there, though asked to be quiet, where newer git exits 1.

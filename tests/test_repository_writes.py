@@ -24,6 +24,7 @@ from git_client import (
     for_each_ref,
     hash_object,
     init,
+    ls_files,
     ls_tree,
     merge,
     mv,
@@ -307,6 +308,15 @@ def test_update_index_of_nothing_starts_no_process(repo: Git, git_calls: list[Gi
 def test_update_index_refuses_a_path_git_cant_take(repo: Git) -> None:
     with pytest.raises(ValueError, match="empty or holds a NUL"):
         update_index(repo, [IndexEntry("100644", ZERO, "a\0b")])
+
+
+def test_update_index_raises_for_a_path_git_ignores(repo: Git) -> None:
+    [blob] = hash_object(repo, [b"new\n"], write=True)
+    # git refuses a path under .git in an index (and on Windows, a newline in one), but
+    # --index-info only says so, and sets the rest.
+    with pytest.raises(GitError, match=r"Ignoring path \.git/x"):
+        update_index(repo, [IndexEntry("100644", blob, ".git/x"), IndexEntry("100644", blob, "b")])
+    assert ls_files(repo) == ["a", "b"]
 
 
 def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:
