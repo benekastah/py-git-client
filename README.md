@@ -636,7 +636,7 @@ git = Git("path/to/repo")
 init(git, "../made", initial_branch="main")  # from the client's directory; bare=True, ...
 clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
 tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", message=...)
-remote_add(git, "cloned", "../cloned.git")  # nothing fetched; then remote_set_head(...)
+remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing fetched
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
 # A tree made in a temporary index, leaving the real one as it is:
 index = "../temporary-index"  # from the client's directory
@@ -648,8 +648,9 @@ tree = write_tree(git, index_file=index)
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
-the others for many. `init`, `clone`, `tag` and `remote_add` take names and paths after
-`--end-of-options` or `--`, so one that starts with `-` isn't read as an option. An annotated
+the others for many. Each takes names, paths and revisions after `--end-of-options` or `--`,
+so one that starts with `-` isn't read as an option. `remote_add` stores a relative path as
+given, which git reads from the top of the worktree. An annotated
 tag's message is stored as it is, ending with a newline. `clone` runs the post-checkout hook,
 as git does; the others run none but the reference-transaction hook, for ref changes.
 

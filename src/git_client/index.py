@@ -142,8 +142,8 @@ def update_index(
     with one `git update-index -z --index-info` for them all; none starts no process. git takes
     the ids as they are: a blob's needn't exist yet, nor a submodule's commit. `index_file` is
     the index to change in place of the repository's (e.g. a temporary one), from the client's
-    directory if relative. Raises ValueError for an empty path or
-    one with a NUL, or a mode or id with a space, tab or NUL; GitError for what git refuses."""
+    directory if relative. Raises ValueError for an empty path or one with a NUL, or a mode or
+    id with a space, tab or NUL; GitError for what git refuses."""
     if not entries:
         return
     lines: list[bytes] = []

@@ -349,8 +349,9 @@ def _lines(output: str) -> list[str]:
 
 
 def remote_add(git: Git, name: str, url: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
-    """Add the remote `name`, fetching from `url` (a URL, or a path from the client's
-    directory) with git's default refspec, with one `git remote add`; nothing is fetched.
+    """Add the remote `name`, fetching from `url` with git's default refspec, with one `git
+    remote add`; nothing is fetched. A relative path is stored as given, and git reads it from
+    the top of the worktree (not the client's directory, where that's below it).
     Raises GitError if git refuses: e.g. a remote of that name that exists, or a name git
     doesn't take."""
     args = ("remote", "add", "--", name, url)
@@ -364,5 +365,8 @@ def remote_set_head(
     name at the remote, e.g. "main", whose tracking branch must exist), or, given None,
     delete it, with one `git remote set-head` (`--delete`). Nothing is fetched or asked of the
     remote. Raises GitError if git refuses: e.g. no such remote, or no such tracking branch."""
-    args = ("remote", "set-head", remote, *(["--delete"] if branch is None else [branch]))
+    if branch is None:
+        args = ("remote", "set-head", "--delete", "--", remote)
+    else:
+        args = ("remote", "set-head", "--", remote, branch)
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))

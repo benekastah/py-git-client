@@ -54,7 +54,7 @@ the shape of the code or a rule here changes.
 - `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
   `write_commit` (`git commit-tree`, one process each).
 - `src/git_client/index.py`: `snapshot_tree` (the working tree as a tree, in a temporary copy
-  of the real index: the one place the library copies a file in a git directory) ; `add`
+  of the real index: the one place the library copies a file in a git directory); `add`
   (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`), `mv`
   (`git mv`) and `update_index` (`--index-info`), each one process for many; and
   `read_tree` and `write_tree`.

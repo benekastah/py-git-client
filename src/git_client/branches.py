@@ -158,5 +158,11 @@ def symbolic_ref(
     symbolic-ref`; `message` goes in the reflog. HEAD changes without a checkout: the index
     and worktree stay as they were. Raises GitError if git refuses: e.g. a target outside
     `refs/` for HEAD."""
-    args = ["symbolic-ref", *(["-m", message] if message is not None else []), name, target]
+    args = [
+        "symbolic-ref",
+        *(["-m", message] if message is not None else []),
+        "--end-of-options",
+        name,
+        target,
+    ]
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
