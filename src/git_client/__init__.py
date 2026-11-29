@@ -117,7 +117,7 @@ from git_client.index import (
     write_tree,
 )
 from git_client.maintenance import PackedObject, pack_refs, repack, verify_pack
-from git_client.merging import Merge, MergeResult, merge_tree
+from git_client.merging import Merge, MergeTreeResult, merge_tree
 from git_client.objects import (
     commit_tree,
     hash_object,
@@ -283,7 +283,7 @@ __all__ = [
     "LineChange",
     "Merge",
     "MergeBase",
-    "MergeResult",
+    "MergeTreeResult",
     "Message",
     "MissingObjectError",
     "MoveBranch",

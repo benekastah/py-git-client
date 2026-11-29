@@ -14,7 +14,7 @@ from git_client import (
     GitError,
     IndexEntry,
     Merge,
-    MergeResult,
+    MergeTreeResult,
     MissingObjectError,
     NotARepositoryError,
     RefUpdate,
@@ -135,7 +135,7 @@ def merges(repo_from: Callable[[str, Changes], Git]) -> tuple[Git, dict[str, str
     return git, {name[len("refs/heads/") :]: ref.object for name, ref in for_each_ref(git).items()}
 
 
-def merged_alone(git: Git, ours: str, theirs: str) -> MergeResult:
+def merged_alone(git: Git, ours: str, theirs: str) -> MergeTreeResult:
     """What `git merge-tree --write-tree` says of one pair, run alone."""
     result = git_result(
         git.directory,
@@ -144,7 +144,7 @@ def merged_alone(git: Git, ours: str, theirs: str) -> MergeResult:
     assert result.returncode in (0, 1), result.stderr
     tree, *paths, end = result.stdout.decode("utf-8", "surrogateescape").split("\0")
     assert end == ""
-    return MergeResult(result.returncode == 0, tree, tuple(paths))
+    return MergeTreeResult(result.returncode == 0, tree, tuple(paths))
 
 
 # Pairs of make_branches' branches, of each kind of merge.
@@ -172,14 +172,14 @@ def test_each_pair_gives_what_merge_tree_gives_for_it_alone(
     assert results == [merged_alone(git, ours, theirs) for ours, theirs in pairs]
     clean, content, rename_delete, add_add, file_directory, landed, same, odd = results
     assert clean.clean and not clean.conflicts
-    assert content == MergeResult(False, content.tree, ("a",))
+    assert content == MergeTreeResult(False, content.tree, ("a",))
     assert not rename_delete.clean and rename_delete.conflicts == ("b",)
-    assert add_add == MergeResult(False, add_add.tree, ("n",))
+    assert add_add == MergeTreeResult(False, add_add.tree, ("n",))
     assert not file_directory.clean and file_directory.conflicts
     assert odd.conflicts == ("new\nline", "sp ace\udcff")
     # Its changes are in its parent already: merging changes nothing there.
-    assert landed == MergeResult(True, rev(git, f"{ids['landed']}^{{tree}}"))
-    assert same == MergeResult(True, rev(git, f"{ids['x']}^{{tree}}"))
+    assert landed == MergeTreeResult(True, rev(git, f"{ids['landed']}^{{tree}}"))
+    assert same == MergeTreeResult(True, rev(git, f"{ids['x']}^{{tree}}"))
 
 
 @NEEDS_STDIN
@@ -226,7 +226,7 @@ def test_a_pair_git_cant_merge_gets_its_error_and_the_rest_their_results(
     assert "refusing to merge unrelated histories" in errors[2].stderr
     assert isinstance(errors[4], WrongTypeError)
     for i in (0, 2, 4):
-        assert results[i] == MergeResult(None, None, (), errors[i])
+        assert results[i] == MergeTreeResult(None, None, (), errors[i])
 
 
 @NEEDS_STDIN
@@ -302,7 +302,7 @@ def test_a_pair_git_cant_merge_first_gets_its_error(
 
     assert first.error is not None and type(first.error) is error
     assert re.search(says, first.error.stderr, re.MULTILINE)
-    assert first == MergeResult(None, None, (), first.error)
+    assert first == MergeTreeResult(None, None, (), first.error)
     assert rest == [merged_alone(git, *pair) for pair in good]
 
 
@@ -522,7 +522,7 @@ def test_a_merge_with_a_base_cherry_picks_and_pairs_merge_as_before(
     # The batch, or the batch refused and one for each.
     assert len(git_calls) == (1 if batch else 4)
     assert pair == merged_alone(git, ids["x"], ids["y"])
-    assert picked == MergeResult(True, tree_of(git, ids["picked"]))
+    assert picked == MergeTreeResult(True, tree_of(git, ids["picked"]))
     assert merged == merged_alone(git, ids["y"], ids["stacked"])
 
 
@@ -533,7 +533,7 @@ def test_with_a_base_trees_are_enough(merges: tuple[Git, dict[str, str]]) -> Non
 
     [picked] = merge_tree(git, [Merge(ours, theirs, base=base)])
 
-    assert picked == MergeResult(True, tree_of(git, ids["picked"]))
+    assert picked == MergeTreeResult(True, tree_of(git, ids["picked"]))
 
 
 @NEEDS_TREES
@@ -555,7 +555,7 @@ def test_a_base_git_cant_read_gets_its_error_and_the_rest_their_results(
     assert pair == merged_alone(git, ids["x"], ids["y"])
     assert failed.clean is None and failed.error is not None
     assert f"unable to read tree ({missing})" in failed.error.stderr
-    assert picked == MergeResult(True, tree_of(git, ids["picked"]))
+    assert picked == MergeTreeResult(True, tree_of(git, ids["picked"]))
 
 
 @NEEDS_STDIN

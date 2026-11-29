@@ -67,7 +67,7 @@ class Merge:
 
 
 @dataclass(frozen=True)
-class MergeResult:
+class MergeTreeResult:
     """What `merge_tree` gives for one pair, as `git merge-tree --write-tree` gives it.
     `clean`: whether the merge had no conflicts (True or False), or None if git couldn't merge
     the pair at all, in which case `error` says why. `tree`: the id of the merged tree (None
@@ -84,15 +84,15 @@ class MergeResult:
     error: GitError | None = None
 
 
-def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeResult]:
+def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeTreeResult]:
     """Merge each pair of commits (ours, theirs), given by their full object ids, as `git
     merge-tree --write-tree <ours> <theirs>` does, or each Merge (which can give a merge base),
-    and give a MergeResult for each, in order, with one `git merge-tree --stdin` for them all,
+    and give a MergeTreeResult for each, in order, with one `git merge-tree --stdin` for them all,
     so many pairs cost one process. It takes a Git, not a ReadOnlyGit, as merge-tree writes the
     merged trees and blobs to the object database (no ref points to them, so `git gc` removes
     them in time).
 
-    A pair git can't merge gets a MergeResult whose `clean` is None and whose `error` says why:
+    A pair git can't merge gets a MergeTreeResult whose `clean` is None and whose `error` says why:
     an UnknownRevisionError for an id that names no commit the repository has, a
     WrongTypeError for one that names another object (e.g. a tree), and a GitError for
     commits that share no history (which merge-tree refuses, as `git merge` does) or whose
@@ -126,7 +126,7 @@ def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[Merge
         for object_id in (merge.ours, merge.theirs, merge.base):
             if object_id is not None and not OBJECT_ID.fullmatch(object_id):
                 raise ValueError(f"merge_tree takes full object ids, not {object_id!r}")
-    results: list[MergeResult] = []
+    results: list[MergeTreeResult] = []
     while len(results) < len(merges):
         rest = merges[len(results) :]
         args = ("merge-tree", _WRITE_TREE, _STDIN, *_OUTPUT)
@@ -156,9 +156,9 @@ def _line(merge: Merge) -> str:
     return f"{base}{merge.ours} {merge.theirs}\n"
 
 
-def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeResult]:
+def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeTreeResult]:
     """merge_tree for a git whose merge-tree takes no --stdin: a process for each merge."""
-    results: list[MergeResult] = []
+    results: list[MergeTreeResult] = []
     for merge in merges:
         base = () if merge.base is None else (f"{_MERGE_BASE}={merge.base}",)
         args = ("merge-tree", _WRITE_TREE, "-z", *_OUTPUT, *base, "--end-of-options")
@@ -184,14 +184,14 @@ def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeResult]:
 
 def _merges(
     args: Sequence[Arg], result: subprocess.CompletedProcess[bytes], output: bytes
-) -> list[MergeResult]:
+) -> list[MergeTreeResult]:
     """The merges in `merge-tree --stdin --name-only --no-messages`'s output (`result`'s, or
     made from it) that git finished printing: for each, its status (1 if clean, 0 if not), its
     tree and its conflicted paths, each ended by a NUL, then a NUL."""
     fields = output.split(b"\0")
     # What's after the last NUL: git hadn't finished it.
     finished = len(fields) - 1
-    merges: list[MergeResult] = []
+    merges: list[MergeTreeResult] = []
     start = 0
     while start + 1 < finished:
         status, tree = fields[start], fields[start + 1]
@@ -203,13 +203,13 @@ def _merges(
         if end == finished:
             break
         paths = tuple(decode(path) for path in fields[start + 2 : end])
-        merges.append(MergeResult(status == b"1", decode(tree), paths))
+        merges.append(MergeTreeResult(status == b"1", decode(tree), paths))
         start = end + 1
     return merges
 
 
-def _failed(args: Sequence[Arg], result: subprocess.CompletedProcess[bytes]) -> MergeResult:
-    """The MergeResult of a pair git stopped at, saying why. Raises git's error instead if it
+def _failed(args: Sequence[Arg], result: subprocess.CompletedProcess[bytes]) -> MergeTreeResult:
+    """The MergeTreeResult of a pair git stopped at, saying why. Raises git's error instead if it
     isn't known to be about the pair (e.g. not a repository)."""
     # Not its stdout, the earlier pairs' results.
     error = error_from(
@@ -217,7 +217,7 @@ def _failed(args: Sequence[Arg], result: subprocess.CompletedProcess[bytes]) -> 
     )
     if not isinstance(error, _ABOUT_THE_PAIR) and not _SAYS_OF_THE_PAIR.search(error.stderr):
         raise error
-    return MergeResult(None, None, (), error)
+    return MergeTreeResult(None, None, (), error)
 
 
 def _unexpected(

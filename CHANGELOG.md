@@ -17,9 +17,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `write_trees` → `mktree`, `write_commit` → `commit_tree`, `merge_trees` → `merge_tree`,
   `update_refs` → `update_ref`, `patch_ids` → `patch_id`, `config` → `config_list`,
   `config_values` → `config_get`, `color_enabled` → `config_get_colorbool`, and `commits` →
-  `rev_list`. The old names are removed, with no aliases: a tool that imports one fails at
-  import, until it uses the new name. The module `git_client.remote` is `git_client.remotes`,
-  as `remote` is now a function's name.
+  `rev_list`; and `merge_trees`' `MergeResult` → `MergeTreeResult`, as `MergeResult` is now
+  what `merge` and `pull` return (see the entry on typed results below; none of git-stack,
+  git-recommit and move-forward names it). The old names are removed, with no aliases: a tool
+  that imports one fails at import, until it uses the new name. The module
+  `git_client.remote` is `git_client.remotes`, as `remote` is now a function's name.
 - A command's modes are its function's options, a name for a mode's simple case or an object
   for its options, so `git branch`'s writes are one function, `branch`, given exactly one mode
   (ValueError otherwise): `create_branch(git, name, start, force=, track=)` becomes
