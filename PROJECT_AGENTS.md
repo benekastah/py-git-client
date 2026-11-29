@@ -51,6 +51,9 @@ the shape of the code or a rule here changes.
   `remotes`.
 - `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
   `write_commit` (`git commit-tree`, one process each).
+- `src/git_client/index.py`: `snapshot_tree` (the working tree as a tree, in a temporary copy
+  of the real index: the one place the library copies a file in a git directory) and
+  `add` (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`).
 - `src/git_client/branches.py`: `Git`'s typed branch writes, each one `git branch`
   (`delete_branches`, `create_branch`, `rename_branch`, `set_upstream`), and
   `valid_branch_name`, a `git check-ref-format --branch`.
@@ -100,8 +103,10 @@ the shape of the code or a rule here changes.
   decides: no walking objects, refs or worktrees, no reading or editing files in a git
   directory, no parsing git config, no ported algorithms or rules (merge-base, config
   syntax, ref names, ...). Using libgit2 where it's equivalent isn't reimplementing; code of
-  ours that does any of those still is. Before adding a function, ask which git command
-  answers it.
+  ours that does any of those still is. The one exception, by the maintainer's choice:
+  `snapshot_tree` copies the index file, unread, as a temporary index (`GIT_INDEX_FILE`),
+  which only git reads and writes, so git keeps its stat cache. Before adding a function, ask
+  which git command answers it.
 - **No raw subprocess access for library users: typed functions for every operation.**
   Functions take typed arguments and keyword switches; callers never pass command-line syntax
   around (`push` takes `PushUpdate`s and `atomic=...`, not refspecs and `--atomic`). They

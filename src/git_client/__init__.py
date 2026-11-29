@@ -94,6 +94,7 @@ from git_client.history import (
     reflogs,
 )
 from git_client.hooks import HookResult, run_hook, stripspace
+from git_client.index import add, snapshot_tree
 from git_client.merging import Merge, MergeResult, merge_trees
 from git_client.objects import write_commit, write_trees
 from git_client.performance import PerformanceEvent, PerformanceRecorder
@@ -237,6 +238,7 @@ __all__ = [
     "Worktree",
     "WrongTypeError",
     "abort",
+    "add",
     "add_worktree",
     "any_commit",
     "blame",
@@ -290,6 +292,7 @@ __all__ = [
     "run_hook",
     "set_upstream",
     "skip",
+    "snapshot_tree",
     "status",
     "stripspace",
     "switch",

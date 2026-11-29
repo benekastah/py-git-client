@@ -527,7 +527,7 @@ def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) ->
 
 
 @record_read("git")
-def git_paths(git: ReadOnlyGit, *names: str) -> list[Path]:
+def git_paths(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) -> list[Path]:
     """Where git keeps each of names (paths in a git directory, e.g. "HEAD", "refs/heads",
     "hooks", "rebase-merge"), as absolute paths, in order, from one `git rev-parse
     --git-path`. Each is where git itself would look: in a linked worktree, its own git
@@ -535,7 +535,7 @@ def git_paths(git: ReadOnlyGit, *names: str) -> list[Path]:
     rest (refs, objects, config); and where config or the environment move it (e.g.
     core.hooksPath, GIT_OBJECT_DIRECTORY). Raises ValueError for a name with a line ending,
     whose path couldn't be told from the next one's, and GitError if git fails (e.g.
-    NotARepositoryError).
+    NotARepositoryError). `timeout` is each git process's.
 
     With a cache, names are kept for the current location. Git always answers for "hooks"
     and paths below it because core.hooksPath can move them. A path containing a newline
@@ -556,12 +556,12 @@ def git_paths(git: ReadOnlyGit, *names: str) -> list[Path]:
         asked = asking(git)
         questions = where_questions(git, where)
         args = [arg for name in new for arg in ("--git-path", name)]
-        output = read_output(git, *where_command(questions), *args)
+        output = read_output(git, *where_command(questions), *args, timeout=timeout)
         try:
             answers, lines = read_where(questions, rev_parse_lines(output), len(new))
         except LinesUnfit:  # a path with a newline: each in a process of its own
-            answers = ask_where_alone(git, questions)
-            lines = [_git_path_alone(git, name) for name in new]
+            answers = ask_where_alone(git, questions, timeout=timeout)
+            lines = [_git_path_alone(git, name, timeout) for name in new]
         found.update(zip(new, lines, strict=True))
         answers.update((git_path_question(name), found[name]) for name in new)
         remember_where(git, where, answers, asked)
@@ -699,10 +699,12 @@ def _git_dirs(git: ReadOnlyGit) -> tuple[Path, Path]:
 _AMBIGUOUS_HEAD = re.compile(r"refname 'HEAD' is ambiguous")
 
 
-def _git_path_alone(git: ReadOnlyGit, name: str) -> bytes:
+def _git_path_alone(git: ReadOnlyGit, name: str, timeout: Timeout = CLIENT_TIMEOUT) -> bytes:
     """Where git keeps `name`, from a `rev-parse` of its own: its whole output but the newline
     that ends it, for a path with a newline in it."""
-    output = read_output(git, "rev-parse", "--path-format=absolute", "--git-path", name)
+    output = read_output(
+        git, "rev-parse", "--path-format=absolute", "--git-path", name, timeout=timeout
+    )
     return output.removesuffix(b"\n")
 
 
