@@ -698,7 +698,7 @@ from git_client import (
 git = Git("path/to/repo")
 init(git, "../made", initial_branch="main")  # from the client's directory; bare=True, ...
 clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
-tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", message=...)
+tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", annotate="Release 1.0")
 remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing fetched
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
 # A tree made in a temporary index, leaving the real one as it is:
@@ -713,9 +713,10 @@ Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
 the others for many. Each takes names, paths and revisions after `--end-of-options` or `--`, so
 one that starts with `-` isn't read as an option. `remote_add` stores a relative path as given,
-which git reads from the top of the worktree. An annotated tag's message is stored as it is,
-ending with a newline. `clone` runs the post-checkout hook, as git does; the others run none
-but the reference-transaction hook, for ref changes.
+which git reads from the top of the worktree. An annotated tag's message (`annotate`) is
+cleaned up as `git tag` does by default, or as its `Message` says (see "Porcelain writes").
+`clone` runs the post-checkout hook, as git does; the others run none but the
+reference-transaction hook, for ref changes.
 
 ### Push results
 
@@ -1051,9 +1052,13 @@ git = Git("path/to/repo")
 # detach=True, and force=True (throw away changes in the way). CreateBranch's force=True
 # moves an existing branch (--force-create).
 switch(git, create=CreateBranch("topic", "main", track=False))
+# A Message gives its cleanup, as merge's message and tag's annotate take one: "verbatim"
+# keeps the comment line.
+commit(git, Message("Say why\n\n# kept\n", cleanup="verbatim"), allow_empty=True)
+commit(git, amend=Amend(no_edit=True), allow_empty=True)  # HEAD's message; True: a new one
 (Path("path/to/repo") / "README.md").write_text("# Changed\n", encoding="utf-8")
-commit(git, "Change the README", all=True)  # also amend, allow_empty, no_verify, cleanup;
-# a bytes message goes on stdin as it is; no_edit takes the message git prepared
+commit(git, "Change the README", all=True)  # also allow_empty, no_verify; a bytes message
+# goes on stdin as it is
 switch(git, "main", quiet=True)  # quiet: git prints nothing (switch, reset, merge, commit)
 try:
     cherry_pick(git, "topic", record_origin=True)  # -x; several commits; ff, allow_empty

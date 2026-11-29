@@ -97,7 +97,7 @@ def make_diffs(git: Git) -> None:
     m = commit(t1, p1, p0)
     for name, id in (("p0", p0), ("p1", p1), ("m", m)):
         tag(git, name, id)
-    tag(git, "ann", p1, message="x")
+    tag(git, "ann", p1, annotate="x")
 
 
 @pytest.fixture

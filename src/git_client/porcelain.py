@@ -34,6 +34,44 @@ _SEQUENCE_EDITOR = (Path(__file__).parent / "_sequence_editor.py").as_posix()
 _STOPPED = 1
 
 
+type Cleanup = Literal["strip", "whitespace", "verbatim", "scissors", "default"]
+
+
+@dataclass(frozen=True)
+class Message:
+    """A message for a commit, a merge or an annotated tag (`commit`, `merge`, `tag`), which
+    take a str for one with git's cleanup: `text`, and `cleanup`, how git cleans it up
+    (`--cleanup`: "verbatim" keeps it as it is, "strip" drops comment lines and surrounding
+    blank lines, ...), or git's default (None: for a commit or a merge, as git's config
+    `commit.cleanup` says; for a tag, "strip"). A bytes `text` goes
+    on stdin as it is (`--file=-`; not to `merge`, which reads no message there). A message
+    holding a NUL raises ValueError."""
+
+    text: str | bytes
+    cleanup: Cleanup | None = None
+
+    def args(self, *, stdin: bool) -> tuple[tuple[str, ...], bytes | None]:
+        """The command line's options for the message, and what goes on stdin: a str on the
+        command line (`--message`), unless `stdin`, and a bytes text always on stdin."""
+        text = self.text
+        if "\0" in text if isinstance(text, str) else b"\0" in text:
+            raise ValueError("a message can't hold a NUL")
+        cleanup = () if self.cleanup is None else (f"--cleanup={self.cleanup}",)
+        if isinstance(self.text, str) and not stdin:
+            return (*cleanup, f"--message={self.text}"), None
+        return (*cleanup, "--file=-"), encode(self.text) if isinstance(
+            self.text, str
+        ) else self.text
+
+
+@dataclass(frozen=True)
+class Amend:
+    """`commit(amend=...)`: replace HEAD's commit (`--amend`); with `no_edit`, keeping its
+    message (`--no-edit`), which takes no new one."""
+
+    no_edit: bool = False
+
+
 @dataclass(frozen=True)
 class CommandOutput:
     """What a write printed, as text (see `decode`): each None with `inherit_output`, which
@@ -229,7 +267,7 @@ def merge(
     *,
     action: SequenceAction | None = None,
     ff: Literal["only", "no"] | None = None,
-    message: str | None = None,
+    message: str | Message | None = None,
     edit: bool = False,
     no_commit: bool = False,
     quiet: bool = False,
@@ -240,7 +278,8 @@ def merge(
 ) -> CommandOutput:
     """Merge `commit` into the current branch with one `git merge`. `ff` "only" fast-forwards
     or fails (`--ff-only`), "no" always makes a merge commit (`--no-ff`), and None does as
-    `merge.ff` says. `message` is the merge commit's (`--message`); `edit` opens the editor on
+    `merge.ff` says. `message` is the merge commit's (`--message`; a `Message` with its
+    `cleanup`, but no bytes, ValueError); `edit` opens the editor on
     it (`--edit`), which without is never opened (`--no-edit`), whatever git's default for a
     terminal (or `GIT_MERGE_AUTOEDIT`). `edit` needs `inherit_output` (ValueError without):
     an editor given no terminal (e.g. vim) would wait for one, forever without a timeout.
@@ -278,8 +317,11 @@ def merge(
     if commit is None:
         raise ValueError("merge needs a commit, or an action")
     _refuse_edit(edit, inherit_output)
-    if message is not None and "\0" in message:
-        raise ValueError("a message can't hold a NUL")
+    if isinstance(message, str):
+        message = Message(message)
+    if message is not None and isinstance(message.text, bytes):
+        raise ValueError("merge takes no bytes message: git merge reads none on stdin")
+    given = () if message is None else message.args(stdin=False)[0]
     switches = {
         "--quiet": quiet,
         "--ff-only": ff == "only",
@@ -291,7 +333,7 @@ def merge(
     args = (
         "merge",
         *(switch for switch, on in switches.items() if on),
-        *(() if message is None else (f"--message={message}",)),
+        *given,
         "--end-of-options",
         commit,
     )
@@ -478,12 +520,10 @@ def rebase(
 
 def commit(
     git: Git,
-    message: str | bytes | None = None,
+    message: str | bytes | Message | None = None,
     *,
-    no_edit: bool = False,
-    cleanup: Literal["strip", "whitespace", "verbatim", "scissors", "default"] | None = None,
     all: bool = False,
-    amend: bool = False,
+    amend: bool | Amend = False,
     allow_empty: bool = False,
     no_verify: bool = False,
     quiet: bool = False,
@@ -493,44 +533,39 @@ def commit(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Commit the index with one `git commit`, with `message` (`--message`, cleaned up as git
-    does), never opening the editor. `all` stages every change to a tracked file first
-    (`--all`; untracked files stay out). `amend` replaces HEAD's commit (`--amend`), keeping
-    its message if `message` is None (`--no-edit`). `allow_empty` commits even if nothing
-    changed (`--allow-empty`), which otherwise fails. Hooks run (pre-commit,
-    prepare-commit-msg, commit-msg, post-commit): one that refuses raises GitError, unless
-    `no_verify` skips pre-commit and commit-msg (`--no-verify`). `quiet` has git print nothing
-    (`--quiet`). See `merge` for `inherit_output`, `stdout` and what's raised. Raises
-    ValueError without a message, unless amending or `no_edit`, and for one holding a NUL.
+    does, or a `Message` with its `cleanup`), never opening the editor. `all` stages every
+    change to a tracked file first (`--all`; untracked files stay out). `amend` (True, or an
+    `Amend`) replaces HEAD's commit (`--amend`), with `message`, or with `Amend(no_edit=True)`
+    and no message, HEAD's (`--no-edit`). `allow_empty` commits even if nothing changed
+    (`--allow-empty`), which otherwise fails. Hooks run (pre-commit, prepare-commit-msg,
+    commit-msg, post-commit): one that refuses raises GitError, unless `no_verify` skips
+    pre-commit and commit-msg (`--no-verify`). `quiet` has git print nothing (`--quiet`). See
+    `merge` for `inherit_output`, `stdout` and what's raised. Raises ValueError without a
+    message, unless `Amend(no_edit=True)`, with a message and that, and for one holding a NUL.
 
-    A bytes `message` is given as it is, on stdin (`--file=-`): git labels it as
+    A bytes message is given as it is, on stdin (`--file=-`): git labels it as
     i18n.commitEncoding says, taking bytes that aren't UTF-8 as Latin-1 where that's UTF-8
-    (as `commit_tree` describes).
-    `no_edit` without a message takes the one git prepared (e.g. a stopped cherry-pick's) as
-    it is (`--no-edit`). `cleanup` says how git cleans up the message (`--cleanup`: "verbatim"
-    keeps it as it is)."""
-    if message is None and not (amend or no_edit):
-        raise ValueError("commit needs a message, unless it amends or takes git's (no_edit)")
-    if message is not None and ("\0" in message if isinstance(message, str) else b"\0" in message):
-        raise ValueError("a message can't hold a NUL")
+    (as `commit_tree` describes)."""
+    if amend is True:
+        amend = Amend()
+    no_edit = isinstance(amend, Amend) and amend.no_edit
+    if (message is None) != no_edit:
+        raise ValueError("commit takes a message, or amends with no_edit, keeping HEAD's")
     switches = {
         "--quiet": quiet,
         "--all": all,
-        "--amend": amend,
+        "--amend": isinstance(amend, Amend),
         "--allow-empty": allow_empty,
         "--no-verify": no_verify,
-        "--no-edit": message is None,
+        "--no-edit": no_edit,
     }
     given: tuple[str, ...] = ()
-    if isinstance(message, bytes):
-        given = ("--file=-",)
-    elif message is not None:
-        given = (f"--message={message}",)
-    args = (
-        "commit",
-        *(switch for switch, on in switches.items() if on),
-        *(() if cleanup is None else (f"--cleanup={cleanup}",)),
-        *given,
-    )
+    stdin = None
+    if message is not None:
+        given, stdin = (message if isinstance(message, Message) else Message(message)).args(
+            stdin=False
+        )
+    args = ("commit", *(switch for switch, on in switches.items() if on), *given)
     return _write(
         git,
         args,
@@ -538,7 +573,7 @@ def commit(
         stdout=stdout,
         env=env,
         timeout=timeout,
-        input=message if isinstance(message, bytes) else None,
+        input=stdin,
     )
 
 

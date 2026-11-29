@@ -11,6 +11,7 @@ import pytest
 from conftest import read_blob, rev
 
 from git_client import (
+    Amend,
     CommandOutput,
     ConfigSet,
     ConflictError,
@@ -715,7 +716,7 @@ def test_commit_amend_keeps_or_replaces_the_message(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
     add(repo, ["a"])
 
-    commit(repo, amend=True, env={"GIT_EDITOR": "false"})  # which would fail it
+    commit(repo, amend=Amend(no_edit=True), env={"GIT_EDITOR": "false"})  # which would fail it
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
     assert rev(repo, "HEAD^") == rev(repo, "main@{1}^")
 
@@ -723,9 +724,12 @@ def test_commit_amend_keeps_or_replaces_the_message(repo: Git) -> None:
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "reworded"
 
 
-def test_commit_needs_a_message_unless_amending(repo: Git) -> None:
-    with pytest.raises(ValueError, match="message"):
-        commit(repo)
+def test_commit_needs_a_message_unless_amending_with_no_edit(repo: Git) -> None:
+    for amend in (False, True, Amend()):
+        with pytest.raises(ValueError, match="message"):
+            commit(repo, amend=amend)
+    with pytest.raises(ValueError, match="no_edit"):
+        commit(repo, "m", amend=Amend(no_edit=True))
 
 
 @pytest.mark.parametrize("name", ["pre-commit", "commit-msg"])
@@ -1136,8 +1140,8 @@ IN_PROGRESS: list[tuple[Callable[[Git], None], Callable[[Git], CommandOutput], O
     (merged, lambda git: merge(git, "c"), "merge"),
     (cherry_picked, lambda git: merge(git, "c"), "cherry-pick"),
     # "You are in the middle of a merge -- cannot amend." and its cherry-pick's.
-    (merging, lambda git: commit(git, amend=True), "merge"),
-    (cherry_picking, lambda git: commit(git, amend=True), "cherry-pick"),
+    (merging, lambda git: commit(git, amend=Amend(no_edit=True)), "merge"),
+    (cherry_picking, lambda git: commit(git, amend=Amend(no_edit=True)), "cherry-pick"),
     # "cannot switch branch while merging", ... and "in the middle of an am session".
     (merged, lambda git: switch(git, "c"), "merge"),
     (cherry_picked, lambda git: switch(git, "c"), "cherry-pick"),

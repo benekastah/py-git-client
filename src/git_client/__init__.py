@@ -122,7 +122,10 @@ from git_client.objects import (
 )
 from git_client.performance import PerformanceEvent, PerformanceRecorder
 from git_client.porcelain import (
+    Amend,
+    Cleanup,
     CommandOutput,
+    Message,
     SequenceAction,
     SequenceOperation,
     abort,
@@ -193,12 +196,14 @@ from git_client.worktree import (
 
 __all__ = [
     "CLIENT_TIMEOUT",
+    "Amend",
     "Arg",
     "BlameLine",
     "BlameRequest",
     "CatFile",
     "ChangeStatus",
     "Changed",
+    "Cleanup",
     "CommandOutput",
     "Commit",
     "CommitPatches",
@@ -239,6 +244,7 @@ __all__ = [
     "LineChange",
     "Merge",
     "MergeResult",
+    "Message",
     "MissingObjectError",
     "MoveBranch",
     "NoAnswerError",

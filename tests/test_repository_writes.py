@@ -5,7 +5,6 @@ read_tree, write_tree), against real git."""
 from pathlib import Path
 
 import pytest
-from conftest import rev
 
 from git_client import (
     CatFile,
@@ -14,6 +13,7 @@ from git_client import (
     Git,
     GitError,
     IndexEntry,
+    Message,
     RefUpdate,
     add,
     clone,
@@ -119,7 +119,7 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     head = resolve(repo, "HEAD")[0]
 
     tag(repo, "light")
-    tag(repo, "annotated", "main", message="Release")
+    tag(repo, "annotated", "main", annotate="Release\n# a comment, which git strips")
 
     found = for_each_ref(repo, "refs/tags/")
     assert found["refs/tags/light"].object == head
@@ -132,16 +132,15 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     assert resolve(repo, "annotated^{commit}") == [head]
 
 
-@pytest.mark.parametrize(
-    "message", ["Ends\n", "Subject\n\nBody\nmore\n", "# not a comment\nkept\n\n\n  spaced  "]
-)
-def test_create_tag_stores_its_message_as_it_is(repo: Git, message: str) -> None:
-    tag(repo, "v1", message=message)
+def test_tag_takes_a_message_with_its_cleanup(repo: Git) -> None:
+    tag(repo, "verbatim", annotate=Message("Release\n# kept", cleanup="verbatim"))
+    tag(repo, "bytes", annotate=Message(b"caf\xc3\xa9\n"))
 
+    verbatim, as_bytes = resolve(repo, "refs/tags/verbatim", "refs/tags/bytes")
+    assert verbatim is not None and as_bytes is not None
     with CatFile(repo) as cat_file:
-        _, content = cat_file.read(rev(repo, "refs/tags/v1"))
-    expected = message if message.endswith("\n") else message + "\n"
-    assert content.split(b"\n\n", 1)[1] == expected.encode()
+        assert cat_file.read(verbatim, "tag")[1].endswith(b"\n\nRelease\n# kept")
+        assert cat_file.read(as_bytes, "tag")[1].endswith("\n\ncafé\n".encode())
 
 
 def test_create_tag_takes_a_name_and_target_that_look_like_options(repo: Git) -> None:

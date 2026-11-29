@@ -12,6 +12,7 @@ from git_client import (
     CreateBranch,
     Git,
     GitError,
+    Message,
     ReadOnlyGit,
     ReflogEntry,
     RefUpdate,
@@ -49,7 +50,7 @@ def _at(when: int) -> dict[str, str]:
 def _commit(git: Git, message: bytes, when: int, **env: str) -> None:
     """Commit what's staged with `message`, as it is, by git's committer at `when`."""
     commit(
-        git, message, cleanup="verbatim", quiet=True, env={**_at(when), **env},
+        git, Message(message, cleanup="verbatim"), quiet=True, env={**_at(when), **env},
     )  # fmt: skip
 
 

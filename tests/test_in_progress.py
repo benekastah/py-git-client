@@ -89,7 +89,7 @@ def make_stopped(directory: Path) -> None:
     committed = worktree("picks-committed")
     _fails(committed, "cherry-pick", "b", "c~1")
     write(committed, "a", "resolved\n")
-    commit(committed, all=True, no_edit=True, quiet=True)
+    commit(committed, "b", all=True, quiet=True)
     blocked = worktree("picks-blocked")
     write(blocked, "c", "untracked\n")
     _fails(blocked, "cherry-pick", "c~1", "c")

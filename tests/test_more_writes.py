@@ -14,6 +14,7 @@ from git_client import (
     ConflictError,
     Git,
     GitError,
+    Message,
     PushUpdate,
     RepositoryState,
     Revisions,
@@ -21,7 +22,6 @@ from git_client import (
     add,
     am,
     bisect_start,
-    cherry_pick,
     clone,
     commit,
     for_each_ref,
@@ -419,7 +419,8 @@ def test_rebase_apply_uses_the_apply_backend(repo: Git) -> None:
 
 
 def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
-    commit(repo, "café\n\n# kept\n".encode(), allow_empty=True, cleanup="verbatim", quiet=True)
+    message = Message("café\n\n# kept\n".encode(), cleanup="verbatim")
+    commit(repo, message, allow_empty=True, quiet=True)
 
     with CatFile(repo) as cat_file:
         [head] = resolve(repo, "HEAD")
@@ -428,20 +429,20 @@ def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
         assert cat_file.read(head, "commit")[1].endswith("\n\ncafé\n\n# kept\n".encode())
 
 
-def test_commit_no_edit_takes_the_message_git_prepared(repo: Git) -> None:
+def test_merge_takes_a_message_with_its_cleanup(repo: Git) -> None:
     switch(repo, create="topic", quiet=True)
-    _write(repo, "a", "topic\n")
-    commit(repo, "from topic", all=True, quiet=True)
+    commit(repo, "on topic", allow_empty=True, quiet=True)
     switch(repo, "main", quiet=True)
-    _write(repo, "a", "main\n")
-    commit(repo, "main", all=True, quiet=True)
-    with pytest.raises(ConflictError):
-        cherry_pick(repo, "topic")
-    _write(repo, "a", "resolved\n")
 
-    commit(repo, all=True, no_edit=True, quiet=True)
+    merge(repo, "topic", ff="no", message=Message("m\n# kept", cleanup="verbatim"), quiet=True)
 
-    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "from topic"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1, messages=True)[0].message == "m\n# kept"
+
+
+def test_merge_takes_no_bytes_message(repo: Git) -> None:
+    # git merge reads no message from stdin (--file=- is a file named "-").
+    with pytest.raises(ValueError, match="bytes"):
+        merge(repo, "main", message=Message(b"m"))
 
 
 def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:

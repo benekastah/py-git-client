@@ -219,7 +219,7 @@ def _branches_that_track(git: Git) -> None:
         ConfigSet("branch.topic.pushRemote", "origin"),
     )
     update_ref(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
-    tag(git, "v1", message="v1")
+    tag(git, "v1", annotate="v1")
     tag(git, "tree", "main^{tree}")
 
 
