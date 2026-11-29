@@ -21,6 +21,7 @@ from git_client.client import (
     Timeout,
     decode,
     encode,
+    git_process,
     read_output,
     stdout_of,
 )
@@ -178,7 +179,7 @@ def add(
     if not paths:
         if update or all:
             args = ("add", *switch)
-            stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
+            stdout_of(args, git_process(git, *args, capture_output=True, env=env, timeout=timeout))
         return
     specs: list[bytes] = []
     for path in paths:
@@ -186,8 +187,8 @@ def add(
             raise ValueError(f"path {path!r} is empty or holds a NUL")
         specs.append(b":(top,literal)" + encode(path) + b"\0")
     args = ("add", *switch, "--pathspec-from-file=-", "--pathspec-file-nul")
-    result = git.process(
-        *args, capture_output=True, input=b"".join(specs), env=env, timeout=timeout
+    result = git_process(
+        git, *args, capture_output=True, input=b"".join(specs), env=env, timeout=timeout
     )
     stdout_of(args, result)
 
@@ -212,7 +213,7 @@ def mv(
     for path in (*sources, destination):
         _checked_path(path)
     args = ("mv", "--", *sources, destination)
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 @dataclass(frozen=True)
@@ -247,7 +248,8 @@ def update_index(
                 raise ValueError(f"index entry {entry.path!r}: {field!r} isn't one")
         lines.append(f"{entry.mode} {entry.id}\t".encode() + _checked_path(entry.path) + b"\0")
     args = ("update-index", "-z", "--index-info")
-    result = git.process(
+    result = git_process(
+        git,
         *args,
         capture_output=True,
         input=b"".join(lines),
@@ -273,7 +275,7 @@ def read_tree(
         *(["--empty"] if tree is None else ["--end-of-options", revision_arg(tree)]),
     )
     env = _index_env(index)
-    stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, env=env, timeout=timeout))
 
 
 def write_tree(
@@ -287,7 +289,9 @@ def write_tree(
     Raises GitError if git refuses: e.g. an index with a conflict."""
     args = ("write-tree",)
     env = _index_env(index)
-    written = stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
+    written = stdout_of(
+        args, git_process(git, *args, capture_output=True, env=env, timeout=timeout)
+    )
     return decode(written).strip()
 
 

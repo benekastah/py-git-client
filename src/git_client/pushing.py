@@ -6,7 +6,7 @@ import subprocess
 from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass
 
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from, git_process
 from git_client.errors import PushRejectedError
 from git_client.revisions import Rev, revision_arg
 
@@ -206,13 +206,13 @@ def push(
     it) is left out, and Git goes on too, then fails. One Git can't reach (e.g. not a
     repository) stops the push: the push URLs after it aren't tried.
 
-    With `inherit_output`, git's input and stderr are the tool's, as `Git.passthrough` gives
+    With `inherit_output`, git's input and stderr are the tool's, as `git_passthrough` gives
     them, so the user sees its progress, its hints and the remote's messages, and can answer a
     prompt (e.g. for a password); `stderr` is then None (and a GitError's "", so its kind
     is a plain GitError, or PushRejectedError from the report). Its stdout is still captured, for the
     report: there is no `stdout` to send it elsewhere, as the porcelain writes have. A pre-push
     hook's stdout is git's, so what it prints is in `stdout` too (before the report), for the
-    tool to print once git is done: unlike `Git.passthrough`, it doesn't show as the hook runs
+    tool to print once git is done: unlike `git_passthrough`, it doesn't show as the hook runs
     (the hook's stderr does).
     """
     updates = list(updates)
@@ -240,10 +240,10 @@ def push(
         ),
     )
     if inherit_output:
-        result = git.process(*args, stdout=subprocess.PIPE, timeout=timeout)
+        result = git_process(git, *args, stdout=subprocess.PIPE, timeout=timeout)
         stderr = None
     else:
-        result = git.process(*args, capture_output=True, timeout=timeout)
+        result = git_process(git, *args, capture_output=True, timeout=timeout)
         stderr = decode(result.stderr)
     stdout = decode(result.stdout)
     reported = PushResult(result.returncode, stdout, stderr, _destinations(stdout))

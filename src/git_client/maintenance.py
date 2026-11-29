@@ -12,6 +12,7 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     decode,
+    git_process,
     read_output,
     stdout_of,
 )
@@ -22,7 +23,7 @@ def pack_refs(git: Git, *, all: bool = False, timeout: Timeout = CLIENT_TIMEOUT)
     """Pack the repository's refs into `packed-refs`, with one `git pack-refs`: tags and refs
     already packed, or with `all`, every ref (`--all`). Raises GitError if git fails."""
     args = ["pack-refs", *(["--all"] if all else [])]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def repack(
@@ -32,7 +33,7 @@ def repack(
     into one pack (`-a`), and with `delete`, the packs and loose objects that made redundant
     removed (`-d`). Raises GitError if git fails."""
     args = ["repack", "-q", *(["-a"] if all else []), *(["-d"] if delete else [])]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 @dataclass(frozen=True)

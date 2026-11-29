@@ -19,6 +19,7 @@ from git_client.client import (
     decode,
     encode,
     error_from,
+    git_process,
 )
 from git_client.errors import ConflictError, GitError
 from git_client.history import Signature
@@ -102,16 +103,16 @@ def _write(
     can_conflict: bool = False,
     input: bytes | None = None,
 ) -> CommandOutput:
-    """Run a write through the client's `process`, so a subclass and `git_calls` see it, with
+    """Run a write through the client's `_process`, so FakeGit and `git_calls` see it, with
     `env` added to git's environment and `input` on git's stdin, if given."""
     if not inherit_output:
         if stdout is not None:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
-        result = git.process(*args, capture_output=True, input=input, env=env, timeout=timeout)
+        result = git_process(git, *args, capture_output=True, input=input, env=env, timeout=timeout)
         if result.returncode:
             raise error_from(args, result)
         return CommandOutput(decode(result.stdout), decode(result.stderr))
-    result = git.process(*args, input=input, stdout=stdout, env=env, timeout=timeout)
+    result = git_process(git, *args, input=input, stdout=stdout, env=env, timeout=timeout)
     if not result.returncode:
         return CommandOutput(None, None)
     if can_conflict and result.returncode == _STOPPED and _unmerged(git, env, timeout):
@@ -122,7 +123,7 @@ def _write(
 def _unmerged(git: Git, env: Mapping[str, EnvValue] | None, timeout: Timeout) -> bool:
     """Whether the index has unmerged paths, anywhere in the worktree (`:/`)."""
     args = ("ls-files", "--unmerged", "-z", "--", ":/")
-    result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
     if result.returncode:
         raise error_from(args, result)
     return bool(result.stdout)
@@ -306,19 +307,19 @@ def merge(
     reach what git runs (hooks) as git's variables for them (GIT_AUTHOR_NAME, ...).
 
     Returns what git printed, captured; or, with `inherit_output`, nothing, git's input and
-    output being the tool's (its stdout going to `stdout` if given), as `Git.passthrough`
+    output being the tool's (its stdout going to `stdout` if given), as `git_passthrough`
     gives them, for git to show its progress and ask the user (e.g. in the editor). Without
     it, git reads nothing (an editor gets no terminal), and giving `stdout` raises ValueError.
 
     A conflict that stops the merge (git's exit status 1, the merge left for the user to
     resolve and commit, or `abort`) raises ConflictError: from what git says (a `CONFLICT (`
-    line on stdout, in English: see `Git.process`), or, with `inherit_output`, whose output
+    line on stdout, in English: see `git_process`), or, with `inherit_output`, whose output
     the library doesn't see, from git's exit status 1 and unmerged paths in the index, asked
     with one more git (`ls-files --unmerged -z -- :/`) after a failure with exit status 1. So,
     with `inherit_output`, a conflict that `rerere.autoUpdate` resolved and staged (git still
     stops, exit status 1, leaving no unmerged path) raises a plain GitError, where captured
     output raises ConflictError. Any other failure raises
-    GitError, as `Git.run` does (e.g. UnknownRevisionError for a name that names nothing,
+    GitError, as `git_run` does (e.g. UnknownRevisionError for a name that names nothing,
     OperationInProgressError for a refusal to start while another operation is in progress,
     or a plain GitError for a hook's refusal); with `inherit_output`, a plain GitError, its
     stderr empty (git printed it to the tool's).

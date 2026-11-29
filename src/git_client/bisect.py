@@ -6,10 +6,18 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from, stdout_of
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    Git,
+    Timeout,
+    decode,
+    error_from,
+    git_process,
+    stdout_of,
+)
 from git_client.revisions import Rev, revision_arg
 
-# What git prints on stdout, in English (see Git.process) and with the default terms (good
+# What git prints on stdout, in English (see git_process) and with the default terms (good
 # and bad: a bisect started with others raises GitError where these don't match), for each step (2.36 to 2.56; from
 # 2.55 with "bad" in quotes): the commit it checked out to test next ("[<id>] subject",
 # after "Bisecting: ..."), the first bad commit, or the candidates when only skipped commits
@@ -89,7 +97,7 @@ def bisect_start(
         raise ValueError("bisect_start takes good commits only after a bad one")
     # revision_arg refuses a str starting with "-": `git bisect` takes no `--end-of-options`.
     args = ("bisect", "start", *map(revision_arg, [] if bad is None else [bad, *good]))
-    return Bisect(git, _step(args, git.process(*args, capture_output=True, timeout=timeout)))
+    return Bisect(git, _step(args, git_process(git, *args, capture_output=True, timeout=timeout)))
 
 
 def bisect_good(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
@@ -121,12 +129,12 @@ def bisect_reset(git: Git, commit: Rev | None = None, *, timeout: Timeout = CLIE
     Without a bisect in progress, it does nothing (git says so and exits with status 0).
     Raises ValueError for a str that isn't only a name (see `Rev`); GitError if git fails."""
     args = ("bisect", "reset", *([] if commit is None else [revision_arg(commit)]))
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def _mark(git: Git, term: str, commits: Sequence[Rev], timeout: Timeout) -> BisectStep:
     args = ("bisect", term, *map(revision_arg, commits))
-    return _step(args, git.process(*args, capture_output=True, timeout=timeout))
+    return _step(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def _step(args: tuple[str, ...], result: subprocess.CompletedProcess[bytes]) -> BisectStep:

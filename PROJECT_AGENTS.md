@@ -6,22 +6,20 @@ the shape of the code or a rule here changes.
 
 ## Shape of the code
 
-- `src/git_client/client.py`: `ReadOnlyGit`, which offers only the library's reads (commands
-  it fixes), `Git`, which extends it with runners for a caller's command line (`run`, `run_bytes`,
-  `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `Backend`, what answers
+- `src/git_client/client.py`: `ReadOnlyGit`, which the library's reads take (commands it
+  fixes), `Git`, which extends it and which its writes take, and `find_git`; `Backend`, what answers
   a client's reads, and `libgit2_read`, where every in-process read applies it (libgit2's
   answer, `GIT_NEEDED` for git's, or `NeedsGitError`); `start_process` and
-  `start_popen`, where every git process starts,
-  and `read_process`, `read_popen` and `read_output`, which the reads run through, and the
-  private runners the writes run through (`git_process`, `git_popen`, `git_run`,
+  `start_popen`, where every git process starts, through a client's private `_process` and
+  `_popen`; `read_process`, `read_popen` and `read_output`, which the reads run through, and
+  the private runners the writes run through (`git_process`, `git_popen`, `git_run`,
   `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
   for every command (`git_dir`, `work_tree`, `config`, `literal_history`, ...) reach git as
   the variables it reads (`client_variables`, and `environment_for`, which builds each
   command's environment; `added_environment` for native.py's reads). When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
-  (`where_questions`, `read_where`, `ask_where`). Those raw runners are still
-  public until every operation is typed.
+  (`where_questions`, `read_where`, `ask_where`).
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
 - `src/git_client/native.py`: the libgit2 reads: `open_repository`, which opens a client's
@@ -182,10 +180,11 @@ the shape of the code or a rule here changes.
   Functions take typed arguments and keyword switches; callers never pass command-line syntax
   around (`push` takes `PushUpdate`s and `atomic=...`, not refspecs and `--atomic`). They
   return parsed results, from plumbing or documented machine-readable formats, covering the
-  fields consumers need and extended as they need more. The raw runners (`Git.run`,
-  `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`) become private once
-  every operation is typed. Plumbing a caller needs (the tests included: they use no raw
-  runner) becomes public API, typed like the rest.
+  fields consumers need and extended as they need more. The runners that take a command
+  line (`git_process`, `git_run` and the rest in `client.py`) are private, the library's own:
+  plumbing a caller needs becomes public API, typed like the rest (the tests use the
+  private runners only to test the runners themselves, and error mapping of commands that
+  fail on purpose, and setup with no typed form yet).
 - **The public API is as small as it can be: one function per git command or subcommand,
   named after it** (`tag`, `mv`, `remote_add`, `stash_push`, `worktree_lock`), git's options
   as its arguments and keyword switches rather than more functions. A mode of one command
@@ -253,9 +252,9 @@ the shape of the code or a rule here changes.
   saying what a tool must change for it (e.g. an override's new signature). Before
   `dev.py release`, a PR puts the date in place of "unreleased"; the release's PR to the next
   version adds that version's section.
-- **A ReadOnlyGit offers no public way to run a command of the caller's** (and, once the
-  raw runners are private, neither does a Git): it can't be asked
-  to write because it takes no command line, not because the library judges one. A function that
+- **Neither client offers a public way to run a command of the caller's**, and the writes
+  take a Git: a ReadOnlyGit can't be asked to write because it takes no command line and no
+  write takes it, not because the library judges one. A function that
   takes a ReadOnlyGit uses fixed libgit2 reads or runs only commands the library fixes,
   through `read_process`, `read_popen` or `read_output`, which call the client's private
   `_process` and `_popen`. A function that runs any other command takes a Git, and runs it
@@ -265,8 +264,8 @@ the shape of the code or a rule here changes.
   requests), which the clients' `_process` and `_popen` call, so the way git is started
   stays the quickest each system allows, a client whose `stopping` says so starts nothing,
   and `git_calls` (which wraps both) and a `PerformanceRecorder` see every process
-  (`FakeGit` replaces `_process` and `_popen`, and asks `stopping` too). Launches close extra inheritable
-  descriptors or handles. Never pass a working directory (`cwd=`): it keeps Python from
+  (`FakeGit` replaces `_process` and `_popen`, and asks `stopping` too). Launches close
+  extra inheritable descriptors or handles. Never pass a working directory (`cwd=`): it keeps Python from
   using `posix_spawn`; use `-C`.
 - **Performance recording uses the launch boundary.** Count one Git process per successful
   launch. In-process reads record only the typed read, and cache hits record nothing. CatFile
@@ -279,7 +278,8 @@ the shape of the code or a rule here changes.
   `subprocess` through `tests/oracle.py`, not through the library, which would check the
   function against itself, and not a mock, which only pins the command line and can't catch
   a difference between git versions or systems. Tests of the runners themselves (timeouts,
-  encodings, process groups) go through `start_process` and `read_process`.
+  encodings, process groups) go through `start_process`, `read_process` or the private
+  runners (`git_run` and the rest).
 - **A function raises if git fails.** A `GitError` (the subclass git's message names), or
   `NoAnswerError` for a timeout or a process that didn't start; so a function that returns
   None succeeded. Where git's exit status answers a yes/no question (`merge_base(

@@ -14,6 +14,7 @@ from git_client.client import (
     decode,
     encode,
     error_from,
+    git_process,
     read_output,
 )
 from git_client.performance import record_read
@@ -41,7 +42,7 @@ def hook_run(
     it succeeded or not: a hook's failure is its answer (e.g. a commit-msg hook's refusal).
     Which program that is (core.hooksPath, hooks in config on newer git) is git's to find.
     Its output is captured; `env` is added to its environment. As output is captured, git
-    runs with GIT_TEXTDOMAINDIR naming no directory (see `Git.process`), which the hook
+    runs with GIT_TEXTDOMAINDIR naming no directory (see `git_process`), which the hook
     inherits: a git command the hook runs prints English.
 
     Without a hook of that name, it returns success, as git does, unless `ignore_missing` is
@@ -56,7 +57,7 @@ def hook_run(
         raise ValueError(f"hook name {name!r} would be read as an option")
     command = ("hook", "run", *(["--ignore-missing"] if ignore_missing else []), name, "--")
     command += args
-    result = git.process(*command, capture_output=True, env=env, timeout=timeout)
+    result = git_process(git, *command, capture_output=True, env=env, timeout=timeout)
     stderr = decode(result.stderr)
     # git's first words when it runs no hook, after any hints (e.g. of a hook it ignored, as
     # it isn't executable); a hook that printed them first would pass for git.

@@ -28,6 +28,7 @@ from git_client import (
     rev_parse,
     switch,
 )
+from git_client.client import git_run
 
 # The repo_from fixture's type (see conftest.py).
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]
@@ -40,7 +41,7 @@ def revs(repo_from: RepoFrom) -> Git:
 
 def git_says(git: Git, text: str) -> str:
     """The id git resolves `text` to (through the raw runner: the library takes no syntax)."""
-    return git.run("rev-parse", "--verify", "--end-of-options", text)
+    return git_run(git, "rev-parse", "--verify", "--end-of-options", text)
 
 
 # Each form git documents that the parser reads, on make_revisions' repository (HEAD is main,
@@ -162,7 +163,7 @@ def test_parse_revisions_lists_what_git_rev_list_does(
 
     assert (list(walk.include), list(walk.exclude)) == (include, exclude)
     args = [texts] if isinstance(texts, str) else texts
-    expected = revs.run("rev-list", *args, "--").split()
+    expected = git_run(revs, "rev-list", *args, "--").split()
     assert [commit.id for commit in rev_list(revs, walk)] == expected
 
 

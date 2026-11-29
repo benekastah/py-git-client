@@ -11,6 +11,14 @@ is done, remove it in the same change. What's wrong with what's built is in
   (`git_stack/git.py:1344`) applies each commit's patch (`git show --binary --full-index`)
   to a temporary index with `git apply --cached --3way`, through the raw runners and
   `GIT_INDEX_FILE`; typed `show` and `apply(index=)` would let it use a `TemporaryIndex`.
+- **`rev_list` of one side of a symmetric difference.** git-stack's GitHub adapter
+  (`git_stack/adapters/github.py:940`) runs `git rev-list --cherry-pick --right-only
+  --no-merges a...b` through the raw runners, now private; `Revisions` has `cherry_pick` but
+  no `right_only`/`left_only` (with step 3b's `SymmetricDifference`).
+- **The stages of unmerged paths.** git-recommit reads `git ls-files --unmerged` for each
+  conflicted path's stage blobs; `status`'s `Unmerged` entries give the paths and how each
+  side changed them, not the blobs: `ls_files(unmerged=True)`, say, with the stages' modes
+  and ids.
 - **Batched ahead/behind counts of pairs.** `for_each_ref(ahead_behind=)` counts many refs against one
   base, and `push_track` against where git would push each; move-forward still runs one `git
   rev-list --left-right --count` per branch that tracks a local branch (rare), each against

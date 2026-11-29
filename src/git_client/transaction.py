@@ -8,7 +8,7 @@ from types import TracebackType
 from typing import IO, Self
 
 from git_client.cat_file import EXIT_WAIT, Output, PastDeadline
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, encode, error_from
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, encode, error_from, git_popen
 from git_client.errors import GitError, GitTimeoutError
 from git_client.revisions import Rev, revision_arg
 
@@ -46,7 +46,7 @@ class RefTransaction:
         # git's stderr, which nothing reads until it exits, goes to a file: a pipe could fill.
         self._stderr = tempfile.TemporaryFile(buffering=0)
         try:
-            self._process = self._git.popen(*self._args, stderr=self._stderr)
+            self._process = git_popen(self._git, *self._args, stderr=self._stderr)
         except BaseException:
             self._stderr.close()
             raise
@@ -202,7 +202,7 @@ def ref_transaction(
       fails until they're removed. Elsewhere git removes them as it stops.
     - Stopped while committing, git may have made some of the changes and not others.
 
-    `FakeGit` can't start it (it needs `popen`)."""
+    `FakeGit` can't start it (it's a long-lived process)."""
     args = ("update-ref", *(["-m", message] if message else []))
     args += (*([] if deref else ["--no-deref"]), "--stdin", "-z")
     return RefTransaction(git, args, git.timeout if timeout is CLIENT_TIMEOUT else timeout)

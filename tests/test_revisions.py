@@ -50,6 +50,7 @@ from git_client import (
     worktree_add,
     worktree_list,
 )
+from git_client.client import git_run
 from git_client.revisions import AllParents, revision_arg, walk_arg
 from git_client.testing import GitCall
 
@@ -72,10 +73,10 @@ def make_revisions(git: Git) -> None:
     branch(git, create=CreateBranch("feat"))
     merge(git, "side", quiet=True)
     tag(git, "v1", annotate="v1")
-    git.run("remote", "add", "origin", "https://example.com/never-reached.git")
-    git.run("update-ref", "refs/remotes/origin/feat", "main~1")
-    git.run("config", "push.default", "current")
-    git.run("config", "branch.feat.pushRemote", "origin")
+    git_run(git, "remote", "add", "origin", "https://example.com/never-reached.git")
+    git_run(git, "update-ref", "refs/remotes/origin/feat", "main~1")
+    git_run(git, "config", "push.default", "current")
+    git_run(git, "config", "branch.feat.pushRemote", "origin")
     branch(git, set_upstream=SetUpstream("feat", "main"))
     switch(git, "feat", quiet=True)
     switch(git, "main", quiet=True)
@@ -210,7 +211,7 @@ def test_a_str_that_isnt_a_name_raises(name: str) -> None:
 
 
 def test_a_ref_starting_with_a_dash_is_named_in_full(revs: Git) -> None:
-    revs.run("update-ref", "refs/heads/-x", "side")
+    git_run(revs, "update-ref", "refs/heads/-x", "side")
 
     [found] = rev_list(revs, Revisions("refs/heads/-x", no_walk=True))
 

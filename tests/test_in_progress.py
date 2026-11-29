@@ -44,6 +44,7 @@ from git_client import (
     switch,
     worktree_add,
 )
+from git_client.client import git_process
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 State = RepositoryState
@@ -57,7 +58,7 @@ def _commit(git: Git, path: str, text: str, message: str) -> None:
 
 def _fails(git: Git, *args: str) -> None:
     """Run a git that stops for the user (a conflict, say) or refuses."""
-    assert git.process(*args, capture_output=True).returncode != 0
+    assert git_process(git, *args, capture_output=True).returncode != 0
 
 
 def make_stopped(directory: Path) -> None:

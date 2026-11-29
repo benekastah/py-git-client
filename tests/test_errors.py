@@ -40,6 +40,7 @@ from git_client import (
     status,
     switch,
 )
+from git_client.client import git_run
 
 
 def test_a_directory_with_no_repository(tmp_path: Path) -> None:
@@ -93,7 +94,7 @@ MISSING = "0123" * 10
 )
 def test_a_revision_that_names_nothing(repo: Git, args: tuple[str, ...]) -> None:
     with pytest.raises(UnknownRevisionError) as raised:
-        repo.run(*args)
+        git_run(repo, *args)
 
     assert raised.value.reason == raised.value.stderr
 
@@ -103,7 +104,7 @@ def test_a_name_that_is_a_revision_and_a_path_is_another_failure(repo: Git) -> N
     branch(repo, create="a")
 
     with pytest.raises(GitError) as raised:
-        repo.run("log", "a")
+        git_run(repo, "log", "a")
 
     assert type(raised.value) is GitError
 
@@ -125,7 +126,7 @@ def test_a_name_that_is_a_revision_and_a_path_is_another_failure(repo: Git) -> N
 def test_a_name_of_the_wrong_type(repo: Git, args: tuple[str, ...]) -> None:
     # "object <id> is a tree, not a commit", then what git says of a name that names nothing.
     with pytest.raises(WrongTypeError) as raised:
-        repo.run(*args)
+        git_run(repo, *args)
 
     assert (raised.value.expected, raised.value.found) == ("commit", "tree")
 
@@ -140,7 +141,7 @@ def test_a_wrong_type_git_doesnt_name_has_no_types() -> None:
 def test_a_corrupt_object(damaged_repo: Git) -> None:
     # "fatal: loose object <id> (stored in <path>) is corrupt", or "packed object".
     with pytest.raises(CorruptObjectError):
-        damaged_repo.run("rev-parse", "--verify", "main^{tree}")
+        git_run(damaged_repo, "rev-parse", "--verify", "main^{tree}")
 
 
 def test_a_locked_config_file(repo: Git) -> None:
@@ -148,7 +149,7 @@ def test_a_locked_config_file(repo: Git) -> None:
 
     with pytest.raises(ConfigLockedError):
         # Without git's retries for a second first.
-        repo.run("-c", "core.configLockTimeout=0", "config", "x.y", "z")
+        git_run(repo, "-c", "core.configLockTimeout=0", "config", "x.y", "z")
 
 
 _TRACE2_TARGETS = ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF")
@@ -186,7 +187,8 @@ def test_a_config_alias_reports_a_busy_lock_with_performance_traces(
     (Path(repo.directory) / ".git" / "config.lock").touch()
 
     with pytest.raises(ConfigLockedError):
-        repo.run(
+        git_run(
+            repo,
             "-c",
             "core.configLockTimeout=0",
             "-c",
@@ -431,7 +433,7 @@ def diverged(repo_from: RepoFrom) -> Git:
 )
 def test_a_conflict(diverged: Git, args: tuple[str, ...]) -> None:
     with pytest.raises(ConflictError):
-        diverged.run(*args)
+        git_run(diverged, *args)
 
 
 def make_partial_clone(origin: Git) -> None:
@@ -470,7 +472,7 @@ def test_an_object_a_partial_clone_cant_fetch(unfetchable: Git) -> None:
     blob = entry.id
 
     with pytest.raises(MissingObjectError):
-        unfetchable.run("log", "-p", "-1")
+        git_run(unfetchable, "log", "-p", "-1")
     with pytest.raises(MissingObjectError):
         rev_parse(unfetchable, blob)
     with CatFile(unfetchable) as cat_file:

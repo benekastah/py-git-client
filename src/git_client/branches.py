@@ -15,6 +15,7 @@ from git_client.client import (
     Timeout,
     decode,
     error_from,
+    git_process,
     read_process,
     stdout_of,
 )
@@ -22,7 +23,7 @@ from git_client.errors import GitError
 from git_client.performance import record_read
 from git_client.revisions import Rev, revision_arg
 
-# What `git branch --delete` prints of each branch it deleted, in English (see Git.process),
+# What `git branch --delete` prints of each branch it deleted, in English (see git_process),
 # with core.abbrev=no: what it pointed at is a full id (a symbolic ref's target, or "broken").
 _DELETED = re.compile(r"Deleted branch (.+) \(was (.+)\)\.")
 # git branch's exit status when it deleted some of the branches, but not all.
@@ -167,7 +168,7 @@ def branch(
         else:
             to = ["--quiet", f"--set-upstream-to={set_upstream.upstream}"]
         args = ["branch", *to, "--end-of-options", set_upstream.branch]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
     return None
 
 
@@ -186,7 +187,7 @@ def _delete(
         raise ValueError(f"branch can't delete a name with a line ending: {names!r}")
     args = ("-c", "core.abbrev=no", "branch", "-D" if delete.force else "--delete")
     args += ("--end-of-options", *names)
-    result = git.process(*args, capture_output=True, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, timeout=timeout)
     if result.returncode not in (0, _SOME_NOT_DELETED):
         raise error_from(args, result)
     deleted: dict[str, str] = {}
@@ -232,4 +233,4 @@ def symbolic_ref(
         name,
         target,
     ]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))

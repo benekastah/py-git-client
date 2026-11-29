@@ -59,6 +59,7 @@ from git_client import (
     status,
     switch,
 )
+from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
 
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]
@@ -439,8 +440,9 @@ def test_an_empty_commit_in_a_rebase_is_no_empty_cherry_pick(repo: Git) -> None:
     # git says the same "cherry-pick is now empty", but to skip it with `git rebase --skip`.
     cherry_pick(repo, "c")  # onto main, so c's commit makes no change on it
     with pytest.raises(GitError):
-        repo.run(
-            *("-c", "sequence.editor=true", "rebase", "-i", "--reapply-cherry-picks", "main", "c")
+        git_run(
+            repo,
+            *("-c", "sequence.editor=true", "rebase", "-i", "--reapply-cherry-picks", "main", "c"),
         )
 
     with pytest.raises(GitError) as raised:

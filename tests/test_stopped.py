@@ -157,7 +157,7 @@ class _Recording(FakeGit):
         super().__init__()
         self.given: list[tuple[Timeout, object]] = []
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -167,7 +167,7 @@ class _Recording(FakeGit):
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> subprocess.CompletedProcess[bytes]:
         self.given.append((timeout, stdout))
-        return super().process(
+        return super()._process(
             *args, capture_output=capture_output, input=input, stdout=stdout, env=env,
             timeout=timeout,
         )  # fmt: skip

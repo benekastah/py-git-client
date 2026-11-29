@@ -20,6 +20,7 @@ from git_client.client import (
     Timeout,
     added_environment,
     decode,
+    git_process,
     libgit2_read,
     read_output,
     refuse_if_stopping,
@@ -549,7 +550,7 @@ def worktree_add(
         options = ["--detach"] if detach else []
         start = [revision_arg(commit)]
     args = ("worktree", "add", *options, "--", os.fsencode(path), *start)
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def worktree_remove(
@@ -564,14 +565,14 @@ def worktree_remove(
     files unless `force`, and a locked one, or the main one, either way: it then raises
     GitError."""
     args = ("worktree", "remove", *(["--force"] if force else []), "--", os.fsencode(path))
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def worktree_prune(git: Git, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """Forget the worktrees git would prune (e.g. one whose directory is gone, unless it's
     locked: see `Worktree.prunable`), with one `git worktree prune`."""
     args = ("worktree", "prune")
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def worktree_lock(
@@ -587,4 +588,4 @@ def worktree_lock(
     already ("already locked"), or the main worktree."""
     args = ["worktree", "lock", *(["--reason", reason] if reason is not None else [])]
     args += ["--", os.fspath(path)]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))

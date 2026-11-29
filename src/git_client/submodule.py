@@ -2,7 +2,7 @@
 
 import os
 
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, stdout_of
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, git_process, stdout_of
 
 
 def submodule_add(
@@ -14,4 +14,4 @@ def submodule_add(
     protocol.file.allow, which git doesn't allow submodules by default: give it in the
     client's `config` (`{"protocol.file.allow": "always"}`). Raises GitError if git fails."""
     args = ("submodule", "add", "--quiet", "--", url, os.fspath(path))
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))

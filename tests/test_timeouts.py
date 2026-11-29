@@ -21,6 +21,8 @@ from git_client.client import (
     _has_terminal,  # pyright: ignore[reportPrivateUsage]
     _own_process_group,  # pyright: ignore[reportPrivateUsage]
     _stop,  # pyright: ignore[reportPrivateUsage]
+    git_popen,
+    git_run,
 )
 
 NO_TERMINAL_ON_WINDOWS = pytest.mark.skipif(
@@ -312,7 +314,7 @@ def test_with_a_terminal_ctrl_c_lets_git_clean_up(
 )
 def test_a_timeout_stops_git_and_what_it_started_on_windows(repo: Git, hook: Hook) -> None:
     with pytest.raises(GitTimeoutError):
-        repo.run(*COMMIT, timeout=1)
+        git_run(repo, *COMMIT, timeout=1)
 
     assert not hook.outlived_git()
 
@@ -343,7 +345,7 @@ def test_a_timeout_returns_soon_though_something_git_started_holds_its_output(
 
     try:
         with pytest.raises(GitTimeoutError):
-            repo.run(*COMMIT, timeout=1)
+            git_run(repo, *COMMIT, timeout=1)
     finally:
         (tmp_path / "release").touch()
 
@@ -361,7 +363,7 @@ def test_a_timeout_stops_git_when_taskkill_cant_run(
     started = time.monotonic()
 
     with pytest.raises(GitTimeoutError):
-        repo.run(*COMMIT, env=systemroot, timeout=1)
+        git_run(repo, *COMMIT, env=systemroot, timeout=1)
 
     # Not the hook's 10 seconds, which git, if it weren't killed, would wait out.
     assert time.monotonic() - started < 3.5
@@ -396,7 +398,7 @@ def test_an_interrupted_git_has_a_second_or_more_to_clean_up(repo: Git, tmp_path
     )
     script.chmod(0o755)
     path = f"{tmp_path}{os.pathsep}{os.environ['PATH']}"
-    process = repo.popen("-c", "alias.slow=!slow-cleanup", "slow", env={"PATH": path})
+    process = git_popen(repo, "-c", "alias.slow=!slow-cleanup", "slow", env={"PATH": path})
     deadline = time.monotonic() + 10
     while not (tmp_path / "started").exists():
         assert time.monotonic() < deadline, "the alias didn't start"
@@ -427,7 +429,7 @@ def test_a_second_interrupt_while_git_cleans_up_kills_it_at_once(
     # so _stop waits for it the whole grace, but for the second Ctrl-C.
     ignoring = signal.signal(signal.SIGINT, signal.SIG_IGN)  # what git inherits
     try:
-        process = repo.popen("cat-file", "--batch")
+        process = git_popen(repo, "cat-file", "--batch")
     finally:
         signal.signal(signal.SIGINT, ignoring)
     killed: list[bool] = []

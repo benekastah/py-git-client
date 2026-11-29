@@ -13,6 +13,7 @@ from git_client.client import (
     Timeout,
     decode,
     encode,
+    git_process,
     stdout_of,
 )
 from git_client.diffs import TreeEntry
@@ -68,7 +69,9 @@ def mktree(
         return []
     args = ("mktree", "-z", *(["--missing"] if missing else []), "--batch")
     stdin = b"".join(_tree_input(entries) for entries in trees)
-    output = stdout_of(args, git.process(*args, capture_output=True, input=stdin, timeout=timeout))
+    output = stdout_of(
+        args, git_process(git, *args, capture_output=True, input=stdin, timeout=timeout)
+    )
     ids = decode(output).split("\n")
     if len(ids) != len(trees) + 1 or ids[-1] or not all(map(OBJECT_ID.fullmatch, ids[:-1])):
         raise GitError(args, 0, f"mktree printed what it doesn't document: {output!r}")
@@ -172,7 +175,7 @@ def commit_tree(
         args.append("-S" if sign is True else f"-S{sign}")
     args += ["-F", "-"]
     body = encode(message) if isinstance(message, str) else message
-    result = git.process(*args, capture_output=True, input=body, env=env, timeout=timeout)
+    result = git_process(git, *args, capture_output=True, input=body, env=env, timeout=timeout)
     output = decode(stdout_of(args, result))
     if not output.endswith("\n") or not OBJECT_ID.fullmatch(output[:-1]):
         raise GitError(args, 0, f"commit-tree printed what it doesn't document: {output!r}")
@@ -198,7 +201,7 @@ def replace(
         "--",
         *map(revision_arg, (original, replacement)),
     ]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def replace_delete(
@@ -209,7 +212,7 @@ def replace_delete(
     if not originals:
         return
     args = ["replace", "-d", "--", *map(revision_arg, originals)]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def hash_object(
@@ -249,7 +252,7 @@ def hash_object(
         # git takes --literally only with --stdin: one process for each.
         args += ["--literally", "--stdin"]
         return [
-            decode(stdout_of(args, git.process(*args, capture_output=True, input=content,
+            decode(stdout_of(args, git_process(git, *args, capture_output=True, input=content,
                                                timeout=timeout))).strip()
             for content in contents
         ]  # fmt: skip
@@ -264,13 +267,13 @@ def hash_object(
         if path is None:
             args += ["--no-filters", "--stdin-paths"]
             listed = b"".join(os.fsencode(written) + b"\n" for written in files)
-            result = git.process(*args, capture_output=True, input=listed, timeout=timeout)
+            result = git_process(git, *args, capture_output=True, input=listed, timeout=timeout)
         else:
             # git takes --path only with files named on its command line.
             if paths_from_top:
                 path = os.path.join(encode(git.cdup()), os.fsencode(path))
             args += ["--path", path, "--", *files]
-            result = git.process(*args, capture_output=True, timeout=timeout)
+            result = git_process(git, *args, capture_output=True, timeout=timeout)
         found = decode(stdout_of(args, result)).split()
     if len(found) != len(contents):
         raise GitError(args, 0, "", message=f"hash-object printed {len(found)} ids")
