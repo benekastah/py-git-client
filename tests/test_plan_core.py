@@ -438,3 +438,24 @@ def test_a_node_whose_question_fails_lets_the_writes_before_it_run(repo: Git, ho
     assert raised.value.node is broken
     assert (raised.value.state.ran, raised.value.state.not_run) == ((written, read), ())
     assert cells == {"x": 2}
+
+
+class SettlesEmpty(Map[int]):
+    """A Map whose settle says it settled, giving no outcome."""
+
+    @override
+    def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
+        return True
+
+
+def test_a_node_settled_without_an_outcome_fails(repo: Git) -> None:
+    plan = Plan(repo)
+    node = plan.add(SettlesEmpty(int))
+    later = plan.add(Map(str, Value(1)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is node
+    assert "settled without an outcome" in str(raised.value.__cause__)
+    assert raised.value.state.not_run == (later,)

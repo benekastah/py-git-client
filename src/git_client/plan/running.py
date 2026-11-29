@@ -258,6 +258,9 @@ class Plan:
                         settled = node.settle(self, self._order[: self._position[node]])
                     finally:
                         self._giving = set()
+                    if settled and not node.done and node.error is None:
+                        error = PlanError(f"{node!r} settled without an outcome")
+                        set_outcome(node, done=False, error=error)  # its class's bug
                     if settled:
                         if node.error is not None:
                             halting = True
