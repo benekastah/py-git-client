@@ -39,7 +39,7 @@ from git_client import (
     update_ref,
     write_tree,
 )
-from git_client.testing import GitCall
+from git_client.testing import FakeGit, GitCall
 
 ZERO = "0" * 40
 
@@ -183,6 +183,17 @@ def test_add_remote_and_set_its_head(repo: Git, tmp_path: Path) -> None:
     remote_set_head(repo, "origin", None)
 
     assert for_each_ref(repo, "refs/remotes/origin/HEAD") == {}
+
+    remote_set_head(repo, "origin", None, auto=True)  # as the remote's HEAD says
+
+    head = for_each_ref(repo, "refs/remotes/origin/HEAD")["refs/remotes/origin/HEAD"]
+    assert head.symref == "refs/remotes/origin/main"
+
+
+def test_remote_set_head_takes_a_head_or_auto(git_calls: list[GitCall]) -> None:
+    with pytest.raises(ValueError, match="auto"):
+        remote_set_head(FakeGit(), "origin", "main", auto=True)
+    assert git_calls == []
 
 
 def test_remote_names_that_look_like_options(repo: Git) -> None:

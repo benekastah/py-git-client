@@ -72,6 +72,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `Amend()`) now needs a message. `commit` no longer takes `no_edit`: `commit(git,
   no_edit=True)`, which took the message a stopped cherry-pick or revert prepared, becomes
   `continue_(git, "cherry-pick")` (or `"revert"`), or a commit with a message of the tool's.
+- `remote_set_head`'s `branch` is `head`, and it takes `auto=True` (with `head` None), which
+  points the remote's HEAD where the remote says (`git remote set-head --auto`, asking the
+  remote). A tool that passed `branch=` by name passes `head=`.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

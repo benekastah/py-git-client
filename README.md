@@ -700,6 +700,9 @@ init(git, "../made", initial_branch="main")  # from the client's directory; bare
 clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
 tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", annotate="Release 1.0")
 remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing fetched
+# Its HEAD: a branch's tracking branch, None to delete it, or auto=True (with None): as the
+# remote's HEAD says, asking it (over the network for a URL).
+remote_set_head(git, "origin", None, auto=True)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
 # A tree made in a temporary index, leaving the real one as it is:
 index = "../temporary-index"  # from the client's directory
