@@ -14,6 +14,7 @@ from conftest import make_repo, rev
 from git_client import (
     Ancestor,
     Backend,
+    Bisect,
     CreateBranch,
     Git,
     GitError,
@@ -24,6 +25,11 @@ from git_client import (
     ReadOnlyGit,
     RepositoryState,
     Revisions,
+    StoppedAm,
+    StoppedCherryPick,
+    StoppedMerge,
+    StoppedRebase,
+    StoppedRevert,
     add,
     am,
     am_in_progress,
@@ -394,13 +400,16 @@ def test_output_git_status_does_not_give_raises(stdout: str) -> None:
         in_progress(git)
 
 
-ONE_EACH: dict[InProgress, Callable[..., bool]] = {
-    "rebase": rebase_in_progress,
-    "am": am_in_progress,
-    "merge": merge_in_progress,
-    "revert": revert_in_progress,
-    "cherry-pick": cherry_pick_in_progress,
-    "bisect": bisect_in_progress,
+# Each read, and the object it gives for its operation in progress.
+ONE_EACH: dict[
+    InProgress, tuple[Callable[[ReadOnlyGit], object], Callable[[ReadOnlyGit], object]]
+] = {
+    "rebase": (rebase_in_progress, StoppedRebase),
+    "am": (am_in_progress, StoppedAm),
+    "merge": (merge_in_progress, StoppedMerge),
+    "revert": (revert_in_progress, StoppedRevert),
+    "cherry-pick": (cherry_pick_in_progress, StoppedCherryPick),
+    "bisect": (bisect_in_progress, Bisect),
 }
 
 # Where libgit2 can't tell as git would, by worktree: what a git status answers.
@@ -435,16 +444,49 @@ def test_each_operation_as_git_status_says_it_from_libgit2_where_it_can(
 ) -> None:
     git = stopped(worktree)
     strict = ReadOnlyGit(git.directory, backend=Backend.LIBGIT2)
-    for operation, read in ONE_EACH.items():
+    for operation, (read, made) in ONE_EACH.items():
         git_calls.clear()
-        assert read(git) == (operation in operations), operation
+        # The operation's object, holding the client, or None.
+        assert read(git) == (made(git) if operation in operations else None), operation
         needs_git = operation in NEEDS_GIT.get(worktree, frozenset())
         assert len(git_calls) == needs_git, operation
         if needs_git:
             with pytest.raises(NeedsGitError):
                 read(strict)
         else:
-            assert read(strict) == (operation in operations)
+            assert read(strict) == (made(strict) if operation in operations else None)
+
+
+def test_a_readers_stopped_operation_says_what_it_is(
+    stopped: Callable[[str], ReadOnlyGit],
+) -> None:
+    reader = stopped("rebasing")
+    assert rebase_in_progress(reader) == StoppedRebase(reader)
+    bisecting = stopped("bisecting")
+    assert bisect_in_progress(bisecting) == Bisect(bisecting)
+
+
+WRITES = [
+    *((StoppedRebase, name) for name in ("continue_", "abort", "skip")),
+    *((StoppedCherryPick, name) for name in ("continue_", "abort", "skip")),
+    *((StoppedRevert, name) for name in ("continue_", "abort", "skip")),
+    *((StoppedMerge, name) for name in ("continue_", "abort")),
+    *((StoppedAm, name) for name in ("continue_", "abort", "skip")),
+    *((Bisect, name) for name in ("good", "bad", "skip", "reset")),
+]
+
+
+@pytest.mark.parametrize(("held", "method"), WRITES)
+def test_an_object_holding_a_reader_cant_write(
+    tmp_path: Path, git_calls: list[GitCall], held: Callable[[ReadOnlyGit], object], method: str
+) -> None:
+    # A type checker refuses these too: each method takes a self holding a Git
+    # (e.g. StoppedRebase[Git]), which StoppedRebase[ReadOnlyGit] isn't.
+    write: Callable[[], object] = getattr(held(ReadOnlyGit(tmp_path)), method)
+
+    with pytest.raises(TypeError, match="needs a Git, not a ReadOnlyGit"):
+        write()
+    assert git_calls == []
 
 
 def test_an_operation_in_a_repository_libgit2_reads_unlike_git_is_gits(
@@ -453,7 +495,7 @@ def test_an_operation_in_a_repository_libgit2_reads_unlike_git_is_gits(
     init(Git(tmp_path), "sha256", object_format="sha256")
     git = Git(tmp_path / "sha256")
     git_calls.clear()
-    assert not merge_in_progress(git)
+    assert merge_in_progress(git) is None
     assert len(git_calls) == 1
     with pytest.raises(NeedsGitError):
         merge_in_progress(Git(git.directory, backend=Backend.LIBGIT2))

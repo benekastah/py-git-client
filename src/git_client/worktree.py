@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from git_client import native
+from git_client.bisect import Bisect
 from git_client.branches import CreateBranch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -33,6 +34,13 @@ from git_client.errors import (
 from git_client.native import read_repository_state
 from git_client.performance import record_read
 from git_client.revisions import Rev, revision_arg
+from git_client.stopped import (
+    StoppedAm,
+    StoppedCherryPick,
+    StoppedMerge,
+    StoppedRebase,
+    StoppedRevert,
+)
 
 
 @dataclass(frozen=True)
@@ -460,56 +468,75 @@ def _one_in_progress(git: ReadOnlyGit, operation: InProgress, timeout: Timeout) 
 
 
 @record_read("git")
-def rebase_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
-    """Whether a rebase (either backend, interactive or not) is stopped in the client's
-    worktree, as `in_progress` would say. In-process: libgit2 looks for a rebase first, as
-    git does; one `git status` only in a repository libgit2 reads unlike git (see the
+def rebase_in_progress[C: ReadOnlyGit](
+    git: C, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> StoppedRebase[C] | None:
+    """The rebase (either backend, interactive or not) stopped in the client's worktree, as a
+    `StoppedRebase` holding `git`, to go on with or abort; None if there's none, as
+    `in_progress` would say. In-process: libgit2 looks for a rebase first, as git does; one
+    `git status` only in a repository libgit2 reads unlike git (see the client's `backend`).
+    The object holds the client given: one holding a `ReadOnlyGit` says what's stopped, but
+    only one holding a `Git` goes on with it or aborts it (see `stopped.py`)."""
+    return StoppedRebase(git) if _one_in_progress(git, "rebase", timeout) else None
+
+
+@record_read("git")
+def am_in_progress[C: ReadOnlyGit](
+    git: C, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> StoppedAm[C] | None:
+    """The `git am` stopped in the client's worktree, as a `StoppedAm` (see
+    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
+    rebase, or in a repository libgit2 reads unlike git (see the client's `backend`)."""
+    return StoppedAm(git) if _one_in_progress(git, "am", timeout) else None
+
+
+@record_read("git")
+def merge_in_progress[C: ReadOnlyGit](
+    git: C, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> StoppedMerge[C] | None:
+    """The merge stopped in the client's worktree (MERGE_HEAD; not a `--squash` one, which git
+    doesn't record), as a `StoppedMerge` (see `rebase_in_progress`), or None. In-process; one
+    `git status` (see `in_progress`) during a rebase or `git am` (a rebase with
+    --rebase-merges stops in merges), or in a repository libgit2 reads unlike git (see the
     client's `backend`)."""
-    return _one_in_progress(git, "rebase", timeout)
+    return StoppedMerge(git) if _one_in_progress(git, "merge", timeout) else None
 
 
 @record_read("git")
-def am_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
-    """Whether a `git am` is stopped in the client's worktree, as `in_progress` would say.
-    In-process; one `git status` (see `in_progress`) during a rebase, or in a repository
-    libgit2 reads unlike git (see the client's `backend`)."""
-    return _one_in_progress(git, "am", timeout)
+def revert_in_progress[C: ReadOnlyGit](
+    git: C, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> StoppedRevert[C] | None:
+    """The revert stopped in the client's worktree, as a `StoppedRevert` (see
+    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
+    rebase, `git am` or merge, where git has sequencer state (a revert of several commits may
+    leave only that), or in a repository libgit2 reads unlike git (see the client's
+    `backend`)."""
+    return StoppedRevert(git) if _one_in_progress(git, "revert", timeout) else None
 
 
 @record_read("git")
-def merge_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
-    """Whether a merge is stopped in the client's worktree (MERGE_HEAD; not a `--squash`
-    one, which git doesn't record), as `in_progress` would say. In-process; one `git status`
-    (see `in_progress`) during a rebase or `git am` (a rebase with --rebase-merges stops in
-    merges), or in a repository libgit2 reads unlike git (see the client's `backend`)."""
-    return _one_in_progress(git, "merge", timeout)
+def cherry_pick_in_progress[C: ReadOnlyGit](
+    git: C, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> StoppedCherryPick[C] | None:
+    """The cherry-pick stopped in the client's worktree, as a `StoppedCherryPick` (see
+    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
+    rebase, `git am`, merge or revert, where git has sequencer state (a cherry-pick of several
+    commits may leave only that), or in a repository libgit2 reads unlike git (see the client's
+    `backend`)."""
+    return StoppedCherryPick(git) if _one_in_progress(git, "cherry-pick", timeout) else None
 
 
 @record_read("git")
-def revert_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
-    """Whether a revert is stopped in the client's worktree, as `in_progress` would say.
-    In-process; one `git status` (see `in_progress`) during a rebase, `git am` or merge,
-    where git has sequencer state (a revert of several commits may leave only that), or in a
-    repository libgit2 reads unlike git (see the client's `backend`)."""
-    return _one_in_progress(git, "revert", timeout)
-
-
-@record_read("git")
-def cherry_pick_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
-    """Whether a cherry-pick is stopped in the client's worktree, as `in_progress` would say.
-    In-process; one `git status` (see `in_progress`) during a rebase, `git am`, merge or
-    revert, where git has sequencer state (a cherry-pick of several commits may leave only
-    that), or in a repository libgit2 reads unlike git (see the client's `backend`)."""
-    return _one_in_progress(git, "cherry-pick", timeout)
-
-
-@record_read("git")
-def bisect_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> bool:
-    """Whether a bisect is under way in the client's worktree, as `in_progress` would say.
-    In-process, where nothing else is in progress; one `git status` (see `in_progress`)
-    during another operation (libgit2 looks for a bisect last), or in a repository libgit2
-    reads unlike git (see the client's `backend`)."""
-    return _one_in_progress(git, "bisect", timeout)
+def bisect_in_progress[C: ReadOnlyGit](
+    git: C, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> Bisect[C] | None:
+    """The bisect under way in the client's worktree, as a `Bisect` holding `git` (its
+    `first_step` empty), to mark commits or reset (a `Git`'s: see `rebase_in_progress`); None
+    if there's none, as `in_progress` would say. In-process, where nothing else is in
+    progress; one `git status` (see `in_progress`) during another operation (libgit2 looks
+    for a bisect last), or in a repository libgit2 reads unlike git (see the client's
+    `backend`)."""
+    return Bisect(git) if _one_in_progress(git, "bisect", timeout) else None
 
 
 def worktree_add(

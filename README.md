@@ -1249,8 +1249,9 @@ except OperationInProgressError as error:
 # action: rebase(git, action="abort"), or sequence(git, "rebase", "abort"), which calls it;
 # continue_(git, op), abort(git, op) and skip(git, op) are sequence with each action. Or as
 # an object holding the client, whose methods call those functions, passing inherit_output,
-# stdout and timeout (and edit to a merge's and a revert's continue_), but no env:
-# StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and StoppedAm.
+# stdout and timeout, and going on, committer (and author and edit to a merge's and a
+# revert's): StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and
+# StoppedAm.
 # Going on returns what the operation returns (a RebaseResult here); aborting, None.
 if "rebase" in in_progress(git):
     StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too
@@ -1300,7 +1301,8 @@ branch named, and `start_point` without `create`, or `detach` with it, are usage
 
 A stopped operation's object (`StoppedRebase(git)`, ...) is a handle, not a check: making one
 reads nothing, and its methods raise as their functions do, a plain `GitError` if no such
-operation is in progress. `in_progress` says which is.
+operation is in progress. `rebase_in_progress` and the like give the one in progress (see
+"Operations in progress").
 
 A failure raises `GitError`, a hook's refusal too, and a conflict that stops a
 merge, cherry-pick, revert or rebase (git's exit status 1) raises `ConflictError`, the stopped
@@ -1370,8 +1372,10 @@ interactive edits, and the operations' `--continue`.
 
 Three ways to ask what a worktree is in the middle of. `rebase_in_progress`,
 `am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
-`bisect_in_progress` each say whether that one operation is in progress, as git status would
-say, from libgit2, in-process, wherever libgit2 can tell as git would. libgit2 gives one
+`bisect_in_progress` each give that one operation if it's in progress, as git status would
+say, as its object (a `StoppedRebase`, ..., a `Bisect`: see "Porcelain writes"), holding the
+client to go on with it or abort it, or None; from libgit2, in-process, wherever libgit2 can
+tell as git would. libgit2 gives one
 state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
 that order, so it can't say whether an operation it looks for earlier is in progress too; and
 it misses a cherry-pick or revert that git's sequencer state alone records. There, and where
@@ -1380,7 +1384,11 @@ status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with
 status` (in English, its long format), and gives the set of operations it says are in
 progress: it sees every state git records, at the cost of a `git status`. `repository_state`
 gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
-takes a `ReadOnlyGit`:
+takes a `ReadOnlyGit` (or a `Git`). The objects the `*_in_progress` give hold the client
+given, and are generic over it (`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit`
+says what's stopped, but only one holding a `Git` (or a subclass: a tool's own, a `FakeGit`)
+goes on with it or aborts it. Its methods take a `self` holding a `Git`, so a type checker
+refuses them on the other, and they raise `TypeError` there at runtime:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1389,7 +1397,10 @@ reader = ReadOnlyGit("path/to/repo")
 assert repository_state(reader) == RepositoryState.NONE
 # Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
 assert in_progress(reader) == frozenset()
-assert not rebase_in_progress(reader)  # in-process here
+assert rebase_in_progress(reader) is None  # in-process here
+# Or, during a rebase, its StoppedRebase, e.g. to abort it, holding a Git:
+if stopped := rebase_in_progress(Git("path/to/repo")):
+    stopped.abort()
 ```
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a

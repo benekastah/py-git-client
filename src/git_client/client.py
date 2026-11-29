@@ -1418,6 +1418,14 @@ class Git(ReadOnlyGit):
         return ConfigResult.CHANGED
 
 
+def writer(git: ReadOnlyGit) -> Git:
+    """`git`, which a write needs to be a `Git`: TypeError for a `ReadOnlyGit`, as an object
+    holding one (a `Stopped*`, a `Bisect`) may be given where type checking would refuse it."""
+    if not isinstance(git, Git):
+        raise TypeError(f"writing needs a Git, not a {type(git).__name__}")
+    return git
+
+
 def git_process(
     git: Git,
     *args: Arg,

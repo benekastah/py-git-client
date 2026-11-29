@@ -5,6 +5,7 @@ import io
 import os
 import subprocess
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
@@ -14,6 +15,7 @@ from conftest import rev
 from git_client import (
     CLIENT_TIMEOUT,
     Arg,
+    Bisect,
     ConflictError,
     CreateBranch,
     EnvValue,
@@ -23,6 +25,7 @@ from git_client import (
     MergeResult,
     RebaseResult,
     Revisions,
+    Signature,
     StoppedAm,
     StoppedCherryPick,
     StoppedMerge,
@@ -36,7 +39,9 @@ from git_client import (
     format_patch,
     in_progress,
     merge,
+    merge_in_progress,
     rebase,
+    rebase_in_progress,
     rev_list,
     revert,
     switch,
@@ -148,6 +153,19 @@ def test_a_stopped_am_is_aborted(repo: Git) -> None:
     assert rev(repo, "HEAD") == before
 
 
+def test_the_stopped_merge_a_git_reads_goes_on(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        merge(repo, "b")
+    _resolve(repo)
+
+    stopped = merge_in_progress(repo)
+
+    assert stopped == StoppedMerge(repo)
+    assert stopped is not None
+    assert stopped.continue_() == MergeResult(rev(repo, "HEAD"), MergeKind.MERGE)
+    assert merge_in_progress(repo) is None
+
+
 def test_with_nothing_stopped_it_raises(repo: Git) -> None:
     with pytest.raises(GitError):
         StoppedRebase(repo).continue_()
@@ -212,6 +230,87 @@ def test_each_method_is_its_operations_action_with_the_options_given(
 
 
 @pytest.mark.parametrize("stopped", [StoppedMerge, StoppedRevert])
-def test_continue_passes_edit_on(repo: Git, stopped: Callable[[Git], StoppedMerge]) -> None:
+def test_continue_passes_edit_on(repo: Git, stopped: Callable[[Git], StoppedMerge[Git]]) -> None:
     with pytest.raises(ValueError, match="inherit_output"):
         stopped(repo).continue_(edit=True)
+
+
+AUTHOR = Signature("Ann Author", "ann@example.com", datetime(2021, 3, 4, 5, 6, 7, tzinfo=UTC))
+COMMITTER = Signature("Cam Committer", "cam@example.com", datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC))
+
+
+def test_a_stopped_merge_goes_on_as_the_author_and_committer_given(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        merge(repo, "b")
+    _resolve(repo)
+
+    StoppedMerge(repo).continue_(author=AUTHOR, committer=COMMITTER)
+
+    [merged] = rev_list(repo, Revisions("HEAD"), max_count=1)
+    assert (merged.author, merged.committer) == (AUTHOR, COMMITTER)
+
+
+def test_a_stopped_rebase_goes_on_as_the_committer_given(repo: Git) -> None:
+    [b] = rev_list(repo, Revisions("b"), max_count=1)
+    with pytest.raises(ConflictError):
+        rebase(repo, "main", "b")
+    _resolve(repo)
+
+    StoppedRebase(repo).continue_(committer=COMMITTER)
+
+    [rebased] = rev_list(repo, Revisions("HEAD"), max_count=1)
+    assert (rebased.author, rebased.committer) == (b.author, COMMITTER)
+
+
+@pytest.mark.parametrize(
+    ("stopped", "operation", "action", "author"),
+    [
+        (StoppedRebase, "rebase", "continue", False),
+        (StoppedRebase, "rebase", "skip", False),
+        (StoppedCherryPick, "cherry-pick", "continue", False),
+        (StoppedCherryPick, "cherry-pick", "skip", False),
+        (StoppedRevert, "revert", "continue", True),
+        (StoppedRevert, "revert", "skip", True),
+        (StoppedMerge, "merge", "continue", True),
+        (StoppedAm, "am", "continue", False),
+        (StoppedAm, "am", "skip", False),
+    ],
+)
+def test_each_method_that_commits_passes_who_on(
+    stopped: Callable[[Git], object], operation: str, action: str, author: bool
+) -> None:
+    git = _Recording()
+    git.respond([operation])
+    method: Callable[..., object] = getattr(stopped(git), _METHODS.get(action, action))
+
+    method(committer=COMMITTER, **({"author": AUTHOR} if author else {}))
+
+    [env] = [call.env for call in git.calls if call.args[0] == operation]
+    assert env["GIT_COMMITTER_NAME"] == COMMITTER.name
+    assert env.get("GIT_AUTHOR_NAME") == (AUTHOR.name if author else None)
+
+
+class _MyGit(Git):
+    """A tool's own Git subclass."""
+
+
+def test_an_object_holding_a_git_subclass_writes(repo: Git) -> None:
+    mine = _MyGit(repo.directory)
+    before = rev(repo, "b")
+    with pytest.raises(ConflictError):
+        rebase(mine, "main", "b")
+
+    stopped = rebase_in_progress(mine)  # a StoppedRebase[_MyGit], which writes: no ignore
+    assert stopped is not None
+    stopped.abort()
+
+    assert rev(repo, "b") == before
+
+
+def test_a_fake_gits_bisect_writes() -> None:
+    git = FakeGit()
+    git.respond(["bisect", "good"])
+
+    Bisect(git).good("a")  # a Bisect[FakeGit], which writes: no ignore
+
+    assert git.commands == [["bisect", "good", "a"]]
