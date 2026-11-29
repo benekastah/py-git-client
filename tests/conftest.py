@@ -85,6 +85,15 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
             pytest.skip(f"needs git {version} or newer" + (f": {reason}" if reason else ""))
 
 
+ALLOW_FILE_PROTOCOL = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "protocol.file.allow",
+    "GIT_CONFIG_VALUE_0": "always",
+}
+"""A client's env for adding a submodule from a file:// URL, which git doesn't let submodules
+use by default."""
+
+
 Changes = Callable[[Git], None]
 """Changes to make_repo's repository, for repo_from: they may add repositories beside it."""
 

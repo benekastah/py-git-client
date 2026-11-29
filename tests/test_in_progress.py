@@ -69,8 +69,7 @@ def make_stopped(directory: Path) -> None:
     _commit(git, "n", "n\n", "n")
     switch(git, "main", quiet=True)
     _commit(git, "a", "m\n", "m")
-    patch = directory / "b.patch"
-    patch.write_bytes(format_patch(git, Revisions("b", "b~1")))
+    mailbox = format_patch(git, Revisions("b", "b~1"))
 
     def worktree(name: str, commit: str = "main") -> Git:
         add_worktree(git, f"../{name}", commit, detach=True)
@@ -109,7 +108,7 @@ def make_stopped(directory: Path) -> None:
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
     with pytest.raises(GitError):
-        am(worktree("applying"), patch.read_bytes())
+        am(worktree("applying"), mailbox)
     bisect_start(worktree("bisecting"))
     bisecting_merge = worktree("bisecting-merge")
     bisect_start(bisecting_merge)

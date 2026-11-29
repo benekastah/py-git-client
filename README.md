@@ -1161,7 +1161,8 @@ good)` starts a bisect; `worktree_lock(git, path, reason=None)` locks a linked w
 `verify_pack(git, indexes)` checks packs, giving each one's objects as `PackedObject`s (id,
 type, size, size in the pack, offset, and a delta's depth and base). `format_patch` reads a
 lone revision as `git rev-list` does, its whole history (`--root`), not "since that commit"
-as `git format-patch <commit>` would.
+as `git format-patch <commit>` would, and leaves the user's `format.*` config out (no cover
+letter, signature, extra headers or base, whatever it says).
 
 ### Caching
 

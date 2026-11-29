@@ -182,9 +182,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   can use the last three.
 - `stash_push`, `stash_pop` and `stash_create`; `replace` and `replace_delete` (many in one
   `git replace -d`); `submodule_add`; `bisect_start`; `format_patch` (a `Revisions`' commits as
-  one mailbox, read from the root with `--root`, as rev-list reads them) and `am`; `pack_refs`,
-  `repack` and `verify_pack` (many packs in one, each object a `PackedObject`); and
-  `worktree_lock`. Each is one git command or subcommand, named after it.
+  one mailbox, read from the root with `--root`, as rev-list reads them, whatever the user's
+  `format.*` config) and `am`; `pack_refs`, `repack` and `verify_pack` (many packs in one,
+  each object a `PackedObject`); and `worktree_lock`. Each is one git command or subcommand, named after it.
 - Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
   README's "Operations in progress" has a table of what each says of each stopped state).
   `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,

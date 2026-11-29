@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import config_value, read_blob, rev
+from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
 
 from git_client import (
     Arg,
@@ -53,13 +53,6 @@ from git_client import (
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
-# A submodule from a file:// URL, which git doesn't let submodules use by default.
-ALLOW_FILE_PROTOCOL = {
-    "GIT_CONFIG_COUNT": "1",
-    "GIT_CONFIG_KEY_0": "protocol.file.allow",
-    "GIT_CONFIG_VALUE_0": "always",
-}
-
 
 @pytest.mark.usefixtures("fresh_find_git")
 def test_find_git_takes_the_projects_variable_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -72,7 +65,6 @@ def test_find_git_takes_the_projects_variable_first(monkeypatch: pytest.MonkeyPa
 def test_find_git_otherwise_finds_git_on_path_by_its_full_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-
     monkeypatch.delenv("MY_PROJECT_GIT", raising=False)
 
     found = Path(find_git("MY_PROJECT_GIT"))

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import ALLOW_FILE_PROTOCOL
 
 from git_client import (
     Git,
@@ -21,13 +22,6 @@ from git_client import (
     submodule_add,
 )
 from git_client.testing import GitCall
-
-# A submodule from a file:// URL, which git doesn't let submodules use by default.
-ALLOW_FILE_PROTOCOL = {
-    "GIT_CONFIG_COUNT": "1",
-    "GIT_CONFIG_KEY_0": "protocol.file.allow",
-    "GIT_CONFIG_VALUE_0": "always",
-}
 
 # The repo_from fixture's type (see conftest.py).
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]

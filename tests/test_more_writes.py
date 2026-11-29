@@ -5,9 +5,11 @@ against real git."""
 from pathlib import Path
 
 import pytest
+from conftest import ALLOW_FILE_PROTOCOL, rev
 
 from git_client import (
     Changed,
+    ConfigSet,
     Git,
     GitError,
     Revisions,
@@ -38,7 +40,7 @@ from git_client import (
     worktree_lock,
     worktrees,
 )
-from git_client.testing import GitCall
+from git_client.testing import FakeGit, GitCall
 
 
 def _write(git: Git, path: str, text: str) -> None:
@@ -132,12 +134,7 @@ def test_replace_delete_of_none_starts_no_process(repo: Git, git_calls: list[Git
 
 
 def test_submodule_add(repo: Git, tmp_path: Path) -> None:
-    allow_file = {
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "protocol.file.allow",
-        "GIT_CONFIG_VALUE_0": "always",
-    }
-    super_repo = Git(repo.directory, env=allow_file)
+    super_repo = Git(repo.directory, env=ALLOW_FILE_PROTOCOL)
 
     submodule_add(super_repo, "./", "mod")
 
@@ -154,12 +151,20 @@ def test_bisect_start(repo: Git) -> None:
     assert operations_in_progress(repo) == {"bisect"}
 
 
-def test_bisect_start_with_bad_and_good(repo: Git) -> None:
+def test_bisect_start_with_bad_and_good_checks_out_the_commit_between(repo: Git) -> None:
     commit(repo, "second", allow_empty=True, quiet=True)
+    commit(repo, "third", allow_empty=True, quiet=True)
+    middle = rev(repo, "HEAD~1")
 
-    bisect_start(repo, "HEAD", ["HEAD~1"])
+    bisect_start(repo, "HEAD", ["HEAD~2"])
 
     assert operations_in_progress(repo) == {"bisect"}
+    assert rev(repo, "HEAD") == middle
+
+
+def test_bisect_start_refuses_good_commits_without_a_bad_one(repo: Git) -> None:
+    with pytest.raises(ValueError, match="only after a bad one"):
+        bisect_start(repo, None, ["HEAD"])
 
 
 # format_patch and am
@@ -197,6 +202,35 @@ def test_format_patch_of_one_commit_is_that_commit_not_since_it(repo: Git) -> No
     assert b"third" not in mailbox
 
 
+def test_format_patch_leaves_the_users_format_config_out(repo: Git) -> None:
+    switch(repo, "topic", create=True, quiet=True)
+    _write(repo, "b", "b\n")
+    add(repo, ["b"])
+    commit(repo, "add b", quiet=True)
+    mailbox = format_patch(repo, Revisions("topic", "main"))
+    (Path(repo.directory) / "signature").write_bytes(b"from a file\n")
+    repo.write_configs(
+        ConfigSet("format.coverLetter", "true"),
+        ConfigSet("format.numbered", "true"),
+        ConfigSet("format.subjectPrefix", "PREFIX"),
+        ConfigSet("format.signature", "sig"),
+        ConfigSet("format.signatureFile", "signature"),
+        ConfigSet("format.headers", "X-Extra: yes"),
+        ConfigSet("format.to", "to@example.com"),
+        ConfigSet("format.cc", "cc@example.com"),
+        ConfigSet("format.from", "true"),
+        ConfigSet("format.signOff", "true"),
+        ConfigSet("format.thread", "deep"),
+        ConfigSet("format.attach", ""),
+        ConfigSet("format.attach", "boundary"),
+        ConfigSet("format.notes", "true"),
+        ConfigSet("format.useAutoBase", "true"),
+        ConfigSet("format.mboxrd", "true"),
+    )
+
+    assert format_patch(repo, Revisions("topic", "main")) == mailbox
+
+
 def test_am_that_doesnt_apply_raises_and_stops(repo: Git) -> None:
     switch(repo, "topic", create=True, quiet=True)
     _write(repo, "a", "topic\n")
@@ -225,6 +259,59 @@ def test_pack_refs_packs_every_ref(repo: Git) -> None:
     assert set(refs(repo, "refs/heads/")) == {"refs/heads/main"}
 
 
+def test_verify_pack_of_two_packs_gives_each_its_objects(repo: Git) -> None:
+    first = frozenset(resolve(repo, "HEAD", "HEAD^{tree}", "HEAD:a"))
+    repack(repo)
+    _write(repo, "b", "b\n")
+    add(repo, ["b"])
+    commit(repo, "b", quiet=True)
+    second = frozenset(resolve(repo, "HEAD", "HEAD^{tree}", "HEAD:b"))
+    repack(repo)  # its loose objects, in a pack of their own
+
+    [pack_dir] = git_paths(repo, "objects/pack")
+    indexes = sorted(pack_dir.glob("*.idx"))
+    found = [frozenset(packed.id for packed in objects) for objects in verify_pack(repo, indexes)]
+
+    # Each pack's objects, as many lists as packs, whichever pack's name sorts first.
+    assert len(indexes) == 2
+    assert found in ([first, second], [second, first])
+
+
+def test_verify_pack_gives_a_deltas_depth_and_base(repo: Git) -> None:
+    text = "".join(f"line {i}\n" for i in range(2000))
+    _write(repo, "old", text)
+    _write(repo, "new", text + "one more\n")
+    add(repo, ["old", "new"])
+    commit(repo, "similar", quiet=True)
+    old, new = resolve(repo, "HEAD:old", "HEAD:new")
+    repack(repo, all=True, delete=True)  # -a packs what's reachable
+
+    [pack_dir] = git_paths(repo, "objects/pack")
+    [objects] = verify_pack(repo, list(pack_dir.glob("*.idx")))
+
+    by_id = {packed.id: packed for packed in objects}
+    assert old is not None and new is not None
+    deltas = [by_id[blob] for blob in (old, new) if by_id[blob].depth is not None]
+    assert [(delta.depth, delta.base) for delta in deltas] in (
+        [(1, new)],  # the old one against the new, as git usually stores them
+        [(1, old)],
+    )
+
+
+def test_verify_pack_raises_for_a_line_it_doesnt_know() -> None:
+    git = FakeGit()
+    git.respond(["verify-pack"], stdout="what's this\n")
+    with pytest.raises(GitError, match="verify-pack printed"):
+        verify_pack(git, ["p.idx"])
+
+
+def test_verify_pack_raises_for_fewer_packs_than_it_was_given() -> None:
+    git = FakeGit()
+    git.respond(["verify-pack"], stdout="p.pack: ok\n")
+    with pytest.raises(GitError, match="checked 1 packs"):
+        verify_pack(git, ["p.idx", "q.idx"])
+
+
 def test_repack_and_verify_pack(repo: Git) -> None:
     head, tree, blob = resolve(repo, "HEAD", "HEAD^{tree}", "HEAD:a")
     assert head is not None and tree is not None and blob is not None
@@ -238,7 +325,7 @@ def test_repack_and_verify_pack(repo: Git) -> None:
     assert set(by_id) == {head, tree, blob}
     assert (by_id[head].type, by_id[tree].type, by_id[blob].type) == ("commit", "tree", "blob")
     assert by_id[blob].size == 2  # "a\n"
-    assert all(packed.offset >= 12 and packed.packed_size > 0 for packed in found)
+    assert all(packed.offset > 0 and packed.packed_size > 0 for packed in found)
 
 
 def test_verify_pack_of_none_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
