@@ -176,9 +176,7 @@ class CatFile:
         git, for a str that isn't only a name (see `Rev`). A name git would warn of (e.g. one
         that's a branch's and a tag's) is git's to answer, with its warning, where `rev_parse`
         gives its id in-process, as git picks it, without the warning."""
-        name = revision_arg(rev)
-        line = batch_line(name)
-        assert line is not None  # revision_arg refuses what isn't a line
+        name, line = _batch_line(rev)
         with self._lock:
             # Keep using an open process so its view of replace refs stays consistent.
             if (
@@ -206,9 +204,7 @@ class CatFile:
         rev-parse's "fatal: bad revision '<name>'". If it names an object of the wrong type
         (e.g. `<tree>^{commit}`), it raises WrongTypeError, saying so. It takes no process of
         its own to find the reason: cat-file's own messages give it."""
-        name = revision_arg(rev)
-        line = batch_line(name)
-        assert line is not None  # revision_arg refuses what isn't a line
+        name, line = _batch_line(rev)
         with self._lock:
             if (
                 self._process is None
@@ -624,3 +620,15 @@ class Output:
 def _left(deadline: float | None) -> float | None:
     """How many seconds are left until the deadline (at least 0), or None for none."""
     return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+def _batch_line(rev: Rev) -> tuple[str, bytes]:
+    """`rev` as git's syntax, and as a line of cat-file's input. Raises ValueError as
+    revision_arg does, and for what can't be a line (empty, or with a line break or a NUL),
+    which revision_arg refuses already: checked here too, as a line that isn't one would put
+    cat-file out of step with what's read back."""
+    name = revision_arg(rev)
+    line = batch_line(name)
+    if line is None:
+        raise ValueError(f"{name!r} can't be a line of git cat-file's input")
+    return name, line
