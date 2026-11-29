@@ -2,6 +2,7 @@
 format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
 against real git."""
 
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -119,6 +120,15 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
     assert _entries(repo) == {("a", ".", "M")}
     assert for_each_ref(repo, "refs/stash") == {}
     assert rev_parse(repo, Parent(made)) == rev_parse(repo, "HEAD")
+
+
+def test_stash_create_of_nothing_with_a_stale_index_is_none(repo: Git) -> None:
+    # A file whose stat information isn't the index's, its content unchanged: git finds
+    # nothing to stash, and says so by exiting 1, with no output.
+    path = Path(repo.directory) / "a"
+    os.utime(path, (0, 0))
+
+    assert stash_create(repo) is None
 
 
 # replace

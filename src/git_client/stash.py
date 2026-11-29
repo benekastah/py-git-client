@@ -47,8 +47,8 @@ def stash_create(
     out. Raises GitError if git fails."""
     args = ["stash", "create", *([message] if message is not None else [])]
     result = git_process(git, *args, capture_output=True, timeout=timeout)
-    # Nothing to stash: git prints nothing, and exits 0, or 1 (as git 2.56 does in a
-    # repository the tests copy from a template; tests/test_more_writes.py).
+    # Nothing to stash: git prints nothing, and exits 0, or 1 where the index's stat
+    # information was stale (a file touched, or a repository copied), which it refreshes.
     if result.returncode == 1 and not result.stdout and not result.stderr:
         return None
     if result.returncode:
