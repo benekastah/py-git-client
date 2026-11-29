@@ -21,6 +21,7 @@ from git_client import (
     OperationInProgressError,
     Revisions,
     UnknownRevisionError,
+    Unmerged,
     UnmergedPathsError,
     Untracked,
     abort,
@@ -43,6 +44,7 @@ from git_client import (
     rebase,
     reset,
     resolve,
+    restore,
     revert,
     sequence,
     skip,
@@ -177,7 +179,7 @@ def test_switch_runs_the_post_checkout_hook(repo: Git) -> None:
 
 
 def test_switch_from_an_unborn_branch(repo: Git) -> None:
-    repo.run("switch", "--quiet", "--orphan", "unborn")
+    switch(repo, "unborn", orphan=True, quiet=True)
 
     switch(repo, "c")
 
@@ -300,9 +302,9 @@ def test_merge_conflict_raises_conflict_error(repo: Git) -> None:
         merge(repo, "b")
 
     assert "CONFLICT (content): Merge conflict in a" in raised.value.stdout
-    assert repo.run("ls-files", "--unmerged")
+    assert any(isinstance(entry, Unmerged) for entry in status(repo).entries)
     abort(repo, "merge")
-    assert not repo.run("ls-files", "--unmerged")
+    assert not any(isinstance(entry, Unmerged) for entry in status(repo).entries)
     assert text(repo, "a") == "m\n"
 
 
@@ -397,7 +399,7 @@ def test_commit_of_a_conflict_resolved_to_nothing_in_a_pick_of_several_is_empty(
     # `git commit` in a stopped pick of several commits, not cherry-pick itself.
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")
-    repo.run("checkout", "--ours", "a")
+    restore(repo, ["a"], ours=True)
     add(repo, ["a"])
 
     with pytest.raises(EmptyCherryPickError):
@@ -630,7 +632,7 @@ def test_commit_message_like_an_option_is_the_message(repo: Git) -> None:
 
 
 def test_commit_on_an_unborn_branch(repo: Git) -> None:
-    repo.run("switch", "--quiet", "--orphan", "unborn")
+    switch(repo, "unborn", orphan=True, quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"root\n")
     add(repo, ["a"])
 
@@ -872,7 +874,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
     assert rebasing(chained)
     assert rev(chained, "HEAD") == x
     commit(chained, "x amended", quiet=True, amend=True)
-    chained.run("rebase", "--continue")
+    continue_(chained, "rebase")
     assert subjects(chained, "y") == "fixup! x\ny\nx amended\nm\nfirst"
 
 
@@ -911,7 +913,7 @@ def test_rebase_stops_at_each_commit_in_turn(chained: Git) -> None:
     rebase(chained, "main", "y", stop_at=[y, x])
 
     assert rev(chained, "HEAD") == x
-    chained.run("rebase", "--continue")
+    continue_(chained, "rebase")
     assert rev(chained, "HEAD") == y
     assert rebasing(chained)
 
@@ -1004,7 +1006,7 @@ def rebasing_b(git: Git) -> None:
 def applying(git: Git) -> None:
     """A rebase with the apply backend, stopped on a conflict."""
     with pytest.raises(GitError):
-        git.run("rebase", "--apply", "main", "b")
+        rebase(git, "main", "b", apply=True)
 
 
 def applying_mail(git: Git) -> None:

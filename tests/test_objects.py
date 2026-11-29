@@ -15,6 +15,7 @@ from git_client import (
     UnknownRevisionError,
     WrongTypeError,
     commits,
+    encode,
     hash_blobs,
     hash_object,
     resolve,
@@ -198,7 +199,8 @@ def raw_commit(git: Git, date: str) -> str:
         f"tree {EMPTY_TREE}\n"
         f"author A <a@example.com> {date}\ncommitter C <c@example.com> {date}\n\nm\n"
     )
-    return git.run("hash-object", "--literally", "-t", "commit", "-w", "--stdin", input=text)
+    [made] = hash_object(git, [encode(text)], type="commit", literally=True, write=True)
+    return made
 
 
 @pytest.mark.parametrize(

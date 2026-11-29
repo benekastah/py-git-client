@@ -677,8 +677,8 @@ def test_write_configs_of_no_change_starts_no_process(
 
 
 def test_write_configs_says_what_each_change_did(repo: Git) -> None:
-    repo.run("config", "--add", "branch.m.x", "1")
-    repo.run("config", "--add", "branch.m.x", "2")
+    repo.write_configs(ConfigAdd("branch.m.x", "1"))
+    repo.write_configs(ConfigAdd("branch.m.x", "2"))
     repo.write_configs(ConfigSet("branch.m.y", "1"))
 
     results = repo.write_configs(
@@ -698,12 +698,13 @@ def test_write_configs_says_what_each_change_did(repo: Git) -> None:
         ConfigResult.NOT_FOUND,
         ConfigResult.CHANGED,
     ]
-    assert repo.run("config", "--get-regexp", "^branch[.]m[.]") == "branch.m.x 1\nbranch.m.z new"
+    found = {key: values for key, values in config(repo).items() if key.startswith("branch.m.")}
+    assert found == {"branch.m.x": ["1"], "branch.m.z": ["new"]}
 
 
 def test_write_configs_raises_what_git_rejects_keeping_the_changes_before(repo: Git) -> None:
-    repo.run("config", "--add", "branch.m.x", "1")
-    repo.run("config", "--add", "branch.m.x", "2")
+    repo.write_configs(ConfigAdd("branch.m.x", "1"))
+    repo.write_configs(ConfigAdd("branch.m.x", "2"))
 
     with pytest.raises(GitError) as raised:
         repo.write_configs(ConfigSet("branch.m.y", "1"), ConfigSet("branch.m.x", "3"))
@@ -724,16 +725,16 @@ def test_write_configs_raises_for_an_unset_git_rejects(
 
 
 def test_write_configs_tells_an_empty_value_to_unset_from_none(repo: Git) -> None:
-    repo.run("config", "--add", "branch.m.x", "")
-    repo.run("config", "--add", "branch.m.x", "2")
-    repo.run("config", "--add", "branch.m.y", "1")
-    repo.run("config", "--add", "branch.m.y", "1")
+    repo.write_configs(ConfigAdd("branch.m.x", ""))
+    repo.write_configs(ConfigAdd("branch.m.x", "2"))
+    repo.write_configs(ConfigAdd("branch.m.y", "1"))
+    repo.write_configs(ConfigAdd("branch.m.y", "1"))
 
     results = repo.write_configs(ConfigUnset("branch.m.x", ""), ConfigUnset("branch.m.y", "1"))
 
     # The empty value only; then both of y's values are 1, which git won't choose between.
     assert results == [ConfigResult.CHANGED, ConfigResult.SEVERAL_VALUES]
-    assert repo.run("config", "--get-all", "branch.m.x") == "2"
+    assert config(repo)["branch.m.x"] == ["2"]
 
 
 def test_write_configs_tries_an_unset_again_while_locked(repo: Git) -> None:

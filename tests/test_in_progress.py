@@ -27,6 +27,7 @@ from git_client import (
     commit,
     format_patch,
     init,
+    merge,
     no_operation_in_progress,
     operations_in_progress,
     rebase,
@@ -79,7 +80,7 @@ def make_stopped(directory: Path) -> None:
         (Path(at.directory) / path).write_text(text, encoding="utf-8")
 
     _fails(worktree("merging"), "merge", "b")
-    worktree("merged").run("merge", "--quiet", "--no-commit", "--no-ff", "c")
+    merge(worktree("merged"), "c", no_commit=True, ff="no", quiet=True)
     _fails(worktree("squashing"), "merge", "--squash", "b")
     _fails(worktree("picking"), "cherry-pick", "b")
     _fails(worktree("picking-no-commit"), "cherry-pick", "-n", "b")
@@ -87,7 +88,7 @@ def make_stopped(directory: Path) -> None:
     committed = worktree("picks-committed")
     _fails(committed, "cherry-pick", "b", "c~1")
     write(committed, "a", "resolved\n")
-    committed.run("commit", "--quiet", "--no-edit", "-a")
+    commit(committed, all=True, no_edit=True, quiet=True)
     blocked = worktree("picks-blocked")
     write(blocked, "c", "untracked\n")
     _fails(blocked, "cherry-pick", "c~1", "c")

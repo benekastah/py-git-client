@@ -24,6 +24,7 @@ from git_client import (
     create_branch,
     fetch,
     init,
+    pull,
     refs,
     remote_add,
     remote_refs,
@@ -485,7 +486,7 @@ def make_superproject(git: Git) -> None:
     Git(top / "clone").write_configs(ConfigSet("protocol.file.allow", "always"))
     commit(git, "new", quiet=True, allow_empty=True)
     update_refs(git, [RefUpdate("refs/ids/new", "HEAD")])
-    Git(top / "super" / "sub").run("pull", "--quiet", "origin", "main")
+    pull(Git(top / "super" / "sub"), "origin", ["main"], quiet=True)
     commit(sup, "move sub", quiet=True, all=True)
 
 

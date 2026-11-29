@@ -10,6 +10,7 @@ from conftest import blob_text, object_type, pushed, rev
 import dev_project
 from dev_project import ReleaseError
 from git_client import (
+    ConfigAdd,
     ConfigSet,
     Git,
     PushUpdate,
@@ -659,7 +660,7 @@ def test_origin_github_repo_refuses_a_second_url_elsewhere(repos: Path, key: str
     clone.write_configs(ConfigSet("remote.origin.url", GITHUB_ORIGIN))
     if key == "remote.origin.pushurl":
         clone.write_configs(ConfigSet(key, GITHUB_ORIGIN))
-    clone.run("config", "--add", key, "git@github.com:other/repo.git")
+    clone.write_configs(ConfigAdd(key, "git@github.com:other/repo.git"))
     with pytest.raises(ReleaseError, match="more than one repository.*other/repo"):
         dev_project.origin_github_repo(repos / "clone")
 

@@ -17,6 +17,7 @@ from git_client import (
     RefUpdate,
     encode,
     hash_blobs,
+    hash_object,
     pack_refs,
     replace,
     replace_delete,
@@ -179,7 +180,7 @@ def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
 
 @pytest.mark.parametrize("kind", ["commit", "tag"])
 def test_type_suffix_requires_a_parseable_object(repo: Git, kind: str) -> None:
-    invalid = repo.run("hash-object", "--literally", "-t", kind, "-w", "--stdin", input="bad")
+    [invalid] = hash_object(repo, [b"bad"], type=kind, literally=True, write=True)
     name = f"{invalid}^{{{kind}}}"
     assert resolve(repo, name)[0] is None
     assert resolve(repo.read_only(native=True), name)[0] is None

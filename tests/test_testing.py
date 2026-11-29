@@ -14,6 +14,7 @@ from git_client import (
     CLIENT_TIMEOUT,
     Arg,
     CatFile,
+    ConfigAdd,
     ConfigSet,
     EnvValue,
     Git,
@@ -302,7 +303,7 @@ def test_templates_build_under_the_sessions_config(
         init(Git(directory), "repo")
         commit(Git(directory / "repo"), "first", quiet=True, allow_empty=True)
 
-    Git(tmp_path).run("config", "--global", "user.name", "Only This Test")
+    Git(tmp_path).write_configs(ConfigSet("user.name", "Only This Test"), scope="global")
     repo_templates.build("under-session-config", make)
 
     copy = repo_templates.copy("under-session-config", tmp_path / "copy") / "repo"
@@ -506,7 +507,7 @@ def make_nested(directory: Path) -> None:
     init(Git(directory), str(directory / "deep" / "down" / "work"))
     work = Git(directory / "deep" / "down" / "work")
     remote_add(work, "origin", str(directory / "up #1.git"))
-    work.run("config", "--add", "remote.origin.url", str(directory / "up #1.git"))
+    work.write_configs(ConfigAdd("remote.origin.url", str(directory / "up #1.git")))
     remote_add(work, "elsewhere", "https://example.org/x.git")
     # As a person might write it: the old form of section, and a comment.
     upstream = (directory / "up #1.git").as_posix()
@@ -523,7 +524,7 @@ def test_repoints_every_url_of_a_repository_however_deep(
     copy = repo_templates.copy("nested", tmp_path / "copy")
 
     work = Git(copy / "deep" / "down" / "work")
-    urls = work.run("config", "--get-all", "remote.origin.url").splitlines()
+    urls = [url for url in config(work)["remote.origin.url"] if url is not None]
 
     assert [Path(url) for url in urls] == [copy / "up #1.git", copy / "up #1.git"]
     assert config_value(work, "remote.elsewhere.url") == "https://example.org/x.git"

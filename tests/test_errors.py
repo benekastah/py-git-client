@@ -14,6 +14,7 @@ from conftest import pushed, rev
 from git_client import (
     CatFile,
     ConfigLockedError,
+    ConfigRenameSection,
     ConfigSet,
     ConflictError,
     CorruptObjectError,
@@ -215,7 +216,9 @@ def test_a_locked_config_file_with_a_newline_in_its_path(
     config_path.with_name(config_path.name + ".lock").write_bytes(b"")
 
     with pytest.raises(ConfigLockedError):
-        repo.run("config", "--file", str(config_path), "x.y", "z", env=_TRACING_OFF | trace_env)
+        Git(repo.directory, env=_TRACING_OFF | trace_env).write_configs(
+            ConfigSet("x.y", "z"), file=config_path, wait=0
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
@@ -227,13 +230,8 @@ def test_a_locked_config_path_can_contain_a_performance_summary(
     config_path.with_name(config_path.name + ".lock").write_bytes(b"")
 
     with pytest.raises(ConfigLockedError) as raised:
-        repo.run(
-            "config",
-            "--file",
-            str(config_path),
-            "x.y",
-            "",
-            env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace},
+        Git(repo.directory, env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace}).write_configs(
+            ConfigSet("x.y", ""), file=config_path, wait=0
         )
 
     assert raised.value.stderr.count(_PERFORMANCE_SHAPED_LINE) >= (2 if trace == "1" else 1)
@@ -256,13 +254,8 @@ def test_a_config_path_that_contains_the_lock_error_is_not_a_busy_lock(
 ) -> None:
     config_path = tmp_path / directory / "config"
     with pytest.raises(GitError) as raised:
-        repo.run(
-            "config",
-            "--file",
-            str(config_path),
-            "x.y",
-            "z",
-            env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace},
+        Git(repo.directory, env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": trace}).write_configs(
+            ConfigSet("x.y", "z"), file=config_path, wait=0
         )
 
     assert type(raised.value) is GitError
@@ -274,7 +267,9 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
-        repo.run("-c", "core.configLockTimeout=0", "config", "--rename-section", "x", "renamed")
+        no_wait = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.configLockTimeout",
+                   "GIT_CONFIG_VALUE_0": "0"}  # fmt: skip
+        Git(repo.directory, env=no_wait).write_configs(ConfigRenameSection("x", "renamed"), wait=0)
 
     assert type(raised.value) is GitError
 
@@ -282,7 +277,7 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
 def test_a_config_file_git_cant_lock_for_another_reason_is_another_failure(repo: Git) -> None:
     # "could not lock config file no-such-directory/x: No such file or directory"
     with pytest.raises(GitError) as raised:
-        repo.run("config", "--file", "no-such-directory/x", "x.y", "z")
+        repo.write_configs(ConfigSet("x.y", "z"), file="no-such-directory/x", wait=0)
 
     assert type(raised.value) is GitError
 
