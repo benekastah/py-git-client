@@ -97,20 +97,28 @@ _MOST_CONFLICTS = 127
 _END_MARKER_DIFF = "diff --git a/end b/end\n--- a/end\n+++ b/end\n@@ -0,0 +1 @@\n+end\n"
 
 
-# Where each git (by its program) reads the system-wide config, as it said once in this
-# process (see _git_system_config).
-_system_configs: dict[str, str | None] = {}
+# Where each git reads the system-wide config, as it said once in this process (see
+# _git_system_config), by its program and the PATH and GIT_EXEC_PATH it runs with (which can
+# make a program name another git).
+_system_configs: dict[tuple[str, str | None, str | None], str | None] = {}
 
 # What git before 2.42 (which has no `git var GIT_CONFIG_SYSTEM`) says of a missing file.
 _UNREADABLE_CONFIG = re.compile(r"^fatal: unable to read config file '(.*)': ", re.MULTILINE)
 
 
-def _git_system_config(git: ReadOnlyGit) -> str | None:
+def _git_system_config(git: ReadOnlyGit, env: Mapping[str, EnvValue]) -> str | None:
     """The file git reads the system-wide config from, asked of git once per process for each
-    program: `git var GIT_CONFIG_SYSTEM`, or before git 2.42, where `git config --system
-    --show-origin` says it is; None where git can't tell (an empty file, on old git)."""
-    if git.program in _system_configs:
-        return _system_configs[git.program]
+    git (see _system_configs; `env` is what the client sets beyond os.environ): `git var
+    GIT_CONFIG_SYSTEM`, or before git 2.42, where `git config --system --show-origin` says it
+    is; None where git can't tell (an empty file, on old git)."""
+
+    def variable(name: str) -> str | None:
+        value = env.get(name, os.environ.get(name))
+        return None if value is None else os.fsdecode(value)
+
+    key = (git.program, variable("PATH"), variable("GIT_EXEC_PATH"))
+    if key in _system_configs:
+        return _system_configs[key]
     result = read_process(git, "var", "GIT_CONFIG_SYSTEM", capture_output=True)
     found: str | None = None
     if result.returncode == 0:
@@ -122,7 +130,7 @@ def _git_system_config(git: ReadOnlyGit) -> str | None:
             found = os.fsdecode(result.stdout[5:].split(b"\0", 1)[0])
         elif match := _UNREADABLE_CONFIG.search(decode(result.stderr)):
             found = match[1]
-    _system_configs[git.program] = found
+    _system_configs[key] = found
     return found
 
 
@@ -131,9 +139,12 @@ def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
     config from another file than git does (e.g. a git installed under another prefix, as
     Homebrew's and Nix's are, which reads $(prefix)/etc/gitconfig, where libgit2 reads
     /etc/gitconfig), which takes a git process the first time in a process (see
-    _git_system_config). Under GIT_CONFIG_NOSYSTEM or GIT_CONFIG_SYSTEM, both read alike."""
-    if not {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"} & set(os.environ):
-        named = _git_system_config(git)
+    _git_system_config). Under GIT_CONFIG_NOSYSTEM or GIT_CONFIG_SYSTEM in the process's
+    environment, both read alike, and one the client sets is git's to read (see
+    native.open_repository): either way, git isn't asked."""
+    env = libgit2_env(git)
+    if not {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"} & {*os.environ, *env}:
+        named = _git_system_config(git, env)
         gits = named if named is not None and os.path.isfile(named) else None
         libgit2s = next(
             (path for path in native.system_config_files() if os.path.isfile(path)), None
@@ -145,7 +156,7 @@ def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
                 f"git reads the system-wide config from {gits or 'no file'}, libgit2 from"
                 f" {libgit2s or 'none'}"
             )
-    return native.config_list(git.directory, libgit2_env(git))
+    return native.config_list(git.directory, env)
 
 
 @record_read("git")

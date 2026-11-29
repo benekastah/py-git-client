@@ -3,7 +3,7 @@ answers them, and the cases git answers instead (Backend.SMART) or that raise
 (Backend.LIBGIT2)."""
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import pygit2
@@ -15,13 +15,19 @@ from git_client import (
     CatFile,
     ConfigAdd,
     ConfigSet,
+    EnvValue,
     Git,
+    GitError,
     NeedsGitError,
     RefUpdate,
+    SetUpstream,
+    TreeEntry,
     UnknownRevisionError,
     batch,
+    branch,
     config_get,
     config_list,
+    ls_tree,
     update_ref,
 )
 from git_client.testing import GitCall
@@ -183,7 +189,8 @@ def system_config(
     known = batch._system_configs  # pyright: ignore[reportPrivateUsage]
 
     def gits(git: Git, path: Path | None) -> None:
-        monkeypatch.setitem(known, git.program, None if path is None else os.fspath(path))
+        key = (git.program, os.environ.get("PATH"), os.environ.get("GIT_EXEC_PATH"))
+        monkeypatch.setitem(known, key, None if path is None else os.fspath(path))
 
     try:
         yield gits
@@ -207,7 +214,7 @@ def test_system_config_git_reads_elsewhere_is_gits(
     assert config_list(strict)["test.system"] == ["1"]
 
 
-def test_where_git_reads_the_system_config_is_asked_once(
+def test_where_git_reads_the_system_config_is_asked_once_per_git(
     repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
 ) -> None:
     monkeypatch.setattr(batch, "_system_configs", {})
@@ -216,8 +223,54 @@ def test_where_git_reads_the_system_config_is_asked_once(
     config_list(repo)
     assert not git_calls  # GIT_CONFIG_SYSTEM: both read it
     monkeypatch.delenv("GIT_CONFIG_SYSTEM")
-    found = batch._git_system_config(repo)  # pyright: ignore[reportPrivateUsage]
+    found = batch._git_system_config(repo, {})  # pyright: ignore[reportPrivateUsage]
     assert found is not None and found.endswith("gitconfig")
     git_calls.clear()
-    assert batch._git_system_config(repo) == found  # pyright: ignore[reportPrivateUsage]
+    assert batch._git_system_config(repo, {}) == found  # pyright: ignore[reportPrivateUsage]
     assert not git_calls
+    # Another PATH may find another git: asked again.
+    path = os.environ.get("PATH", "") + os.pathsep + os.fspath(Path(repo.directory))
+    ask = batch._git_system_config  # pyright: ignore[reportPrivateUsage]
+    assert ask(repo, {"PATH": path}) == found
+    assert [call[0] for call in git_calls] == ["var"]
+
+
+@pytest.mark.parametrize("variable", ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"])
+def test_a_client_that_sets_the_system_config_asks_git_nothing_of_it(
+    repo: Git,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    git_calls: list[GitCall],
+    variable: str,
+) -> None:
+    monkeypatch.setattr(batch, "_system_configs", {})
+    monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
+    (tmp_path / "system").write_text("", encoding="utf-8")
+    value = "1" if variable == "GIT_CONFIG_NOSYSTEM" else os.fspath(tmp_path / "system")
+
+    class Setting(Git):  # as a tool's subclass may, while environment() is public
+        def environment(
+            self, env: Mapping[str, EnvValue] | None = None, *, english: bool = False
+        ) -> dict[str, str]:
+            return {**super().environment(env, english=english), variable: value}
+
+    git_calls.clear()
+    config_list(Setting(repo.directory))
+    assert [call[0] for call in git_calls] == ["config"]  # git reads it, asked nothing else
+
+
+@pytest.mark.parametrize("name", ["feat@{u}", "heads/feat@{u}", "refs/heads/feat@{u}"])
+def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git, name: str) -> None:
+    branch(repo, create="feat")
+    branch(repo, set_upstream=SetUpstream("feat", "main"))
+    try:
+        expected: list[TreeEntry] | type[GitError] = ls_tree(
+            Git(repo.directory, backend=Backend.GIT), name
+        )
+    except GitError as error:
+        expected = type(error)
+    if isinstance(expected, list):
+        assert ls_tree(repo, name) == expected
+    else:
+        with pytest.raises(expected):
+            ls_tree(repo, name)

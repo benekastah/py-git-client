@@ -347,22 +347,31 @@ def rev_parse_names(
     ]
     repository = open_repository(directory, env)
     _refuse_replace_refs(repository)
-    pygit2 = _pygit2()
     found: list[str | None] = []
     for revision in revisions:
         if revision is None:
             found.append(None)
             continue
-        _refuse_unlike_upstream(repository, revision)
-        try:
-            found.append(str(repository.revparse_single(revision).id))
-        except KeyError:
-            if "@{" in revision:
-                raise Unanswerable(f"libgit2 found nothing for {revision!r}") from None
-            found.append(None)  # git finds nothing either
-        except (pygit2.GitError, ValueError, UnicodeError) as error:
-            raise Unanswerable(f"libgit2 can't read {revision!r}: {error}") from error
+        named = _lookup(repository, revision)
+        found.append(None if named is None else str(named.id))
     return found
+
+
+def _lookup(repository: pygit2.Repository, revision: str) -> pygit2.Object | None:
+    """The object `revision` (_revision's answer for a name) names, from libgit2's revparse,
+    or None where it names nothing, as git finds nothing either. Raises Unanswerable for the
+    upstream of a name git takes otherwise (see _refuse_unlike_upstream), where libgit2 finds
+    no reflog entry or upstream (git may find one, or says why), and where it errs."""
+    pygit2 = _pygit2()
+    _refuse_unlike_upstream(repository, revision)
+    try:
+        return repository.revparse_single(revision)
+    except KeyError:
+        if "@{" in revision:
+            raise Unanswerable(f"libgit2 found nothing for {revision!r}") from None
+        return None
+    except (pygit2.GitError, ValueError, UnicodeError) as error:
+        raise Unanswerable(f"libgit2 can't read {revision!r}: {error}") from error
 
 
 # How libgit2 expands a ref's short name (refs.c's git_reference_dwim), as git does (refs.c's
@@ -508,15 +517,11 @@ def read_object_info(
     pygit2 = _pygit2()
     if base is not None and len(_candidates(repository, base)) > 1:
         raise Unanswerable(f"git warns that {base!r} is ambiguous")
-    _refuse_unlike_upstream(repository, revision)
-    try:
-        found = repository.revparse_single(revision)
-        kind, size = repository.odb.read_header(found.id)
-    except KeyError:
-        if "@{" in revision:
-            raise Unanswerable(f"libgit2 found nothing for {revision!r}") from None
+    if (found := _lookup(repository, revision)) is None:
         return None
-    except (pygit2.GitError, ValueError, UnicodeError) as error:
+    try:
+        kind, size = repository.odb.read_header(found.id)
+    except (pygit2.GitError, KeyError, ValueError) as error:
         raise Unanswerable(f"libgit2 can't read {revision!r}: {error}") from error
     return NativeObject(str(found.id), kind.name.lower(), size, b"")
 
@@ -540,8 +545,10 @@ def ls_tree(
     _refuse_replace_refs(repository)
     pygit2 = _pygit2()
     try:
-        found = repository.revparse_single(revision).peel(pygit2.Tree)
-    except (KeyError, pygit2.GitError, ValueError, UnicodeError) as error:
+        if (named := _lookup(repository, revision)) is None:
+            raise Unanswerable(f"{tree!r} names nothing (git says so)")
+        found = named.peel(pygit2.Tree)
+    except (KeyError, pygit2.GitError, ValueError) as error:
         raise Unanswerable(f"libgit2 found no tree for {tree!r}: {error}") from error
     if not recursive:
         return [
