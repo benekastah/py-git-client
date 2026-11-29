@@ -1573,6 +1573,9 @@ fetched (git before 2.45 ignores it, but for the security releases 2.39.4 to 2.4
 `rev_parse` and `CatFile` take it as a name that names nothing (None, and `verify` and `read`
 raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before each command but
 `config --list`, so no `core.fsmonitor` hook runs as git reads the index for a name such as `:path`.
+Its diffs and `blame` run no textconv (the program a `diff.<driver>.textconv` names), nor an
+external diff; `status` can still run a `filter.<driver>.clean` program, which git runs to
+compare a file whose stat information changed (see `docs/issues.md`).
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
 environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name).
 

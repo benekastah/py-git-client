@@ -4,6 +4,16 @@ What's wrong with what's built: bugs, and gaps against the rules in `AGENTS.md` 
 `PROJECT_AGENTS.md`, most severe first. New work is in [roadmap.md](roadmap.md). When a change
 fixes one, remove it in the same change; when a change leaves something wrong, add it.
 
+- **`status` through a `ReadOnlyGit` can run a program the repository names.** git runs a
+  file's `filter.<driver>.clean` (the driver its `.gitattributes` names, the program the
+  config does) to compare a file whose stat information changed, so the status of an
+  untrusted repository can start a program, though `--no-optional-locks` keeps it from
+  writing the index. No option turns filters off in `status`, and turning off each driver
+  (`-c filter.<name>.clean=`) would mean listing the attributes in Python; reading the
+  attributes from an empty tree (`--attr-source`, git 2.40) would change what status reports
+  for a file a filter or eol conversion changes. Fix, if a tool reads untrusted
+  repositories: an option for that, refusing such repositories, or a git option to come.
+
 - **`patch_id` ids change with the attributes git reads.** git reads them from the worktree's
   `.gitattributes` (uncommitted edits too, not the diffed commits'), `info/attributes` and
   `core.attributesFile`, so a file marked `binary` or `-diff` there (or with a

@@ -62,7 +62,8 @@ def blame(
     """Each request's file's lines, in order, each with the commit it's blamed on. git blames
     one file per process, so it's one `git blame --porcelain` for each (within `timeout`),
     after `cdup()`, for the paths from the top. Renames are followed, as git follows them by
-    default; moved and copied lines (`-M`, `-C`) aren't looked for.
+    default; moved and copied lines (`-M`, `-C`) aren't looked for. The lines are the file's
+    own, through no textconv (a program the repository's config could name).
 
     Raises ValueError for a request git would read otherwise: an empty path, a str revision
     that isn't only a name (see `Rev`), or `reverse` with no `start`.
@@ -84,8 +85,9 @@ def blame(
     found: list[list[BlameLine]] = []
     for request in requests:
         # --root, so a root commit isn't a boundary, whatever blame.showRoot says; an empty
-        # file first, which drops blame.ignoreRevsFile's.
-        args = ["blame", "--porcelain", "--root", "--ignore-revs-file="]
+        # file first, which drops blame.ignoreRevsFile's; and no textconv, a program the
+        # repository's config can name, which blame runs by default.
+        args = ["blame", "--porcelain", "--root", "--no-textconv", "--ignore-revs-file="]
         if request.ignore_revs_file is not None:
             args.append(f"--ignore-revs-file={os.fspath(request.ignore_revs_file)}")
         args += ["--reverse"] if request.reverse else []

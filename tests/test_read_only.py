@@ -11,15 +11,26 @@ from oracle import git_output
 from git_client import (
     Arg,
     Backend,
+    BlameRequest,
     CatFile,
+    CommitPatches,
     ConfigSet,
+    DiffPatch,
     Git,
     GitCache,
     IndexPath,
+    Patch,
     ReadOnlyGit,
+    Revisions,
+    add,
+    blame,
+    commit,
     config_get,
     config_list,
+    diff_tree,
     for_each_ref,
+    format_patch,
+    patch_id,
     rev_parse,
 )
 from git_client import clone as clone_repo
@@ -205,6 +216,33 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
 
     rev_parse(Git(repo.directory), IndexPath("a"))
     assert fsmonitor.exists()
+
+
+def test_a_read_only_clients_diffs_and_blame_run_no_textconv(repo: Git, tmp_path: Path) -> None:
+    # A textconv the repository's config names, for a file its .gitattributes marks: a
+    # program git runs to turn the file into text as it diffs or blames it.
+    ran = tmp_path / "textconv-ran"
+    script = tmp_path / "textconv.py"
+    script.write_text(
+        "import sys\nopen(sys.argv[1], 'w').close()\n"
+        "sys.stdout.write(open(sys.argv[2], encoding='utf-8').read())\n",
+        encoding="utf-8",
+    )
+    (Path(repo.directory) / ".gitattributes").write_text("a diff=evil\n", encoding="utf-8")
+    (Path(repo.directory) / "a").write_bytes(b"b\n")
+    add(repo, [".gitattributes", "a"])
+    commit(repo, "second", quiet=True)
+    repo.write_configs(ConfigSet("diff.evil.textconv", python_command(script, ran)))
+    reader = ReadOnlyGit(repo.directory)
+
+    blame(reader, [BlameRequest("a", "HEAD")])
+    patch_id(reader, [CommitPatches(Revisions("HEAD")), DiffPatch("HEAD")])
+    diff_tree(reader, ["HEAD"], output=Patch())
+    format_patch(reader, Revisions("HEAD"))
+    assert not ran.exists()
+
+    git_output(repo.directory, "blame", "HEAD", "--", "a")
+    assert ran.exists()
 
 
 # 2.45, or 2.39.4 to 2.44.1: older git ignores GIT_NO_LAZY_FETCH, and fetches.

@@ -1244,6 +1244,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `blame` runs no textconv (`--no-textconv`): git ran the one a repository's config names for
+  a file its `.gitattributes` marks, a program a `ReadOnlyGit`'s read of an untrusted
+  repository started. Its lines are now the file's own, not the textconv's output.
 - `update_index` raises `GitError` for a path git can't have in an index (e.g. one under
   `.git`, or on Windows one with a newline), where it returned as if it had set it: `git
   update-index --index-info` skips such a path, saying "Ignoring path", and exits 0. It still
