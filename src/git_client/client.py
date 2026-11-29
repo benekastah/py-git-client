@@ -26,10 +26,16 @@ from git_client.errors import (
     ConfigLockedError,
     GitError,
     GitTimeoutError,
+    NeedsGitError,
     NotStartedError,
     error_for,
 )
-from git_client.native import NativeObject, read_local_object
+from git_client.native import (
+    NativeObject,
+    Unanswerable,
+    is_full_sha1_name,
+    read_local_object,
+)
 from git_client.performance import PerformanceRecorder, open_git_process, record_read
 
 type Arg = str | bytes
@@ -77,6 +83,35 @@ CLIENT_TIMEOUT: Final = ClientTimeout.CLIENT
 
 type Timeout = float | None | Literal[ClientTimeout.CLIENT]
 """A command's timeout, in seconds: None for none, or (the default) the client's."""
+
+
+class Backend(enum.Enum):
+    """What answers a client's reads (see ReadOnlyGit): git alone, libgit2 alone, or libgit2
+    with git where libgit2 would answer differently. Writes are git processes whatever it
+    says."""
+
+    GIT = "git"
+    """Every read is a git process, as without libgit2."""
+
+    LIBGIT2 = "libgit2"
+    """Each read libgit2 can answer is answered in-process; where libgit2 would answer
+    differently from git (e.g. a repository with replace refs), the read raises NeedsGitError,
+    saying why, rather than run git. A read with no libgit2 path at all still runs git, and
+    says so."""
+
+    SMART = "smart"
+    """libgit2, as LIBGIT2, but where it would answer differently, git answers instead: one git
+    process for the call. The default."""
+
+
+class _UseGit(enum.Enum):
+    """GIT_NEEDED's type (see libgit2_read)."""
+
+    NEEDED = enum.auto()
+
+
+GIT_NEEDED: Final = _UseGit.NEEDED
+"""What libgit2_read gives where git is to answer."""
 
 
 # What Windows runs in cmd.exe.
@@ -877,21 +912,37 @@ def refuse_if_stopping(git: ReadOnlyGit, args: Sequence[Arg]) -> None:
         raise NotStartedError(args, None, "the tool is stopping")
 
 
-def local_object(
-    git: ReadOnlyGit,
-    name: str,
-    args: Sequence[Arg],
-    *,
-    contents: bool = False,
-    timeout: Timeout = CLIENT_TIMEOUT,
-) -> NativeObject | None:
-    """Try a read that can finish without invoking git."""
-    if not git.native or isinstance(git, Git):
-        return None
-    if (git.timeout if timeout is CLIENT_TIMEOUT else timeout) is not None:
-        return None
+def libgit2_read[T](
+    git: ReadOnlyGit, args: Sequence[Arg], read: Callable[[], T]
+) -> T | Literal[_UseGit.NEEDED]:
+    """`read()`'s answer, from libgit2, or GIT_NEEDED where git is to answer instead: always
+    for a client whose backend is Backend.GIT, and for Backend.SMART where `read` raises
+    Unanswerable. Backend.LIBGIT2 raises NeedsGitError then, with Unanswerable's reason.
+    `args` are the command git would run, for NotStartedError: an in-process read starts
+    nothing once the client's `stopping` says so either. A timeout bounds git processes only:
+    an in-process read takes none."""
+    if git.backend is Backend.GIT:
+        return GIT_NEEDED
     refuse_if_stopping(git, args)
-    return read_local_object(git.directory, added_environment(git), name, contents=contents)
+    try:
+        return read()
+    except Unanswerable as why:
+        if git.backend is Backend.LIBGIT2:
+            raise NeedsGitError(why.reason) from None
+        return GIT_NEEDED
+
+
+def local_object(
+    git: ReadOnlyGit, name: str, args: Sequence[Arg], *, contents: bool = False
+) -> NativeObject | None | Literal[_UseGit.NEEDED]:
+    """The object `name` names, from libgit2 (see libgit2_read), or None if there's no such
+    object; or GIT_NEEDED where git is to answer: for a name other than a full SHA-1 id (maybe
+    with `^{<type>}`), which only git answers yet, whatever the backend."""
+    if not is_full_sha1_name(name):
+        return GIT_NEEDED
+    return libgit2_read(
+        git, args, lambda: read_local_object(git.directory, added_environment(git), name, contents=contents)
+    )
 
 
 class ReadOnlyGit:
@@ -995,8 +1046,14 @@ class ReadOnlyGit:
 
     Git commands start with only their standard streams.
 
-    With `native=True`, this reader can use the opt-in pygit2 backend for local SHA-1
-    objects addressed by their full ids. Git itself uses subprocesses for all operations.
+    `backend` says what answers its reads (see Backend): by default (Backend.SMART) libgit2,
+    in-process, wherever it answers as git does, else one git process for the call; each read
+    says what it costs. Backend.GIT runs git for every read, and Backend.LIBGIT2 raises
+    NeedsGitError where libgit2 can't answer as git would; a read whose docstring names no
+    in-process answer is a git process under every backend. Each in-process read opens the
+    repository afresh, so it sees what git wrote before it. libgit2 reads only the process's
+    environment, so a client whose `env` sets a variable that affects what git reads (e.g.
+    GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds git processes only.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and
     subprocesses. A Git and its `read_only()` share the recorder.
@@ -1023,7 +1080,7 @@ class ReadOnlyGit:
         object_id_length: int | None = None,
         process_groups: bool = True,
         cache: GitCache | None = None,
-        native: bool = False,
+        backend: Backend = Backend.SMART,
         performance: PerformanceRecorder | None = None,
     ) -> None:
         if object_id_length not in (None, 40, 64):
@@ -1045,7 +1102,7 @@ class ReadOnlyGit:
         self.process_groups = process_groups
         self._object_id_length = object_id_length
         self._cache = cache
-        self.native = native and not isinstance(self, Git)
+        self.backend = backend
         self.performance = performance
 
     @property
@@ -1174,14 +1231,13 @@ class Git(ReadOnlyGit):
     Every process it starts, its reads' too (`resolve`, `for_each_ref`, `config_list`, `CatFile`, ...),
     starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
     each) sees them all; but not those of the ReadOnlyGit its `read_only()` gives, a client of
-    its own."""
+    its own. Reads libgit2 answers in-process (see `backend`) start no process for it to see:
+    give it Backend.GIT for that."""
 
-    def read_only(self, *, native: bool = False) -> ReadOnlyGit:
-        """A new ReadOnlyGit with this client's current settings, cache and recorder.
-
-        Pass `native=True` to enable pygit2 on the reader. Its subprocesses use the
-        reader's own launch path, separate from overrides of this client's process methods.
-        """
+    def read_only(self) -> ReadOnlyGit:
+        """A new ReadOnlyGit with this client's current settings (its backend too), cache and
+        recorder. Its processes start through its own launch path, not through overrides of
+        this client's `process` and `popen`."""
         reader = ReadOnlyGit(
             self.directory,
             program=self.program,
@@ -1190,7 +1246,7 @@ class Git(ReadOnlyGit):
             object_id_length=self._object_id_length,
             process_groups=self.process_groups,
             cache=self.cache,
-            native=native,
+            backend=self.backend,
             performance=self.performance,
         )
         reader._share_settings(self)

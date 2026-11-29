@@ -30,6 +30,7 @@ import git_client.client
 from git_client.client import (
     CLIENT_TIMEOUT,
     Arg,
+    Backend,
     EnvValue,
     Git,
     GitCache,
@@ -156,9 +157,17 @@ def git_client_isolation(
     each test then swaps for its own: see git_config), with no system config, GIT_SETTINGS,
     and none of GIT_ENVIRONMENT_VARIABLES, nor any GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n.
     And it finds no repository above a temporary directory (see _temporary_roots), even if
-    they're in one. Yields the session's config file."""
+    they're in one. libgit2, which reads GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM as git does,
+    but finds the XDG and ProgramData config files where HOME and the system said as it
+    started, looks for them in an empty directory instead. Yields the session's config file."""
+    import pygit2  # here: importing it slows every tool's start (see native._pygit2)
+
     config = tmp_path_factory.mktemp("git-config") / "config"
     config.write_text(git_config_text, encoding="utf-8")
+    search_path = pygit2.settings.search_path
+    levels = [pygit2.enums.ConfigLevel.XDG, pygit2.enums.ConfigLevel.PROGRAMDATA]
+    searched = {level: search_path[level] for level in levels}
+    nowhere = os.fspath(tmp_path_factory.mktemp("libgit2-config"))
     counted = [n for n in os.environ if n.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]
     with pytest.MonkeyPatch.context() as patch:
         for name in [*GIT_ENVIRONMENT_VARIABLES, *counted]:
@@ -173,7 +182,13 @@ def git_client_isolation(
         patch.setenv("GIT_CEILING_DIRECTORIES", os.pathsep.join(filter(None, ceilings)))
         for name, value in GIT_SETTINGS.items():
             patch.setenv(name, value)
-        yield config
+        try:
+            for level in levels:
+                search_path[level] = nowhere
+            yield config
+        finally:
+            for level, path in searched.items():
+                search_path[level] = path
 
 
 @pytest.fixture
@@ -468,8 +483,9 @@ class FakeGit(Git):
 
     Assert the commands where they're the behavior (what's pushed, deleted or rewritten;
     `calls` also has what was sent on stdin, e.g. to `update-ref --stdin`); otherwise give
-    realistic output and assert the result. It can't start long-lived processes (`popen`),
-    so CatFile needs a real Git. Like Git, it raises NotStartedError, recording nothing,
+    realistic output and assert the result. Its backend is Backend.GIT, so every read is a
+    command it answers (libgit2's in-process answers couldn't be faked). It can't start
+    long-lived processes (`popen`), so CatFile needs a real Git. Like Git, it raises NotStartedError, recording nothing,
     once its `stopping` says so. Its `read_only()` is a ReadOnlyGit (not a FakeGit) that
     answers from the fake's responses and records in its `calls` (through FakeGit's own
     `process`, not a faked subclass's, as with a real Git): give that to code that only reads,
@@ -505,6 +521,7 @@ class FakeGit(Git):
         cache: GitCache | None = None,
         performance: PerformanceRecorder | None = None,
     ) -> None:
+        # Backend.GIT: what libgit2 would answer in-process, a fake couldn't.
         super().__init__(
             directory,
             program=program or "git",
@@ -521,6 +538,7 @@ class FakeGit(Git):
             object_id_length=object_id_length,
             process_groups=process_groups,
             cache=cache,
+            backend=Backend.GIT,
             performance=performance,
         )
         self.calls: list[Call] = []
@@ -577,9 +595,9 @@ class FakeGit(Git):
             f"FakeGit can't start a long-lived git {' '.join(map(os.fsdecode, args))}"
         )
 
-    def read_only(self, *, native: bool = False) -> ReadOnlyGit:
+    def read_only(self) -> ReadOnlyGit:
         """A ReadOnlyGit whose processes are the fake's, sharing what it was told of where
-        things are (see Git.read_only). The fake always uses its scripted responses."""
+        things are (see Git.read_only), and its backend, Backend.GIT."""
         return _FakeReadOnlyGit(self)
 
 
@@ -598,6 +616,7 @@ class _FakeReadOnlyGit(ReadOnlyGit):
             object_id_length=fake._object_id_length,
             process_groups=fake.process_groups,
             cache=fake.cache,
+            backend=fake.backend,
             performance=fake.performance,
         )
         self._share_settings(fake)

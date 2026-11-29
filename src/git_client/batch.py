@@ -11,6 +11,7 @@ from typing import Literal, overload
 from git_client.client import (
     CLIENT_TIMEOUT,
     DIR_QUESTIONS,
+    GIT_NEEDED,
     Git,
     LinesUnfit,
     ReadOnlyGit,
@@ -464,11 +465,12 @@ def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) ->
     repository has that object (not for a full id it lacks, nor for a submodule's commit).
     Raises CorruptObjectError if an object git reads for one is damaged, MissingObjectError if
     it's in a partial clone that couldn't fetch it (from a Git: a ReadOnlyGit's gives None),
-    and GitError for another failure (e.g. NotARepositoryError). A native-enabled reader may
-    answer a full SHA-1 id in-process.
+    and GitError for another failure (e.g. NotARepositoryError).
 
-    One `git cat-file --batch-check` for all the names the native reader didn't answer (none
-    for none), and one more for the names after each that git exits on rather than say it
+    Full SHA-1 ids (maybe with `^{<type>}`) are answered in-process (see the client's
+    `backend`), but in a repository libgit2 reads differently from git (e.g. with replace
+    refs, a partial clone, SHA-256): then, and for every other name, one `git cat-file
+    --batch-check` for all the names libgit2 didn't answer (none for none), and one more for the names after each that git exits on rather than say it
     names nothing (e.g. `@{u}` of a branch with no upstream). A FakeGit test responds to
     `["cat-file", "--batch-check"]` with an answer for a name of all zeros (`<zeros> missing`),
     which resolve sends first, then a line for each name."""
@@ -478,10 +480,11 @@ def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) ->
     for index, name in enumerate(names):
         if (line := batch_line(name)) is None:
             continue
-        if (local := local_object(git, name, args, timeout=timeout)) is not None:
-            found[index] = local.id
-        else:
+        local = local_object(git, name, args)
+        if local is GIT_NEEDED:
             asked.append((index, line))
+        else:
+            found[index] = None if local is None else local.id
     while asked:
         lines = _PROBE_LINE + b"".join(line for _, line in asked)
         result = read_process(git, *args, capture_output=True, input=lines, timeout=timeout)

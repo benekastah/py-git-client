@@ -104,6 +104,17 @@ class NotStartedError(NoAnswerError):
     _without_exit_status: ClassVar[str] = "not started"
 
 
+class NeedsGitError(RuntimeError):
+    """A read that libgit2 can't answer as git would, from a client whose backend is
+    `Backend.LIBGIT2`, which never falls back to git: `reason` says why (e.g. the repository
+    has replace refs, which libgit2 doesn't apply). The same read from a `Backend.SMART`
+    client runs git instead. Not a GitError: git wasn't run."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(f"libgit2 can't answer as git would: {reason}")
+        self.reason = reason
+
+
 class NotARepositoryError(GitError):
     """There's no repository at the client's directory (or above it), or no such directory."""
 

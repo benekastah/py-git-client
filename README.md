@@ -1424,21 +1424,40 @@ raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before eac
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
 environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name).
 
-#### Native object reads
+#### Backends: libgit2 or git
 
-Opt in with `ReadOnlyGit(directory, native=True)` or `git.read_only(native=True)`. `resolve` and
-`CatFile` can then use libgit2 for full SHA-1 object IDs, including typed peeling such as
-`<id>^{tree}`. The reader opens the repository afresh for each native read. Once a `CatFile`
-starts a subprocess, it uses that process until it closes or exits. For bulk lookups, a
-subprocess-backed `CatFile` reuses its repository setup across requests.
+A client's `backend` says what answers its reads. By default, `Backend.SMART`, libgit2 answers
+in-process wherever it answers as git does, and where it wouldn't (a case the library detects:
+replace refs, a shallow or partial clone, SHA-256, reftable, an environment libgit2 can't be
+given), git answers instead, one process for the call. Each read's docstring says what it
+costs. `Backend.GIT` runs git for every read, as a `FakeGit` does; `Backend.LIBGIT2` never
+falls back, raising `NeedsGitError` (saying why) where libgit2 can't answer as git would, so a
+tool sees every such place. A read with no libgit2 path yet runs git whatever the backend.
+Writes are git processes whatever it says.
 
-Named revisions, config, refs, repository paths, requests with a timeout, and repositories with
-shallow history or partial clone metadata use Git subprocesses. Git also handles replacement
-refs and explicit overrides to repository or config discovery. The reader falls back to Git if
-pygit2 can't answer a request. Native reads validate the configuration libgit2 needs to read an
-object. Use a subprocess-backed client when you need Git's diagnostics for invalid config
-values. `Git` uses subprocesses for every operation. `git_calls` sees fallback subprocesses and
-all operations that start Git.
+```python
+from git_client import Backend, NeedsGitError
+
+git = Git("path/to/repo")  # Backend.SMART
+head = resolve(git, "HEAD")[0]
+assert head is not None
+resolve(git, head)  # a full id: in-process
+strict = Git("path/to/repo", backend=Backend.LIBGIT2)
+try:
+    resolve(strict, head)
+except NeedsGitError as error:
+    print(error.reason)  # e.g. "the repository has replace refs, which libgit2 doesn't apply"
+```
+
+So far libgit2 answers full SHA-1 ids, maybe peeled (`<id>^{tree}`), in `resolve` and
+`CatFile`; other names are git's. Once a `CatFile` starts its process, that answers every
+request after it, until it closes or exits. Each in-process read opens the repository afresh,
+so it sees what git wrote before it. libgit2 reads only the process's environment, and
+`HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a client whose `env` sets a
+variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
+process whose `HOME` changed since, has git answer. A timeout bounds git processes only. A
+`Git` subclass that overrides `process` and `popen` doesn't see in-process reads, which start
+none; `git_calls` sees each git process, fallbacks included.
 
 ### Performance recording
 

@@ -323,6 +323,23 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   ("ours", "theirs" or "union") and `marker_size` say the same. No tool passes `options`
   (git-recommit's `GitClient.merge_file`, `git_recommit/git.py:181`, passes only `labels`), so
   none changes; one that did passes `style="diff3"` for `["--diff3"]`, and so on.
+- A client's reads go to libgit2 by default: `Git` and `ReadOnlyGit` take
+  `backend=Backend.SMART` (libgit2 in-process, with one git process where libgit2 would answer
+  differently), `Backend.GIT` (git alone, as before) or `Backend.LIBGIT2` (libgit2 alone,
+  raising `NeedsGitError` where it can't answer as git would). It replaces `native=`, which
+  `ReadOnlyGit` and `Git.read_only()` no longer take: `ReadOnlyGit(..., native=True)` becomes
+  `ReadOnlyGit(...)`, `git.read_only(native=True)` becomes `git.read_only()` (which now keeps
+  the client's backend), and a tool that wants every read to be a git process passes
+  `backend=Backend.GIT`. A `Git` reads in-process too now (only `ReadOnlyGit` did), so a `Git`
+  subclass that overrides `process` or `popen` to see or time every git (as git-stack's
+  does) no longer sees the reads libgit2 answers (so far, `resolve` and `CatFile` of full
+  SHA-1 ids); it passes `backend=Backend.GIT` to keep seeing them, or times them with a
+  `PerformanceRecorder`. In-process reads ignore timeouts, which bound git processes only
+  (`native=True` reads ran git where there was a timeout). A missing object named by a full id
+  is answered in-process (None, or `UnknownRevisionError` from `verify` and `read`, as git
+  gives). `FakeGit` uses `Backend.GIT`, so its responses still answer every read. The testing
+  plugin points libgit2's XDG and ProgramData config search at an empty directory, as it gives
+  git a config of its own.
 
 ### Added
 
@@ -762,10 +779,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (`git_stack/stack.py:3144`) with `push(git, remote, updates, atomic=True, ...,
   inherit_output=True)`, which also gives it each destination's report.
 
-- Opt-in native object reads through pygit2, with
-  `ReadOnlyGit(..., native=True)` or `Git.read_only(native=True)`. Full SHA-1
-  object IDs can be resolved and read in-process. `Git` uses subprocesses when
-  it needs to consult Git.
+- Reads through libgit2 (pygit2), in-process: `Backend` and `NeedsGitError` (see "What a
+  tool may need to change"). So far, full SHA-1 object ids are resolved and read in-process.
 - Pass `performance=PerformanceRecorder()` to a client to collect in-memory events
   with monotonic start and end times. Share a recorder across clients or threads.
   `read_only()` carries it forward, and `recorder.events` gives an immutable snapshot
