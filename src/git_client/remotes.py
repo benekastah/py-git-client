@@ -359,14 +359,26 @@ def remote_add(git: Git, name: str, url: str, *, timeout: Timeout = CLIENT_TIMEO
 
 
 def remote_set_head(
-    git: Git, remote: str, branch: str | None, *, timeout: Timeout = CLIENT_TIMEOUT
+    git: Git,
+    remote: str,
+    head: str | None,
+    *,
+    auto: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
-    """Point `refs/remotes/<remote>/HEAD` at the remote-tracking branch of `branch` (its
-    name at the remote, e.g. "main", whose tracking branch must exist), or, given None,
-    delete it, with one `git remote set-head` (`--delete`). Nothing is fetched or asked of the
-    remote. Raises GitError if git refuses: e.g. no such remote, or no such tracking branch."""
-    if branch is None:
+    """Point `refs/remotes/<remote>/HEAD` at the remote-tracking branch of `head` (its name at
+    the remote, e.g. "main", whose tracking branch must exist), or, given None, delete it
+    (`--delete`), with one `git remote set-head`; nothing is fetched or asked of the remote.
+    With `auto` (and None), point it where the remote's HEAD points, which git asks the
+    remote (`--auto`: over the network, for a remote that's a URL). Raises ValueError for a
+    `head` with `auto`, and GitError if git refuses: e.g. no such remote, or no such tracking
+    branch."""
+    if auto and head is not None:
+        raise ValueError("remote_set_head takes a head, or auto, not both")
+    if auto:
+        args = ("remote", "set-head", "--auto", "--", remote)
+    elif head is None:
         args = ("remote", "set-head", "--delete", "--", remote)
     else:
-        args = ("remote", "set-head", "--", remote, branch)
+        args = ("remote", "set-head", "--", remote, head)
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))

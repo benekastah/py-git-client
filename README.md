@@ -15,13 +15,13 @@ what git-stack, git-recommit and move-forward share for that:
   their upstreams, symbolic refs, HEAD and typed tracking fields (`for_each_ref`), patch ids for many
   walks and diffs (`patch_id`, one `git patch-id` for all), where git keeps many files in the
   git directory (`git_paths`), the git directory and the common one (`git_dir`,
-  `git_common_dir`), blobs as they are (`hash_blobs`), and ref updates in one transaction
+  `git_common_dir`), objects (`hash_object`), and ref updates in one transaction
   (`update_ref`; `ref_transaction` to prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
   (`ls_remote`), and the URLs git fetches each from and pushes it to (`remote`).
-- **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
-  through its filters (`hash_blob_at`), a three-way merge of contents (`merge_file`), and
-  branches created, renamed, deleted (many in one process) and given upstreams.
+- **Other writes and merges**, each one process: a three-way merge of contents
+  (`merge_file`), and branches created, renamed, deleted (many in one process) and given
+  upstreams (`branch`).
 - **Merges of many pairs of commits in one process** (`merge_tree`, git 2.39's `git
   merge-tree --stdin`; on git 2.38, one each), each with a merge base of its own if given
   (git 2.40), as for a cherry-pick: each merge's tree and conflicted paths, or why git
@@ -56,8 +56,7 @@ from git_client import (
     git_dir,
     git_paths,
     git_paths_and_head,
-    hash_blob_at,
-    hash_blobs,
+    hash_object,
     merge_file,
     resolve,
     toplevel,
@@ -153,10 +152,10 @@ own, common = git_dir(git), git_common_dir(git)
 top = toplevel(git)
 
 # Blobs: as they are (no filters or line-ending conversion), written, with one process...
-[raw] = hash_blobs(git, [b"one\r\n"])
+[raw] = hash_object(git, [b"one\r\n"], write=True)
 # ...or as `git add` would store one at a path (its clean filter, `text`, core.autocrlf), and
 # written only if asked.
-cleaned = hash_blob_at(git, "notes.txt", b"one\r\n", write=True)
+cleaned = hash_object(git, [b"one\r\n"], path="notes.txt", write=True)[0]
 # From a subdirectory, for a path as git reports it (from the top): paths_from_top=True.
 
 # A three-way merge of contents, writing nothing to the repository: the result, with conflict
@@ -589,14 +588,14 @@ from git_client import (
     RefUpdate,
     Signature,
     TreeEntry,
-    hash_blobs,
+    hash_object,
     resolve,
     update_ref,
 )
 from git_client import commit_tree, mktree
 
 git = Git("path/to/repo")
-[blob] = hash_blobs(git, [b"print('hello')\n"])
+[blob] = hash_object(git, [b"print('hello')\n"], write=True)
 # hash_object(git, contents, type="commit", literally=False, write=True, path=None): any
 # type of object, through a path's filters (from the top with paths_from_top=True), or as it
 # is (git hash-object)
@@ -685,7 +684,7 @@ from git_client import (
     Git,
     IndexEntry,
     clone,
-    hash_blobs,
+    hash_object,
     init,
     read_tree,
     remote_add,
@@ -698,12 +697,15 @@ from git_client import (
 git = Git("path/to/repo")
 init(git, "../made", initial_branch="main")  # from the client's directory; bare=True, ...
 clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
-tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", message=...)
+tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", annotate="Release 1.0")
 remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing fetched
+# Its HEAD: a branch's tracking branch, None to delete it, or auto=True (with None): as the
+# remote's HEAD says, asking it (over the network for a URL).
+remote_set_head(git, "origin", None, auto=True)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
 # A tree made in a temporary index, leaving the real one as it is:
 index = "../temporary-index"  # from the client's directory
-[blob] = hash_blobs(git, [b"print('hi')\n"])
+[blob] = hash_object(git, [b"print('hi')\n"], write=True)
 read_tree(git, "HEAD", index_file=index)  # None: an empty index
 update_index(git, [IndexEntry("100755", blob, "tool.py")], index_file=index)  # mode "0" removes
 tree = write_tree(git, index_file=index)
@@ -713,9 +715,10 @@ Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
 the others for many. Each takes names, paths and revisions after `--end-of-options` or `--`, so
 one that starts with `-` isn't read as an option. `remote_add` stores a relative path as given,
-which git reads from the top of the worktree. An annotated tag's message is stored as it is,
-ending with a newline. `clone` runs the post-checkout hook, as git does; the others run none
-but the reference-transaction hook, for ref changes.
+which git reads from the top of the worktree. An annotated tag's message (`annotate`) is
+cleaned up as `git tag` does by default, or as its `Message` says (see "Porcelain writes").
+`clone` runs the post-checkout hook, as git does; the others run none but the
+reference-transaction hook, for ref changes.
 
 ### Push results
 
@@ -1051,9 +1054,13 @@ git = Git("path/to/repo")
 # detach=True, and force=True (throw away changes in the way). CreateBranch's force=True
 # moves an existing branch (--force-create).
 switch(git, create=CreateBranch("topic", "main", track=False))
+# A Message gives its cleanup, as merge's message and tag's annotate take one: "verbatim"
+# keeps the comment line.
+commit(git, Message("Say why\n\n# kept\n", cleanup="verbatim"), allow_empty=True)
+commit(git, amend=Amend(no_edit=True), allow_empty=True)  # HEAD's message; True: a new one
 (Path("path/to/repo") / "README.md").write_text("# Changed\n", encoding="utf-8")
-commit(git, "Change the README", all=True)  # also amend, allow_empty, no_verify, cleanup;
-# a bytes message goes on stdin as it is; no_edit takes the message git prepared
+commit(git, "Change the README", all=True)  # also allow_empty, no_verify; a bytes message
+# goes on stdin as it is
 switch(git, "main", quiet=True)  # quiet: git prints nothing (switch, reset, merge, commit)
 try:
     cherry_pick(git, "topic", record_origin=True)  # -x; several commits; ff, allow_empty
@@ -1083,6 +1090,7 @@ except OperationInProgressError as error:
 abort(git, "rebase")
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
 restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
+restore(git, ["README.md"], side="ours")  # an unmerged path's side, "ours" or "theirs"
 ```
 
 Hooks run as they would from a shell (pre-commit, commit-msg, post-checkout, ...): only
@@ -1160,9 +1168,8 @@ Two ways to ask what a worktree is in the middle of. `repository_state` asks lib
 tool's process (no git starts), and gives one `RepositoryState`, with libgit2's names.
 `operations_in_progress` asks git, with one `git status` (in English, its long format), and
 gives the set of operations it says are in progress: it sees every state git records, at the
-cost of a `git status`. `no_operation_in_progress` raises `OperationInProgressError` for the
-first of those, in the order rebase, `git am`, cherry-pick, revert, merge (a rebase stopped at a
-merge it replays is a rebase); a bisect alone isn't one. Each takes a `ReadOnlyGit`:
+cost of a `git status` (a rebase stopped at a merge it replays is in a rebase and a merge;
+a bisect goes on during other operations). Each takes a `ReadOnlyGit`:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1171,10 +1178,6 @@ reader = ReadOnlyGit("path/to/repo")
 assert repository_state(reader) == RepositoryState.NONE
 # Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
 assert operations_in_progress(reader) == frozenset()
-try:
-    no_operation_in_progress(reader)  # None if none is in progress
-except OperationInProgressError as error:
-    error.operation  # e.g. "rebase"; str(error): "a rebase is in progress"
 ```
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
@@ -1293,7 +1296,7 @@ and `object_id_length()`, and the functions that take one: `resolve`, `for_each_
 `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
 `git_common_dir`, `toplevel`, `rev_list`, `reflog`, `diff_tree`,
 `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
-`operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
+`operations_in_progress` and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
 `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
 library doesn't try to tell from a command line whether git would write (that's git's to

@@ -3,6 +3,7 @@ bisect_start; format_patch and am; pack_refs, repack and verify_pack; and worktr
 against real git."""
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from conftest import ALLOW_FILE_PROTOCOL, rev
@@ -14,6 +15,7 @@ from git_client import (
     ConflictError,
     Git,
     GitError,
+    Message,
     PushUpdate,
     RepositoryState,
     Revisions,
@@ -21,13 +23,12 @@ from git_client import (
     add,
     am,
     bisect_start,
-    cherry_pick,
     clone,
     commit,
     for_each_ref,
     format_patch,
     git_paths,
-    hash_blobs,
+    hash_object,
     init,
     ls_files,
     merge,
@@ -115,7 +116,9 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
 
 
 def test_replace_and_replace_delete(repo: Git) -> None:
-    original, replacement, other = hash_blobs(repo, [b"original\n", b"replacement\n", b"o\n"])
+    original, replacement, other = hash_object(
+        repo, [b"original\n", b"replacement\n", b"o\n"], write=True
+    )
 
     replace(repo, original, replacement)
     replace(repo, other, replacement)
@@ -129,7 +132,9 @@ def test_replace_and_replace_delete(repo: Git) -> None:
 
 
 def test_replace_of_one_replaced_raises_unless_forced(repo: Git) -> None:
-    original, first, second = hash_blobs(repo, [b"original\n", b"first\n", b"second\n"])
+    original, first, second = hash_object(
+        repo, [b"original\n", b"first\n", b"second\n"], write=True
+    )
     replace(repo, original, first)
 
     with pytest.raises(GitError, match="already exists"):
@@ -419,7 +424,8 @@ def test_rebase_apply_uses_the_apply_backend(repo: Git) -> None:
 
 
 def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
-    commit(repo, "café\n\n# kept\n".encode(), allow_empty=True, cleanup="verbatim", quiet=True)
+    message = Message("café\n\n# kept\n".encode(), cleanup="verbatim")
+    commit(repo, message, allow_empty=True, quiet=True)
 
     with CatFile(repo) as cat_file:
         [head] = resolve(repo, "HEAD")
@@ -428,23 +434,26 @@ def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
         assert cat_file.read(head, "commit")[1].endswith("\n\ncafé\n\n# kept\n".encode())
 
 
-def test_commit_no_edit_takes_the_message_git_prepared(repo: Git) -> None:
+def test_merge_takes_a_message_with_its_cleanup(repo: Git) -> None:
     switch(repo, create="topic", quiet=True)
-    _write(repo, "a", "topic\n")
-    commit(repo, "from topic", all=True, quiet=True)
+    commit(repo, "on topic", allow_empty=True, quiet=True)
     switch(repo, "main", quiet=True)
-    _write(repo, "a", "main\n")
-    commit(repo, "main", all=True, quiet=True)
-    with pytest.raises(ConflictError):
-        cherry_pick(repo, "topic")
-    _write(repo, "a", "resolved\n")
 
-    commit(repo, all=True, no_edit=True, quiet=True)
+    merge(repo, "topic", ff="no", message=Message("m\n# kept", cleanup="verbatim"), quiet=True)
 
-    assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "from topic"
+    assert rev_list(repo, Revisions("HEAD"), max_count=1, messages=True)[0].message == "m\n# kept"
 
 
-def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
+def test_merge_takes_no_bytes_message(repo: Git) -> None:
+    # git merge reads no message from stdin (--file=- is a file named "-").
+    with pytest.raises(ValueError, match="bytes"):
+        merge(repo, "main", message=Message(b"m"))
+
+
+@pytest.mark.parametrize(("side", "content"), [("ours", b"main\n"), ("theirs", b"topic\n")])
+def test_restore_takes_a_side_of_a_conflict(
+    repo: Git, side: Literal["ours", "theirs"], content: bytes
+) -> None:
     switch(repo, create="topic", quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
@@ -454,9 +463,9 @@ def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
     with pytest.raises(ConflictError):
         merge(repo, "topic")
 
-    restore(repo, ["a"], ours=True)
+    restore(repo, ["a"], side=side)
 
-    assert (Path(repo.directory) / "a").read_bytes() == b"main\n"
+    assert (Path(repo.directory) / "a").read_bytes() == content
 
 
 def test_restore_staged_alone_leaves_the_worktree(repo: Git) -> None:
@@ -500,9 +509,9 @@ def test_restore_refuses_neither_the_index_nor_the_worktree(repo: Git) -> None:
         restore(repo, ["a"], worktree=False)
 
 
-def test_restore_refuses_ours_and_theirs(repo: Git) -> None:
+def test_restore_refuses_another_side(repo: Git) -> None:
     with pytest.raises(ValueError, match="ours or theirs"):
-        restore(repo, ["a"], ours=True, theirs=True)
+        restore(repo, ["a"], side="base")  # pyright: ignore[reportArgumentType]
 
 
 def test_pull_merges_the_remotes_branch(repo: Git, tmp_path: Path) -> None:

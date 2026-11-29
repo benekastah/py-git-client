@@ -16,7 +16,6 @@ from git_client import (
     WrongTypeError,
     commit_tree,
     encode,
-    hash_blobs,
     hash_object,
     ls_tree,
     mktree,
@@ -30,7 +29,7 @@ MISSING = "1" * 40
 
 
 def blob(git: Git, content: bytes) -> str:
-    [found] = hash_blobs(git, [content])
+    [found] = hash_object(git, [content], write=True)
     return found
 
 

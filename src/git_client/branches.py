@@ -70,7 +70,8 @@ def track_options(track: bool | Literal["inherit"] | None) -> list[str]:
 @dataclass(frozen=True)
 class DeleteBranches:
     """`branch(delete=...)`'s branches: `names`, a name or names (a str is one name, not its
-    characters); with `force`, even those not merged into their upstream or HEAD (`-D`)."""
+    characters; `names` is then always a tuple); with `force`, even those not merged into their
+    upstream or HEAD (`-D`)."""
 
     names: str | Sequence[str]
     force: bool = False

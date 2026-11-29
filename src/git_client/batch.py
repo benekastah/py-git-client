@@ -11,7 +11,6 @@ from typing import Literal, overload
 from git_client.client import (
     CLIENT_TIMEOUT,
     DIR_QUESTIONS,
-    Arg,
     Git,
     LinesUnfit,
     ReadOnlyGit,
@@ -854,49 +853,6 @@ def _diff_patches(
             commit = decode(lines[i]) if isinstance(specs[i].diff, str) else "0" * length
             patches[i] = f"commit {commit}\n".encode() + patch
     return patches
-
-
-def hash_blobs(git: Git, contents: Sequence[bytes]) -> list[str]:
-    """Write each of contents to the object database as a blob, as it is (no filters or
-    line-ending conversion), with one `git hash-object`, and return their ids in order. For
-    content as `git add` would store it at a path, through that path's filters, see
-    hash_blob_at."""
-    if not contents:
-        return []
-    import tempfile  # here: at the top, it slows every tool's start
-
-    with tempfile.TemporaryDirectory() as scratch:
-        paths: list[str] = []
-        for i, content in enumerate(contents):
-            paths.append(os.path.join(scratch, str(i)))
-            with open(paths[-1], "wb") as f:
-                f.write(content)
-        listed = b"".join(os.fsencode(path) + b"\n" for path in paths)
-        return decode(
-            git.run_bytes("hash-object", "-w", "--no-filters", "--stdin-paths", input=listed)
-        ).split()
-
-
-def hash_blob_at(
-    git: Git, path: Arg, content: bytes, *, write: bool = False, paths_from_top: bool = False
-) -> str:
-    """The id of content as `git add` would store it at `path`, whether or not a file is
-    there: through the filters that path's attributes and the config give it, e.g. a clean
-    filter (such as git-lfs's), or line-ending conversion (`text`, `eol`, core.autocrlf),
-    unlike hash_blobs, which stores content as it is. With `write`, the blob is written to the
-    object database too. One `git hash-object --path`, which runs the filter's program, if
-    any. Raises GitError if git fails (e.g. a required filter does).
-
-    `path` is relative to `git.directory`, and takes no pathspec magic (e.g. ":(top)"). With
-    `paths_from_top`, it is instead a path from the top of the worktree, as git reports one
-    (e.g. `git diff --name-only`), for a client in a subdirectory: hash_blob_at goes up to the
-    top using `git.cdup()`, then down to the path, taking it as it is."""
-    if paths_from_top:
-        path = os.path.join(encode(git.cdup()), os.fsencode(path))
-    output = git.run_bytes(
-        "hash-object", *(["-w"] if write else []), "--path", path, "--stdin", input=content
-    )
-    return decode(output).strip()
 
 
 def merge_file(

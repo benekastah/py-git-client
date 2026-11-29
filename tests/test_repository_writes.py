@@ -5,7 +5,6 @@ read_tree, write_tree), against real git."""
 from pathlib import Path
 
 import pytest
-from conftest import rev
 
 from git_client import (
     CatFile,
@@ -14,6 +13,7 @@ from git_client import (
     Git,
     GitError,
     IndexEntry,
+    Message,
     RefUpdate,
     add,
     clone,
@@ -21,7 +21,7 @@ from git_client import (
     fetch,
     for_each_ref,
     git_dir,
-    hash_blobs,
+    hash_object,
     init,
     ls_tree,
     merge,
@@ -39,7 +39,7 @@ from git_client import (
     update_ref,
     write_tree,
 )
-from git_client.testing import GitCall
+from git_client.testing import FakeGit, GitCall
 
 ZERO = "0" * 40
 
@@ -119,7 +119,7 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     head = resolve(repo, "HEAD")[0]
 
     tag(repo, "light")
-    tag(repo, "annotated", "main", message="Release")
+    tag(repo, "annotated", "main", annotate="Release\n# a comment, which git strips")
 
     found = for_each_ref(repo, "refs/tags/")
     assert found["refs/tags/light"].object == head
@@ -132,16 +132,15 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     assert resolve(repo, "annotated^{commit}") == [head]
 
 
-@pytest.mark.parametrize(
-    "message", ["Ends\n", "Subject\n\nBody\nmore\n", "# not a comment\nkept\n\n\n  spaced  "]
-)
-def test_create_tag_stores_its_message_as_it_is(repo: Git, message: str) -> None:
-    tag(repo, "v1", message=message)
+def test_tag_takes_a_message_with_its_cleanup(repo: Git) -> None:
+    tag(repo, "verbatim", annotate=Message("Release\n# kept", cleanup="verbatim"))
+    tag(repo, "bytes", annotate=Message(b"caf\xc3\xa9\n"))
 
+    verbatim, as_bytes = resolve(repo, "refs/tags/verbatim", "refs/tags/bytes")
+    assert verbatim is not None and as_bytes is not None
     with CatFile(repo) as cat_file:
-        _, content = cat_file.read(rev(repo, "refs/tags/v1"))
-    expected = message if message.endswith("\n") else message + "\n"
-    assert content.split(b"\n\n", 1)[1] == expected.encode()
+        assert cat_file.read(verbatim, "tag")[1].endswith(b"\n\nRelease\n# kept")
+        assert cat_file.read(as_bytes, "tag")[1].endswith("\n\ncafé\n".encode())
 
 
 def test_create_tag_takes_a_name_and_target_that_look_like_options(repo: Git) -> None:
@@ -184,6 +183,17 @@ def test_add_remote_and_set_its_head(repo: Git, tmp_path: Path) -> None:
     remote_set_head(repo, "origin", None)
 
     assert for_each_ref(repo, "refs/remotes/origin/HEAD") == {}
+
+    remote_set_head(repo, "origin", None, auto=True)  # as the remote's HEAD says
+
+    head = for_each_ref(repo, "refs/remotes/origin/HEAD")["refs/remotes/origin/HEAD"]
+    assert head.symref == "refs/remotes/origin/main"
+
+
+def test_remote_set_head_takes_a_head_or_auto(git_calls: list[GitCall]) -> None:
+    with pytest.raises(ValueError, match="auto"):
+        remote_set_head(FakeGit(), "origin", "main", auto=True)
+    assert git_calls == []
 
 
 def test_remote_names_that_look_like_options(repo: Git) -> None:
@@ -270,7 +280,7 @@ def test_move_of_a_missing_file_raises(repo: Git) -> None:
 def test_update_index_sets_and_removes_entries_in_one_process(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    [blob] = hash_blobs(repo, [b"new\n"])
+    [blob] = hash_object(repo, [b"new\n"], write=True)
     git_calls.clear()
 
     update_index(
@@ -299,7 +309,7 @@ def test_update_index_refuses_a_path_git_cant_take(repo: Git) -> None:
 
 def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:
     index = tmp_path / "index"
-    [blob] = hash_blobs(repo, [b"b\n"])
+    [blob] = hash_object(repo, [b"b\n"], write=True)
 
     read_tree(repo, "HEAD", index_file=index)
     update_index(repo, [IndexEntry("100644", blob, "b")], index_file=index)
@@ -321,7 +331,7 @@ def test_read_tree_takes_a_tree_that_looks_like_an_option(repo: Git) -> None:
 def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) -> None:
     init(Git(tmp_path), "repo", object_format="sha256")
     made = Git(tmp_path / "repo")
-    [blob] = hash_blobs(made, [b"a\n"])
+    [blob] = hash_object(made, [b"a\n"], write=True)
     update_index(made, [IndexEntry("100644", blob, "a"), IndexEntry("100644", blob, "b")])
 
     update_index(made, [IndexEntry("0", "0" * 64, "a")])

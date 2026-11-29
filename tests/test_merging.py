@@ -22,7 +22,7 @@ from git_client import (
     commit_tree,
     decode,
     for_each_ref,
-    hash_blobs,
+    hash_object,
     merge_tree,
     read_tree,
     update_index,
@@ -47,7 +47,7 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
     index = Path(git.directory) / ".git" / "scratch-index"
     read_tree(git, parent, index_file=index)
     contents = [content for content in changes.values() if content is not None]
-    blobs = iter(hash_blobs(git, contents))
+    blobs = iter(hash_object(git, contents, write=True))
     entries = [
         IndexEntry("0", "0" * 40, decode(path))
         if content is None

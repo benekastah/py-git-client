@@ -33,8 +33,7 @@ from git_client import (
     commit_tree,
     encode,
     for_each_ref,
-    hash_blob_at,
-    hash_blobs,
+    hash_object,
     init,
     replace,
     tag,
@@ -371,7 +370,7 @@ def test_a_read_interrupted_before_its_content_leaves_none_for_the_next(
 ) -> None:
     # Content whose first line reads as an object's header: the answer to the next request,
     # if it were left in the pipe.
-    blob = hash_blobs(repo, [encode(f"{'1' * 40} commit 1\n")])[0]
+    blob = hash_object(repo, [encode(f"{'1' * 40} commit 1\n")], write=True)[0]
 
     def interrupted(line: bytes) -> tuple[str, str, int] | None:
         """object_header, interrupted at the header of blob's content (by Ctrl-C, say)."""
@@ -566,7 +565,7 @@ def test_reading_a_large_object_holds_it_once(
     repo: Git, monkeypatch: pytest.MonkeyPatch, reading: str
 ) -> None:
     size = 8 * 1024 * 1024
-    [blob] = hash_blobs(repo, [b"x" * size])
+    [blob] = hash_object(repo, [b"x" * size], write=True)
     read = cat_file_module.Output.read
     read_ahead: list[int] = []
 
@@ -595,7 +594,7 @@ def test_closing_output_whose_thread_waits_for_room_lets_git_exit(
     repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read_with_a_thread(monkeypatch)
-    [blob] = hash_blobs(repo, [b"x" * (8 * 1024 * 1024)])
+    [blob] = hash_object(repo, [b"x" * (8 * 1024 * 1024)], write=True)
     process = repo.popen("cat-file", "--batch")
     assert process.stdin is not None and process.stdout is not None
     try:
@@ -646,7 +645,9 @@ def test_reading_an_object_that_isnt_there_fails(repo: Git) -> None:
 def test_a_corrupt_object_isnt_taken_for_a_missing_one(damaged_repo: Git) -> None:
     commit = for_each_ref(damaged_repo, "refs/heads/main")["refs/heads/main"].object  # not read
     top = Path(damaged_repo.directory)
-    blob = hash_blob_at(damaged_repo, "a", (top / "a").read_bytes())  # HEAD:a would read the commit
+    blob = hash_object(damaged_repo, [(top / "a").read_bytes()], path="a")[
+        0
+    ]  # HEAD:a would read the commit
 
     with CatFile(damaged_repo) as cat_file:
         # cat-file exits on it, at a new process's first request.
@@ -699,7 +700,7 @@ def test_a_name_with_a_nul_names_nothing(repo: Git) -> None:
 def test_works_in_a_sha256_repository(tmp_path: Path) -> None:
     git = Git(tmp_path / "repo")
     init(Git(tmp_path), str(tmp_path / "repo"), object_format="sha256")
-    blob = hash_blobs(git, [encode("content\n")])[0]
+    blob = hash_object(git, [encode("content\n")], write=True)[0]
 
     with CatFile(git) as cat_file:
         assert len(blob) == 64

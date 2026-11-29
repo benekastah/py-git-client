@@ -58,6 +58,35 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   diffs, ...)` becomes `diff_tree(git, diffs, output="numstat", ...)`; and `patches(git,
   diffs, context=, binary=, ...)` becomes `diff_tree(git, diffs, output=Patch(context=,
   binary=), ...)`.
+- A message and its cleanup are one group, `Message(text, cleanup=None)`, which `commit`'s
+  `message`, `merge`'s `message` and `tag`'s `annotate` take (a str being a message with
+  git's cleanup): `commit(git, m, cleanup="verbatim")` becomes `commit(git, Message(m,
+  cleanup="verbatim"))`, and `commit` no longer takes `cleanup`. `tag(git, name, target,
+  message=m)` becomes `tag(git, name, target, annotate=m)`, which git now cleans up as it
+  does by default ("strip": comment lines and surrounding blank lines dropped), where it kept
+  the message as it was: `annotate=Message(m, cleanup="verbatim")` keeps it, but adds no
+  final newline. `merge` takes a `Message` too, but not a bytes one (ValueError), as `git
+  merge` reads no message on stdin.
+- `commit`'s `amend` is True or an `Amend`: `commit(git, amend=True)` without a message,
+  which kept HEAD's, becomes `commit(git, amend=Amend(no_edit=True))`; `amend=True` (or
+  `Amend()`) now needs a message. `commit` no longer takes `no_edit`: `commit(git,
+  no_edit=True)`, which took the message a stopped cherry-pick or revert prepared, becomes
+  `continue_(git, "cherry-pick")` (or `"revert"`), the same only for a single or last pick:
+  `continue_` goes on with the picks after it too, where `commit` made the one commit. A tool
+  that wants that one alone commits with a message of its own.
+- `remote_set_head`'s `branch` is `head`, and it takes `auto=True` (with `head` None), which
+  points the remote's HEAD where the remote says (`git remote set-head --auto`, asking the
+  remote). A tool that passed `branch=` by name passes `head=`.
+- `restore`'s `ours=True` and `theirs=True` are `side="ours"` and `side="theirs"`, one
+  option, as git takes one side or the other.
+- `hash_blobs` and `hash_blob_at` are gone, as they only ran `git hash-object`, which
+  `hash_object` runs: `hash_blobs(git, contents)` becomes `hash_object(git, contents,
+  write=True)`, and `hash_blob_at(git, path, content, write=, paths_from_top=)` becomes
+  `hash_object(git, [content], path=path, write=, paths_from_top=)[0]`.
+- `no_operation_in_progress` is gone: a tool checks `operations_in_progress(git)` (the same
+  one `git status`), e.g. `if found := operations_in_progress(git) - {"bisect"}:`, and
+  says or raises what it wants. `OperationInProgressError` no longer takes `operation=`: it
+  reads the operation from git's message only.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

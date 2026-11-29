@@ -1,9 +1,8 @@
-"""repository_state (libgit2's), operations_in_progress (git status's) and
-no_operation_in_progress, against real git: each stopped state in a linked worktree of its
-own, of one repository built once, read by both."""
+"""repository_state (libgit2's) and operations_in_progress (git status's), against real git:
+each stopped state in a linked worktree of its own, of one repository built once, read by
+both."""
 
 import os
-import pickle
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -17,7 +16,6 @@ from git_client import (
     GitError,
     InProgress,
     NotARepositoryError,
-    OperationInProgressError,
     ReadOnlyGit,
     RepositoryState,
     Revisions,
@@ -28,7 +26,6 @@ from git_client import (
     format_patch,
     init,
     merge,
-    no_operation_in_progress,
     operations_in_progress,
     rebase,
     repository_state,
@@ -89,7 +86,7 @@ def make_stopped(directory: Path) -> None:
     committed = worktree("picks-committed")
     _fails(committed, "cherry-pick", "b", "c~1")
     write(committed, "a", "resolved\n")
-    commit(committed, all=True, no_edit=True, quiet=True)
+    commit(committed, "b", all=True, quiet=True)
     blocked = worktree("picks-blocked")
     write(blocked, "c", "untracked\n")
     _fails(blocked, "cherry-pick", "c~1", "c")
@@ -195,45 +192,13 @@ def test_libgit2_and_git_status_agree_but_for_the_sequencer_alone(
             assert SAYS[state] in operations, worktree
 
 
-@pytest.mark.parametrize(
-    ("worktree", "operation"),
-    [
-        ("merging", "merge"),
-        ("picks-blocked", "cherry-pick"),
-        ("reverts-blocked", "revert"),
-        ("executing", "rebase"),
-        ("merging-in-rebase", "rebase"),
-        ("applying", "am"),
-        ("bisecting-merge", "merge"),
-    ],
-)
-def test_no_operation_in_progress_names_the_first(
-    stopped: Callable[[str], ReadOnlyGit], worktree: str, operation: str
-) -> None:
-    with pytest.raises(OperationInProgressError) as raised:
-        no_operation_in_progress(stopped(worktree))
-    assert raised.value.operation == operation
-    article = "an" if operation == "am" else "a"
-    assert str(raised.value) == f"{article} {operation} is in progress"
-    copied = pickle.loads(pickle.dumps(raised.value))  # as from a worker process
-    assert (copied.operation, str(copied)) == (operation, str(raised.value))
-
-
-@pytest.mark.parametrize("worktree", ["repo", "bisecting", "pick-blocked", "squashing"])
-def test_no_operation_in_progress_returns_without_one(
-    stopped: Callable[[str], ReadOnlyGit], worktree: str
-) -> None:
-    no_operation_in_progress(stopped(worktree))
-
-
 def test_git_status_is_one_process_and_libgit2_none(
     stopped: Callable[[str], ReadOnlyGit], git_calls: list[GitCall]
 ) -> None:
     git = stopped("picks-blocked")
     assert repository_state(git) == State.NONE
     assert git_calls == []
-    with pytest.raises(OperationInProgressError):
-        no_operation_in_progress(git)
+    assert operations_in_progress(git) == {"cherry-pick"}
     assert [call[:2] for call in git_calls] == [["-c", "status.displayCommentPrefix=false"]]
 
 
@@ -259,8 +224,6 @@ def test_a_bare_repository(tmp_path: Path) -> None:
     with pytest.raises(GitError, match="must be run in a work tree") as raised:
         operations_in_progress(git)
     assert raised.value.returncode == 128
-    with pytest.raises(GitError, match="must be run in a work tree"):
-        no_operation_in_progress(git)
 
 
 def test_outside_a_repository(outside_any_repository: Path) -> None:
@@ -269,8 +232,6 @@ def test_outside_a_repository(outside_any_repository: Path) -> None:
         repository_state(git)
     with pytest.raises(NotARepositoryError):
         operations_in_progress(git)
-    with pytest.raises(NotARepositoryError):
-        no_operation_in_progress(git)
 
 
 @pytest.mark.parametrize("name", ["a", "missing"])

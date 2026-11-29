@@ -21,7 +21,7 @@ from git_client import (
     commit_tree,
     decode,
     diff_tree,
-    hash_blobs,
+    hash_object,
     ls_tree,
     mktree,
     tag,
@@ -44,10 +44,11 @@ def make_diffs(git: Git) -> None:
     a file, and adds a binary file, `*`, a path with a newline, one that isn't UTF-8, `:x`,
     `dir/f` and a submodule, `sub` (its message "add dir"); `m`, a merge of p1 and p0 with
     p1's tree; and `ann`, an annotated tag of p1."""
-    a0, a1, keep, kept, run, binary, other, link, gitl, fd, dx, target = hash_blobs(
+    a0, a1, keep, kept, run, binary, other, link, gitl, fd, dx, target = hash_object(
         git,
         [b"a\n", b"x\ny\nz\n", KEEP, KEEP.replace(b"9", b"nine"), b"r\n",
          b"\0\1", b"o\n", b"l\n", b"g\n", b"fd\n", b"dx\n", b"target"],
+        write=True,
     )  # fmt: skip
 
     def tree(*entries: tuple[str, str, bytes]) -> str:
@@ -97,7 +98,7 @@ def make_diffs(git: Git) -> None:
     m = commit(t1, p1, p0)
     for name, id in (("p0", p0), ("p1", p1), ("m", m)):
         tag(git, name, id)
-    tag(git, "ann", p1, message="x")
+    tag(git, "ann", p1, annotate="x")
 
 
 @pytest.fixture
@@ -333,7 +334,9 @@ def test_diff_tree_patch_answers_each_diff_in_order(diffs: Git) -> None:
 
 def test_diff_tree_patch_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     # A blank line of context, and one that would start a file's part if it started a line.
-    old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
+    old, new = hash_object(
+        diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"], write=True
+    )
     trees = mktree(diffs, [[TreeEntry("100644", "blob", blob, "café")] for blob in (old, new)])
     diffs.write_configs(
         # " " before a blank line: none
