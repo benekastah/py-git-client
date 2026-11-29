@@ -390,12 +390,24 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   would, in-process where libgit2 can tell as git would, else from one `git status`. A tool
   that asked `"rebase" in operations_in_progress(git)` for one operation can ask
   `rebase_in_progress(git)`, usually without a process.
-- `CatFile` answers any name in the syntax libgit2 reads as git does in-process (until its
-  process starts), not only full ids; `ls_tree` without paths, `config_list` and untyped
-  `config_get` are in-process too. With `Backend.LIBGIT2`, `CatFile` raises `NeedsGitError`
-  for other syntax, a name git would warn of (an ambiguous one), `ls_tree` for paths, and
-  `config_get` for a type. A tool whose `diff_tree`-style reads were counted by process (a
-  CatFile resolved their names) sees one process fewer.
+- `CatFile` answers in-process (until its process starts) any name in the syntax `rev_parse`
+  sends to libgit2 (see its entry), not only full ids,
+  but a name git would warn of (one that expands to several refs) stays git's, so
+  `ObjectInfo.warnings` stay git's. `ls_tree` without paths, `config_list` and `config_get`
+  without a type are in-process too. With `Backend.LIBGIT2`, `NeedsGitError` comes from
+  `CatFile` for other syntax and a name git would warn of; from `ls_tree` for paths, and for
+  a name that names nothing or names a blob (git says which); and from `config_list` and
+  `config_get` for an include, `extensions.worktreeConfig`, a type, config in the
+  environment (`GIT_CONFIG_COUNT`), or a system-wide config git reads from another file than
+  libgit2 does (e.g. Homebrew's git, which reads `$(prefix)/etc/gitconfig`; libgit2 reads
+  `/etc/gitconfig`). To tell, the first config read in a process (per git program) runs
+  `git var GIT_CONFIG_SYSTEM` (before git 2.42, `git config --system --show-origin --list`),
+  whatever the backend but `Backend.GIT`. A tool or test that counts git processes
+  (`git_calls`, a `PerformanceRecorder`) sees fewer: `diff_tree` takes no `cat-file` for
+  names libgit2 resolves, and `config_list` and `config_get` take
+  none after that first `git var`. Of the tools, only git-recommit's `CatFile(weak=True)`
+  reads any of these (git-stack reads its config file itself), and it answers names in-process
+  now too; none needs to change.
 
 ### Added
 

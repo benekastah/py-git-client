@@ -171,7 +171,9 @@ class CatFile:
         """What `name` (e.g. "HEAD", "main^{tree}", an object id) names, as `git rev-parse
         --verify` would find it, with what git warned of it, or None if it names nothing (or
         is ambiguous). Raises MissingObjectError for an object a partial clone couldn't fetch
-        (from a Git: a ReadOnlyGit's gives None)."""
+        (from a Git: a ReadOnlyGit's gives None). A name git would warn of (e.g. one that's
+        a branch's and a tag's) is git's to answer, with its warning, where `rev_parse` gives
+        its id in-process, as git picks it, without the warning."""
         line = batch_line(name)
         if line is None:
             return None

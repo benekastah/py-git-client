@@ -416,6 +416,7 @@ def test_diff_tree_raw_refuses_one_diff_for_many() -> None:
 
 def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]) -> None:
     entries = ls_tree(diffs.read_only(), "p1")
+    assert not git_calls  # libgit2's
 
     top = [
         "*", ":x", "a", "bin", "caf\udce9", "df", "dir", "fd", "gitl", "kept", "link",
@@ -427,8 +428,28 @@ def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]
     assert (by_path["run"].mode, by_path["run"].type) == ("100755", "blob")
     assert (by_path["dir"].mode, by_path["dir"].type) == ("040000", "tree")
     assert (by_path["sub"].mode, by_path["sub"].type) == ("160000", "commit")
-    assert not git_calls  # libgit2's
     assert entries == ls_tree(Git(diffs.directory, backend=Backend.GIT), "p1")
+
+
+def test_legacy_modes_are_listed_as_git_lists_them(repo: Git, git_calls: list[GitCall]) -> None:
+    # Modes git once wrote (and fsck still takes), which git reads as 100644 and 100755.
+    [blob] = hash_object(repo, [b"x\n"], write=True)
+    raw = bytes.fromhex(blob)
+    [inner] = hash_object(repo, [b"100664 f\0" + raw], type="tree", literally=True, write=True)
+    [tree] = hash_object(
+        repo,
+        [b"100600 g\0" + raw + b"100777 h\0" + raw + b"40000 i\0" + bytes.fromhex(inner)],
+        type="tree",
+        literally=True,
+        write=True,
+    )
+    by_git = Git(repo.directory, backend=Backend.GIT)
+    expected = [ls_tree(by_git, tree), ls_tree(by_git, tree, recursive=True)]
+    assert [entry.mode for entry in expected[1]] == ["100644", "100755", "100644"]
+    git_calls.clear()
+    strict = Git(repo.directory, backend=Backend.LIBGIT2)
+    assert [ls_tree(strict, tree), ls_tree(strict, tree, recursive=True)] == expected
+    assert not git_calls
 
 
 def test_tree_entries_from_libgit2_are_gits(diffs: Git, git_calls: list[GitCall]) -> None:
@@ -436,6 +457,8 @@ def test_tree_entries_from_libgit2_are_gits(diffs: Git, git_calls: list[GitCall]
     strict = Git(diffs.directory, backend=Backend.LIBGIT2)
     for tree in ("p1", "p1^{tree}", "p1:dir"):
         expected = ls_tree(by_git, tree, recursive=True)
+        if tree == "p1":  # a submodule, and paths that aren't UTF-8 or have a newline
+            assert {"sub", "gitl", "caf\udce9", "new\nline"} <= {entry.path for entry in expected}
         git_calls.clear()
         assert ls_tree(strict, tree, recursive=True) == expected
         assert not git_calls

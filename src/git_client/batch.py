@@ -97,6 +97,57 @@ _MOST_CONFLICTS = 127
 _END_MARKER_DIFF = "diff --git a/end b/end\n--- a/end\n+++ b/end\n@@ -0,0 +1 @@\n+end\n"
 
 
+# Where each git (by its program) reads the system-wide config, as it said once in this
+# process (see _git_system_config).
+_system_configs: dict[str, str | None] = {}
+
+# What git before 2.42 (which has no `git var GIT_CONFIG_SYSTEM`) says of a missing file.
+_UNREADABLE_CONFIG = re.compile(r"^fatal: unable to read config file '(.*)': ", re.MULTILINE)
+
+
+def _git_system_config(git: ReadOnlyGit) -> str | None:
+    """The file git reads the system-wide config from, asked of git once per process for each
+    program: `git var GIT_CONFIG_SYSTEM`, or before git 2.42, where `git config --system
+    --show-origin` says it is; None where git can't tell (an empty file, on old git)."""
+    if git.program in _system_configs:
+        return _system_configs[git.program]
+    result = read_process(git, "var", "GIT_CONFIG_SYSTEM", capture_output=True)
+    found: str | None = None
+    if result.returncode == 0:
+        found = os.fsdecode(result.stdout.rstrip(b"\n"))
+    else:
+        args = ("config", "--system", "--show-origin", "--list", "-z")
+        result = read_process(git, *args, capture_output=True)
+        if result.returncode == 0 and result.stdout.startswith(b"file:"):
+            found = os.fsdecode(result.stdout[5:].split(b"\0", 1)[0])
+        elif match := _UNREADABLE_CONFIG.search(decode(result.stderr)):
+            found = match[1]
+    _system_configs[git.program] = found
+    return found
+
+
+def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
+    """native.config_list's entries, but Unanswerable where libgit2 would read the system-wide
+    config from another file than git does (e.g. a git installed under another prefix, as
+    Homebrew's and Nix's are, which reads $(prefix)/etc/gitconfig, where libgit2 reads
+    /etc/gitconfig), which takes a git process the first time in a process (see
+    _git_system_config). Under GIT_CONFIG_NOSYSTEM or GIT_CONFIG_SYSTEM, both read alike."""
+    if not {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"} & set(os.environ):
+        named = _git_system_config(git)
+        gits = named if named is not None and os.path.isfile(named) else None
+        libgit2s = next(
+            (path for path in native.system_config_files() if os.path.isfile(path)), None
+        )
+        if (gits, libgit2s) != (None, None) and (
+            gits is None or libgit2s is None or not os.path.samefile(gits, libgit2s)
+        ):
+            raise native.Unanswerable(
+                f"git reads the system-wide config from {gits or 'no file'}, libgit2 from"
+                f" {libgit2s or 'none'}"
+            )
+    return native.config_list(git.directory, libgit2_env(git))
+
+
 @record_read("git")
 def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     """Every config entry git sees for the repository (system, global, local, worktree and
@@ -115,9 +166,7 @@ def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     take every condition git does), sets extensions.worktreeConfig, or can't be read (git
     says what's wrong), or in a repository libgit2 reads unlike git."""
     entries: dict[str, list[str | None]] = {}
-    found = libgit2_read(
-        git, ("config", "--list"), lambda: native.config_list(git.directory, git.env)
-    )
+    found = libgit2_read(git, ("config", "--list"), lambda: _libgit2_config(git))
     if found is not GIT_NEEDED:
         for key, value in found:
             entries.setdefault(decode(key), []).append(None if value is None else decode(value))
@@ -193,7 +242,7 @@ def config_get(
         if type is not None:
             raise native.Unanswerable(f"git reads values as {type} its own way")
         values: dict[str, ConfigValue | None] = dict.fromkeys(keys)
-        for key, value in native.config_list(git.directory, git.env):
+        for key, value in _libgit2_config(git):
             if (name := decode(key)) in values:
                 values[name] = "" if value is None else decode(value)
         return values

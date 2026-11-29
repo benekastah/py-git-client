@@ -288,6 +288,11 @@ _BAD_PATH = re.compile(r"^\.{1,2}/|^/|//|/$|(?:^|/)\.{1,2}(?:/|$)")
 def _revision(name: str) -> str:
     """`name` as libgit2 is to read it (see _REVISION). Raises Unanswerable where only git
     answers it as git does."""
+    return _parse(name)[0]
+
+
+def _parse(name: str) -> tuple[str, re.Match[str]]:
+    """_revision's answer, and `name`'s _REVISION match."""
     match = _REVISION.fullmatch(name)
     why = f"libgit2 doesn't read {name!r} as git does"
     if match is None:
@@ -306,7 +311,7 @@ def _revision(name: str) -> str:
         raise Unanswerable(why)
     if path is not None and _BAD_PATH.search(path):
         raise Unanswerable(why)
-    return "HEAD" + name[1:] if base == "@" else name
+    return ("HEAD" + name[1:] if base == "@" else name), match
 
 
 _UPSTREAM = ("@{u}", "@{upstream}")
@@ -482,6 +487,7 @@ def operation_state(directory: str, env: Mapping[str, str | bytes]) -> tuple[str
     return repository.state().name, os.path.isdir(os.path.join(repository.path, "sequencer"))
 
 
+@_answers
 def read_object_info(
     directory: str, env: Mapping[str, str | bytes], name: str
 ) -> NativeObject | None:
@@ -493,10 +499,8 @@ def read_object_info(
     Unanswerable for the rest, and where rev_parse_names does."""
     if is_full_sha1_name(name):
         return read_local_objects(directory, env, [name], contents=False)[0]
-    revision = _revision(name)
-    match = _REVISION.fullmatch(revision)
-    assert match is not None
-    base = match["base"]
+    revision, match = _parse(name)
+    base = "HEAD" if match["base"] == "@" else match["base"]
     if base is not None and re.fullmatch(r"[0-9a-fA-F]{4,}", base):
         raise Unanswerable(f"git warns of {base!r} where a ref has that name")
     repository = open_repository(directory, env)
@@ -504,6 +508,7 @@ def read_object_info(
     pygit2 = _pygit2()
     if base is not None and len(_candidates(repository, base)) > 1:
         raise Unanswerable(f"git warns that {base!r} is ambiguous")
+    _refuse_unlike_upstream(repository, revision)
     try:
         found = repository.revparse_single(revision)
         kind, size = repository.odb.read_header(found.id)
@@ -516,19 +521,7 @@ def read_object_info(
     return NativeObject(str(found.id), kind.name.lower(), size, b"")
 
 
-def _candidates(repository: pygit2.Repository, name: str) -> list[str]:
-    """The refs `name` expands to (see _DWIM)."""
-    pygit2 = _pygit2()
-    found: list[str] = []
-    for rule in _DWIM:
-        try:
-            if repository.references.get(rule.format(name)) is not None:
-                found.append(rule.format(name))
-        except pygit2.GitError, ValueError:
-            pass  # no ref's name
-    return found
-
-
+@_answers
 def ls_tree(
     directory: str, env: Mapping[str, str | bytes], tree: str, *, recursive: bool
 ) -> list[tuple[str, str, str, bytes]]:
@@ -537,7 +530,11 @@ def ls_tree(
     (`-r`, no directories). Tree order is the order of the paths' bytes, as in an index, which
     a tree read into an empty in-memory index lists recursively (libgit2's own walk, not
     ours). Raises Unanswerable where rev_parse_names does, and where `tree` names nothing or
-    a blob (git says so)."""
+    a blob (git says so), or names a tree whose entry for a file has a mode git reads as
+    another (a legacy 100664: git gives the canonical 100644, as libgit2's tree entries do,
+    but its index keeps the mode as written) that libgit2 can't look up again."""
+    if "\0" in tree:  # no process takes it, for git to say so
+        raise Unanswerable(f"{tree!r} has a NUL")
     revision = _revision(tree)
     repository = open_repository(directory, env)
     _refuse_replace_refs(repository)
@@ -554,14 +551,32 @@ def ls_tree(
     index = pygit2.Index()
     index.read_tree(found)
     files: list[tuple[str, str, str, bytes]] = []
+    modes = pygit2.enums.FileMode
+    canonical = {modes.BLOB, modes.BLOB_EXECUTABLE, modes.LINK, modes.COMMIT}
     for position in range(len(index)):
         entry: pygit2.IndexEntry = index[position]
-        kind = "commit" if entry.mode == pygit2.enums.FileMode.COMMIT else "blob"
+        mode = entry.mode
+        if mode not in canonical:  # the tree entry's mode, which libgit2 reads as git does
+            try:
+                mode = found[os.fspath(entry.path)].filemode
+            except (KeyError, ValueError, UnicodeError) as error:
+                raise Unanswerable(f"libgit2 can't read {entry.path!r}'s mode: {error}") from error
+        kind = "commit" if mode == modes.COMMIT else "blob"
         # libgit2's bytes, as pygit2 decoded them.
-        files.append((f"{entry.mode:06o}", kind, str(entry.id), os.fsencode(entry.path)))
+        files.append((f"{mode:06o}", kind, str(entry.id), os.fsencode(entry.path)))
     return files
 
 
+def system_config_files() -> list[str]:
+    """Where libgit2 looks for the system-wide config file: `gitconfig` in each directory of
+    its search path, in order (sysdir.c, as it started: /etc off Windows), of which it reads
+    the first there is."""
+    pygit2 = _pygit2()
+    directories = pygit2.settings.search_path[pygit2.enums.ConfigLevel.SYSTEM]
+    return [os.path.join(found, "gitconfig") for found in directories.split(os.pathsep) if found]
+
+
+@_answers
 def config_list(directory: str, env: Mapping[str, str | bytes]) -> list[tuple[bytes, bytes | None]]:
     """Every config entry (key, value; None for a key with no value) git reads for the
     repository, in the order it reads them: libgit2 reads the same files, lowest level first

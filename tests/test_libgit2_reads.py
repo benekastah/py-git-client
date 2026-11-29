@@ -2,8 +2,11 @@
 answers them, and the cases git answers instead (Backend.SMART) or that raise
 (Backend.LIBGIT2)."""
 
+import os
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import pygit2
 import pytest
 from conftest import rev
 
@@ -16,6 +19,7 @@ from git_client import (
     NeedsGitError,
     RefUpdate,
     UnknownRevisionError,
+    batch,
     config_get,
     config_list,
     update_ref,
@@ -82,19 +86,21 @@ def test_a_typed_config_value_is_gits(configured: Git, git_calls: list[GitCall])
 
 
 def test_cat_file_answers_names_in_process(repo: Git, git_calls: list[GitCall]) -> None:
-    names = ("HEAD", "main", "HEAD:a", "HEAD^{tree}", "no-such", "HEAD:no-such")
+    names = ("HEAD", "main", "heads/main", "HEAD:a", "HEAD^{tree}", "no-such", "HEAD:no-such")
     with CatFile(Git(repo.directory, backend=Backend.GIT)) as objects:
         expected = [objects.info(name) for name in names]
     git_calls.clear()
     with CatFile(Git(repo.directory, backend=Backend.LIBGIT2)) as objects:
         assert [objects.info(name) for name in names] == expected
-        assert objects.verify("main") == rev(repo, "HEAD")
-        with pytest.raises(UnknownRevisionError, match="bad revision 'no-such'"):
-            objects.verify("no-such")
+        assert objects.verify("heads/main") == rev(repo, "HEAD")
+        with pytest.raises(UnknownRevisionError, match="bad revision 'heads/no-such'"):
+            objects.verify("heads/no-such")
     assert not git_calls
 
 
-@pytest.mark.parametrize("name", ["@{push}", "main@{1}", ":a", "HEAD^{/first}"])
+@pytest.mark.parametrize(
+    "name", ["@{push}", "main@{1}", ":a", "HEAD^{/first}", "refs/heads/main@{u}"]
+)
 def test_cat_file_leaves_syntax_libgit2_reads_unlike_git_to_git(
     repo: Git, git_calls: list[GitCall], name: str
 ) -> None:
@@ -102,7 +108,7 @@ def test_cat_file_leaves_syntax_libgit2_reads_unlike_git_to_git(
         expected = objects.info(name)
     with (
         CatFile(Git(repo.directory, backend=Backend.LIBGIT2)) as objects,
-        pytest.raises(NeedsGitError, match="doesn't read"),
+        pytest.raises(NeedsGitError, match="doesn't read|for a branch's name"),
     ):
         objects.info(name)
     git_calls.clear()
@@ -112,12 +118,106 @@ def test_cat_file_leaves_syntax_libgit2_reads_unlike_git_to_git(
 
 
 def test_cat_file_leaves_a_name_git_warns_of_to_git(repo: Git) -> None:
-    update_ref(repo, [RefUpdate("refs/tags/main", "HEAD")])  # "main" is ambiguous
+    update_ref(repo, [RefUpdate("refs/tags/a/b", "HEAD"), RefUpdate("refs/heads/a/b", "HEAD")])
     with CatFile(repo) as objects:
-        found = objects.info("main")
+        found = objects.info("a/b")  # ambiguous
     assert found is not None and found.warnings  # git's warning
     with (
         CatFile(Git(repo.directory, backend=Backend.LIBGIT2)) as objects,
         pytest.raises(NeedsGitError, match="ambiguous"),
     ):
-        objects.info("main")
+        objects.info("a/b")
+
+
+def test_worktree_config_is_gits(configured: Git, git_calls: list[GitCall]) -> None:
+    configured.write_configs(ConfigSet("extensions.worktreeConfig", "true"))
+    with pytest.raises(NeedsGitError, match="worktreeconfig"):
+        config_list(Git(configured.directory, backend=Backend.LIBGIT2))
+    git_calls.clear()
+    assert config_list(configured) == config_list(Git(configured.directory, backend=Backend.GIT))
+    assert len(git_calls) == 2
+
+
+def test_config_in_the_environment_is_gits(
+    configured: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    for name, value in (("COUNT", "1"), ("KEY_0", "test.fromenv"), ("VALUE_0", "yes")):
+        monkeypatch.setenv(f"GIT_CONFIG_{name}", value)
+    with pytest.raises(NeedsGitError, match="GIT_CONFIG_COUNT"):
+        config_list(Git(configured.directory, backend=Backend.LIBGIT2))
+    git_calls.clear()
+    assert config_get(configured, "test.fromenv") == {"test.fromenv": "yes"}
+    assert len(git_calls) == 1
+
+
+def test_config_escapes_and_continuations_are_read_as_git_reads_them(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    with (Path(repo.directory) / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(
+            '[test]\n\tquoted = "a \\"b\\" ; c" ; a comment\n\ttab = x\\ty\\n'
+            "\n\tcontinued = one \\\n  two\n\tspaced =   inner  space   \n"
+            '[test "Sub \\"x\\""]\n\tkey = v\n'
+        )
+    expected = config_list(Git(repo.directory, backend=Backend.GIT))
+    assert expected["test.quoted"] == ['a "b" ; c'] and expected["test.continued"] == ["one   two"]
+    git_calls.clear()
+    assert config_list(Git(repo.directory, backend=Backend.LIBGIT2)) == expected
+    assert not git_calls
+
+
+@pytest.fixture
+def system_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[Git, Path | None], None]]:
+    """Sets where libgit2 reads the system-wide config (a directory with a gitconfig of one
+    entry, test.system) and where git says it reads it (the path given; it's not asked), with
+    GIT_CONFIG_NOSYSTEM unset."""
+    (tmp_path / "system").mkdir()
+    (tmp_path / "system" / "gitconfig").write_text("[test]\n\tsystem = 1\n", encoding="utf-8")
+    level = pygit2.enums.ConfigLevel.SYSTEM
+    searched = pygit2.settings.search_path[level]
+    pygit2.settings.search_path[level] = os.fspath(tmp_path / "system")
+    monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
+
+    known = batch._system_configs  # pyright: ignore[reportPrivateUsage]
+
+    def gits(git: Git, path: Path | None) -> None:
+        monkeypatch.setitem(known, git.program, None if path is None else os.fspath(path))
+
+    try:
+        yield gits
+    finally:
+        pygit2.settings.search_path[level] = searched
+
+
+def test_system_config_git_reads_elsewhere_is_gits(
+    repo: Git, tmp_path: Path, system_config: Callable[[Git, Path | None], None]
+) -> None:
+    strict = Git(repo.directory, backend=Backend.LIBGIT2)
+    (tmp_path / "prefix").mkdir()
+    (tmp_path / "prefix" / "gitconfig").write_text("", encoding="utf-8")
+    system_config(strict, tmp_path / "prefix" / "gitconfig")
+    with pytest.raises(NeedsGitError, match="system-wide config"):
+        config_list(strict)
+    system_config(strict, tmp_path / "missing" / "gitconfig")
+    with pytest.raises(NeedsGitError, match="system-wide config from no file"):
+        config_list(strict)
+    system_config(strict, tmp_path / "system" / "gitconfig")
+    assert config_list(strict)["test.system"] == ["1"]
+
+
+def test_where_git_reads_the_system_config_is_asked_once(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    monkeypatch.setattr(batch, "_system_configs", {})
+    monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.fspath(Path(repo.directory) / "nowhere"))
+    config_list(repo)
+    assert not git_calls  # GIT_CONFIG_SYSTEM: both read it
+    monkeypatch.delenv("GIT_CONFIG_SYSTEM")
+    found = batch._git_system_config(repo)  # pyright: ignore[reportPrivateUsage]
+    assert found is not None and found.endswith("gitconfig")
+    git_calls.clear()
+    assert batch._git_system_config(repo) == found  # pyright: ignore[reportPrivateUsage]
+    assert not git_calls

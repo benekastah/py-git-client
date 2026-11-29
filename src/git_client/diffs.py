@@ -15,6 +15,7 @@ from git_client.client import (
     Timeout,
     decode,
     encode,
+    libgit2_env,
     libgit2_read,
     read_output,
     read_process,
@@ -484,7 +485,7 @@ def ls_tree(
         return [
             TreeEntry(mode, cast(Literal["blob", "tree", "commit"], type), id, decode(path))
             for mode, type, id, path in native.ls_tree(
-                git.directory, git.env, tree, recursive=recursive
+                git.directory, libgit2_env(git), tree, recursive=recursive
             )
         ]
 
