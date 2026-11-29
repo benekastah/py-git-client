@@ -5,18 +5,19 @@ from conftest import config_value
 
 from git_client import (
     ConfigSet,
+    CreateBranch,
+    DeleteBranches,
     Git,
     GitError,
+    MoveBranch,
     RefUpdate,
+    SetUpstream,
+    branch,
     check_ref_format,
     commit_tree,
     config_get,
-    create_branch,
-    delete_branches,
     remote_add,
-    rename_branch,
     resolve,
-    set_upstream,
     switch,
     update_ref,
 )
@@ -31,10 +32,10 @@ def make_branches(git: Git) -> None:
     it, and `previous`, checked out before main (so `@{-1}` names it); a remote, `origin`
     (never fetched), with `topic`, at main's commit."""
     ahead = commit_tree(git, "main^{tree}", ["main"], "ahead\n")
-    create_branch(git, "merged")
+    branch(git, create="merged")
     git.write_configs(ConfigSet("branch.merged.note", "kept until deleted"))
-    create_branch(git, "ahead", ahead)
-    switch(git, "previous", quiet=True, create=True)
+    branch(git, create=CreateBranch("ahead", ahead))
+    switch(git, create="previous", quiet=True)
     switch(git, "main", quiet=True)
     remote_add(git, "origin", "../nowhere")
     update_ref(git, [RefUpdate("refs/remotes/origin/topic", "main")])
@@ -56,12 +57,12 @@ def upstream(git: Git, branch: str) -> list[str]:
     return [values[key] or "" for key in keys]
 
 
-def test_delete_branches_deletes_all_with_one_process(
+def test_branch_delete_deletes_all_with_one_process(
     branches: Git, git_calls: list[GitCall]
 ) -> None:
     merged, ahead = tip(branches, "merged"), tip(branches, "ahead")
 
-    result = delete_branches(branches, ["ahead", "merged"], force=True)
+    result = branch(branches, delete=DeleteBranches(["ahead", "merged"], force=True))
 
     assert result.deleted == {"ahead": ahead, "merged": merged}  # full ids, each its own
     assert result.returncode == 0
@@ -72,10 +73,10 @@ def test_delete_branches_deletes_all_with_one_process(
     assert config_get(branches, "branch.merged.note")["branch.merged.note"] is None
 
 
-def test_delete_branches_deletes_what_git_can_and_says_why_not(branches: Git) -> None:
+def test_branch_delete_deletes_what_git_can_and_says_why_not(branches: Git) -> None:
     merged = tip(branches, "merged")
 
-    result = delete_branches(branches, ["missing", "ahead", "merged"])
+    result = branch(branches, delete=["missing", "ahead", "merged"])
 
     assert result.deleted == {"merged": merged}
     assert result.returncode == 1
@@ -84,64 +85,64 @@ def test_delete_branches_deletes_what_git_can_and_says_why_not(branches: Git) ->
     assert tip(branches, "ahead") is not None
 
 
-def test_delete_branches_reads_names_as_names(branches: Git) -> None:
+def test_branch_delete_reads_names_as_names(branches: Git) -> None:
     # Read as an option, "-D" would force ahead's deletion.
-    result = delete_branches(branches, ["ahead", "-D"])
+    result = branch(branches, delete=["ahead", "-D"])
 
     assert result.deleted == {}
     assert result.returncode == 1
     assert tip(branches, "ahead") is not None
 
 
-def test_delete_branches_of_none_starts_nothing(repo: Git, git_calls: list[GitCall]) -> None:
-    assert delete_branches(repo, []).deleted == {}
+def test_branch_delete_of_none_starts_nothing(repo: Git, git_calls: list[GitCall]) -> None:
+    assert branch(repo, delete=[]).deleted == {}
     assert git_calls == []
 
 
-def test_delete_branches_refuses_a_name_with_a_line_ending(repo: Git) -> None:
+def test_branch_delete_refuses_a_name_with_a_line_ending(repo: Git) -> None:
     with pytest.raises(ValueError, match="line ending"):
-        delete_branches(repo, ["a\nDeleted branch main (was 1)."])
+        branch(repo, delete=["a\nDeleted branch main (was 1)."])
 
 
-def test_delete_branches_raises_on_a_fatal_error() -> None:
+def test_branch_delete_raises_on_a_fatal_error() -> None:
     git = FakeGit()
     git.respond(
         ["-c", "core.abbrev=no", "branch"], stderr="fatal: not a git repository\n", returncode=128
     )
     with pytest.raises(GitError, match="not a git repository"):
-        delete_branches(git, ["a"])
+        branch(git, delete=["a"])
 
 
 @pytest.mark.parametrize("line", ["Deleted branch a.", "Deleted branch a (was 1)", "a"])
-def test_delete_branches_raises_on_output_git_doesnt_print(line: str) -> None:
+def test_branch_delete_raises_on_output_git_doesnt_print(line: str) -> None:
     git = FakeGit()
     git.respond(["-c", "core.abbrev=no", "branch"], stdout=line + "\n")
     with pytest.raises(GitError, match="printed"):
-        delete_branches(git, ["a"])
+        branch(git, delete=["a"])
 
 
-def test_create_branch_at_a_start_point_or_head(branches: Git, git_calls: list[GitCall]) -> None:
-    create_branch(branches, "new", "ahead")
-    create_branch(branches, "here")
+def test_branch_create_at_a_start_point_or_head(branches: Git, git_calls: list[GitCall]) -> None:
+    branch(branches, create=CreateBranch("new", "ahead"))
+    branch(branches, create="here")
 
     assert tip(branches, "new") == tip(branches, "ahead")
     assert tip(branches, "here") == tip(branches, "main")
     assert [call[:2] for call in git_calls if call[0] != "cat-file"] == [["branch", "--quiet"]] * 2
 
 
-def test_create_branch_refuses_an_existing_branch_unless_forced(branches: Git) -> None:
+def test_branch_create_refuses_an_existing_branch_unless_forced(branches: Git) -> None:
     with pytest.raises(GitError, match="already exists"):
-        create_branch(branches, "merged", "ahead")
-    create_branch(branches, "merged", "ahead", force=True)
+        branch(branches, create=CreateBranch("merged", "ahead"))
+    branch(branches, create=CreateBranch("merged", "ahead", force=True))
     assert tip(branches, "merged") == tip(branches, "ahead")
 
 
-def test_create_branch_tracks_as_asked(branches: Git) -> None:
+def test_branch_create_tracks_as_asked(branches: Git) -> None:
     branches.write_configs(ConfigSet("branch.autoSetupMerge", "always"))
-    create_branch(branches, "tracking", "origin/topic", track=True)
-    create_branch(branches, "inheriting", "tracking", track="inherit")
-    create_branch(branches, "untracked", "origin/topic", track=False)
-    create_branch(branches, "by-config", "origin/topic")
+    branch(branches, create=CreateBranch("tracking", "origin/topic", track=True))
+    branch(branches, create=CreateBranch("inheriting", "tracking", track="inherit"))
+    branch(branches, create=CreateBranch("untracked", "origin/topic", track=False))
+    branch(branches, create=CreateBranch("by-config", "origin/topic"))
 
     assert upstream(branches, "tracking") == ["origin", "refs/heads/topic"]
     assert upstream(branches, "inheriting") == ["origin", "refs/heads/topic"]
@@ -149,43 +150,43 @@ def test_create_branch_tracks_as_asked(branches: Git) -> None:
     assert upstream(branches, "by-config") == ["origin", "refs/heads/topic"]
 
 
-def test_create_branch_reads_names_as_names(branches: Git) -> None:
+def test_branch_create_reads_names_as_names(branches: Git) -> None:
     with pytest.raises(GitError, match="'--force' is not a valid branch name"):
-        create_branch(branches, "--force", "main")
+        branch(branches, create=CreateBranch("--force", "main"))
 
 
-def test_rename_branch_moves_its_config(branches: Git) -> None:
+def test_branch_move_moves_its_config(branches: Git) -> None:
     merged = tip(branches, "merged")
-    rename_branch(branches, "merged", "renamed")
+    branch(branches, move=MoveBranch("merged", "renamed"))
 
     assert tip(branches, "renamed") == merged and tip(branches, "merged") is None
     assert config_value(branches, "branch.renamed.note") == "kept until deleted"
 
 
-def test_rename_branch_refuses_an_existing_name_unless_forced(branches: Git) -> None:
+def test_branch_move_refuses_an_existing_name_unless_forced(branches: Git) -> None:
     ahead = tip(branches, "ahead")
     with pytest.raises(GitError, match="already exists"):
-        rename_branch(branches, "ahead", "merged")
-    rename_branch(branches, "ahead", "merged", force=True)
+        branch(branches, move=MoveBranch("ahead", "merged"))
+    branch(branches, move=MoveBranch("ahead", "merged", force=True))
     assert tip(branches, "merged") == ahead and tip(branches, "ahead") is None
 
 
-def test_rename_branch_and_set_upstream_read_names_as_names(branches: Git) -> None:
+def test_branch_move_and_set_upstream_read_names_as_names(branches: Git) -> None:
     # A ref no branch command would make, which read as an option is an unknown one.
     update_ref(branches, [RefUpdate("refs/heads/-x", "main")])
 
-    set_upstream(branches, "-x", "origin/topic")
+    branch(branches, set_upstream=SetUpstream("-x", "origin/topic"))
     assert upstream(branches, "-x") == ["origin", "refs/heads/topic"]
-    set_upstream(branches, "-x", None)
+    branch(branches, set_upstream=SetUpstream("-x", None))
     assert upstream(branches, "-x") == ["", ""]
-    rename_branch(branches, "-x", "renamed")
+    branch(branches, move=MoveBranch("-x", "renamed"))
     assert tip(branches, "renamed") == tip(branches, "main") and tip(branches, "-x") is None
 
 
-def test_set_upstream_and_unset_it(branches: Git, git_calls: list[GitCall]) -> None:
-    set_upstream(branches, "merged", "origin/topic")
+def test_branch_set_upstream_and_unset_it(branches: Git, git_calls: list[GitCall]) -> None:
+    branch(branches, set_upstream=SetUpstream("merged", "origin/topic"))
     assert upstream(branches, "merged") == ["origin", "refs/heads/topic"]
-    set_upstream(branches, "merged", None)
+    branch(branches, set_upstream=SetUpstream("merged", None))
     assert upstream(branches, "merged") == ["", ""]
     assert [call[:2] for call in git_calls if call[0] == "branch"] == [
         ["branch", "--quiet"],
@@ -193,27 +194,41 @@ def test_set_upstream_and_unset_it(branches: Git, git_calls: list[GitCall]) -> N
     ]
 
 
-def test_set_upstream_raises_as_git_refuses(branches: Git) -> None:
+def test_branch_set_upstream_raises_as_git_refuses(branches: Git) -> None:
     with pytest.raises(GitError, match="has no upstream"):
-        set_upstream(branches, "ahead", None)
+        branch(branches, set_upstream=SetUpstream("ahead", None))
     with pytest.raises(GitError, match="'missing' does not exist"):
-        set_upstream(branches, "missing", "origin/topic")
+        branch(branches, set_upstream=SetUpstream("missing", "origin/topic"))
 
 
 @pytest.mark.parametrize("name", ["good", "a/b", "@"])
-def test_valid_branch_name(branches: Git, name: str, git_calls: list[GitCall]) -> None:
+def test_check_ref_format(branches: Git, name: str, git_calls: list[GitCall]) -> None:
     assert check_ref_format(branches.read_only(), name)
     assert [call[:2] for call in git_calls] == [["check-ref-format", "--branch"]]
 
 
 # "@{-1}" names a branch (previous), but isn't one's name.
 @pytest.mark.parametrize("name", ["a..b", "HEAD", "-x", "", "a b", "x/", "@{-1}", "@{u}"])
-def test_invalid_branch_name(branches: Git, name: str) -> None:
+def test_check_ref_format_no(branches: Git, name: str) -> None:
     assert not check_ref_format(branches, name)
 
 
-def test_valid_branch_name_raises_when_git_fails_otherwise() -> None:
+def test_check_ref_format_raises_when_git_fails_otherwise() -> None:
     git = FakeGit()
     git.respond(["check-ref-format"], stderr="usage: git check-ref-format\n", returncode=129)
     with pytest.raises(GitError, match="usage"):
         check_ref_format(git, "a")
+
+
+def test_branch_takes_exactly_one_mode(branches: Git, git_calls: list[GitCall]) -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        branch(branches, create="x", delete="y")  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="exactly one"):
+        branch(branches)  # pyright: ignore[reportCallIssue]
+    assert git_calls == []
+
+
+def test_branch_delete_takes_one_name_too(branches: Git) -> None:
+    branch(branches, create="gone")
+
+    assert set(branch(branches, delete="gone").deleted) == {"gone"}

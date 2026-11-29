@@ -7,6 +7,7 @@ from typing import IO
 import pytest
 
 from git_client import (
+    CreateBranch,
     EnvValue,
     Git,
     GitError,
@@ -14,8 +15,8 @@ from git_client import (
     NotARepositoryError,
     NotStartedError,
     RefUpdate,
+    branch,
     commit_tree,
-    create_branch,
     ref_transaction,
     reflog,
     resolve,
@@ -33,8 +34,8 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
-    create_branch(git, "a")
-    create_branch(git, "b", commit_tree(git, "main^{tree}", ["main"], "b\n"))
+    branch(git, create="a")
+    branch(git, create=CreateBranch("b", commit_tree(git, "main^{tree}", ["main"], "b\n")))
     symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
 
 

@@ -10,6 +10,7 @@ from conftest import pushed, rev
 from git_client import (
     Arg,
     ConfigSet,
+    CreateBranch,
     FetchRef,
     FetchRefspec,
     FetchResult,
@@ -20,9 +21,9 @@ from git_client import (
     RefUpdate,
     RemoteRefs,
     RemoteUrls,
+    branch,
     commit,
     commit_tree,
-    create_branch,
     fetch,
     for_each_ref,
     init,
@@ -64,8 +65,8 @@ def make_remote(git: Git) -> None:
     updates += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
     pushed(git, "origin", updates)
     fetch(git, ["origin"], write_fetch_head=False)
-    create_branch(git, "local", first)
-    create_branch(git, "local-forced", first)
+    branch(git, create=CreateBranch("local", first))
+    branch(git, create=CreateBranch("local-forced", first))
     changes = {"heads/moved": ids["next"], "heads/forced": ids["loose"], "heads/gone": None,
                "heads/new": ids["next"], "tags/late": ids["other"]}  # fmt: skip
     origin = Git(Path(git.directory).parent / "origin.git")

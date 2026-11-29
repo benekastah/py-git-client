@@ -1,10 +1,11 @@
-"""Writes to branches, each one `git branch` (`delete_branches` one for all it's given), and
-whether a name is a branch's, as `git check-ref-format --branch` says."""
+"""`branch`, one `git branch` in one of its modes (deleting many branches in one), the
+symbolic refs `symbolic_ref` makes, and whether a name is a branch's, as `git
+check-ref-format --branch` says."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, overload
 
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -29,7 +30,7 @@ _SOME_NOT_DELETED = 1
 
 @dataclass(frozen=True)
 class DeletedBranches:
-    """What `delete_branches` did: `deleted`, each branch git deleted, by its name as git
+    """What `branch(delete=...)` did: `deleted`, each branch git deleted, by its name as git
     printed it, and what it pointed at (a full object id; for a symbolic ref, the ref it
     pointed to; "broken" for a ref git couldn't read); `returncode`, git's exit status, 1 if
     it didn't delete them all; and `stderr`, what git said: why it didn't delete each branch
@@ -40,31 +41,145 @@ class DeletedBranches:
     stderr: str
 
 
-def delete_branches(
-    git: Git, names: Iterable[str], *, force: bool = False, timeout: Timeout = CLIENT_TIMEOUT
-) -> DeletedBranches:
-    """Delete the branches named, with their config (`branch.<name>.*`) and reflogs, with one
-    `git branch --delete` (`-D` with `force`: even those not merged into their upstream or
-    HEAD), which deletes each it can and says why not of the others: a branch that doesn't
-    exist, isn't merged, or is checked out in a worktree. The others are deleted in one
-    transaction, so if git fails to delete them (e.g. a ref is locked, or a name is given
-    twice), it deletes none of them. A name that git expands (`@{-1}`, the branch checked out
-    before) is deleted under the name it expands to.
+@dataclass(frozen=True)
+class CreateBranch:
+    """`branch(create=...)`, `switch(create=...)` and `worktree_add(create=...)`'s branch:
+    `name`, at `start_point` (any revision; HEAD if None). With `force`, an existing branch of
+    that name is moved there (git refuses to move the branch checked out in a worktree);
+    without, git refuses. `track`: whether the new branch's upstream is `start_point` (True,
+    `--track`: a remote-tracking or local branch), none (False, `--no-track`),
+    `start_point`'s own upstream ("inherit"), or as git's config `branch.autoSetupMerge`
+    says (None)."""
 
-    No names: nothing to do, and no process. Raises ValueError for a name with a line ending
-    (git couldn't print it plainly), and GitError if git deletes nothing for a reason not of
-    one branch (exit status other than 0 or 1, e.g. not a repository). A `FakeGit` test
-    responds to `["-c", "core.abbrev=no", "branch", "--delete"]` (`-D` with `force`) with a
-    line `Deleted branch <name> (was <id>).` for each branch deleted."""
-    names = list(names)
+    name: str
+    start_point: str | None = None
+    force: bool = False
+    track: bool | Literal["inherit"] | None = None
+
+    def track_options(self) -> list[str]:
+        """The command line's switches for `track`."""
+        if self.track is None:
+            return []
+        if self.track == "inherit":
+            return ["--track=inherit"]
+        return ["--track" if self.track else "--no-track"]
+
+
+@dataclass(frozen=True)
+class DeleteBranches:
+    """`branch(delete=...)`'s branches, by name; with `force`, even those not merged into
+    their upstream or HEAD (`-D`)."""
+
+    names: Sequence[str]
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class MoveBranch:
+    """`branch(move=...)`'s rename of the branch `old` to `new`; with `force`, a branch named
+    `new` is replaced (`-M`)."""
+
+    old: str
+    new: str
+    force: bool = False
+
+
+@dataclass(frozen=True)
+class SetUpstream:
+    """`branch(set_upstream=...)`: the branch `branch`'s upstream becomes `upstream` (a
+    remote-tracking or local branch), or none, given None."""
+
+    branch: str
+    upstream: str | None
+
+
+@overload
+def branch(git: Git, *, create: str | CreateBranch, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
+@overload
+def branch(
+    git: Git, *, delete: str | Sequence[str] | DeleteBranches, timeout: Timeout = CLIENT_TIMEOUT
+) -> DeletedBranches: ...
+@overload
+def branch(git: Git, *, move: MoveBranch, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
+@overload
+def branch(git: Git, *, set_upstream: SetUpstream, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
+def branch(
+    git: Git,
+    *,
+    create: str | CreateBranch | None = None,
+    delete: str | Sequence[str] | DeleteBranches | None = None,
+    move: MoveBranch | None = None,
+    set_upstream: SetUpstream | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> DeletedBranches | None:
+    """One `git branch`, in one of its modes, given exactly one (else ValueError):
+
+    - `create`: create the branch (a name, or a `CreateBranch`). Raises GitError if git
+      refuses, e.g. for a name git doesn't take as a branch's (see `check_ref_format`).
+    - `delete`: delete the branches (a name, names, or a `DeleteBranches`), with their config
+      (`branch.<name>.*`) and reflogs, with `git branch --delete`, which deletes each it can
+      and says why not of the others: a branch that doesn't exist, isn't merged, or is
+      checked out in a worktree. The others are deleted in one transaction, so if git fails
+      to delete them (e.g. a ref is locked, or a name is given twice), it deletes none of
+      them. A name that git expands (`@{-1}`, the branch checked out before) is deleted under
+      the name it expands to. Returns what it deleted (`DeletedBranches`); no names: no
+      process. Raises ValueError for a name with a line ending (git couldn't print it
+      plainly), and GitError if git deletes nothing for a reason not of one branch (exit
+      status other than 0 or 1, e.g. not a repository). A `FakeGit` test responds to `["-c",
+      "core.abbrev=no", "branch", "--delete"]` (`-D` with `force`) with a line `Deleted
+      branch <name> (was <id>).` for each branch deleted.
+    - `move`: rename a branch (`MoveBranch`), with its config and reflog (`--move`; in a
+      worktree it's checked out in, it stays checked out). Raises GitError if git refuses.
+    - `set_upstream`: set a branch's upstream (`SetUpstream`), which git writes as
+      `branch.<branch>.remote` and `.merge` (`--set-upstream-to`), or remove it
+      (`--unset-upstream`). Raises GitError if git refuses: e.g. a branch that doesn't exist,
+      or, to remove, one with no upstream."""
+    given = [mode for mode in (create, delete, move, set_upstream) if mode is not None]
+    if len(given) != 1:
+        raise ValueError("branch takes exactly one of create, delete, move and set_upstream")
+    if create is not None:
+        new = CreateBranch(create) if isinstance(create, str) else create
+        args = [
+            "branch",
+            "--quiet",
+            *(["--force"] if new.force else []),
+            *new.track_options(),
+            "--end-of-options",
+            new.name,
+            *([] if new.start_point is None else [new.start_point]),
+        ]
+    elif delete is not None:
+        return _delete(git, delete, timeout)
+    elif move is not None:
+        args = ["branch", "-M" if move.force else "--move", "--end-of-options", move.old, move.new]
+    else:
+        assert set_upstream is not None
+        if set_upstream.upstream is None:
+            to = ["--unset-upstream"]
+        else:
+            to = ["--quiet", f"--set-upstream-to={set_upstream.upstream}"]
+        args = ["branch", *to, "--end-of-options", set_upstream.branch]
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    return None
+
+
+def _delete(
+    git: Git, delete: str | Sequence[str] | DeleteBranches, timeout: Timeout
+) -> DeletedBranches:
+    """`branch(delete=...)`."""
+    if isinstance(delete, str):
+        delete = DeleteBranches([delete])
+    elif not isinstance(delete, DeleteBranches):
+        delete = DeleteBranches(delete)
+    names = list(delete.names)
     if not names:
         return DeletedBranches({}, 0, "")
     # git refuses such a name as a branch's, but a ref file of that name (made by hand) is one
     # it deletes, printing "Deleted branch a\nb (was broken)." across two lines.
     if any("\n" in name for name in names):
-        raise ValueError(f"delete_branches can't take a name with a line ending: {names!r}")
-    args = ("-c", "core.abbrev=no", "branch", "-D" if force else "--delete", "--end-of-options")
-    args += tuple(names)
+        raise ValueError(f"branch can't delete a name with a line ending: {names!r}")
+    args = ("-c", "core.abbrev=no", "branch", "-D" if delete.force else "--delete")
+    args += ("--end-of-options", *names)
     result = git.process(*args, capture_output=True, timeout=timeout)
     if result.returncode not in (0, _SOME_NOT_DELETED):
         raise error_from(args, result)
@@ -75,60 +190,6 @@ def delete_branches(
             raise GitError(args, result.returncode, f"git branch printed {line!r}")
         deleted[found[1]] = found[2]
     return DeletedBranches(deleted, result.returncode, decode(result.stderr))
-
-
-def create_branch(
-    git: Git,
-    name: str,
-    start_point: str | None = None,
-    *,
-    force: bool = False,
-    track: bool | Literal["inherit"] | None = None,
-    timeout: Timeout = CLIENT_TIMEOUT,
-) -> None:
-    """Create the branch `name` at `start_point` (any revision; HEAD if None), with one `git
-    branch`. With `force`, an existing branch of that name is moved there (git refuses to move
-    the branch checked out in a worktree); without, it raises GitError. `track`: whether the
-    new branch's upstream is `start_point` (True, `--track`: a remote-tracking or local
-    branch), none (False, `--no-track`), `start_point`'s own upstream ("inherit"), or as
-    git's config `branch.autoSetupMerge` says (None). Raises GitError if git refuses, e.g.
-    for a name git doesn't take as a branch's (see `check_ref_format`)."""
-    switches = {"--force": force, "--track": track is True, "--no-track": track is False}
-    git.run(
-        "branch",
-        "--quiet",
-        *(switch for switch, on in switches.items() if on),
-        *(["--track=inherit"] if track == "inherit" else []),
-        "--end-of-options",
-        name,
-        *([] if start_point is None else [start_point]),
-        timeout=timeout,
-    )
-
-
-def rename_branch(
-    git: Git, old: str, new: str, *, force: bool = False, timeout: Timeout = CLIENT_TIMEOUT
-) -> None:
-    """Rename the branch `old` to `new`, with its config and reflog, with one `git branch
-    --move` (in a worktree it's checked out in, it stays checked out). With `force`, a branch
-    named `new` is replaced; without, it raises GitError. Raises GitError if git refuses,
-    e.g. for a name git doesn't take as a branch's (see `check_ref_format`)."""
-    move = "-M" if force else "--move"
-    git.run("branch", move, "--end-of-options", old, new, timeout=timeout)
-
-
-def set_upstream(
-    git: Git, branch: str, upstream: str | None, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> None:
-    """Set the branch's upstream to `upstream` (a remote-tracking or local branch, which git
-    writes as `branch.<branch>.remote` and `.merge`), with one `git branch --set-upstream-to`,
-    or, given None, remove it (`--unset-upstream`). Raises GitError if git refuses: e.g. a
-    branch that doesn't exist, or, to remove, one with no upstream."""
-    if upstream is None:
-        args = ["--unset-upstream"]
-    else:
-        args = ["--quiet", f"--set-upstream-to={upstream}"]
-    git.run("branch", *args, "--end-of-options", branch, timeout=timeout)
 
 
 @record_read("git")

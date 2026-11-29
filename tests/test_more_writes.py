@@ -185,7 +185,7 @@ def test_bisect_start_refuses_good_commits_without_a_bad_one(repo: Git) -> None:
 
 
 def test_format_patch_and_am(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "add b", quiet=True)
@@ -217,7 +217,7 @@ def test_format_patch_of_one_commit_is_that_commit_not_since_it(repo: Git) -> No
 
 
 def test_format_patch_leaves_the_users_format_config_out(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "add b", quiet=True)
@@ -246,7 +246,7 @@ def test_format_patch_leaves_the_users_format_config_out(repo: Git) -> None:
 
 
 def test_am_that_doesnt_apply_raises_and_stops(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
     mailbox = format_patch(repo, Revisions("topic", "main"))
@@ -373,7 +373,7 @@ def test_worktree_lock_of_one_locked_raises(repo: Git, tmp_path: Path) -> None:
 
 
 def test_switch_orphan_starts_a_branch_with_no_commits(repo: Git) -> None:
-    switch(repo, "unborn", orphan=True, quiet=True)
+    switch(repo, orphan="unborn", quiet=True)
 
     branch = status(repo, branch=True).branch
     assert branch is not None
@@ -381,13 +381,17 @@ def test_switch_orphan_starts_a_branch_with_no_commits(repo: Git) -> None:
     assert ls_files(repo) == []
 
 
-def test_switch_orphan_takes_no_start_point(repo: Git) -> None:
-    with pytest.raises(ValueError, match="orphan"):
-        switch(repo, "unborn", orphan=True, start_point="main")
+def test_switch_takes_one_of_a_target_create_and_orphan(repo: Git) -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        switch(repo, "main", orphan="unborn")
+    with pytest.raises(ValueError, match="exactly one"):
+        switch(repo)
+    with pytest.raises(ValueError, match="detaches only at a target"):
+        switch(repo, create="topic", detach=True)
 
 
 def test_merge_no_commit_leaves_the_merge_in_progress(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "b", quiet=True)
@@ -401,7 +405,7 @@ def test_merge_no_commit_leaves_the_merge_in_progress(repo: Git) -> None:
 
 
 def test_rebase_apply_uses_the_apply_backend(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
     switch(repo, "main", quiet=True)
@@ -425,7 +429,7 @@ def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
 
 
 def test_commit_no_edit_takes_the_message_git_prepared(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "from topic", all=True, quiet=True)
     switch(repo, "main", quiet=True)
@@ -441,7 +445,7 @@ def test_commit_no_edit_takes_the_message_git_prepared(repo: Git) -> None:
 
 
 def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
-    switch(repo, "topic", create=True, quiet=True)
+    switch(repo, create="topic", quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
     switch(repo, "main", quiet=True)

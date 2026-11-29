@@ -12,6 +12,7 @@ import pytest
 from conftest import make_repo, rev
 
 from git_client import (
+    CreateBranch,
     Git,
     GitError,
     InProgress,
@@ -57,16 +58,16 @@ def make_stopped(directory: Path) -> None:
     "m". Then a linked worktree beside it (detached) for each state in STATES, by its name."""
     make_repo(directory)
     git = Git(directory / "repo")
-    switch(git, "b", quiet=True, create=True)
+    switch(git, create="b", quiet=True)
     _commit(git, "a", "b\n", "b")
-    switch(git, "c", quiet=True, create=True, start_point="main")
+    switch(git, create=CreateBranch("c", "main"), quiet=True)
     _commit(git, "c", "c\n", "c")
     _commit(git, "d", "d\n", "d")
-    switch(git, "t", quiet=True, create=True, start_point="main")
+    switch(git, create=CreateBranch("t", "main"), quiet=True)
     _commit(git, "a", "t\n", "t")
     _fails(git, "merge", "--no-edit", "b")
     _commit(git, "a", "tb\n", "merge b")
-    switch(git, "n", quiet=True, create=True, start_point="main")
+    switch(git, create=CreateBranch("n", "main"), quiet=True)
     _commit(git, "n", "n\n", "n")
     switch(git, "main", quiet=True)
     _commit(git, "a", "m\n", "m")

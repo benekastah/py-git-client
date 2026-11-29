@@ -10,6 +10,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Literal
 
+from git_client.branches import CreateBranch
 from git_client.client import (
     CLIENT_TIMEOUT,
     Git,
@@ -418,20 +419,36 @@ def no_operation_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIME
 def worktree_add(
     git: Git,
     path: str | os.PathLike[str],
-    commit: str,
+    commit: str | None = None,
     *,
+    create: str | CreateBranch | None = None,
     detach: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
     """Add a worktree at `path` (from the client's directory), with `commit` checked out:
     a branch's name checks the branch out there (which git refuses if it's checked out in
     another worktree), unless `detach`, which detaches HEAD at its commit, as any other
-    revision does. One `git worktree add`, which runs the post-checkout hook. Raises
-    UnknownRevisionError if `commit` names nothing, and GitError for what else git refuses
-    (e.g. a path that exists and isn't empty). If the post-checkout hook fails, it raises
-    GitError (with the hook's exit status) though git has added the worktree, which stays:
-    the caller removes it if it doesn't want it (`worktree_remove(..., force=True)`)."""
-    args = ("worktree", "add", *(["--detach"] if detach else []), "--", os.fsencode(path), commit)
+    revision does. With `create` (a name, or a `CreateBranch`: `-b`, `-B` with its `force`),
+    a new branch is created and checked out there instead, at its start point (HEAD if
+    None); it takes no `commit` or `detach`, and a `track` of "inherit" git's worktree add
+    doesn't take (ValueError). Without `create`, `commit` is required. One `git worktree add`,
+    which runs the post-checkout hook. Raises UnknownRevisionError if `commit` names nothing,
+    and GitError for what else git refuses (e.g. a path that exists and isn't empty). If the
+    post-checkout hook fails, it raises GitError (with the hook's exit status) though git has
+    added the worktree, which stays: the caller removes it if it doesn't want it
+    (`worktree_remove(..., force=True)`)."""
+    if create is not None:
+        new = CreateBranch(create) if isinstance(create, str) else create
+        if commit is not None or detach or new.track == "inherit":
+            raise ValueError("worktree_add creates a branch with no commit, detach or inherit")
+        options = ["-B" if new.force else "-b", new.name, *new.track_options()]
+        start = [] if new.start_point is None else [new.start_point]
+    elif commit is None:
+        raise ValueError("worktree_add takes a commit or create")
+    else:
+        options = ["--detach"] if detach else []
+        start = [commit]
+    args = ("worktree", "add", *options, "--", os.fsencode(path), *start)
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 
 

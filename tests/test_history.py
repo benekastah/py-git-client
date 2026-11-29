@@ -9,6 +9,7 @@ from conftest import rev
 from git_client import (
     Commit,
     ConfigSet,
+    CreateBranch,
     Git,
     GitError,
     ReadOnlyGit,
@@ -61,7 +62,7 @@ def make_history(git: Git) -> None:
     many thousand seconds after EPOCH as its subject names (the merge 4, the pick 5), so the two
     lines' dates interleave."""
     tag(git, "first")
-    switch(git, "side", quiet=True, create=True)
+    switch(git, create="side", quiet=True)
     (Path(git.directory) / "src").mkdir()
     for when, name in ((1000, "c"), (3000, "d")):
         (Path(git.directory) / "src" / name).write_bytes(b"x\n")
@@ -73,7 +74,7 @@ def make_history(git: Git) -> None:
     author = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "o@e"}
     _commit(git, "second\n\nbody ü\n".encode(), 2000, GIT_AUTHOR_DATE="1700000000 +0130", **author)
     merge(git, "side", quiet=True, env=_at(4000))
-    switch(git, "copy", quiet=True, create=True, start_point="first")
+    switch(git, create=CreateBranch("copy", "first"), quiet=True)
     cherry_pick(git, "side~", env=_at(5000))
     switch(git, "main", quiet=True)
 

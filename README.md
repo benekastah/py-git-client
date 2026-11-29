@@ -48,9 +48,10 @@ from git_client import (
     Git,
     ObjectType,
     RefUpdate,
+    config_get,
     config_get_colorbool,
     config_list,
-    config_get,
+    for_each_ref,
     git_common_dir,
     git_dir,
     git_paths,
@@ -58,7 +59,6 @@ from git_client import (
     hash_blob_at,
     hash_blobs,
     merge_file,
-    for_each_ref,
     resolve,
     toplevel,
     update_ref,
@@ -170,7 +170,11 @@ merged, conflicts = merge_file(
 
 ```python
 # Needs git 2.38.
-from git_client import Git, merge_tree, for_each_ref
+from git_client import (
+    Git,
+    for_each_ref,
+    merge_tree,
+)
 
 # Merges of commits, by their full ids (each pair as `git merge-tree --write-tree` merges it),
 # with one git for all of them: whether each is clean, its tree and its conflicted paths (from
@@ -187,7 +191,12 @@ for merge in merge_tree(git, [(a, b), (b, a)]):
 
 ```python
 # Needs git 2.40.
-from git_client import Git, Merge, merge_tree, for_each_ref
+from git_client import (
+    Git,
+    Merge,
+    for_each_ref,
+    merge_tree,
+)
 
 # A Merge gives the merge base (pairs and Merges mix, still in one git). Cherry-picking a
 # commit onto a is merging it into a with its parent as the base: Merge(a, commit,
@@ -287,7 +296,13 @@ it's closed, though one that has to start (again) raises. `FakeGit` takes it too
 ```python
 from datetime import UTC, datetime
 
-from git_client import Git, Revisions, any_commit, rev_list, count
+from git_client import (
+    Git,
+    Revisions,
+    any_commit,
+    count,
+    rev_list,
+)
 
 git = Git("path/to/repo")
 # git's main..a: reachable from a (or each of several) and from none of the excludes.
@@ -327,7 +342,10 @@ datetime can't hold (a bad zone, a year past 9999), which git takes and fsck onl
 for all of them:
 
 ```python
-from git_client import Git, reflog
+from git_client import (
+    Git,
+    reflog,
+)
 
 git = Git("path/to/repo")
 for ref, entries in reflog(git, "refs/heads/b", "HEAD").items():  # by each ref as given
@@ -353,7 +371,13 @@ email and message, each ended by a NUL.
 How commits are related, as `git merge-base` answers, each a typed function:
 
 ```python
-from git_client import Git, fork_point, independent, is_ancestor, merge_bases
+from git_client import (
+    Git,
+    fork_point,
+    independent,
+    is_ancestor,
+    merge_bases,
+)
 
 git = Git("path/to/repo")
 is_ancestor(git, "main", "a")  # whether main is in a's history (or is a)
@@ -385,7 +409,11 @@ each adds and removes there, with a `CatFile` to resolve the names and one `git 
 for all the diffs:
 
 ```python
-from git_client import ReadOnlyGit, changed_paths, line_changes
+from git_client import (
+    ReadOnlyGit,
+    changed_paths,
+    line_changes,
+)
 
 reader = ReadOnlyGit("path/to/repo")
 # A commit, against its parent (a root commit against nothing; a merge isn't diffed, as git
@@ -406,7 +434,10 @@ for count in counts:
 the same `diff-tree` that gives its raw and numstat output, with full object ids:
 
 ```python
-from git_client import ReadOnlyGit, patches
+from git_client import (
+    ReadOnlyGit,
+    patches,
+)
 
 reader = ReadOnlyGit("path/to/repo")
 [files] = patches(reader, [("a", "main")], context=3, binary=False)  # git's -U3; --binary
@@ -438,7 +469,10 @@ combined diffs (`-c`, `--cc`, `-m`) and copies (`-C`) aren't supported.
 one process for each):
 
 ```python
-from git_client import ReadOnlyGit, ls_tree
+from git_client import (
+    ReadOnlyGit,
+    ls_tree,
+)
 
 reader = ReadOnlyGit("path/to/repo")
 for entry in ls_tree(reader, "main"):  # a tree, or a commit's; its top, in git's order
@@ -461,7 +495,13 @@ names), with one `git patch-id` for all. Two patches with the same id make the s
 `git cherry` sees it:
 
 ```python
-from git_client import CommitPatches, DiffPatch, ReadOnlyGit, Revisions, patch_id
+from git_client import (
+    CommitPatches,
+    DiffPatch,
+    ReadOnlyGit,
+    Revisions,
+    patch_id,
+)
 
 reader = ReadOnlyGit("path/to/repo")
 landed, squashed, reverted = patch_id(
@@ -500,7 +540,11 @@ real repository, as `changed_paths` does.
 process for each file (git blames one at a time), after `cdup()`:
 
 ```python
-from git_client import BlameRequest, ReadOnlyGit, blame
+from git_client import (
+    BlameRequest,
+    ReadOnlyGit,
+    blame,
+)
 
 reader = ReadOnlyGit("path/to/repo")
 lines, since = blame(
@@ -538,7 +582,15 @@ commits), without an index:
 ```python
 from datetime import UTC, datetime
 
-from git_client import Git, RefUpdate, Signature, TreeEntry, hash_blobs, resolve, update_ref
+from git_client import (
+    Git,
+    RefUpdate,
+    Signature,
+    TreeEntry,
+    hash_blobs,
+    resolve,
+    update_ref,
+)
 from git_client import commit_tree, mktree
 
 git = Git("path/to/repo")
@@ -591,7 +643,11 @@ working tree as it is on disk, as `git stash` records it:
 ```python
 from pathlib import Path
 
-from git_client import Git, add, snapshot_tree
+from git_client import (
+    Git,
+    add,
+    snapshot_tree,
+)
 
 git = Git("path/to/repo")
 Path(git.directory, "src").mkdir(exist_ok=True)
@@ -820,43 +876,46 @@ names alone keeps it). A `FakeGit` test responds to `["remote"]` (for the names)
 
 ### Branches
 
-Typed writes to branches, each one `git branch` on a `Git` (a `ReadOnlyGit` has none), and
-whether a name can be a branch's:
+`branch` runs one `git branch` on a `Git` (a `ReadOnlyGit` has none), in the mode it's given,
+exactly one of `create`, `delete`, `move` and `set_upstream`: a name for a mode's simple case,
+or an object with its options. `check_ref_format` says whether a name can be a branch's:
 
 ```python
 from git_client import (
+    CreateBranch,
     Git,
-    create_branch,
-    delete_branches,
-    rename_branch,
-    set_upstream,
+    MoveBranch,
+    SetUpstream,
+    branch,
     check_ref_format,
 )
 
 git = Git("path/to/repo")
-create_branch(git, "topic", "main")  # at a start point (HEAD if left out); force=True moves
-# an existing one. track: True follows the start point, False nothing, "inherit" the start
-# point's upstream, None (the default) as branch.autoSetupMerge says.
-create_branch(git, "mine", "origin/main", track=False)
-set_upstream(git, "mine", "origin/main")  # branch.mine.remote and .merge
-set_upstream(git, "mine", None)  # no upstream (GitError if it has none)
-rename_branch(git, "mine", "ours")  # with its config and reflog; force=True replaces one
+branch(git, create="topic")  # at HEAD
+# At a start point; force=True moves an existing one. track: True follows the start point,
+# False nothing, "inherit" the start point's upstream, None (the default) as
+# branch.autoSetupMerge says. switch and worktree_add take a CreateBranch too.
+branch(git, create=CreateBranch("mine", "origin/main", track=False))
+branch(git, set_upstream=SetUpstream("mine", "origin/main"))  # branch.mine.remote and .merge
+branch(git, set_upstream=SetUpstream("mine", None))  # no upstream (GitError if it has none)
+branch(git, move=MoveBranch("mine", "ours"))  # with its config and reflog; force=True replaces
 check_ref_format(git, "a..b")  # False, as git's check-ref-format --branch says; a ReadOnlyGit too
 # One git for all of them: it deletes each it can (with its config), says why not of others.
-result = delete_branches(git, ["topic", "ours", "missing"])  # force=True: even unmerged
+# A name, names, or DeleteBranches(names, force=True): -D, even unmerged.
+result = branch(git, delete=["topic", "ours", "missing"])
 result.deleted  # {"topic": "<full id>", "ours": "<full id>"}: by name, what each pointed at
 result.returncode, result.stderr  # 1 as some weren't deleted, and git's reasons
 ```
 
 Names go to git after `--end-of-options`, so a name starting with `-` is a name, which git
 refuses as a branch's. git decides what a valid name is and whether a branch can be deleted,
-created, renamed or tracked, and raises GitError when it refuses (`delete_branches` only for a
-failure not of a single branch, e.g. not a repository, as its result says which it deleted).
-`check_ref_format` says no to a name git expands rather than takes as it is (`@{-1}`, the
-branch checked out before), as git-stack checked with a second `check-ref-format`. A `FakeGit`
-test responds to `["-c", "core.abbrev=no", "branch"]` for `delete_branches`, with a line
+created, renamed or tracked, and `branch` raises GitError when it refuses (when deleting, only
+for a failure not of a single branch, e.g. not a repository, as its result says which it
+deleted). `check_ref_format` says no to a name git expands rather than takes as it is (`@{-1}`,
+the branch checked out before), as git-stack checked with a second `check-ref-format`. A
+`FakeGit` test responds to `["-c", "core.abbrev=no", "branch"]` for `delete`, with a line
 `Deleted branch <name> (was <id>).` for each branch deleted, to `["branch"]` for the other
-writes, and to `["check-ref-format", "--branch"]` with the name and exit status 0, or 128 for
+modes, and to `["check-ref-format", "--branch"]` with the name and exit status 0, or 128 for
 no.
 
 ### Ref transactions
@@ -865,7 +924,10 @@ no.
 between git checking them and git making them, over one `git update-ref --stdin`:
 
 ```python
-from git_client import Git, ref_transaction
+from git_client import (
+    Git,
+    ref_transaction,
+)
 
 git = Git("path/to/repo")
 main, a = git.run("rev-parse", "main"), git.run("rev-parse", "a")
@@ -942,6 +1004,9 @@ git = Git("path/to/repo")
 # A path from the client's directory; a commit, or a branch, checked out there unless detach.
 worktree_add(git, "../scratch", "main", detach=True)  # git runs the post-checkout hook
 worktree_remove(git, "../scratch", force=True)  # even with changes (not if it's locked)
+# A new branch checked out there: a name (at HEAD) or a CreateBranch (-b; -B with force).
+worktree_add(git, "../feature", create=CreateBranch("feature", "main"))
+worktree_remove(git, "../feature")
 worktree_prune(git)  # forget those git would prune, e.g. whose directory is gone
 ```
 
@@ -980,9 +1045,10 @@ the message). It reads nothing, so a `ReadOnlyGit` offers it.
 
 ```python
 git = Git("path/to/repo")
-# Also detach=True, orphan=True (a branch with no commits), force=True (throw away changes
-# in the way) and track=True or False.
-switch(git, "topic", create=True, start_point="main", track=False)
+# Or create="topic" (at HEAD), orphan="topic" (a branch with no commits), a target with
+# detach=True, and force=True (throw away changes in the way). CreateBranch's force=True
+# moves an existing branch (--force-create).
+switch(git, create=CreateBranch("topic", "main", track=False))
 (Path("path/to/repo") / "README.md").write_text("# Changed\n", encoding="utf-8")
 commit(git, "Change the README", all=True)  # also amend, allow_empty, no_verify, cleanup;
 # a bytes message goes on stdin as it is; no_edit takes the message git prepared
@@ -1159,7 +1225,14 @@ branch main\nYou have unmerged paths.\n"`.
 A function for each of these git commands, named after it, one process each:
 
 ```python
-from git_client import Git, Revisions, format_patch, pack_refs, repack, stash_create
+from git_client import (
+    Git,
+    Revisions,
+    format_patch,
+    pack_refs,
+    repack,
+    stash_create,
+)
 
 git = Git("path/to/repo")
 snapshot = stash_create(git)  # the worktree as a stash commit, changing nothing; None if clean
@@ -1188,7 +1261,10 @@ to reuse `prefix()`, `cdup()`, `object_id_length()`, `git_paths`, `git_dir`,
 rev-parse`. `git_paths_and_head` can fill the cache and always reads HEAD afresh.
 
 ```python
-from git_client import Git, GitCache
+from git_client import (
+    Git,
+    GitCache,
+)
 
 cache = GitCache()
 git = Git("path/to/repo", cache=cache)
@@ -1276,7 +1352,10 @@ Share it with other clients to include work across repositories or threads. `rea
 carries the recorder forward.
 
 ```python
-from git_client import Git, PerformanceRecorder
+from git_client import (
+    Git,
+    PerformanceRecorder,
+)
 
 recording = PerformanceRecorder()
 git = Git("path/to/repo", performance=recording)

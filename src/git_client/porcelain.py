@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
+from git_client.branches import CreateBranch
 from git_client.client import (
     CLIENT_TIMEOUT,
     Arg,
@@ -102,13 +103,11 @@ def _refuse_options(command: str, commits: tuple[str, ...]) -> None:
 
 def switch(
     git: Git,
-    target: str,
+    target: str | None = None,
     *,
+    create: str | CreateBranch | None = None,
+    orphan: str | None = None,
     detach: bool = False,
-    create: bool = False,
-    orphan: bool = False,
-    start_point: str | None = None,
-    track: bool | None = None,
     force: bool = False,
     quiet: bool = False,
     inherit_output: bool = False,
@@ -116,41 +115,39 @@ def switch(
     env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
-    """Switch to the branch `target` with one `git switch`; with `detach`, check out the commit
-    `target` names, HEAD detached (`--detach`); with `create`, create the branch `target` at
-    `start_point` (HEAD if None) and switch to it (`--create`); with `orphan`, switch to the
-    new branch `target` with no commits yet, its worktree and index emptied of tracked files
-    (`--orphan`; ValueError with `create`, `detach` or `start_point`). `track` True or False sets, or
-    doesn't, the new branch's upstream to `start_point` (`--track`, `--no-track`); None does as
-    `branch.autoSetupMerge` says. `force` throws away changes and untracked files in the way
-    (`--discard-changes`); without, git refuses to lose them, or to overwrite an untracked file.
-    `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`, `stdout` and
-    what's raised. The post-checkout hook runs.
+    """Switch with one `git switch`, given exactly one of these (else ValueError): `target`,
+    the branch to switch to, or with `detach`, the commit to check out, HEAD detached
+    (`--detach`); `create`, a new branch (a name, or a `CreateBranch`: `--create`, `--force-create`
+    with its `force`) to create and switch to; or `orphan`, a new branch with no commits yet to
+    switch to, its worktree and index emptied of tracked files (`--orphan`). `detach` takes
+    only a `target`. `force` throws away changes and untracked files in the way
+    (`--discard-changes`); without, git refuses to lose them, or to overwrite an untracked
+    file. `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`,
+    `stdout` and what's raised. The post-checkout hook runs.
 
-    The arguments reach git as they are, which decides what they mean: given a `target` that
-    names no branch but a remote's (e.g. `origin/feat` for "feat"), git creates that branch
-    tracking it (`checkout.guess`, true by default); `track` without `create` has git create
-    a branch from the remote branch `target` (e.g. "feat" from "origin/feat"); and
-    `start_point` without `create`, or `detach` with it, are git usage errors (GitError)."""
-    if orphan and (create or detach or start_point is not None):
-        raise ValueError("an orphan branch takes neither create, detach nor a start point")
-    switches = {
-        "--quiet": quiet,
-        "--detach": detach,
-        "--discard-changes": force,
-        "--track": track is True,
-        "--no-track": track is False,
-    }
-    if create or orphan:
-        names = (f"--{'create' if create else 'orphan'}={target}", "--end-of-options")
+    A `target` reaches git as it is, which decides what it means: one that names no branch
+    but a remote's (e.g. `origin/feat` for "feat") has git create that branch tracking it
+    (`checkout.guess`, true by default)."""
+    if sum(mode is not None for mode in (target, create, orphan)) != 1:
+        raise ValueError("switch takes exactly one of a target, create and orphan")
+    if detach and target is None:
+        raise ValueError("switch detaches only at a target")
+    switches = {"--quiet": quiet, "--detach": detach, "--discard-changes": force}
+    if create is not None:
+        new = CreateBranch(create) if isinstance(create, str) else create
+        option = "--force-create" if new.force else "--create"
+        names = (
+            *new.track_options(),
+            f"{option}={new.name}",
+            "--end-of-options",
+            *(() if new.start_point is None else (new.start_point,)),
+        )
+    elif orphan is not None:
+        names = (f"--orphan={orphan}", "--end-of-options")
     else:
+        assert target is not None
         names = ("--end-of-options", target)
-    args = (
-        "switch",
-        *(switch for switch, on in switches.items() if on),
-        *names,
-        *(() if start_point is None else (start_point,)),
-    )
+    args = ("switch", *(switch for switch, on in switches.items() if on), *names)
     return _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env, timeout=timeout)
 
 

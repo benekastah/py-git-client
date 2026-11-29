@@ -20,6 +20,23 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `rev_list`. The old names are removed, with no aliases: a tool that imports one fails at
   import, until it uses the new name. The module `git_client.remote` is `git_client.remotes`,
   as `remote` is now a function's name.
+- A command's modes are its function's options, a name for a mode's simple case or an object
+  for its options, so `git branch`'s writes are one function, `branch`, given exactly one mode
+  (ValueError otherwise): `create_branch(git, name, start, force=, track=)` becomes
+  `branch(git, create=name)` or `branch(git, create=CreateBranch(name, start, force=,
+  track=))`; `delete_branches(git, names, force=)` becomes `branch(git, delete=names)` (a
+  name, names, or `DeleteBranches(names, force=True)`), still returning `DeletedBranches`;
+  `rename_branch(git, old, new, force=)` becomes `branch(git, move=MoveBranch(old, new,
+  force=))`; and `set_upstream(git, name, upstream)` becomes `branch(git,
+  set_upstream=SetUpstream(name, upstream))`. `switch` and `worktree_add` take the same
+  `CreateBranch`: `switch(git, name, create=True, start_point=start, track=False)` becomes
+  `switch(git, create=CreateBranch(name, start, track=False))` (its `force=True` is
+  `--force-create`), and `switch(git, name, orphan=True)` becomes `switch(git, orphan=name)`;
+  `switch` no longer takes `start_point` or `track`, and its `target` is optional, given only
+  to switch to an existing branch or, with `detach`, a commit. `worktree_add(git, path,
+  create=...)` creates a branch there (`-b`, or `-B` with `force`; a `track` of "inherit"
+  raises ValueError, as `git worktree add` doesn't take it), its `commit` required only
+  without `create`. This section's entries below use the old forms.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

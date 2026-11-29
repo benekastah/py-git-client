@@ -12,12 +12,13 @@ from dev_project import ReleaseError
 from git_client import (
     ConfigAdd,
     ConfigSet,
+    CreateBranch,
     Git,
     PushUpdate,
     Revisions,
     add,
+    branch,
     commit,
-    create_branch,
     for_each_ref,
     init,
     resolve,
@@ -454,7 +455,7 @@ def test_release_refuses_an_undated_changelog_before_tagging(
     repos: Path, github: FakeGitHub
 ) -> None:
     clone = Git(repos / "clone")
-    switch(clone, "undated", quiet=True, create=True, start_point="origin/main")
+    switch(clone, create=CreateBranch("undated", "origin/main"), quiet=True)
     changelog = repos / "clone" / "CHANGELOG.md"
     changelog.write_bytes(CHANGELOG.replace("0.0.1 (2026-01-02)", "0.0.1 (unreleased)").encode())
     commit(clone, "undate", quiet=True, all=True)
@@ -532,7 +533,7 @@ def test_release_refuses_and_keeps_a_local_next_version_branch(
     repos: Path, github: FakeGitHub
 ) -> None:
     clone = Git(repos / "clone")
-    create_branch(clone, "start-0.0.2")
+    branch(clone, create="start-0.0.2")
     mine = rev(clone, "start-0.0.2")
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")
@@ -541,7 +542,7 @@ def test_release_refuses_and_keeps_a_local_next_version_branch(
 
 
 def test_release_refuses_a_next_version_branch_on_origin(repos: Path, github: FakeGitHub) -> None:
-    create_branch(Git(repos / "origin.git"), "start-0.0.2", "main")
+    branch(Git(repos / "origin.git"), create=CreateBranch("start-0.0.2", "main"))
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists on origin"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert tag_names(Git(repos / "origin.git")) == ""

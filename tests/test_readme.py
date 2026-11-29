@@ -19,9 +19,9 @@ from git_client import (
     Git,
     PushUpdate,
     add,
+    branch,
     clone,
     commit,
-    create_branch,
     init,
     remote_add,
     resolve,
@@ -52,8 +52,8 @@ def make_readme_repository(directory: Path) -> None:
     commit(repo, "first", quiet=True)
     pushed(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
     remote_add(repo, "upstream", "../../../origin.git")
-    for branch in ("a", "b", "old"):
-        create_branch(repo, branch)
+    for name in ("a", "b", "old"):
+        branch(repo, create=name)
 
 
 def publish(git: Git) -> None:
