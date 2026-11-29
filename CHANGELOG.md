@@ -1246,6 +1246,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `verify_pack` takes an index whose path starts with "-" as a path (after `--`, and from
+  "./", as verify-pack hands it on to `git index-pack` without `--`), where git read it as an
+  option.
 - A `NeedsGitError` unpickled (e.g. from a worker process) has its message once, where its
   prefix ("libgit2 can't answer as git would: ") came twice.
 - `CatFile.read` from a `Backend.LIBGIT2` client raises NeedsGitError for a SHA-256 id, which

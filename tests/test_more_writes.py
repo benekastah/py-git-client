@@ -301,6 +301,19 @@ def test_verify_pack_gives_a_deltas_depth_and_base(repo: Git) -> None:
     )
 
 
+def test_verify_pack_takes_an_index_named_like_an_option(repo: Git) -> None:
+    repack(repo, all=True, delete=True)
+    [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
+    [index] = pack_dir.glob("*.idx")
+    for suffix in (".idx", ".pack"):
+        (Path(repo.directory) / f"-x{suffix}").write_bytes(index.with_suffix(suffix).read_bytes())
+
+    # From the client's directory, as git reads a relative path.
+    [objects] = verify_pack(repo, ["-x.idx"])
+
+    assert rev(repo, "HEAD") in {packed.id for packed in objects}
+
+
 def test_verify_pack_raises_for_a_line_it_doesnt_know() -> None:
     git = FakeGit()
     git.respond(["verify-pack"], stdout="what's this\n")
