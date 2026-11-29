@@ -1241,6 +1241,7 @@ A function for each of these git commands, named after it, one process each:
 from git_client import (
     Git,
     Revisions,
+    bisect_start,
     format_patch,
     pack_refs,
     repack,
@@ -1254,17 +1255,35 @@ mailbox = format_patch(git, Revisions("HEAD", "HEAD~1"))  # oldest first, as `am
 # am(git, mailbox) applies them; a patch that doesn't apply raises, leaving the am in progress
 pack_refs(git, all=True)
 repack(git, all=True, delete=True)
+# A Bisect, whose methods each return a BisectStep, what git said: next, the commit it
+# checked out to test; first_bad, once found; candidates, with only skipped commits left; or
+# bad_merge_base, a merge base marked bad (the bug was fixed, not introduced, after it).
+bisect = bisect_start(git)  # no bad or good commit yet: git waits (an empty first_step)
+bisect.bad("HEAD")  # its good(*commits), bad(commit), skip(*commits) each return the step
+step = bisect.good("HEAD~1")  # first_bad: HEAD, unless HEAD is a merge (then a next)
+bisect.reset()  # back where it started; reset(commit) checks that out
 ```
 
 `replace(git, original, replacement, force=False)` and `replace_delete(git, originals)`
 (many in one) write `refs/replace/`; `submodule_add(git, url, path)` adds a submodule (a
-`file://` URL needs `protocol.file.allow` in the client's config); `bisect_start(git, bad,
-good)` starts a bisect; `worktree_lock(git, path, reason=None)` locks a linked worktree; and
-`verify_pack(git, indexes)` checks packs, giving each one's objects as `PackedObject`s (id,
-type, size, size in the pack, offset, and a delta's depth and base). `format_patch` reads a
-lone revision as `git rev-list` does, its whole history (`--root`), not "since that commit"
-as `git format-patch <commit>` would, and leaves the user's `format.*` config out (no cover
-letter, signature, extra headers or base, whatever it says).
+`file://` URL needs `protocol.file.allow` in the client's config); `worktree_lock(git, path,
+reason=None)` locks a linked worktree; and `verify_pack(git, indexes)` checks packs, giving
+each one's objects as `PackedObject`s (id, type, size, size in the pack, offset, and a delta's
+depth and base). `format_patch` reads a lone revision as `git rev-list` does, its whole
+history (`--root`), not "since that commit" as `git format-patch <commit>` would, and leaves
+the user's `format.*` config out (no cover letter, signature, extra headers or base, whatever
+it says).
+
+`bisect_start(git, bad=None, good=())` starts a bisect: given no commit, as above, git waits
+to be told; given a bad one and good ones, it checks out a commit to test, the `Bisect`'s
+`first_step` (or names the first bad commit, if they're adjacent). `bisect_good`,
+`bisect_bad`, `bisect_skip` and `bisect_reset` are its steps, each one `git bisect` (`good`
+and `skip` take many commits in it), which the `Bisect`'s methods call. Making a `Bisect`
+reads nothing: `Bisect(git)` is the one in progress (`operations_in_progress` says whether
+one is), with an empty `first_step`. Without one in progress, `bisect_reset` does nothing, as
+git does. Each step is read from what git prints for people, in English (as git 2.36 to 2.56
+print it); a commit starting with `-` raises ValueError, as `git bisect` would read it as an
+option.
 
 ### Caching
 

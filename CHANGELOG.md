@@ -87,6 +87,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   one `git status`), e.g. `if found := operations_in_progress(git) - {"bisect"}:`, and
   says or raises what it wants. `OperationInProgressError` no longer takes `operation=`: it
   reads the operation from git's message only.
+- `bisect_start` returns a `Bisect` (see "Added"), not a `CommandOutput`: a tool that read
+  the commit to test from its `stdout` reads `bisect_start(...).first_step.next`. It moved
+  from `git_client.porcelain` to `git_client.bisect` (`from git_client import bisect_start`
+  is unchanged). git-stack, git-recommit and move-forward don't call it.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.
@@ -788,6 +792,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `StoppedCherryPick(worktree).skip()`, and its `ok(command, "--abort")`
   (`integrations.py:969`) `StoppedMerge(worktree).abort()` or
   `StoppedCherryPick(worktree).abort()`, catching `GitError` where `ok` gave False.
+- `bisect_good(git, *commits)`, `bisect_bad(git, commit=None)`, `bisect_skip(git, *commits)`
+  and `bisect_reset(git, commit=None)`, one `git bisect` each (`good` and `skip` take many
+  commits in one), the steps returning a `BisectStep`: the `next` commit to test (checked
+  out), the `first_bad` once found, with only skipped commits left the `candidates`, or, for
+  a merge base marked bad (git's exit status 3), the `bad_merge_base`. `bisect_reset`
+  without a bisect does nothing, as git does. `bisect_start` returns a `Bisect` holding the
+  client and what git said as it started (`first_step`, which stays as it was), whose `good`,
+  `bad`, `skip` and `reset` call those; `Bisect(git)` is the one in progress. No tool has to
+  change.
 
 ### Changed
 

@@ -26,6 +26,15 @@ from git_client.batch import (
     toplevel,
     update_ref,
 )
+from git_client.bisect import (
+    Bisect,
+    BisectStep,
+    bisect_bad,
+    bisect_good,
+    bisect_reset,
+    bisect_skip,
+    bisect_start,
+)
 from git_client.blame import BlameLine, BlameRequest, blame
 from git_client.branches import (
     CreateBranch,
@@ -128,7 +137,6 @@ from git_client.porcelain import (
     SequenceOperation,
     abort,
     am,
-    bisect_start,
     cherry_pick,
     commit,
     continue_,
@@ -202,6 +210,8 @@ __all__ = [
     "CLIENT_TIMEOUT",
     "Amend",
     "Arg",
+    "Bisect",
+    "BisectStep",
     "BlameLine",
     "BlameRequest",
     "CatFile",
@@ -306,6 +316,10 @@ __all__ = [
     "abort",
     "add",
     "am",
+    "bisect_bad",
+    "bisect_good",
+    "bisect_reset",
+    "bisect_skip",
     "bisect_start",
     "blame",
     "branch",
