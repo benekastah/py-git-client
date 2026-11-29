@@ -44,6 +44,13 @@ stopping:
   git's ref-name rules forbid in a name) raises ValueError. Each object writes the syntax
   git accepts (`Upstream("feat")` as `feat@{upstream}`, a bare branch name), and libgit2
   answers it through its own API rather than its revision parser, where it can.
+- **Typed results, not output.** A write returns what it did, read from the repository
+  afterwards (in-process, from libgit2), never git's printed text, so its type is the same
+  under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,
+  kind)` ("up-to-date", "fast-forward", "merge"); `cherry_pick`, `revert` and `am` the new
+  commits' ids; `rebase` the new HEAD (and the refs `update_refs` moved); `reset` and
+  `switch` the new HEAD. Text stays only where it is the answer (`stripspace`,
+  `format_patch`, `hook_run`'s hook output). Failures keep git's message in the error.
 - **Scoped objects:** `rebase_in_progress(git) -> Rebase | None` (and one for each operation)
   gives the object, whose `continue_()`, `abort()` and `skip()` call those functions, which
   stay. `bisect_start` returns a `Bisect`. The porcelain functions still raise `ConflictError`
@@ -66,6 +73,7 @@ stopping:
 | 2 | [Typed tests](#2-typed-tests) | nothing | 6 |
 | 3 | [Argument modes and the API audit](#3-argument-modes-and-the-api-audit) | 2 (stacked on it) | 4, 5, 6 |
 | 3b | Revision objects (see "Revisions are objects" above) | 1, 3 | 4, 6 |
+| 3c | Typed results (see "Typed results" above) | 1, 4, 5 | 6 |
 | 4 | [Removing `env=`](#4-removing-env) | 3 (author and committer use its `Signature` modes) | 6 |
 | 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | 6 |
 | 6 | [Private raw runners](#6-private-raw-runners) | 2, 3, 4, 5 | 8 |
