@@ -28,6 +28,7 @@ from git_client import (
     commit,
     commits,
     config_values,
+    count,
     create_branch,
     decode,
     git_paths,
@@ -263,7 +264,7 @@ def test_merge_never_opens_an_editor_unless_asked(repo: Git, tmp_path: Path) -> 
     assert not edited.exists()
     assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "Merge branch 'c'"
 
-    repo.run("reset", "--quiet", "--hard", "HEAD^")
+    reset(repo, "HEAD^", mode="hard", quiet=True)
     merge(
         repo,
         "c",
@@ -353,7 +354,7 @@ def test_cherry_pick_without_ff_makes_a_new_commit(repo: Git) -> None:
 def test_cherry_pick_allow_empty_keeps_an_empty_commit(repo: Git) -> None:
     commit(repo, "empty", quiet=True, allow_empty=True)
     empty = rev(repo, "HEAD")
-    repo.run("reset", "--quiet", "--hard", "HEAD^")
+    reset(repo, "HEAD^", mode="hard", quiet=True)
 
     with pytest.raises(EmptyCherryPickError):
         cherry_pick(repo, empty)
@@ -537,7 +538,7 @@ def test_commit_on_an_unborn_branch(repo: Git) -> None:
 
     commit(repo, "root")
 
-    assert repo.run("rev-list", "--count", "unborn") == "1"
+    assert count(repo, Revisions("unborn")) == 1
 
 
 def test_commit_in_detached_head(repo: Git) -> None:
@@ -778,7 +779,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
 
 
 def test_rebase_root_stops_at_the_root(chained: Git) -> None:
-    root = chained.run("rev-list", "--max-parents=0", "HEAD")
+    [root] = [found.id for found in commits(chained, Revisions("HEAD")) if not found.parents]
 
     rebase(chained, None, stop_at=[root])
 

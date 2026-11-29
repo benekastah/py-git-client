@@ -19,11 +19,13 @@ from git_client import (
     OperationInProgressError,
     ReadOnlyGit,
     RepositoryState,
+    add_worktree,
     commit,
     no_operation_in_progress,
     operations_in_progress,
     rebase,
     repository_state,
+    reset,
     switch,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
@@ -65,7 +67,7 @@ def make_stopped(directory: Path) -> None:
     patch.write_bytes(git.run_bytes("format-patch", "-1", "--stdout", "b"))
 
     def worktree(name: str, commit: str = "main") -> Git:
-        git.run("worktree", "add", "--quiet", "--detach", f"../{name}", commit)
+        add_worktree(git, f"../{name}", commit, detach=True)
         return Git(directory / name)
 
     def write(at: Git, path: str, text: str) -> None:
@@ -97,7 +99,7 @@ def make_stopped(directory: Path) -> None:
     rebase(worktree("editing", "c"), "main", stop_at=[rev(git, "c~1")])
     splitting = worktree("splitting", "c")
     rebase(splitting, "main", stop_at=[rev(git, "c~1")])
-    splitting.run("reset", "--quiet", "HEAD^")
+    reset(splitting, "HEAD^", quiet=True)
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
     _fails(worktree("applying"), "am", str(patch))

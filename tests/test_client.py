@@ -33,6 +33,7 @@ from git_client import (
     RefUpdate,
     Revisions,
     UnknownRevisionError,
+    add_worktree,
     commit,
     commits,
     create_branch,
@@ -173,7 +174,7 @@ def add_places(repo: Git) -> None:
     (`bare.git`)."""
     top = Path(repo.directory)
     (top / "sub" / "deep" / "er").mkdir(parents=True)
-    repo.run("worktree", "add", "--quiet", str(top.parent / "linked"))
+    add_worktree(repo, str(top.parent / "linked"), "HEAD")
     (top.parent / "linked" / "sub").mkdir()
     repo.run("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "./", "mod")
     (top / "mod" / "sub").mkdir()

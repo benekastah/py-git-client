@@ -25,6 +25,8 @@ from git_client import (
     Revisions,
     Track,
     UnknownRevisionError,
+    add_worktree,
+    cherry_pick,
     commit,
     commits,
     config,
@@ -41,8 +43,10 @@ from git_client import (
     merge_file,
     patch_ids,
     printable,
+    reflogs,
     refs,
     resolve,
+    revert,
     set_upstream,
     switch,
     toplevel,
@@ -350,7 +354,7 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     switch(repo, "main", quiet=True)
     # A commit of main's own first, so the cherry-pick has another parent, and so another id.
     commit(repo, "on main", quiet=True, allow_empty=True)
-    repo.run("cherry-pick", "topic~1")
+    cherry_pick(repo, "topic~1")
     topic, topic_1, main = (rev(repo, name) for name in ("topic", "topic~1", "main"))
     git_calls.clear()
 
@@ -406,7 +410,7 @@ def reverting(repo: Git) -> None:
         path.write_bytes(b"".join(lines))
         repo.run("add", "f")
         commit(repo, message, quiet=True)
-    repo.run("revert", "--no-edit", "HEAD~1")
+    revert(repo, "HEAD~1")
 
 
 def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFrom) -> None:
@@ -850,7 +854,7 @@ def test_git_paths_finds_each_name_where_git_keeps_it_with_one_git(
     repo: Git, tmp_path: Path, git_calls: list[list[str]]
 ) -> None:
     linked = tmp_path / "linked"
-    repo.run("worktree", "add", "--quiet", str(linked))
+    add_worktree(repo, str(linked), "HEAD")
     hooks = tmp_path / "hooks"
     repo.write_configs(ConfigSet("core.hooksPath", str(hooks)))
     own = git_dir(Git(linked))
@@ -888,7 +892,7 @@ def test_git_paths_asks_git_once_per_name(repo: Git, git_calls: list[list[str]])
 
 def test_git_paths_follows_a_change_of_directory_or_environment(repo: Git, tmp_path: Path) -> None:
     linked = tmp_path / "linked"
-    repo.run("worktree", "add", "--quiet", str(linked))
+    add_worktree(repo, str(linked), "HEAD")
     git = Git(repo.directory, cache=GitCache())
     [main] = git_paths(git, "HEAD")
 
@@ -1108,7 +1112,7 @@ def test_update_refs_makes_every_change(repo: Git) -> None:
     )
 
     assert set(refs(repo, "refs/heads/")) == {"refs/heads/main", "refs/heads/new"}
-    assert repo.run("reflog", "-1", "--format=%gs", "refs/heads/new") == "tidy"
+    assert reflogs(repo, "refs/heads/new")["refs/heads/new"][0].message == "tidy"
 
 
 def test_update_refs_makes_none_if_any_cant_be_made(repo: Git) -> None:
@@ -1195,7 +1199,7 @@ def test_git_paths_and_head_runs_under_a_read_only_client(repo: Git) -> None:
 
 
 def test_git_paths_and_head_follows_a_detached_head(repo: Git) -> None:
-    repo.run("checkout", "--quiet", "--detach")
+    switch(repo, "HEAD", detach=True, quiet=True)
 
     assert git_paths_and_head(repo, "HEAD")[1] == Head(detached=True)
 
@@ -1224,7 +1228,8 @@ def test_git_paths_and_head_does_not_know_an_unborn_branch(tmp_path: Path) -> No
 
 def test_git_paths_and_head_gives_a_linked_worktrees_own_paths(repo: Git, tmp_path: Path) -> None:
     linked = Git(tmp_path / "linked")
-    repo.run("worktree", "add", "--quiet", "-b", "feature", str(tmp_path / "linked"))
+    create_branch(repo, "feature")
+    add_worktree(repo, str(tmp_path / "linked"), "feature")
 
     paths, head = git_paths_and_head(linked, "HEAD", "refs")
 

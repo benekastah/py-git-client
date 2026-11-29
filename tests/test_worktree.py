@@ -201,10 +201,11 @@ def same(path: str | Path) -> Path:
 
 def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
     head = rev(repo, "HEAD")
-    repo.run("worktree", "add", "--quiet", "-b", "topic", str(tmp_path / "linked"))
-    repo.run("worktree", "add", "--quiet", "--detach", str(tmp_path / "detached"))
+    create_branch(repo, "topic")
+    add_worktree(repo, str(tmp_path / "linked"), "topic")
+    add_worktree(repo, str(tmp_path / "detached"), "HEAD", detach=True)
     repo.run("worktree", "lock", "--reason", "on a\nstick", str(tmp_path / "detached"))
-    repo.run("worktree", "add", "--quiet", "--detach", str(tmp_path / "gone"))
+    add_worktree(repo, str(tmp_path / "gone"), "HEAD", detach=True)
     repo.run("worktree", "lock", str(tmp_path / "gone"))
     shutil.rmtree(tmp_path / "gone")
 
@@ -223,7 +224,7 @@ def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
 
 
 def test_worktrees_says_why_one_is_prunable(repo: Git, tmp_path: Path) -> None:
-    repo.run("worktree", "add", "--quiet", "--detach", str(tmp_path / "gone"))
+    add_worktree(repo, str(tmp_path / "gone"), "HEAD", detach=True)
     shutil.rmtree(tmp_path / "gone")
 
     gone = worktrees(repo)[1]
