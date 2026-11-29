@@ -13,9 +13,9 @@ from git_client.client import (
     GIT_NEEDED,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     decode,
     encode,
-    libgit2_env,
     libgit2_read,
     read_output,
     read_process,
@@ -413,7 +413,7 @@ def _merge_bases(git: ReadOnlyGit, diffs: list[MergeBase], timeout: Timeout) -> 
         found = libgit2_read(
             git,
             ("rev-parse",),
-            lambda a=a, b=b: native.merge_base(git.directory, libgit2_env(git), a, b),
+            lambda a=a, b=b: native.merge_base(git.directory, added_environment(git), a, b),
         )
         if found is not GIT_NEEDED and not found:
             raise GitError(("rev-parse", f"{a}...{b}"), 0, f"{diff!r}: no merge base")
@@ -562,7 +562,7 @@ def ls_tree(
         return [
             TreeEntry(mode, cast(Literal["blob", "tree", "commit"], type), id, decode(path))
             for mode, type, id, path in native.ls_tree(
-                git.directory, libgit2_env(git), name, recursive=recursive
+                git.directory, added_environment(git), name, recursive=recursive
             )
         ]
 

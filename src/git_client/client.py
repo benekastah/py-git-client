@@ -942,16 +942,6 @@ def libgit2_read[T](
     return found
 
 
-def libgit2_env(git: ReadOnlyGit) -> dict[str, EnvValue]:
-    """What the client sets in git's environment beyond the process's own, for libgit2 to
-    refuse what it can't be given (see native.open_repository): what a ReadOnlyGit's settings
-    add (added_environment), and for a Git, whatever its `environment()` gives (a subclass may
-    override it to add more) that differs from os.environ."""
-    if not isinstance(git, Git):
-        return added_environment(git)
-    return {key: value for key, value in git.environment().items() if os.environ.get(key) != value}
-
-
 def local_object(
     git: ReadOnlyGit, name: str, args: Sequence[Arg], *, contents: bool = False
 ) -> NativeObject | None | Literal[_UseGit.NEEDED]:
@@ -961,14 +951,14 @@ def local_object(
     git's whatever the backend; without, any name (read_object_info's)."""
     if not contents:
         return libgit2_read(
-            git, args, lambda: read_object_info(git.directory, libgit2_env(git), name)
+            git, args, lambda: read_object_info(git.directory, added_environment(git), name)
         )
     if not is_full_sha1_name(name):
         return GIT_NEEDED
     found = libgit2_read(
         git,
         args,
-        lambda: read_local_objects(git.directory, libgit2_env(git), [name], contents=True),
+        lambda: read_local_objects(git.directory, added_environment(git), [name], contents=True),
     )
     return found if found is GIT_NEEDED else found[0]
 
@@ -1080,8 +1070,7 @@ class ReadOnlyGit:
     docstring names no in-process answer is a git process under every backend. Each
     in-process read opens the repository afresh, so it sees what git wrote before it. libgit2
     reads only the process's environment, so a client whose settings (`git_dir`,
-    `global_config`, ...) or, for a Git subclass, `environment()` set a variable that affects
-    what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds
+    `global_config`, ...) set a variable that affects what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds
     git processes only.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and

@@ -7,8 +7,8 @@ from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode
-from git_client.revisions import Rev, revision_arg
 from git_client.errors import PushRejectedError
+from git_client.revisions import Rev, revision_arg
 
 
 @dataclass(frozen=True)

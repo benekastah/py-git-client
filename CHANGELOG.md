@@ -334,9 +334,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   and `rev_parse`, as their entries below say (with this change alone, full SHA-1 ids, maybe
   with `^{<type>}`). What each tool must
   change, or check:
-  - git-stack: `StackGit` overrides `environment`, which in-process reads honor (one that
-    sets `GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME` and the like has git answer), so it needs no
-    change; `PatchGit` overrides `run`, which no in-process read calls, so it needs none
+  - git-stack: `StackGit` overrides `environment`, which in-process reads don't see: they
+    read the client's settings (one that sets `GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME` and the
+    like has git answer), and the override stops applying to git processes too once
+    `environment` is private (see `env`'s entry above: GIT_STACK_LOCK_HELD moves into the lock
+    file's contents); `PatchGit` overrides `run`, which no in-process read calls, so it needs none
     either. Its `PerformanceRecorder` records each in-process read as a read with no process:
     a report that counted git processes per read counts fewer.
   - git-recommit: `GitClient`'s `CatFile(self, weak=True)` answers full ids in-process until

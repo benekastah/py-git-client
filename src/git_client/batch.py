@@ -18,6 +18,7 @@ from git_client.client import (
     LinesUnfit,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     ask_where,
     ask_where_alone,
     asking,
@@ -26,7 +27,6 @@ from git_client.client import (
     encode,
     error_from,
     git_path_question,
-    libgit2_env,
     libgit2_read,
     location,
     object_header,
@@ -143,7 +143,7 @@ def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
     _git_system_config). Under GIT_CONFIG_NOSYSTEM or GIT_CONFIG_SYSTEM in the process's
     environment, both read alike, and one the client sets is git's to read (see
     native.open_repository): either way, git isn't asked."""
-    env = libgit2_env(git)
+    env = added_environment(git)
     if not {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"} & {*os.environ, *env}:
         named = _git_system_config(git, env)
         gits = named if named is not None and os.path.isfile(named) else None
@@ -670,8 +670,7 @@ def rev_parse(
         return _git_paths(git, git_path, timeout)
 
     def where() -> tuple[str, dict[str, EnvValue]]:
-        # Asked only as libgit2 reads: libgit2_env calls a Git's environment().
-        return git.directory, libgit2_env(git)
+        return git.directory, added_environment(git)
 
     # What a cache holds wins, as the cache promises (see GitCache).
     if (git_dir or git_common_dir) and recall_where(git, location(git), *DIR_QUESTIONS):

@@ -3,7 +3,7 @@ answers them, and the cases git answers instead (Backend.SMART) or that raise
 (Backend.LIBGIT2)."""
 
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pygit2
@@ -15,7 +15,6 @@ from git_client import (
     CatFile,
     ConfigAdd,
     ConfigSet,
-    EnvValue,
     Git,
     GitError,
     IndexPath,
@@ -242,30 +241,6 @@ def test_where_git_reads_the_system_config_is_asked_once_per_git(
     ask = batch._git_system_config  # pyright: ignore[reportPrivateUsage]
     assert ask(repo, {"PATH": path}) == found
     assert [call[0] for call in git_calls] == ["var"]
-
-
-@pytest.mark.parametrize("variable", ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"])
-def test_a_client_that_sets_the_system_config_asks_git_nothing_of_it(
-    repo: Git,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    git_calls: list[GitCall],
-    variable: str,
-) -> None:
-    monkeypatch.setattr(batch, "_system_configs", {})
-    monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
-    (tmp_path / "system").write_text("", encoding="utf-8")
-    value = "1" if variable == "GIT_CONFIG_NOSYSTEM" else os.fspath(tmp_path / "system")
-
-    class Setting(Git):  # as a tool's subclass may, while environment() is public
-        def environment(
-            self, env: Mapping[str, EnvValue] | None = None, *, english: bool = False
-        ) -> dict[str, str]:
-            return {**super().environment(env, english=english), variable: value}
-
-    git_calls.clear()
-    config_list(Setting(repo.directory))
-    assert [call[0] for call in git_calls] == ["config"]  # git reads it, asked nothing else
 
 
 def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git) -> None:

@@ -392,9 +392,9 @@ def test_the_git_backend_asks_nothing_of_libgit2(
     graph: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refused(git: object) -> NoReturn:
-        raise AssertionError("libgit2_env called")
+        raise AssertionError("added_environment called")
 
-    monkeypatch.setattr(ancestry, "libgit2_env", refused)
+    monkeypatch.setattr(ancestry, "added_environment", refused)
     git = by_git(graph)
     assert merge_base(git, is_ancestor=IsAncestor("main", "a"))
     assert merge_base(git, "a", "main") == merge_base(git, "main", "a")

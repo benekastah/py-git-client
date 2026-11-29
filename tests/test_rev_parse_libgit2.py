@@ -353,10 +353,10 @@ def test_the_git_backend_asks_nothing_of_libgit2(
     repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refused(git: object) -> NoReturn:
-        raise AssertionError("libgit2_env called")
+        raise AssertionError("added_environment called")
 
     head = rev(repo, "HEAD")
-    monkeypatch.setattr(batch, "libgit2_env", refused)
+    monkeypatch.setattr(batch, "added_environment", refused)
     git = Git(repo.directory, backend=Backend.GIT)
     assert rev_parse(git, "HEAD") == [head]
     assert rev_parse(git, git_dir=True) == real(Path(repo.directory) / ".git")

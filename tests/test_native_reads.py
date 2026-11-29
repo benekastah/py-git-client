@@ -13,7 +13,6 @@ from conftest import rev
 from git_client import (
     Backend,
     CatFile,
-    EnvValue,
     Git,
     GitError,
     NeedsGitError,
@@ -227,34 +226,6 @@ def test_what_libgit2_fails_at_is_gits_to_answer(repo: Git, backend: Backend) ->
     else:
         with pytest.raises(GitError, match="unexpected line in .*packed-refs"):
             rev_parse(client, commit)
-
-
-@pytest.mark.parametrize("variable", ["GIT_DIR", "GIT_CONFIG_GLOBAL", "HOME"])
-def test_what_a_git_subclass_adds_to_the_environment_is_seen(
-    repo: Git, tmp_path: Path, git_calls: list[GitCall], variable: str
-) -> None:
-    commit = rev(repo, "HEAD")
-    (tmp_path / "empty.gitconfig").touch()
-    value = os.fspath(
-        {
-            "GIT_DIR": Path(repo.directory) / ".git",
-            "GIT_CONFIG_GLOBAL": tmp_path / "empty.gitconfig",
-            "HOME": tmp_path,
-        }[variable]
-    )
-
-    class Adding(Git):
-        def environment(
-            self, env: Mapping[str, EnvValue] | None = None, *, english: bool = False
-        ) -> dict[str, str]:
-            return {**super().environment(env, english=english), variable: value}
-
-    directory = tmp_path if variable == "GIT_DIR" else repo.directory
-    with pytest.raises(NeedsGitError, match=f"client's environment sets {variable}"):
-        rev_parse(Adding(directory, backend=Backend.LIBGIT2), commit)
-    git_calls.clear()
-    assert rev_parse(Adding(directory), commit) == [commit]
-    assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
 def test_a_read_libgit2_refuses_is_not_recorded_as_its(repo: Git) -> None:
