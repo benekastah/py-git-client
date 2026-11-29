@@ -409,6 +409,7 @@ def environment_for(
 
 # A count git takes in GIT_CONFIG_COUNT: as strtoul reads it in base 10, all of it.
 _CONFIG_COUNT = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]+", re.ASCII)
+_MAX_CONFIG_COUNT = 2**31 - 1
 
 
 def _config_variables(inherited: str | None, config: tuple[tuple[str, str], ...]) -> dict[str, str]:
@@ -417,12 +418,19 @@ def _config_variables(inherited: str | None, config: tuple[tuple[str, str], ...]
     ValueError for a count git refuses, as git would die on it."""
     if not config:
         return {}
-    if inherited and not _CONFIG_COUNT.fullmatch(inherited):
+    if not inherited:
+        count = 0  # git reads an empty count as none
+    elif _CONFIG_COUNT.fullmatch(inherited):
+        count = int(inherited)
+    else:
+        count = None
+    # git takes no more entries than an int counts ("too many entries").
+    if count is None or count + len(config) > _MAX_CONFIG_COUNT:
         raise ValueError(
-            f"GIT_CONFIG_COUNT in the environment is {inherited!r}, which git refuses: it's"
-            " the number of config entries the environment gives (GIT_CONFIG_KEY_<n>)"
+            f"GIT_CONFIG_COUNT in the environment is {inherited!r}, which git refuses with"
+            f" {len(config)} more: it's the number of config entries the environment gives"
+            f" (GIT_CONFIG_KEY_<n>), at most {_MAX_CONFIG_COUNT} in all"
         )
-    count = int(inherited) if inherited else 0  # git reads an empty count as none
     variables = {"GIT_CONFIG_COUNT": str(count + len(config))}
     for index, (key, value) in enumerate(config, count):
         variables[f"GIT_CONFIG_KEY_{index}"] = _environment_value(key)

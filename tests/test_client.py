@@ -932,7 +932,7 @@ def test_config_follows_any_inherited_count_git_takes(
     assert found == {"x.inherited": "ours" if count else None, "x.client": "given"}
 
 
-@pytest.mark.parametrize("count", ["many", "1k", "0x1", "-1", "1 "])
+@pytest.mark.parametrize("count", ["many", "1k", "0x1", "-1", "1 ", str(2**31)])
 def test_config_refuses_an_inherited_count_git_refuses(
     repo: Git, monkeypatch: pytest.MonkeyPatch, count: str
 ) -> None:
