@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import make_repo
+from conftest import make_repo, rev
 
 from git_client import (
     Git,
@@ -19,10 +19,12 @@ from git_client import (
     OperationInProgressError,
     ReadOnlyGit,
     RepositoryState,
+    commit,
     no_operation_in_progress,
     operations_in_progress,
     rebase,
     repository_state,
+    switch,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
@@ -32,7 +34,7 @@ State = RepositoryState
 def _commit(git: Git, path: str, text: str, message: str) -> None:
     (Path(git.directory) / path).write_text(text, encoding="utf-8")
     git.run("add", path)
-    git.run("commit", "--quiet", "-m", message)
+    commit(git, message, quiet=True)
 
 
 def _fails(git: Git, *args: str) -> None:
@@ -46,18 +48,18 @@ def make_stopped(directory: Path) -> None:
     "m". Then a linked worktree beside it (detached) for each state in STATES, by its name."""
     make_repo(directory)
     git = Git(directory / "repo")
-    git.run("switch", "--quiet", "-c", "b")
+    switch(git, "b", quiet=True, create=True)
     _commit(git, "a", "b\n", "b")
-    git.run("switch", "--quiet", "-c", "c", "main")
+    switch(git, "c", quiet=True, create=True, start_point="main")
     _commit(git, "c", "c\n", "c")
     _commit(git, "d", "d\n", "d")
-    git.run("switch", "--quiet", "-c", "t", "main")
+    switch(git, "t", quiet=True, create=True, start_point="main")
     _commit(git, "a", "t\n", "t")
     _fails(git, "merge", "--no-edit", "b")
     _commit(git, "a", "tb\n", "merge b")
-    git.run("switch", "--quiet", "-c", "n", "main")
+    switch(git, "n", quiet=True, create=True, start_point="main")
     _commit(git, "n", "n\n", "n")
-    git.run("switch", "--quiet", "main")
+    switch(git, "main", quiet=True)
     _commit(git, "a", "m\n", "m")
     patch = directory / "b.patch"
     patch.write_bytes(git.run_bytes("format-patch", "-1", "--stdout", "b"))
@@ -92,9 +94,9 @@ def make_stopped(directory: Path) -> None:
     _fails(reverts_blocked, "revert", "--no-edit", "c", "c~1")
     _fails(worktree("rebasing", "b"), "rebase", "main")
     _fails(worktree("rebasing-apply", "b"), "rebase", "--apply", "main")
-    rebase(worktree("editing", "c"), "main", stop_at=[git.run("rev-parse", "c~1")])
+    rebase(worktree("editing", "c"), "main", stop_at=[rev(git, "c~1")])
     splitting = worktree("splitting", "c")
-    rebase(splitting, "main", stop_at=[git.run("rev-parse", "c~1")])
+    rebase(splitting, "main", stop_at=[rev(git, "c~1")])
     splitting.run("reset", "--quiet", "HEAD^")
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")

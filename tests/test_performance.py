@@ -4,9 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from conftest import rev
 
 from git_client import (
     CatFile,
+    ConfigSet,
     Git,
     GitCache,
     GitError,
@@ -24,7 +26,7 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
     recorder = PerformanceRecorder()
     git = Git(repo.directory, performance=recorder, cache=GitCache())
     reader = git.read_only()
-    git.run("config", "test.value", "value")
+    git.write_configs(ConfigSet("test.value", "value"))
     assert reader.prefix() == ""
     assert reader.cdup() == ""
     assert config(git=reader)["test.value"] == ["value"]
@@ -141,7 +143,7 @@ def test_fully_cached_paths_do_not_count_but_partial_cache_misses_do(repo: Git) 
     assert git_paths(reader) == []
     (head,) = git_paths(reader, "HEAD")
     assert git_paths(reader, "HEAD") == [head]
-    assert reader.object_id_length() == len(repo.run("rev-parse", "HEAD"))
+    assert reader.object_id_length() == len(rev(repo, "HEAD"))
     assert len(git_paths(reader, "HEAD", "index")) == 2
     reader.forget()
     assert git_paths(reader, "HEAD") == [head]

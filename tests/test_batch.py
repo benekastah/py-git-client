@@ -6,10 +6,13 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from conftest import read_blob, rev
 
 import git_client.diffs
 from git_client import (
+    CatFile,
     CommitPatches,
+    ConfigSet,
     DiffPatch,
     Git,
     GitCache,
@@ -22,7 +25,10 @@ from git_client import (
     Revisions,
     Track,
     UnknownRevisionError,
+    commit,
+    commits,
     config,
+    create_branch,
     decode,
     git_common_dir,
     git_dir,
@@ -34,6 +40,9 @@ from git_client import (
     patch_ids,
     printable,
     refs,
+    resolve,
+    set_upstream,
+    switch,
     toplevel,
     update_refs,
 )
@@ -47,7 +56,7 @@ ZEROS = "0" * 40
 def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
     repo.run("config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
     repo.run("config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*")
-    repo.run("config", "branch.main.description", "line one\nline two")
+    repo.write_configs(ConfigSet("branch.main.description", "line one\nline two"))
 
     entries = config(repo)
 
@@ -81,7 +90,7 @@ def test_config_keeps_bytes_that_arent_utf8_for_printable_to_replace(repo: Git) 
 
 
 def test_config_gives_keys_as_git_prints_them(repo: Git) -> None:
-    repo.run("config", "Branch.Topic.pushRemote", "origin")
+    repo.write_configs(ConfigSet("Branch.Topic.pushRemote", "origin"))
 
     # The section and name in lower case, the subsection as written.
     assert config(repo)["branch.Topic.pushremote"] == ["origin"]
@@ -92,11 +101,11 @@ def test_patch_ids_in_a_sha256_repository(tmp_path: Path) -> None:
     Git(tmp_path).run("init", "--quiet", "--object-format=sha256", str(tmp_path / "repo"))
     (tmp_path / "repo" / "a").write_bytes(b"a\n")
     git.run("add", "a")
-    git.run("commit", "--quiet", "-m", "first")
+    commit(git, "first", quiet=True)
 
     [patches] = patch_ids(git, [CommitPatches(Revisions("HEAD"))])
 
-    assert [commit for _, commit in patches] == [git.run("rev-parse", "HEAD")]
+    assert [commit for _, commit in patches] == [rev(git, "HEAD")]
 
 
 def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
@@ -106,13 +115,13 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
     repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
     repo.run("remote", "add", "origin", str(origin))
     repo.run("fetch", "--quiet", "origin")
-    repo.run("branch", "--quiet", "--set-upstream-to", "origin/main", "main")
-    repo.run("branch", "topic")
+    set_upstream(repo, "main", "origin/main")
+    create_branch(repo, "topic")
     repo.run("remote", "set-head", "origin", "main")
 
     found = refs(repo, "refs/heads/", "refs/remotes/")
 
-    head = repo.run("rev-parse", "HEAD")
+    head = rev(repo, "HEAD")
     assert found["refs/heads/main"].object == head
     assert found["refs/heads/main"].upstream == "refs/remotes/origin/main"
     assert found["refs/heads/main"].head
@@ -124,14 +133,14 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
 def test_refs_names_a_branch_fully_even_when_a_tag_has_its_name(repo: Git) -> None:
     # %(refname:short) would give the branch as "heads/v1", which names no branch.
     repo.run("tag", "v1")
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "second")
-    repo.run("branch", "--quiet", "v1")
-    repo.run("branch", "--quiet", "--set-upstream-to", "main", "v1")
+    commit(repo, "second", quiet=True, allow_empty=True)
+    create_branch(repo, "v1")
+    set_upstream(repo, "v1", "main")
 
     branch = refs(repo, "refs/heads/")["refs/heads/v1"]
 
-    assert branch.object == repo.run("rev-parse", "refs/heads/v1")
-    assert branch.object != repo.run("rev-parse", "refs/tags/v1")
+    assert branch.object == rev(repo, "refs/heads/v1")
+    assert branch.object != rev(repo, "refs/tags/v1")
     assert branch.upstream == "refs/heads/main"
 
 
@@ -150,13 +159,13 @@ def test_refs_keeps_bytes_that_arent_utf8_for_printable_to_replace(repo: Git) ->
 
 def test_refs_splits_its_listing_only_where_git_does(repo: Git) -> None:
     # Python's splitlines would split this name too.
-    repo.run("branch", "a\u2028b")
+    create_branch(repo, "a\u2028b")
 
     assert set(refs(repo, "refs/heads/")) == {"refs/heads/main", "refs/heads/a\u2028b"}
 
 
 def test_refs_takes_a_pattern_that_looks_like_an_option_as_a_pattern(repo: Git) -> None:
-    repo.run("branch", "topic")
+    create_branch(repo, "topic")
 
     assert refs(repo, "--points-at=topic") == {}
 
@@ -167,28 +176,30 @@ def _branches_that_track(git: Git) -> None:
     origin's missing `gone`; topic pushing to origin, whose `topic` is at "first"; and tags:
     `v1` (annotated, at main) and `tree` (at main's tree)."""
 
-    def commit(message: str, day: int) -> None:
+    def dated_commit(message: str, day: int) -> None:
         env = {"GIT_COMMITTER_DATE": f"2020-01-0{day}T00:00:00+00:00"}
-        git.run("commit", "--quiet", "--allow-empty", "-m", message, env=env)
+        commit(git, message, quiet=True, allow_empty=True, env=env)
 
-    git.run("branch", "behind")
-    git.run("branch", "topic")
-    commit("second", 2)
-    git.run("branch", "synced")
-    git.run("branch", "gone")
-    git.run("switch", "--quiet", "-c", "ahead")
-    commit("ahead", 4)
-    git.run("switch", "--quiet", "topic")
-    commit("topic", 3)
-    git.run("switch", "--quiet", "main")
+    create_branch(git, "behind")
+    create_branch(git, "topic")
+    dated_commit("second", 2)
+    create_branch(git, "synced")
+    create_branch(git, "gone")
+    switch(git, "ahead", quiet=True, create=True)
+    dated_commit("ahead", 4)
+    switch(git, "topic", quiet=True)
+    dated_commit("topic", 3)
+    switch(git, "main", quiet=True)
     for branch in ("synced", "ahead", "behind", "topic"):
-        git.run("branch", "--quiet", "--set-upstream-to", "main", branch)
+        set_upstream(git, branch, "main")
     git.run("remote", "add", "origin", "https://example.invalid/repo.git")
-    git.run("config", "branch.gone.remote", "origin")
-    git.run("config", "branch.gone.merge", "refs/heads/gone")
-    git.run("config", "push.default", "current")
-    git.run("config", "branch.topic.pushRemote", "origin")
-    git.run("update-ref", "refs/remotes/origin/topic", "behind")
+    git.write_configs(
+        ConfigSet("branch.gone.remote", "origin"),
+        ConfigSet("branch.gone.merge", "refs/heads/gone"),
+        ConfigSet("push.default", "current"),
+        ConfigSet("branch.topic.pushRemote", "origin"),
+    )
+    update_refs(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
     git.run("tag", "-a", "-m", "v1", "v1")
     git.run("tag", "tree", "main^{tree}")
 
@@ -232,8 +243,8 @@ def test_refs_reads_where_each_branch_fetches_from_and_pushes_to(tracking: Git) 
 def test_refs_reads_each_refs_and_upstreams_short_name_as_git_shortens_it(
     tracking: Git,
 ) -> None:
-    tracking.run("branch", "--quiet", "--track", "v1", "topic")  # named like a tag
-    tracking.run("branch", "--quiet", "--set-upstream-to", "refs/heads/v1", "main")
+    create_branch(tracking, "v1", "topic", track=True)  # named like a tag
+    set_upstream(tracking, "main", "refs/heads/v1")
 
     found = refs(tracking, short_names=True)
 
@@ -297,7 +308,7 @@ def test_refs_keeps_the_refs_git_filters_for(tracking: Git) -> None:
     def names(found: dict[str, Ref]) -> set[str]:
         return {name.removeprefix("refs/heads/") for name in found}
 
-    main = tracking.run("rev-parse", "main")
+    main = rev(tracking, "main")
     heads = "refs/heads/"
     assert names(refs(tracking, heads, contains="topic")) == {"topic"}
     assert names(refs(tracking, heads, no_contains="main")) == {"behind", "topic"}
@@ -329,15 +340,16 @@ def command_name(call: list[str]) -> str:
 def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     repo: Git, git_calls: list[list[str]]
 ) -> None:
-    repo.run("switch", "--quiet", "-c", "topic")
+    switch(repo, "topic", quiet=True, create=True)
     for name in ("b", "c"):
         (Path(repo.directory) / name).write_bytes(f"{name}\n".encode())
         repo.run("add", name)
-        repo.run("commit", "--quiet", "-m", name)
-    repo.run("switch", "--quiet", "main")
+        commit(repo, name, quiet=True)
+    switch(repo, "main", quiet=True)
     # A commit of main's own first, so the cherry-pick has another parent, and so another id.
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "on main")
+    commit(repo, "on main", quiet=True, allow_empty=True)
     repo.run("cherry-pick", "topic~1")
+    topic, topic_1, main = (rev(repo, name) for name in ("topic", "topic~1", "main"))
     git_calls.clear()
 
     on_topic, on_main, a_diff, nothing, an_empty_commit, a_commit = patch_ids(
@@ -353,12 +365,12 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     )
 
     assert [commit for _, commit in on_topic] == [
-        repo.run("rev-parse", "topic"),
-        repo.run("rev-parse", "topic~1"),
+        topic,
+        topic_1,
     ]
     # The cherry-pick is the same change as topic's first commit, and so are the diffs. (The
     # empty commit has no patch.)
-    assert on_main == [(on_topic[1][0], repo.run("rev-parse", "main"))]
+    assert on_main == [(on_topic[1][0], main)]
     assert a_diff == [(on_topic[1][0], "0" * 40)]
     assert nothing == []
     assert a_commit == [on_topic[1]]
@@ -391,13 +403,13 @@ def reverting(repo: Git) -> None:
             lines[line] = b"x" + lines[line]
         path.write_bytes(b"".join(lines))
         repo.run("add", "f")
-        repo.run("commit", "--quiet", "-m", message)
+        commit(repo, message, quiet=True)
     repo.run("revert", "--no-edit", "HEAD~1")
 
 
 def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFrom) -> None:
     repo = repo_from("reverting", reverting)
-    change = repo.run("rev-parse", "HEAD~2")
+    change = rev(repo, "HEAD~2")
 
     undone, revert, swapped, reversed_diff = (
         patch_id
@@ -436,7 +448,7 @@ def test_patch_ids_gives_a_commits_whole_patch_with_full_diff(repo_from: RepoFro
         for name in ("b", "c"):
             (Path(repo.directory) / name).write_bytes(b"x\n")
         repo.run("add", "b", "c")
-        repo.run("commit", "--quiet", "-m", "two")
+        commit(repo, "two", quiet=True)
 
     repo = repo_from("changing-two", change_two)
     walk = Revisions("HEAD", "HEAD~1", paths=["b"])
@@ -477,10 +489,10 @@ def topic_changing(repo_from: RepoFrom, path: str, after: bytes = b"after\n") ->
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"before\n")
         repo.run("add", path)
-        repo.run("commit", "--quiet", "-m", f"add {path}")
-        repo.run("switch", "--quiet", "-c", "topic")
+        commit(repo, f"add {path}", quiet=True)
+        switch(repo, "topic", quiet=True, create=True)
         file.write_bytes(after)
-        repo.run("commit", "--quiet", "-am", f"change {path}")
+        commit(repo, f"change {path}", quiet=True, all=True)
 
     return repo_from(f"topic-changing-{path}-{after.hex()}", change)
 
@@ -491,7 +503,7 @@ def test_patch_ids_sees_the_whole_worktree_whatever_diff_relative_says(
     repo = topic_changing(repo_from, "top")
     (Path(repo.directory) / "sub").mkdir()
     expected = patch_ids(repo, TOPIC)
-    repo.run("config", "diff.relative", "true")
+    repo.write_configs(ConfigSet("diff.relative", "true"))
 
     assert patch_ids(Git(Path(repo.directory) / "sub"), TOPIC) == expected
     assert all(expected)
@@ -503,12 +515,12 @@ def test_patch_ids_sees_a_submodule_the_config_ignores(repo: Git) -> None:
     )
     repo.run("add", ".gitmodules")
     repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
-    repo.run("commit", "--quiet", "-m", "add mod")
-    repo.run("switch", "--quiet", "-c", "topic")
+    commit(repo, "add mod", quiet=True)
+    switch(repo, "topic", quiet=True, create=True)
     repo.run("update-index", "--cacheinfo", f"160000,{'2' * 40},mod")
-    repo.run("commit", "--quiet", "-m", "move mod")
+    commit(repo, "move mod", quiet=True)
     expected = patch_ids(repo, TOPIC)
-    repo.run("config", "submodule.mod.ignore", "all")
+    repo.write_configs(ConfigSet("submodule.mod.ignore", "all"))
 
     assert patch_ids(repo, TOPIC) == expected
     assert all(expected)
@@ -522,9 +534,9 @@ def moving_a_submodule(repo: Git) -> None:
     )
     repo.run("add", ".gitmodules")
     repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
-    repo.run("commit", "--quiet", "-m", "add mod")
+    commit(repo, "add mod", quiet=True)
     repo.run("update-index", "--cacheinfo", f"160000,{'2' * 40},mod")
-    repo.run("commit", "--quiet", "-m", "move mod")
+    commit(repo, "move mod", quiet=True)
 
 
 # patch_ids' specs for moving_a_submodule's main: every commit, the root's too, a diff, and the
@@ -553,7 +565,7 @@ def test_patch_ids_gives_the_same_ids_whatever_the_config_says(
 ) -> None:
     repo = repo_from("moving-a-submodule", moving_a_submodule)
     expected = patch_ids(repo, MAIN)
-    repo.run("config", key, value)
+    repo.write_configs(ConfigSet(key, value))
 
     assert patch_ids(repo, MAIN) == expected
     # Each commit's patch: the root's, adding mod, and moving it; the diff's; and the root's.
@@ -570,11 +582,11 @@ def renaming_topic(repo_from: RepoFrom) -> Git:
         directory = Path(repo.directory)
         (directory / "old").write_bytes(b"b\na\n{\na\n}\n}\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nq\n")
         repo.run("add", "old")
-        repo.run("commit", "--quiet", "-m", "add old")
-        repo.run("switch", "--quiet", "-c", "topic")
+        commit(repo, "add old", quiet=True)
+        switch(repo, "topic", quiet=True, create=True)
         repo.run("mv", "old", "new")
         (directory / "new").write_bytes(b"}\nb\na\n{\n}\n}\na\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nQ\n")
-        repo.run("commit", "--quiet", "-am", "rename old")
+        commit(repo, "rename old", quiet=True, all=True)
 
     return repo_from("renaming-topic", change)
 
@@ -593,7 +605,7 @@ def test_patch_ids_gives_a_diff_and_a_log_the_same_ids_whatever_the_config_says(
 ) -> None:
     repo = renaming_topic(repo_from)
     expected = patch_ids(repo, TOPIC)
-    repo.run("config", key, value)
+    repo.write_configs(ConfigSet(key, value))
 
     [log], [diff] = patch_ids(repo, TOPIC)
 
@@ -603,12 +615,12 @@ def test_patch_ids_gives_a_diff_and_a_log_the_same_ids_whatever_the_config_says(
 
 def test_patch_ids_follows_no_rename_whatever_log_follow_says(repo_from: RepoFrom) -> None:
     repo = renaming_topic(repo_from)
-    repo.run("config", "log.follow", "true")
+    repo.write_configs(ConfigSet("log.follow", "true"))
 
     [patches] = patch_ids(repo, [CommitPatches(Revisions("topic", paths=["new"]))])
 
     # Only the rename: "add old" changed no "new".
-    assert [commit for _, commit in patches] == [repo.run("rev-parse", "topic")]
+    assert [commit for _, commit in patches] == [rev(repo, "topic")]
 
 
 def test_patch_ids_maps_no_author_whatever_the_mailmap_says(repo: Git) -> None:
@@ -616,7 +628,7 @@ def test_patch_ids_maps_no_author_whatever_the_mailmap_says(repo: Git) -> None:
     (Path(repo.directory) / ".mailmap").write_text(
         "Other <other@example.com> <test@example.com>\n", encoding="utf-8"
     )
-    author = repo.run("log", "-1", "--format=%ae")
+    author = commits(repo, Revisions("HEAD"), max_count=1)[0].author.email
 
     mapped, recorded = patch_ids(
         repo,
@@ -642,7 +654,7 @@ def test_patch_ids_gives_a_file_the_same_id_whatever_the_config_says(
 ) -> None:
     repo = topic_changing(repo_from, path, after)
     expected = patch_ids(repo, TOPIC)
-    repo.run("config", key, value)
+    repo.write_configs(ConfigSet(key, value))
 
     assert patch_ids(repo, TOPIC) == expected
     assert all(expected)
@@ -650,12 +662,12 @@ def test_patch_ids_gives_a_file_the_same_id_whatever_the_config_says(
 
 def merging(repo: Git) -> None:
     """Changes for repo_from: on main, a commit, then a merge of topic, which adds a file."""
-    repo.run("switch", "--quiet", "-c", "topic")
+    switch(repo, "topic", quiet=True, create=True)
     (Path(repo.directory) / "t").write_bytes(b"t\n")
     repo.run("add", "t")
-    repo.run("commit", "--quiet", "-m", "t")
-    repo.run("switch", "--quiet", "main")
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "m")
+    commit(repo, "t", quiet=True)
+    switch(repo, "main", quiet=True)
+    commit(repo, "m", quiet=True, allow_empty=True)
     repo.run("merge", "--quiet", "--no-edit", "topic")
 
 
@@ -679,7 +691,7 @@ def changing_two_with_blank_lines(repo: Git) -> None:
         for name, content in zip(("a", "b"), contents, strict=True):
             (Path(repo.directory) / name).write_bytes(content)
         repo.run("add", "a", "b")
-        repo.run("commit", "--quiet", "-m", "change")
+        commit(repo, "change", quiet=True)
 
 
 def test_patch_ids_gives_the_same_ids_whatever_diff_suppress_blank_empty_says(
@@ -689,7 +701,7 @@ def test_patch_ids_gives_the_same_ids_whatever_diff_suppress_blank_empty_says(
     repo = repo_from("changing-two-with-blank-lines", changing_two_with_blank_lines)
     specs = [CommitPatches(Revisions("HEAD", "HEAD~1")), DiffPatch("HEAD")]
     expected = patch_ids(repo, specs)
-    repo.run("config", "diff.suppressBlankEmpty", "true")
+    repo.write_configs(ConfigSet("diff.suppressBlankEmpty", "true"))
 
     assert patch_ids(repo, specs) == expected
     assert all(expected)
@@ -709,7 +721,7 @@ def test_patch_ids_takes_paths_from_the_top_as_they_are(repo_from: RepoFrom) -> 
         ],
     )
 
-    assert [commit for _, commit in from_top] == [repo.run("rev-parse", "topic")]
+    assert [commit for _, commit in from_top] == [rev(repo, "topic")]
     # "to*" names no path: it's taken as a name, not a pattern.
     assert as_pattern == []
 
@@ -730,14 +742,15 @@ def test_patch_ids_runs_no_textconv(repo_from: RepoFrom) -> None:
     (Path(repo.directory) / ".git" / "info" / "attributes").write_text(
         "*.txt diff=mine\n", encoding="utf-8"
     )
-    repo.run("config", "diff.mine.textconv", "no-such-textconv")
+    repo.write_configs(ConfigSet("diff.mine.textconv", "no-such-textconv"))
 
     assert patch_ids(repo, TOPIC) == expected
 
 
 def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
     # A commit with a signature (not a real one: git runs gpg on it all the same).
-    unsigned = repo.run_bytes("cat-file", "commit", "HEAD")
+    with CatFile(repo) as cat_file:
+        unsigned = cat_file.read(rev(repo, "HEAD"), "commit")[1]
     headers, message = unsigned.split(b"\n\n", 1)
     signature = b"gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----"
     signed = (
@@ -752,8 +765,10 @@ def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
         .decode()
         .strip()
     )
-    repo.run("config", "log.showSignature", "true")
-    repo.run("config", "gpg.program", "no-such-gpg")
+    repo.write_configs(
+        ConfigSet("log.showSignature", "true"),
+        ConfigSet("gpg.program", "no-such-gpg"),
+    )
     trace = tmp_path / "trace"
     traced = Git(repo.directory, env={"GIT_TRACE": str(trace)})
 
@@ -821,12 +836,12 @@ def test_patch_ids_raises_for_patch_id_output_git_doesnt_document(output: bytes)
 
 def test_hash_blobs_writes_each_as_it_is(repo: Git) -> None:
     # Which would have git write one\r\n as one\n.
-    repo.run("config", "core.autocrlf", "true")
+    repo.write_configs(ConfigSet("core.autocrlf", "true"))
     contents = [b"one\r\n", b"", b"three\n"]
 
     ids = hash_blobs(repo, contents)
 
-    assert [repo.run_bytes("cat-file", "blob", blob) for blob in ids] == contents
+    assert [read_blob(repo, blob) for blob in ids] == contents
 
 
 def test_git_paths_finds_each_name_where_git_keeps_it_with_one_git(
@@ -835,8 +850,8 @@ def test_git_paths_finds_each_name_where_git_keeps_it_with_one_git(
     linked = tmp_path / "linked"
     repo.run("worktree", "add", "--quiet", str(linked))
     hooks = tmp_path / "hooks"
-    repo.run("config", "core.hooksPath", str(hooks))
-    own = Path(Git(linked).run("rev-parse", "--path-format=absolute", "--git-dir"))
+    repo.write_configs(ConfigSet("core.hooksPath", str(hooks)))
+    own = git_dir(Git(linked))
     started = len(git_calls)
 
     found = git_paths(Git(linked), "HEAD", "refs/heads", "hooks")
@@ -888,7 +903,7 @@ def test_git_paths_asks_again_for_hooks_which_a_config_change_moves(repo: Git) -
     git = Git(repo.directory, cache=GitCache())
     [before] = git_paths(git, "hooks")
     [hook_before] = git_paths(git, "hooks/pre-commit")
-    repo.run("config", "core.hooksPath", str(Path(repo.directory) / "my-hooks"))
+    repo.write_configs(ConfigSet("core.hooksPath", str(Path(repo.directory) / "my-hooks")))
 
     assert git_paths(git, "hooks") != [before]
     assert git_paths(git, "hooks/pre-commit") != [hook_before]
@@ -905,7 +920,7 @@ def blob_id(git: Git, content: bytes) -> str:
 
 
 def has_object(git: Git, object_id: str) -> bool:
-    return git.ok("cat-file", "-e", object_id)
+    return resolve(git, object_id)[0] is not None
 
 
 def test_hash_blob_at_hashes_content_through_its_paths_filters(repo: Git) -> None:
@@ -922,7 +937,7 @@ def test_hash_blob_at_hashes_content_through_its_paths_filters(repo: Git) -> Non
 def test_hash_blob_at_runs_the_paths_clean_filter(repo: Git) -> None:
     # git's own program, as a filter every system can run.
     (Path(repo.directory) / ".gitattributes").write_bytes(b"*.md filter=strip\n")
-    repo.run("config", "filter.strip.clean", "git stripspace")
+    repo.write_configs(ConfigSet("filter.strip.clean", "git stripspace"))
 
     assert hash_blob_at(repo, "notes.md", b"a  \n\n\n") == blob_id(repo, b"a\n")
 
@@ -982,7 +997,7 @@ def test_hash_blob_at_writes_the_blob_only_if_asked(repo: Git) -> None:
     written = hash_blob_at(repo, "written.txt", b"written\r\n", write=True)
 
     assert not has_object(repo, hashed)
-    assert repo.run_bytes("cat-file", "blob", written) == b"written\n"
+    assert read_blob(repo, written) == b"written\n"
 
 
 def test_merge_file_merges_changes_to_different_lines(repo: Git) -> None:
@@ -1012,7 +1027,7 @@ def test_merge_file_counts_conflicts_and_marks_them_with_its_labels(repo: Git) -
 
 
 def test_merge_file_shows_conflicts_as_the_repositorys_config_says(repo: Git) -> None:
-    repo.run("config", "merge.conflictStyle", "diff3")
+    repo.write_configs(ConfigSet("merge.conflictStyle", "diff3"))
 
     content, _ = merge_file(repo, ours=b"ours\n", base=b"base\n", theirs=b"theirs\n")
 
@@ -1020,7 +1035,7 @@ def test_merge_file_shows_conflicts_as_the_repositorys_config_says(repo: Git) ->
 
 
 def test_merge_file_shows_conflicts_in_the_style_asked_whatever_the_config(repo: Git) -> None:
-    repo.run("config", "merge.conflictStyle", "diff3")
+    repo.write_configs(ConfigSet("merge.conflictStyle", "diff3"))
     ours, base, theirs = b"same\nours\n", b"base\n", b"same\ntheirs\n"
 
     merged, _ = merge_file(repo, ours=ours, base=base, theirs=theirs, style="merge", marker_size=3)
@@ -1078,8 +1093,8 @@ def test_nothing_to_do_starts_no_git(repo: Git, git_calls: list[list[str]]) -> N
 
 
 def test_update_refs_makes_every_change(repo: Git) -> None:
-    head = repo.run("rev-parse", "HEAD")
-    repo.run("branch", "old")
+    head = rev(repo, "HEAD")
+    create_branch(repo, "old")
 
     update_refs(
         repo,
@@ -1095,7 +1110,7 @@ def test_update_refs_makes_every_change(repo: Git) -> None:
 
 
 def test_update_refs_makes_none_if_any_cant_be_made(repo: Git) -> None:
-    head = repo.run("rev-parse", "HEAD")
+    head = rev(repo, "HEAD")
 
     with pytest.raises(GitError):
         update_refs(
@@ -1188,7 +1203,7 @@ def test_git_paths_and_head_asks_git_each_time_since_head_moves(
 ) -> None:
     git = Git(repo.directory, cache=GitCache())
     assert git_paths_and_head(git, "HEAD")[1].branch == "refs/heads/main"
-    repo.run("switch", "--quiet", "--create", "other")
+    switch(repo, "other", quiet=True, create=True)
     del git_calls[:]
 
     assert git_paths_and_head(git, "HEAD")[1].branch == "refs/heads/other"
@@ -1279,21 +1294,21 @@ def test_git_paths_and_head_raises_when_git_fails_with_no_names_to_print(repo: G
 
 def test_git_paths_and_head_follows_hooks_wherever_config_puts_them(repo: Git) -> None:
     git_paths_and_head(repo, "hooks")
-    repo.run("config", "core.hooksPath", "elsewhere")
+    repo.write_configs(ConfigSet("core.hooksPath", "elsewhere"))
 
     assert git_paths(repo, "hooks") == [Path(repo.directory) / "elsewhere"]
     assert git_paths_and_head(repo, "hooks")[0] == [Path(repo.directory) / "elsewhere"]
 
 
 def test_git_paths_and_head_names_any_ref_head_points_at(repo: Git) -> None:
-    repo.run("update-ref", "refs/remotes/origin/x", "HEAD")
+    update_refs(repo, [RefUpdate("refs/remotes/origin/x", "HEAD")])
     repo.run("symbolic-ref", "HEAD", "refs/remotes/origin/x")
 
     assert git_paths_and_head(repo, "HEAD")[1] == Head(branch="refs/remotes/origin/x")
 
 
 def test_git_paths_and_head_does_not_know_head_when_a_branch_is_named_head(repo: Git) -> None:
-    repo.run("update-ref", "refs/heads/HEAD", "HEAD")  # which makes "HEAD" ambiguous
+    update_refs(repo, [RefUpdate("refs/heads/HEAD", "HEAD")])  # which makes "HEAD" ambiguous
 
     assert git_paths_and_head(repo, "HEAD")[1] == Head()
 
@@ -1315,16 +1330,16 @@ def make_adversarial_repositories(directory: Path) -> None:
             git = Git(top)
             (top / name).mkdir()
             if state != "unborn":
-                git.run("commit", "--quiet", "--allow-empty", "-m", "first")
+                commit(git, "first", quiet=True, allow_empty=True)
             if state == "ambiguous":
-                git.run("update-ref", "refs/heads/HEAD", "HEAD")
+                update_refs(git, [RefUpdate("refs/heads/HEAD", "HEAD")])
             bare = directory / state / f"bare{i}{name}"
             if state == "unborn":
                 Git(directory).run("init", "--quiet", "--bare", str(bare))
             else:
                 Git(directory).run("clone", "--quiet", "--bare", str(top), str(bare))
                 if state == "ambiguous":
-                    Git(bare).run("update-ref", "refs/heads/HEAD", "HEAD")
+                    update_refs(Git(bare), [RefUpdate("refs/heads/HEAD", "HEAD")])
 
 
 def asked_alone(git: Git) -> tuple[str, str, Path, Path, list[Path], Head]:
@@ -1398,8 +1413,10 @@ def test_git_paths_and_head_takes_an_unborn_branch_whatever_git_warns(tmp_path: 
     git.run("init", "--quiet", "repo")
     repo = Git(tmp_path / "repo")
     # git warns of this ("core.bare and core.worktree do not make sense"), and answers.
-    repo.run("config", "core.bare", "true")
-    repo.run("config", "core.worktree", str(tmp_path / "repo"))
+    repo.write_configs(
+        ConfigSet("core.bare", "true"),
+        ConfigSet("core.worktree", str(tmp_path / "repo")),
+    )
 
     assert git_paths_and_head(repo, "HEAD") == ([tmp_path / "repo" / ".git" / "HEAD"], Head())
 

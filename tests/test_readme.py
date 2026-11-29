@@ -14,7 +14,7 @@ import pytest
 
 import git_client
 import git_client.testing
-from git_client import Git, resolve
+from git_client import Git, commit, create_branch, resolve
 from git_client.testing import RepoTemplates
 
 README = Path(__file__).parent.parent / "README.md"
@@ -38,11 +38,11 @@ def make_readme_repository(directory: Path) -> None:
     repo = Git(directory / "path" / "to" / "repo")
     (directory / "path" / "to" / "repo" / "README.md").write_bytes(b"# A repository\n")
     repo.run("add", "README.md")
-    repo.run("commit", "--quiet", "-m", "first")
+    commit(repo, "first", quiet=True)
     repo.run("push", "--quiet", "--set-upstream", "origin", "main")
     repo.run("remote", "add", "upstream", "../../../origin.git")
     for branch in ("a", "b", "old"):
-        repo.run("branch", branch)
+        create_branch(repo, branch)
 
 
 def publish(git: Git) -> None:

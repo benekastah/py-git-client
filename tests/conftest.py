@@ -7,7 +7,16 @@ from typing import cast
 
 import pytest
 
-from git_client import Git, find_git
+from git_client import (
+    CatFile,
+    Git,
+    ReadOnlyGit,
+    commit,
+    config_values,
+    decode,
+    find_git,
+    resolve,
+)
 from git_client.testing import RepoTemplates, real_git
 
 # These tests run git itself, rather than a wrapper on PATH, as a project's tests run its tool
@@ -80,7 +89,7 @@ def make_repo(directory: Path) -> None:
     Git(directory).run("init", "--quiet", str(path))
     (path / "a").write_bytes(b"a\n")
     Git(path).run("add", "a")
-    Git(path).run("commit", "--quiet", "-m", "first")
+    commit(Git(path), "first", quiet=True)
 
 
 @pytest.fixture
@@ -108,7 +117,7 @@ def repo_from(repo_templates: RepoTemplates, tmp_path: Path) -> Callable[[str, C
 
 def corrupt_loose_commit(git: Git) -> None:
     """Make the commit at HEAD, a loose object, garbage, as a disk's damage could."""
-    commit = git.run("rev-parse", "HEAD")
+    commit = rev(git, "HEAD")
     path = Path(git.directory) / ".git" / "objects" / commit[:2] / commit[2:]
     path.chmod(0o644)  # git makes it read-only
     path.write_bytes(b"garbage")
@@ -117,7 +126,7 @@ def corrupt_loose_commit(git: Git) -> None:
 def corrupt_packed_commit(git: Git) -> None:
     """Pack every object, then make the commit at HEAD's data in the pack garbage, past the
     header that says its type and size."""
-    commit = git.run("rev-parse", "HEAD")
+    commit = rev(git, "HEAD")
     git.run("repack", "-a", "-d", "-q")
     pack_dir = Path(git.directory) / ".git" / "objects" / "pack"
     (index,) = pack_dir.glob("*.idx")
@@ -141,3 +150,37 @@ def damaged_repo(request: pytest.FixtureRequest, repo_from: Callable[[str, Chang
     """make_repo's repository with its commit's object corrupt: loose, or in a pack."""
     corrupt: Changes = request.param
     return repo_from(corrupt.__name__, corrupt)
+
+
+def rev(git: ReadOnlyGit, name: str) -> str:
+    """The id of the object `name` names, as `resolve` finds it: fails the test if none."""
+    [found] = resolve(git, name)
+    assert found is not None, f"{name} names nothing"
+    return found
+
+
+def config_value(git: ReadOnlyGit, key: str) -> str:
+    """`key`'s value (its last, as git reads one), from `config_values`: fails the test if it
+    isn't set."""
+    value = config_values(git, key)[key]
+    assert value is not None, f"{key} isn't set"
+    return value
+
+
+def read_blob(git: ReadOnlyGit, object_id: str) -> bytes:
+    """The content of the blob `object_id` names, from a CatFile."""
+    with CatFile(git) as cat_file:
+        return cat_file.read(object_id, "blob")[1]
+
+
+def blob_text(git: ReadOnlyGit, name: str) -> str:
+    """The text of the blob `name` names (e.g. "HEAD:a"), decoded as `decode` does."""
+    return decode(read_blob(git, rev(git, name)))
+
+
+def object_type(git: ReadOnlyGit, name: str) -> str:
+    """The type of the object `name` names (e.g. "tag"), from a CatFile: fails the test if none."""
+    with CatFile(git) as cat_file:
+        info = cat_file.info(name)
+    assert info is not None, f"{name} names nothing"
+    return info.type

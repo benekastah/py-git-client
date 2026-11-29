@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from conftest import rev
 
 from git_client import (
     CatFile,
@@ -24,7 +25,11 @@ from git_client import (
     RemoteError,
     UnknownRevisionError,
     WrongTypeError,
+    commit,
+    create_branch,
     resolve,
+    switch,
+    tree_entries,
 )
 
 
@@ -33,7 +38,7 @@ def test_a_directory_with_no_repository(tmp_path: Path) -> None:
     git = Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)})
 
     with pytest.raises(NotARepositoryError):
-        git.run("rev-parse", "HEAD")
+        rev(git, "HEAD")
 
 
 def test_a_directory_that_isnt_there(tmp_path: Path) -> None:
@@ -86,7 +91,7 @@ def test_a_revision_that_names_nothing(repo: Git, args: tuple[str, ...]) -> None
 
 def test_a_name_that_is_a_revision_and_a_path_is_another_failure(repo: Git) -> None:
     # "ambiguous argument 'a': both revision and filename": it names something.
-    repo.run("branch", "a")
+    create_branch(repo, "a")
 
     with pytest.raises(GitError) as raised:
         repo.run("log", "a")
@@ -146,7 +151,7 @@ _PERFORMANCE_SHAPED_LINE = "01:23:45.123456 trace.c:412 performance: 0.12345 s: 
 def test_write_configs_recognizes_busy_locks_with_bare_performance_traces(
     repo: Git, trace2: str
 ) -> None:
-    repo.run("config", "core.configLockTimeout", "0")
+    repo.write_configs(ConfigSet("core.configLockTimeout", "0"))
     (Path(repo.directory) / ".git" / "config.lock").touch()
     repo.env.update(
         dict.fromkeys(_TRACE2_TARGETS, trace2)
@@ -259,7 +264,7 @@ def test_a_config_path_that_contains_the_lock_error_is_not_a_busy_lock(
 
 def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: Git) -> None:
     # "could not lock config file .git/config", with no reason, as for a missing directory.
-    repo.run("config", "x.y", "z")
+    repo.write_configs(ConfigSet("x.y", "z"))
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
@@ -359,10 +364,10 @@ def fall_behind(repo: Git) -> None:
     )
     repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
     repo.run("clone", "--quiet", str(origin), str(other))
-    Git(other).run("commit", "--quiet", "--allow-empty", "-m", "theirs")
+    commit(Git(other), "theirs", quiet=True, allow_empty=True)
     Git(other).run("push", "--quiet", "origin", "main")
     repo.run("remote", "add", "origin", str(origin))
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "ours")
+    commit(repo, "ours", quiet=True, allow_empty=True)
 
 
 @pytest.fixture
@@ -387,7 +392,7 @@ def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
     # A push to the branch checked out in a repository with a worktree: " ! [remote rejected]".
     other = Git(tmp_path / "other")
     repo.run("clone", "--quiet", repo.directory, other.directory)
-    other.run("commit", "--quiet", "--allow-empty", "-m", "theirs")
+    commit(other, "theirs", quiet=True, allow_empty=True)
 
     with pytest.raises(PushRejectedError):
         other.run("push", "--quiet", "origin", "main")
@@ -395,12 +400,12 @@ def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
 
 def diverge(repo: Git) -> None:
     """Give repo a branch, topic, that changes `a` as main does too."""
-    repo.run("switch", "--quiet", "-c", "topic")
+    switch(repo, "topic", quiet=True, create=True)
     (Path(repo.directory) / "a").write_bytes(b"topic\n")
-    repo.run("commit", "--quiet", "-am", "topic")
-    repo.run("switch", "--quiet", "main")
+    commit(repo, "topic", quiet=True, all=True)
+    switch(repo, "main", quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"main\n")
-    repo.run("commit", "--quiet", "-am", "main")
+    commit(repo, "main", quiet=True, all=True)
 
 
 @pytest.fixture
@@ -420,9 +425,9 @@ def test_a_conflict(diverged: Git, args: tuple[str, ...]) -> None:
 def make_partial_clone(origin: Git) -> None:
     """Give make_repo's repository a second commit, changing `a`, and clone it beside it, as
     `clone`, without blobs: a partial clone, whose promisor remote is the repository."""
-    origin.run("config", "uploadpack.allowFilter", "true")
+    origin.write_configs(ConfigSet("uploadpack.allowFilter", "true"))
     (Path(origin.directory) / "a").write_bytes(b"b\n")
-    origin.run("commit", "--quiet", "-am", "second")
+    commit(origin, "second", quiet=True, all=True)
     url = Path(origin.directory).as_uri()
     Git(Path(origin.directory).parent).run(
         "clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone"
@@ -438,7 +443,9 @@ def partial_clone(repo_from: RepoFrom) -> Git:
 @pytest.fixture
 def unfetchable(partial_clone: Git) -> Git:
     """partial_clone, its promisor remote gone, so it can't fetch the blobs it lacks."""
-    partial_clone.run("config", "remote.origin.url", str(Path(partial_clone.directory) / "gone"))
+    partial_clone.write_configs(
+        ConfigSet("remote.origin.url", str(Path(partial_clone.directory) / "gone"))
+    )
     return partial_clone
 
 
@@ -449,7 +456,8 @@ NEEDS_NO_LAZY_FETCH = pytest.mark.needs_git(2, 45, reason="for GIT_NO_LAZY_FETCH
 # Older git says only why the fetch failed, not which object it couldn't fetch.
 @pytest.mark.needs_git(2, 39, reason="for its 'could not fetch <id> from promisor remote'")
 def test_an_object_a_partial_clone_cant_fetch(unfetchable: Git) -> None:
-    blob = unfetchable.run("rev-parse", "HEAD:a")
+    [entry] = tree_entries(unfetchable, "HEAD", ["a"])  # which reads only the tree
+    blob = entry.id
 
     with pytest.raises(MissingObjectError):
         unfetchable.run("log", "-p", "-1")
@@ -469,7 +477,8 @@ def test_a_read_only_client_takes_a_blob_a_partial_clone_lacks_as_naming_nothing
     # cat-file says only that it's missing, as of a name that names nothing: git doesn't say
     # why, so neither can the library, short of a process of its own per name.
     reader = partial_clone.read_only()
-    blob = partial_clone.run("rev-parse", "HEAD:a")  # which reads only the tree
+    [entry] = tree_entries(partial_clone, "HEAD", ["a"])  # which reads only the tree
+    blob = entry.id
 
     assert resolve(reader, blob)[0] is None
     with CatFile(reader) as cat_file:

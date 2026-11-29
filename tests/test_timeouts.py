@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from git_client import Git, GitTimeoutError
+from git_client import ConfigSet, Git, GitTimeoutError
 from git_client.client import (
     _has_terminal,  # pyright: ignore[reportPrivateUsage]
     _own_process_group,  # pyright: ignore[reportPrivateUsage]
@@ -242,7 +242,7 @@ def test_without_a_terminal_process_groups_says_whether_git_gets_its_own(
 ) -> None:
     # TOOL leads its session's process group: is what git runs in another?
     own = f'"{Path(sys.executable).as_posix()}" -c "import os; print(os.getpgrp() != os.getsid(0))"'
-    repo.run("config", "alias.own", f"!{own}")
+    repo.write_configs(ConfigSet("alias.own", f"!{own}"))
     tool = without_terminal(tmp_path, repo, 60, "own", groups=groups)
 
     output, _ = tool.communicate(timeout=10)
@@ -272,7 +272,7 @@ def test_with_a_terminal_git_can_read_it_under_a_timeout(
     repo: Git, tmp_path: Path, terminal: list[Terminal]
 ) -> None:
     ask = f'"{Path(sys.executable).as_posix()}" -c "print(open(\'/dev/tty\').readline().strip())"'
-    repo.run("config", "alias.ask", f"!{ask}")
+    repo.write_configs(ConfigSet("alias.ask", f"!{ask}"))
     tool = with_terminal(terminal, tmp_path, repo, 5, "ask")
 
     tool.type(b"typed\n")

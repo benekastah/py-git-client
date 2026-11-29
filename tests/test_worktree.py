@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import rev
 
 from git_client import (
     Changed,
@@ -19,9 +20,14 @@ from git_client import (
     Unmerged,
     Untracked,
     add_worktree,
+    commit,
+    create_branch,
+    delete_branches,
     prune_worktrees,
     remove_worktree,
+    set_upstream,
     status,
+    switch,
     worktrees,
 )
 from git_client.testing import FakeGit, GitCall
@@ -35,7 +41,7 @@ def change_each_kind(git: Git) -> None:
     top = Path(git.directory)
     (top / "b").write_bytes(b"b\n" * 10)
     git.run("add", "b")
-    git.run("commit", "--quiet", "-m", "b")
+    commit(git, "b", quiet=True)
     git.run("mv", "b", "moved")
     (top / "a").write_bytes(b"changed\n")
     (top / "café").write_bytes(b"new\n")
@@ -107,9 +113,9 @@ def add_a_submodule(git: Git) -> None:
     Git(git.directory).run("init", "--quiet", str(sub))
     (sub / "f").write_bytes(b"f\n")
     Git(sub).run("add", "f")
-    Git(sub).run("commit", "--quiet", "-m", "s")
+    commit(Git(sub), "s", quiet=True)
     git.run("add", "s")
-    git.run("commit", "--quiet", "-m", "submodule")
+    commit(git, "submodule", quiet=True)
 
 
 def test_status_reports_a_submodules_state(repo_from: RepoFrom) -> None:
@@ -123,7 +129,7 @@ def test_status_reports_a_submodules_state(repo_from: RepoFrom) -> None:
         Changed("s", ".", "M", SubmoduleState(False, True, False)),
     )
 
-    Git(sub).run("commit", "--quiet", "--all", "-m", "moved")
+    commit(Git(sub), "moved", quiet=True, all=True)
 
     assert status(repo, ignore_submodules="dirty").entries == (
         Changed("s", ".", "M", SubmoduleState(True, False, False)),
@@ -133,30 +139,30 @@ def test_status_reports_a_submodules_state(repo_from: RepoFrom) -> None:
 
 def test_status_reports_a_conflict(repo: Git) -> None:
     top = Path(repo.directory)
-    repo.run("switch", "--quiet", "-c", "other")
+    switch(repo, "other", quiet=True, create=True)
     (top / "a").write_bytes(b"other\n")
-    repo.run("commit", "--quiet", "--all", "-m", "other")
-    repo.run("switch", "--quiet", "main")
+    commit(repo, "other", quiet=True, all=True)
+    switch(repo, "main", quiet=True)
     (top / "a").write_bytes(b"main\n")
-    repo.run("commit", "--quiet", "--all", "-m", "main")
+    commit(repo, "main", quiet=True, all=True)
     repo.process("merge", "other", capture_output=True)
 
     assert status(repo).entries == (Unmerged("a", "U", "U", None),)
 
 
 def test_status_reports_the_branch_its_upstream_and_counts(repo: Git) -> None:
-    repo.run("branch", "base")
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "ahead")
-    repo.run("branch", "--quiet", "--set-upstream-to=base")
-    head = repo.run("rev-parse", "HEAD")
+    create_branch(repo, "base")
+    commit(repo, "ahead", quiet=True, allow_empty=True)
+    set_upstream(repo, "main", "base")
+    head = rev(repo, "HEAD")
 
     assert status(repo, branch=True).branch == StatusBranch(head, "main", "base", (1, 0))
 
-    repo.run("branch", "--quiet", "-D", "base")
+    delete_branches(repo, ["base"], force=True)
 
     assert status(repo, branch=True).branch == StatusBranch(head, "main", "base", None)
 
-    repo.run("switch", "--quiet", "--detach")
+    switch(repo, "HEAD", detach=True, quiet=True)
 
     assert status(repo, branch=True).branch == StatusBranch(head, None, None, None)
 
@@ -190,7 +196,7 @@ def same(path: str | Path) -> Path:
 
 
 def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
-    head = repo.run("rev-parse", "HEAD")
+    head = rev(repo, "HEAD")
     repo.run("worktree", "add", "--quiet", "-b", "topic", str(tmp_path / "linked"))
     repo.run("worktree", "add", "--quiet", "--detach", str(tmp_path / "detached"))
     repo.run("worktree", "lock", "--reason", "on a\nstick", str(tmp_path / "detached"))
@@ -246,7 +252,7 @@ def test_worktrees_has_no_head_on_an_unborn_branch(tmp_path: Path) -> None:
 
 def test_status_reads_a_renamed_path_that_looks_like_a_header(repo: Git) -> None:
     repo.run("mv", "a", "# branch.head x")
-    repo.run("commit", "--quiet", "-m", "odd name")
+    commit(repo, "odd name", quiet=True)
     repo.run("mv", "# branch.head x", "b")
 
     found = status(repo, branch=True)
@@ -289,8 +295,8 @@ def test_status_skips_a_header_it_doesnt_know() -> None:
 def test_add_worktree_checks_out_a_commit_or_a_branch(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    repo.run("branch", "topic")
-    head = repo.run("rev-parse", "HEAD")
+    create_branch(repo, "topic")
+    head = rev(repo, "HEAD")
 
     add_worktree(repo, tmp_path / "detached", "topic", detach=True)
     add_worktree(repo, tmp_path / "on-topic", "topic")
@@ -300,7 +306,7 @@ def test_add_worktree_checks_out_a_commit_or_a_branch(
         (same(tmp_path / "detached"), None, True),
         (same(tmp_path / "on-topic"), "refs/heads/topic", False),
     ]
-    assert Git(tmp_path / "detached").run("rev-parse", "HEAD") == head
+    assert rev(Git(tmp_path / "detached"), "HEAD") == head
     assert [call for call in git_calls if call[:2] == ["worktree", "add"]] == [
         ["worktree", "add", "--detach", "--", str(tmp_path / "detached"), "topic"],
         ["worktree", "add", "--", str(tmp_path / "on-topic"), "topic"],
