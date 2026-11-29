@@ -12,19 +12,18 @@ from git_client import (
     Git,
     GitError,
     LineChange,
+    Patch,
     ReadOnlyGit,
     TreeChange,
     TreeEntry,
     UnknownRevisionError,
     WrongTypeError,
-    changed_paths,
     commit_tree,
     decode,
+    diff_tree,
     hash_blobs,
-    line_changes,
     ls_tree,
     mktree,
-    patches,
     tag,
 )
 from git_client.diffs import PATCH_CONFIG
@@ -121,8 +120,8 @@ P1_PATHS = [
 ]  # fmt: skip
 
 
-def test_changed_paths_lists_what_a_commit_changes_in_gits_order(diffs: Git) -> None:
-    [changes] = changed_paths(diffs.read_only(), ["p1"])
+def test_diff_tree_raw_lists_what_a_commit_changes_in_gits_order(diffs: Git) -> None:
+    [changes] = diff_tree(diffs.read_only(), ["p1"])
 
     assert [change.path for change in changes] == P1_PATHS
     by_path = {change.path: change for change in changes}
@@ -143,18 +142,16 @@ def test_changed_paths_lists_what_a_commit_changes_in_gits_order(diffs: Git) -> 
     assert [by_path[p].status for p in ("df", "df/x", "fd", "fd/y")] == ["A", "D", "D", "A"]
 
 
-def test_changed_paths_finds_no_renames_if_asked(diffs: Git) -> None:
-    [changes] = changed_paths(diffs, ["p1"], renames=False)
+def test_diff_tree_raw_finds_no_renames_if_asked(diffs: Git) -> None:
+    [changes] = diff_tree(diffs, ["p1"], renames=False)
 
     assert ("D", "keep") in statuses(changes)
     assert ("A", "kept") in statuses(changes)
     assert all(change.old_path is None for change in changes)
 
 
-def test_changed_paths_answers_each_diff_in_order(diffs: Git, git_calls: list[GitCall]) -> None:
-    root, backwards, same, merge = changed_paths(
-        diffs, ["p0", ("p1", "p0^{tree}"), ("p1", "m"), "m"]
-    )
+def test_diff_tree_raw_answers_each_diff_in_order(diffs: Git, git_calls: list[GitCall]) -> None:
+    root, backwards, same, merge = diff_tree(diffs, ["p0", ("p1", "p0^{tree}"), ("p1", "m"), "m"])
 
     assert statuses(root) == [
         ("A", "a"), ("A", "df/x"), ("A", "fd"), ("A", "gitl"), ("A", "keep"), ("A", "link"),
@@ -168,54 +165,54 @@ def test_changed_paths_answers_each_diff_in_order(diffs: Git, git_calls: list[Gi
     assert commands(git_calls[:2]) == ["cat-file", "diff-tree"]
 
 
-def test_changed_paths_takes_only_the_paths_asked_for(
+def test_diff_tree_raw_takes_only_the_paths_asked_for(
     diffs: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")  # which would take paths' marks as names
-    [literal] = changed_paths(diffs, ["p1"], paths=["*", "dir", "new\nline"])
-    [matched] = changed_paths(diffs, ["p1"], pathspecs=["k*"])
+    [literal] = diff_tree(diffs, ["p1"], paths=["*", "dir", "new\nline"])
+    [matched] = diff_tree(diffs, ["p1"], pathspecs=["k*"])
 
     assert statuses(literal) == [("A", "*"), ("A", "dir/f"), ("A", "new\nline")]
     assert statuses(matched) == [("R", "kept")]
 
 
-def test_changed_paths_can_ignore_submodules(diffs: Git) -> None:
-    [changes] = changed_paths(diffs, ["p1"], ignore_submodules=True)
+def test_diff_tree_raw_can_ignore_submodules(diffs: Git) -> None:
+    [changes] = diff_tree(diffs, ["p1"], ignore_submodules=True)
 
     assert "sub" not in [change.path for change in changes]
     assert "dir/f" in [change.path for change in changes]
 
 
-def test_changed_paths_takes_any_revision(diffs: Git) -> None:
+def test_diff_tree_raw_takes_any_revision(diffs: Git) -> None:
     # A path's tree, a commit found by its message, an annotated tag, a tree.
-    [subtree, found, tagged, tree] = changed_paths(
+    [subtree, found, tagged, tree] = diff_tree(
         diffs, [("p0:df", "p1:fd"), ":/add dir", "ann", ("p1^{tree}", "ann")]
     )
 
     assert statuses(subtree) == [("D", "x"), ("A", "y")]
-    [p1] = changed_paths(diffs, ["p1"])
+    [p1] = diff_tree(diffs, ["p1"])
     assert found == p1
     assert tagged == p1
     assert tree == []
 
 
-def test_changed_paths_raises_for_a_name_that_names_nothing(diffs: Git) -> None:
+def test_diff_tree_raw_raises_for_a_name_that_names_nothing(diffs: Git) -> None:
     with pytest.raises(UnknownRevisionError, match="nope"):
-        changed_paths(diffs, ["p0", ("p0", "nope")])
+        diff_tree(diffs, ["p0", ("p0", "nope")])
     with pytest.raises(UnknownRevisionError, match="nope"):
-        changed_paths(diffs, ["nope", "p0^{tree}"])  # not the tree's error, which comes after
+        diff_tree(diffs, ["nope", "p0^{tree}"])  # not the tree's error, which comes after
     with pytest.raises(UnknownRevisionError, match="no upstream"):
-        changed_paths(diffs, ["@{upstream}"])  # which cat-file exits on
+        diff_tree(diffs, ["@{upstream}"])  # which cat-file exits on
     with pytest.raises(WrongTypeError, match="p0:a"):
-        changed_paths(diffs, [("p0", "p0:a")])  # a blob, where a tree is diffed
+        diff_tree(diffs, [("p0", "p0:a")])  # a blob, where a tree is diffed
     with pytest.raises(WrongTypeError):
-        changed_paths(diffs, ["p0^{tree}"])  # a tree, where a commit is diffed
+        diff_tree(diffs, ["p0^{tree}"])  # a tree, where a commit is diffed
 
 
 @pytest.mark.parametrize("name", ["", "p0\np1", "p0\r", "p0\0"])
-def test_changed_paths_refuses_a_name_git_would_read_as_another(name: str) -> None:
+def test_diff_tree_raw_refuses_a_name_git_would_read_as_another(name: str) -> None:
     with pytest.raises(ValueError, match="not a revision"):
-        changed_paths(FakeGit(), [("p0", name)])
+        diff_tree(FakeGit(), [("p0", name)])
 
 
 @pytest.fixture
@@ -253,15 +250,15 @@ HEADER = ZEROS.encode() + b"\0"
         HEADER + b"stray",
     ],
 )
-def test_changed_paths_raises_for_output_git_doesnt_document(
+def test_diff_tree_raw_raises_for_output_git_doesnt_document(
     fake_diff: Callable[[bytes], FakeGit], output: bytes
 ) -> None:
     with pytest.raises(GitError, match="diff-tree printed"):
-        changed_paths(fake_diff(output), ["p0"])
+        diff_tree(fake_diff(output), ["p0"])
 
 
-def test_line_changes_counts_each_files_lines(diffs: Git, git_calls: list[GitCall]) -> None:
-    [changes] = line_changes(diffs.read_only(), [("p0", "p1")])
+def test_diff_tree_numstat_counts_each_files_lines(diffs: Git, git_calls: list[GitCall]) -> None:
+    [changes] = diff_tree(diffs.read_only(), [("p0", "p1")], output="numstat")
 
     by_path = {change.path: change for change in changes}
     assert by_path["a"] == LineChange("a", 3, 1)
@@ -282,21 +279,21 @@ def test_line_changes_counts_each_files_lines(diffs: Git, git_calls: list[GitCal
         HEADER + b"1\t2\t\0p\0",  # a rename with one path
     ],
 )
-def test_line_changes_raises_for_output_git_doesnt_document(
+def test_diff_tree_numstat_raises_for_output_git_doesnt_document(
     fake_diff: Callable[[bytes], FakeGit], output: bytes
 ) -> None:
     with pytest.raises(GitError, match="diff-tree printed"):
-        line_changes(fake_diff(output), ["p0"])
+        diff_tree(fake_diff(output), ["p0"], output="numstat")
 
 
-def test_patches_gives_each_files_patch_with_its_change_and_counts(
+def test_diff_tree_patch_gives_each_files_patch_with_its_change_and_counts(
     diffs: Git, git_calls: list[GitCall]
 ) -> None:
-    [found] = patches(diffs.read_only(), [("p0", "p1")])
+    [found] = diff_tree(diffs.read_only(), [("p0", "p1")], output=Patch())
     assert commands(git_calls) == ["cat-file", "diff-tree"]
 
-    [changes] = changed_paths(diffs, [("p0", "p1")])
-    [counts] = line_changes(diffs, [("p0", "p1")])
+    [changes] = diff_tree(diffs, [("p0", "p1")])
+    [counts] = diff_tree(diffs, [("p0", "p1")], output="numstat")
     assert [file.change for file in found] == changes
     assert [(file.added, file.removed) for file in found] == [(c.added, c.removed) for c in counts]
     by_path = {file.change.path: file.patch for file in found}
@@ -313,9 +310,9 @@ def test_patches_gives_each_files_patch_with_its_change_and_counts(
     assert b'\n+++ "b/caf\\351"\n' in by_path["caf\udce9"]  # git's quoting, as it prints it
 
 
-def test_patches_answers_each_diff_in_order(diffs: Git) -> None:
-    first, same, root, merge, last = patches(
-        diffs, [("p0", "p1"), ("p1", "m"), "p0", "m", ("p1", "p0")]
+def test_diff_tree_patch_answers_each_diff_in_order(diffs: Git) -> None:
+    first, same, root, merge, last = diff_tree(
+        diffs, [("p0", "p1"), ("p1", "m"), "p0", "m", ("p1", "p0")], output=Patch()
     )
 
     assert [file.change.path for file in first] == P1_PATHS
@@ -334,7 +331,7 @@ def test_patches_answers_each_diff_in_order(diffs: Git) -> None:
     assert last[-1].change.path == "sub"
 
 
-def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
+def test_diff_tree_patch_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     # A blank line of context, and one that would start a file's part if it started a line.
     old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
     trees = mktree(diffs, [[TreeEntry("100644", "blob", blob, "café")] for blob in (old, new)])
@@ -345,7 +342,7 @@ def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
         ConfigSet("core.quotePath", "false"),
     )
 
-    [[found]] = patches(diffs, [(trees[0], trees[1])])
+    [[found]] = diff_tree(diffs, [(trees[0], trees[1])], output=Patch())
 
     assert found.patch == (
         f'diff --git "a/caf\\303\\251" "b/caf\\303\\251"\nindex {old}..{new} 100644\n'.encode()
@@ -354,9 +351,11 @@ def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     )
 
 
-def test_patches_takes_its_switches(diffs: Git) -> None:
-    [found] = patches(diffs, [("p0", "p1")], context=0, binary=True)
-    [unrenamed] = patches(diffs, [("p0", "p1")], renames=False, paths=["keep", "kept"])
+def test_diff_tree_patch_takes_its_switches(diffs: Git) -> None:
+    [found] = diff_tree(diffs, [("p0", "p1")], output=Patch(context=0, binary=True))
+    [unrenamed] = diff_tree(
+        diffs, [("p0", "p1")], output=Patch(), renames=False, paths=["keep", "kept"]
+    )
 
     by_path = {file.change.path: file.patch for file in found}
     assert b"@@ -10 +10 @@ line 8\n-line 9\n+line nine\n" in by_path["kept"]
@@ -377,32 +376,37 @@ def test_patches_takes_its_switches(diffs: Git) -> None:
         HEADER + b":100644 120000 0 1 T\0p\0" + b"1\t1\tp\0\0diff --git a/p b/p\n",
     ],
 )
-def test_patches_raises_for_output_git_doesnt_document(
+def test_diff_tree_patch_raises_for_output_git_doesnt_document(
     fake_diff: Callable[[bytes], FakeGit], output: bytes
 ) -> None:
     with pytest.raises(GitError, match="diff-tree printed"):
-        patches(fake_diff(output), ["p0"])
+        diff_tree(fake_diff(output), ["p0"], output=Patch())
 
 
-def test_patches_raises_where_the_next_diff_doesnt_start(
+def test_diff_tree_patch_raises_where_the_next_diff_doesnt_start(
     fake_diff: Callable[[bytes], FakeGit],
 ) -> None:
     one = b":100644 100644 0 1 M\0p\0" + b"1\t1\tp\0\0diff --git a/p b/p\n"
     git = fake_diff(HEADER + one + HEADER)
-    assert len(patches(git, ["p0", "p0"])) == 2
+    assert len(diff_tree(git, ["p0", "p0"], output=Patch())) == 2
     with pytest.raises(GitError, match="diff-tree printed"):
-        patches(fake_diff(HEADER + one + b"x" + HEADER), ["p0", "p0"])
+        diff_tree(fake_diff(HEADER + one + b"x" + HEADER), ["p0", "p0"], output=Patch())
 
 
 def test_no_diffs_take_no_process() -> None:
-    assert changed_paths(FakeGit(), []) == []  # which fails the test on any command
-    assert line_changes(FakeGit(), [], renames=True) == []
-    assert patches(FakeGit(), []) == []
+    assert diff_tree(FakeGit(), []) == []  # which fails the test on any command
+    assert diff_tree(FakeGit(), [], renames=True, output="numstat") == []
+    assert diff_tree(FakeGit(), [], output=Patch()) == []
 
 
-def test_changed_paths_refuses_one_diff_for_many() -> None:
+def test_diff_tree_refuses_an_output_it_cant_read() -> None:
+    with pytest.raises(ValueError, match="output"):
+        diff_tree(FakeGit(), ["p1"], output="name-status")  # pyright: ignore[reportCallIssue, reportArgumentType]
+
+
+def test_diff_tree_raw_refuses_one_diff_for_many() -> None:
     with pytest.raises(TypeError, match="not one"):
-        changed_paths(FakeGit(), "p1")
+        diff_tree(FakeGit(), "p1")
 
 
 def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]) -> None:

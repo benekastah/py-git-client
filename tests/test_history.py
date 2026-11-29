@@ -19,11 +19,9 @@ from git_client import (
     Signature,
     UnknownRevisionError,
     add,
-    any_commit,
     cherry_pick,
     commit,
     commit_tree,
-    count,
     hash_object,
     merge,
     reflog,
@@ -188,7 +186,7 @@ def test_commits_leaves_out_patches_the_excluded_side_has_when_asked(history: Gi
     assert subjects(rev_list(history, Revisions("side", exclude="copy"))) == ["s3", "s1"]
     picked = Revisions("side", exclude="copy", cherry_pick=True)
     assert subjects(rev_list(history, picked)) == ["s3"]
-    assert count(history, picked) == 1
+    assert rev_list(history, picked, count=True) == 1
 
 
 def test_cherry_pick_takes_one_revision_on_each_side() -> None:
@@ -218,7 +216,7 @@ def test_commits_by_author_text_and_committer_date(history: Git) -> None:
 def test_since_before_1970_keeps_every_commit(history: Git) -> None:
     before = Revisions("main", exclude="first", since=datetime(1969, 12, 31, tzinfo=UTC))
 
-    assert count(history, before) == 4
+    assert rev_list(history, before, count=True) == 4
 
 
 def test_since_must_say_its_zone() -> None:
@@ -277,11 +275,20 @@ def test_an_unknown_revision_raises(history: Git) -> None:
         rev_list(history, Revisions("main", exclude="nothing"))
 
 
-def test_count_and_any_commit(history: Git) -> None:
-    assert count(history.read_only(), Revisions("main", exclude="first")) == 4
-    assert count(history, Revisions("side", exclude="main")) == 0
-    assert any_commit(history.read_only(), Revisions("main", exclude="first", merges=True))
-    assert not any_commit(history, Revisions("side", exclude="first", merges=True))
+def test_count_counts_without_listing(history: Git, git_calls: list[GitCall]) -> None:
+    assert rev_list(history.read_only(), Revisions("main", exclude="first"), count=True) == 4
+    assert rev_list(history, Revisions("side", exclude="main"), count=True) == 0
+    assert rev_list(history, Revisions("main", exclude="first"), count=True, max_count=2) == 2
+    assert [call[:2] for call in git_calls] == [["rev-list", "--count"]] * 3
+
+
+@pytest.mark.parametrize("option", ["messages", "short_ids", "reverse", "topo_order"])
+def test_count_takes_no_format_or_order(
+    history: Git, option: str, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(ValueError, match=option):
+        rev_list(history, Revisions("main"), count=True, **{option: True})  # pyright: ignore[reportCallIssue, reportArgumentType]
+    assert git_calls == []
 
 
 def test_no_walk_lists_only_the_commits_given_in_one_process(
@@ -292,7 +299,7 @@ def test_no_walk_lists_only_the_commits_given_in_one_process(
     # Newest first, each once, and none of their parents.
     assert subjects(rev_list(history, given)) == ["second", "s1"]
     assert subjects(rev_list(history, given, reverse=True)) == ["s1", "second"]
-    assert count(history.read_only(), given) == 2
+    assert rev_list(history.read_only(), given, count=True) == 2
     assert [call[0] for call in git_calls] == ["rev-list"] * 3
 
 

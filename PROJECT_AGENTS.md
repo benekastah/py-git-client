@@ -26,14 +26,14 @@ the shape of the code or a rule here changes.
   which takes one more after each name cat-file exits on, and `patch_id`, which takes one `git
   patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
-- `src/git_client/history.py`: `rev_list`, `count` and `any_commit`, a `git rev-list` each for
-  the commits a `Revisions` describes, parsed into `Commit`s; and `reflog`, one `git log
+- `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
+  describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
-- `src/git_client/ancestry.py`: `is_ancestor`, `merge_bases`, `independent` and
-  `fork_point`, each one `git merge-base`.
-- `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
-  --stdin` for many diffs, after a CatFile resolves their names; and `ls_tree`, a `git
+- `src/git_client/ancestry.py`: `merge_base`, one `git merge-base`, in its modes too
+  (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
+- `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
+  numstat or a `Patch`), after a CatFile resolves their names; and `ls_tree`, a `git
   ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
   splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.

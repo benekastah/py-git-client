@@ -4,7 +4,7 @@ diffs, and what a tree holds."""
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal, NoReturn, cast
+from typing import Literal, NoReturn, cast, overload
 
 from git_client.cat_file import CatFile
 from git_client.client import (
@@ -80,48 +80,93 @@ class LineChange:
     old_path: str | None = None
 
 
-@record_read("git")
-def changed_paths(
+@dataclass(frozen=True)
+class FilePatch:
+    """A path a diff changes (as `diff_tree`'s raw output gives it), how many lines it adds
+    and removes (as its numstat counts them), and its part of the diff's patch, as git prints
+    it: from its `diff --git` line, each path quoted as git quotes one, with `a/` and `b/`
+    before them, and full object ids. A type change (status "T") has two parts, the
+    deletion, then the addition, as git prints it. A patch is bytes, as it holds a file's."""
+
+    change: TreeChange
+    added: int | None
+    removed: int | None
+    patch: bytes
+
+
+@dataclass(frozen=True)
+class Patch:
+    """`diff_tree(output=...)`'s patch (`-p`): `context`, how many lines of context each hunk
+    has (`-U<n>`, git's default 3); `binary`, a binary file's patch as `git apply` takes it
+    (`--binary`), not "Binary files ... differ"."""
+
+    context: int = 3
+    binary: bool = False
+
+
+@overload
+def diff_tree(
     git: ReadOnlyGit,
     diffs: Sequence[Diff],
     *,
+    output: Literal["raw"] = "raw",
     renames: bool = True,
     ignore_submodules: bool = False,
     paths: Sequence[str] = (),
     pathspecs: Sequence[str] = (),
     timeout: Timeout = CLIENT_TIMEOUT,
-) -> list[list[TreeChange]]:
-    """The paths each of `diffs` changes, in order, each in git's order, recursing into
+) -> list[list[TreeChange]]: ...
+@overload
+def diff_tree(
+    git: ReadOnlyGit,
+    diffs: Sequence[Diff],
+    *,
+    output: Literal["numstat"],
+    renames: bool = True,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[list[LineChange]]: ...
+@overload
+def diff_tree(
+    git: ReadOnlyGit,
+    diffs: Sequence[Diff],
+    *,
+    output: Patch,
+    renames: bool = True,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[list[FilePatch]]: ...
+@record_read("git")
+def diff_tree(
+    git: ReadOnlyGit,
+    diffs: Sequence[Diff],
+    *,
+    output: Literal["raw", "numstat"] | Patch = "raw",
+    renames: bool = True,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[list[TreeChange]] | list[list[LineChange]] | list[list[FilePatch]]:
+    """What each of `diffs` changes, in order, each path in git's order, recursing into
     directories (`-r`): an empty list where nothing changed. See `Diff` for what each diff
-    compares, and `line_changes` for its switches. A merge's changes against its first
-    parent are the pair (first parent, merge).
+    compares. A merge's changes against its first parent are the pair (first parent, merge).
+    `output` is what's given of each path:
 
-    Two processes for all of them: a CatFile (`git cat-file --batch-command`) to resolve the
-    names and peel each to a commit (or, in a pair, a tree), within the client's timeout, then
-    one `git diff-tree --stdin`, within `timeout`. Raises ValueError for a name git would read
-    as another (empty, or with a newline, a carriage return or a NUL), UnknownRevisionError
-    for one that names nothing, and WrongTypeError for one that names what isn't a commit (or
-    in a pair, a tree): the first such name's. As it uses a CatFile, a FakeGit can't answer
-    it."""
-    output = _diff_tree(
-        git, diffs, ["--raw"], renames, ignore_submodules, paths, pathspecs, timeout
-    )
-    return output.entries(_raw_entry)
+    - "raw" (`--raw`, git's default): a `TreeChange`, its status, modes and object ids.
+    - "numstat" (`--numstat`): a `LineChange`, how many lines it adds and removes.
+    - a `Patch` (`-p`): a `FilePatch`, the path's raw and numstat entries and its part of the
+      patch, from the same `git diff-tree`, with `--full-index`. No diff config changes the
+      patch but `diff.renameLimit`: diff-tree reads only that, `diff.suppressBlankEmpty` and
+      `core.quotePath`, which the library overrides. The attributes git reads (the
+      worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not the
+      diffed trees') apply, e.g. `binary` or `-diff`.
 
-
-@record_read("git")
-def line_changes(
-    git: ReadOnlyGit,
-    diffs: Sequence[Diff],
-    *,
-    renames: bool = True,
-    ignore_submodules: bool = False,
-    paths: Sequence[str] = (),
-    pathspecs: Sequence[str] = (),
-    timeout: Timeout = CLIENT_TIMEOUT,
-) -> list[list[LineChange]]:
-    """How many lines each of `diffs` adds and removes, path by path, as `changed_paths`
-    lists them (and with its processes and errors), with git's numstat.
+    Which paths, and how:
 
     - `renames`: find renames (`-M`, git's default threshold of 50% alike), as `git diff` and
       `git log` do by default (diff-tree, git's plumbing, doesn't), so a rename is one path,
@@ -134,64 +179,28 @@ def line_changes(
       (from the client's directory, with wildcards and magic): e.g. what a user typed.
 
     diff-tree reads no diff config but `diff.renameLimit` (not `diff.renames`, an external
-    diff, textconv or `diff.relative`); a submodule's `ignore` is overridden."""
-    output = _diff_tree(
-        git, diffs, ["--numstat"], renames, ignore_submodules, paths, pathspecs, timeout
-    )
-    return output.entries(_numstat_entry)
+    diff, textconv or `diff.relative`); a submodule's `ignore` is overridden.
 
-
-@dataclass(frozen=True)
-class FilePatch:
-    """A path a diff changes (as `changed_paths` gives it), how many lines it adds and removes
-    (as `line_changes` counts them), and its part of the diff's patch, as git prints it: from
-    its `diff --git` line, each path quoted as git quotes one, with `a/` and `b/` before
-    them, and full object ids. A type change (status "T") has two parts, the deletion, then
-    the addition, as git prints it. A patch is bytes, as it holds a file's."""
-
-    change: TreeChange
-    added: int | None
-    removed: int | None
-    patch: bytes
-
-
-@record_read("git")
-def patches(
-    git: ReadOnlyGit,
-    diffs: Sequence[Diff],
-    *,
-    renames: bool = True,
-    context: int = 3,
-    binary: bool = False,
-    ignore_submodules: bool = False,
-    paths: Sequence[str] = (),
-    pathspecs: Sequence[str] = (),
-    timeout: Timeout = CLIENT_TIMEOUT,
-) -> list[list[FilePatch]]:
-    """Each of `diffs`' patch (`-p`), file by file, as `changed_paths` lists them (and with
-    its switches, processes and errors): git's raw, numstat and patch from the same
-    `git diff-tree --stdin`, with `--full-index`.
-
-    - `context`: how many lines of context each hunk has (`-U<n>`, git's default 3).
-    - `binary`: a binary file's patch as `git apply` takes it (`--binary`), not "Binary files
-      ... differ".
-
-    No diff config changes the patch but `diff.renameLimit`: diff-tree reads only that,
-    `diff.suppressBlankEmpty` and `core.quotePath`, which the library overrides. The attributes
-    git reads (the worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`,
-    not the diffed trees') apply, e.g. `binary` or `-diff`."""
-    switches = ["--raw", "--numstat", "-p", "--full-index", f"-U{context}"]
-    output = _diff_tree(
-        git,
-        diffs,
-        switches + (["--binary"] if binary else []),
-        renames,
-        ignore_submodules,
-        paths,
-        pathspecs,
-        timeout,
-    )
-    return output.parts(output.patches)
+    Two processes for all of them: a CatFile (`git cat-file --batch-command`) to resolve the
+    names and peel each to a commit (or, in a pair, a tree), within the client's timeout, then
+    one `git diff-tree --stdin`, within `timeout`; none for no diffs. Raises ValueError for a
+    name git would read as another (empty, or with a newline, a carriage return or a NUL),
+    UnknownRevisionError for one that names nothing, and WrongTypeError for one that names
+    what isn't a commit (or in a pair, a tree): the first such name's. As it uses a CatFile, a
+    FakeGit can't answer it."""
+    if isinstance(output, Patch):
+        formats = ["--raw", "--numstat", "-p", "--full-index", f"-U{output.context}"]
+        formats += ["--binary"] if output.binary else []
+    elif output in ("raw", "numstat"):
+        formats = [f"--{output}"]
+    else:
+        raise ValueError(f"diff_tree's output is raw, numstat or a Patch, not {output!r}")
+    found = _diff_tree(git, diffs, formats, renames, ignore_submodules, paths, pathspecs, timeout)
+    if isinstance(output, Patch):
+        return found.parts(found.patches)
+    if output == "raw":
+        return found.entries(_raw_entry)
+    return found.entries(_numstat_entry)
 
 
 @dataclass
@@ -351,7 +360,7 @@ def diff_tree_texts(
 def diff_tree_lines(git: ReadOnlyGit, diffs: Sequence[Diff]) -> list[bytes]:
     """The line `git diff-tree --stdin` reads for each of `diffs`, a commit's id or two
     trees', from one CatFile (see _resolve), which git prints back as the diff's header (a
-    commit's, with `--always`, even if it changes nothing). Raises as `changed_paths` says."""
+    commit's, with `--always`, even if it changes nothing). Raises as `diff_tree` says."""
     names: list[tuple[str, str]] = []
     for diff in diffs:
         for name in [diff] if isinstance(diff, str) else diff:

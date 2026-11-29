@@ -799,7 +799,7 @@ def patch_id(
 
     One `git log -p` for each CommitPatches, one `git diff-tree -p --stdin` for the DiffPatches
     (one for each `reverse` and `context` among them), after a CatFile resolves their names
-    (raising as `changed_paths` does), and one `git patch-id` for all, each within `timeout`.
+    (raising as `diff_tree` does), and one `git patch-id` for all, each within `timeout`.
     After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
     one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
     """

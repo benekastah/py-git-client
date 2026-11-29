@@ -5,8 +5,10 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    ForkPoint,
     Git,
     GitError,
+    IsAncestor,
     ReadOnlyGit,
     RefUpdate,
     Revisions,
@@ -14,12 +16,10 @@ from git_client import (
     WrongTypeError,
     commit_tree,
     encode,
-    fork_point,
     hash_blobs,
-    independent,
-    is_ancestor,
-    merge_bases,
+    merge_base,
     rev_list,
+    switch,
     tag,
     update_ref,
 )
@@ -66,10 +66,10 @@ def message(git: Git, name: str) -> str:
 def test_is_ancestor_asks_one_merge_base_per_pair(graph: Git, git_calls: list[GitCall]) -> None:
     reader = graph.read_only()
 
-    assert is_ancestor(reader, "main", "a")
-    assert not is_ancestor(reader, "a", "main")  # asymmetric
-    assert is_ancestor(graph, "a", "a")  # a commit is its own ancestor
-    assert not is_ancestor(graph, "a", "o")  # nothing in common
+    assert merge_base(reader, is_ancestor=IsAncestor("main", "a"))
+    assert not merge_base(reader, is_ancestor=IsAncestor("a", "main"))  # asymmetric
+    assert merge_base(graph, is_ancestor=IsAncestor("a", "a"))  # a commit is its own ancestor
+    assert not merge_base(graph, is_ancestor=IsAncestor("a", "o"))  # nothing in common
     assert [call[:2] for call in git_calls] == [["merge-base", "--is-ancestor"]] * 4
 
 
@@ -79,24 +79,24 @@ def messages(git: Git, commits: list[str]) -> list[str]:
 
 
 def test_merge_bases_gives_one_best_common_ancestor_or_all(graph: Git) -> None:
-    assert messages(graph, merge_bases(graph.read_only(), "a", "b")) == ["first"]
-    assert messages(graph, merge_bases(graph, "a", "p", all=True)) == ["a1"]
-    assert merge_bases(graph, "a", "o") == []  # nothing in common
-    assert merge_bases(graph, "a", "o", all=True) == []
+    assert messages(graph, merge_base(graph.read_only(), "a", "b")) == ["first"]
+    assert messages(graph, merge_base(graph, "a", "p", all=True)) == ["a1"]
+    assert merge_base(graph, "a", "o") == []  # nothing in common
+    assert merge_base(graph, "a", "o", all=True) == []
     # A criss-cross: git picks one of the two, or gives both.
-    assert messages(graph, merge_bases(graph, "p", "q")) in (["a1"], ["b1"])
-    assert messages(graph, merge_bases(graph, "p", "q", all=True)) == ["a1", "b1"]
+    assert messages(graph, merge_base(graph, "p", "q")) in (["a1"], ["b1"])
+    assert messages(graph, merge_base(graph, "p", "q", all=True)) == ["a1", "b1"]
 
 
 def test_merge_bases_of_more_commits_is_one_answer_from_one_process(
     graph: Git, git_calls: list[GitCall]
 ) -> None:
     # The first against a merge of the others, as git merge-base takes them...
-    assert messages(graph, merge_bases(graph, "a", "b", "p")) == ["a1"]
-    assert messages(graph, merge_bases(graph, "b", "a", "p")) == ["b1"]
+    assert messages(graph, merge_base(graph, "a", "b", "p")) == ["a1"]
+    assert messages(graph, merge_base(graph, "b", "a", "p")) == ["b1"]
     # ...or what all of them have in common.
-    assert messages(graph, merge_bases(graph, "a", "b", "p", octopus=True)) == ["first"]
-    assert messages(graph, merge_bases(graph, "p", "q", "p", octopus=True, all=True)) == [
+    assert messages(graph, merge_base(graph, "a", "b", "p", octopus=True)) == ["first"]
+    assert messages(graph, merge_base(graph, "p", "q", "p", octopus=True, all=True)) == [
         "a1",
         "b1",
     ]
@@ -111,26 +111,45 @@ def test_merge_bases_of_more_commits_is_one_answer_from_one_process(
 def test_independent_keeps_what_no_other_reaches_with_one_process(
     graph: Git, git_calls: list[GitCall]
 ) -> None:
-    found = independent(graph.read_only(), "main", "a", "p", "b", "o")
+    found = merge_base(graph.read_only(), "main", "a", "p", "b", "o", independent=True)
 
     assert [call[:2] for call in git_calls] == [["merge-base", "--independent"]]
     assert sorted(message(graph, commit) for commit in found) == ["a2", "o", "p"]
 
 
 def test_independent_of_none_starts_no_git(git_calls: list[GitCall]) -> None:
-    assert independent(FakeGit()) == []
+    assert merge_base(FakeGit(), independent=True) == []
     assert git_calls == []
 
 
 def test_fork_point_reads_the_upstreams_reflog(graph: Git) -> None:
     # Where topic forked from up, before up moved, not their merge base.
-    assert message(graph, fork_point(graph.read_only(), "up", "topic") or "") == "u1"
-    assert messages(graph, merge_bases(graph, "up", "topic")) == ["first"]
-    assert fork_point(graph, "refs/heads/up", "o") is None  # nothing in common
+    found = merge_base(graph.read_only(), fork_point=ForkPoint("up", "topic"))
+    assert message(graph, found or "") == "u1"
+    assert messages(graph, merge_base(graph, "up", "topic")) == ["first"]
+    assert merge_base(graph, fork_point=ForkPoint("refs/heads/up", "o")) is None  # none in common
 
 
-# Each function, given a client and two revisions.
+# Each mode of merge_base, given a client and two revisions.
 type Ask = Callable[[ReadOnlyGit, str, str], object]
+
+
+def is_ancestor(git: ReadOnlyGit, first: str, second: str) -> bool:
+    return merge_base(git, is_ancestor=IsAncestor(first, second))
+
+
+def merge_bases(git: ReadOnlyGit, first: str, second: str, *, all: bool = False) -> list[str]:
+    return merge_base(git, first, second, all=all)
+
+
+def independent(git: ReadOnlyGit, first: str, second: str) -> list[str]:
+    return merge_base(git, first, second, independent=True)
+
+
+def fork_point(git: ReadOnlyGit, first: str, second: str) -> str | None:
+    return merge_base(git, fork_point=ForkPoint(first, second))
+
+
 ASKS: list[Ask] = [is_ancestor, merge_bases, independent, fork_point]
 
 
@@ -155,7 +174,7 @@ def test_a_revision_that_names_nothing_raises(
 
 def test_a_tree_is_no_commit(graph: Git) -> None:
     with pytest.raises(WrongTypeError):
-        is_ancestor(graph, "main^{tree}", "a")
+        merge_base(graph, is_ancestor=IsAncestor("main^{tree}", "a"))
 
 
 def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git) -> None:
@@ -165,18 +184,18 @@ def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git
     tag(graph, "tg", "main", message="t")
     for commit in ("main^{tree}", blob):
         with pytest.raises(WrongTypeError):
-            fork_point(graph, "up", commit)
+            merge_base(graph, fork_point=ForkPoint("up", commit))
     with pytest.raises(GitError, match="not a commit"):
-        fork_point(graph, "tg", "a")
+        merge_base(graph, fork_point=ForkPoint("tg", "a"))
 
 
 def test_a_name_starting_with_a_dash_is_a_revision(graph: Git) -> None:
     update_ref(graph, [RefUpdate("refs/heads/-x", "a")])
 
-    assert is_ancestor(graph, "main", "-x")
-    assert messages(graph, merge_bases(graph, "-x", "b")) == ["first"]
-    assert len(independent(graph, "-x", "main")) == 1
-    assert fork_point(graph, "-x", "a") == rev(graph, "a")
+    assert merge_base(graph, is_ancestor=IsAncestor("main", "-x"))
+    assert messages(graph, merge_base(graph, "-x", "b")) == ["first"]
+    assert len(merge_base(graph, "-x", "main", independent=True)) == 1
+    assert merge_base(graph, fork_point=ForkPoint("-x", "a")) == rev(graph, "a")
 
 
 @pytest.mark.parametrize("ask", ASKS)
@@ -218,3 +237,33 @@ def test_output_git_doesnt_document_raises(ask: Ask, output: bytes) -> None:
 
     with pytest.raises(GitError, match="merge-base printed"):
         ask(git, "a", "b")
+
+
+def test_fork_point_of_head_by_default(graph: Git) -> None:
+    switch(graph, "topic")
+
+    assert merge_base(graph, fork_point=ForkPoint("up")) == rev(graph, "topic~1")
+
+
+def test_octopus_takes_one_commit(graph: Git) -> None:
+    assert merge_base(graph, "a", octopus=True) == [rev(graph, "a")]
+
+
+def test_a_mode_takes_only_its_arguments(git_calls: list[GitCall]) -> None:
+    git = FakeGit()
+    for commits in [(), ("a",)]:  # too few
+        with pytest.raises(ValueError, match="merge_base takes two"):
+            merge_base(git, *commits)
+    with pytest.raises(ValueError, match="merge_base takes two"):
+        merge_base(git, octopus=True)
+    with pytest.raises(ValueError, match="merge_base takes no commits"):
+        merge_base(git, "a", is_ancestor=IsAncestor("a", "b"))  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="merge_base takes no commits"):
+        merge_base(git, "a", fork_point=ForkPoint("a"))  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="merge_base takes one mode"):
+        merge_base(git, is_ancestor=IsAncestor("a", "b"), all=True)  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="merge_base takes one mode"):
+        merge_base(git, "a", "b", independent=True, octopus=True)  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="merge_base takes one mode"):
+        merge_base(git, fork_point=ForkPoint("a"), independent=True)  # pyright: ignore[reportCallIssue]
+    assert git_calls == []

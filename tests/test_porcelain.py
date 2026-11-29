@@ -34,7 +34,6 @@ from git_client import (
     commit,
     config_get,
     continue_,
-    count,
     decode,
     format_patch,
     git_paths,
@@ -753,7 +752,7 @@ def test_commit_on_an_unborn_branch(repo: Git) -> None:
 
     commit(repo, "root")
 
-    assert count(repo, Revisions("unborn")) == 1
+    assert rev_list(repo, Revisions("unborn"), count=True) == 1
 
 
 def test_commit_in_detached_head(repo: Git) -> None:
