@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import git_client.client
-from git_client import Arg, Git, GitCache, ReadOnlyGit, init, rev_parse
+from git_client import Arg, Backend, Git, GitCache, ReadOnlyGit, init, rev_parse
 from git_client.testing import FakeGit, GitCall
 
 
@@ -31,7 +31,9 @@ def test_discarding_a_cache_reads_a_replaced_repository_afresh(
 ) -> None:
     directory = Path(repo.directory)
     cache = GitCache()
-    assert rev_parse(Git(directory, cache=cache), git_dir=True) == directory / ".git"
+    assert rev_parse(Git(directory, cache=cache, backend=Backend.GIT), git_dir=True) == (
+        directory / ".git"
+    )
 
     # Replace the checkout with a bare repository at the same pathname.
     directory.rename(tmp_path / "old")
@@ -41,7 +43,7 @@ def test_discarding_a_cache_reads_a_replaced_repository_afresh(
     assert rev_parse(Git(directory, cache=cache), git_dir=True) == directory / ".git"
     assert rev_parse(Git(directory, cache=GitCache()), git_dir=True) == directory
     assert rev_parse(Git(directory), git_dir=True) == directory
-    assert len(git_calls) == 2
+    assert not git_calls  # the cache's answer, then libgit2's
 
 
 def test_shared_cache_reuses_answers_across_fresh_clients(

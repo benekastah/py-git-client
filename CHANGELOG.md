@@ -369,6 +369,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   - move-forward: `git_dir(git)` and `git_common_dir(git)` (re-exported by
     `move_forward.api.git`) become `rev_parse(git, git_dir=True)` and `rev_parse(git,
     git_common_dir=True)`.
+- `rev_parse` answers in-process (with `Backend.SMART` or `Backend.LIBGIT2`): names in the
+  syntax libgit2 reads as git does (refs, ids, `@`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
+  `^{<type>}`, `<rev>:<path>`), full ref names, the git directory, the common one (without
+  linked worktrees) and the top. Any other syntax in a call (`@{push}`, `@{-1}`, dates,
+  `:/text`, ...) sends the whole call to git with `Backend.SMART`, and raises `NeedsGitError`
+  with `Backend.LIBGIT2`. A `Git` subclass that overrides `process` no longer sees those
+  reads (use `Backend.GIT` to keep them git's), and they aren't kept in a `GitCache`: a tool
+  that counted on a cache's stale answer (none known) passes `Backend.GIT`.
 
 ### Added
 

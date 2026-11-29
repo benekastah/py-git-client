@@ -1449,11 +1449,11 @@ def test_toplevel_raises_where_git_fails(tmp_path: Path) -> None:
 
 
 def test_toplevel_is_kept_in_a_cache(repo: Git, git_calls: list[GitCall]) -> None:
-    git = Git(repo.directory, cache=GitCache())
+    git = Git(repo.directory, cache=GitCache(), backend=Backend.GIT)
 
     assert (
         rev_parse(git, show_toplevel=True)
         == rev_parse(git.read_only(), show_toplevel=True)
-        == rev_parse(Git(repo.directory), show_toplevel=True)
+        == rev_parse(Git(repo.directory, backend=Backend.GIT), show_toplevel=True)
     )
     assert len(git_calls) == 2  # the cached client's once, and the other's

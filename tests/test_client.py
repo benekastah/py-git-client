@@ -17,6 +17,7 @@ from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
 import git_client
 from git_client import (
     Arg,
+    Backend,
     CatFile,
     ConfigAdd,
     ConfigLockedError,
@@ -441,7 +442,8 @@ def test_resolve_gives_what_each_name_names_or_none_in_order_from_one_process(
 ) -> None:
     head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
 
-    found = rev_parse(repo.read_only(), "no-such-branch", "main", "HEAD:a", "main")
+    reader = ReadOnlyGit(repo.directory, backend=Backend.GIT)
+    found = rev_parse(reader, "no-such-branch", "main", "HEAD:a", "main")
 
     assert found == [None, head, blob, head]
     assert [call for call in git_calls if call[0] == "cat-file"] == [["cat-file", "--batch-check"]]
@@ -534,7 +536,8 @@ def test_resolve_raises_for_a_corrupt_object_rather_than_say_it_names_nothing(
 def test_resolve_gives_none_for_a_name_that_isnt_one_line(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    found = rev_parse(repo, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
+    git = Git(repo.directory, backend=Backend.GIT)
+    found = rev_parse(git, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
 
     assert len(git_calls) == 1
     assert found == [None, None, None, None, rev(repo, "HEAD")]
