@@ -17,6 +17,7 @@ from git_client import (
     RefUpdate,
     resolve,
     update_refs,
+    write_trees,
 )
 from git_client.testing import GitCall
 
@@ -152,7 +153,7 @@ def test_native_read_respects_alternate_global_config(
 
 def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
     commit, tree = rev(repo, "HEAD"), rev(repo, "HEAD^{tree}")
-    empty = repo.run("mktree", input="")
+    [empty] = write_trees(repo, [[]])
     repo.run("replace", tree, empty)
     repo.run("pack-refs", "--all")
     git_calls.clear()

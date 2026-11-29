@@ -22,6 +22,7 @@ from git_client import (
     Revisions,
     UnknownRevisionError,
     UnmergedPathsError,
+    Untracked,
     abort,
     cherry_pick,
     commit,
@@ -36,6 +37,7 @@ from git_client import (
     reset,
     revert,
     skip,
+    status,
     switch,
 )
 from git_client.testing import FakeGit, GitCall
@@ -482,7 +484,7 @@ def test_commit_all_commits_tracked_changes_alone(repo: Git) -> None:
 
     assert last_message(repo) == "WIP"
     assert decode(read_blob(repo, rev(repo, "HEAD:a"))) == "changed\n"
-    assert repo.run("status", "--porcelain") == "?? new"
+    assert status(repo).entries == (Untracked("new"),)
 
 
 def test_commit_of_nothing_raises_unless_empty_allowed(repo: Git) -> None:

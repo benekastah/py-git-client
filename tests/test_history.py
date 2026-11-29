@@ -20,6 +20,7 @@ from git_client import (
     any_commit,
     commits,
     count,
+    merge,
     reflogs,
     switch,
     update_refs,
@@ -67,7 +68,7 @@ def make_history(git: Git) -> None:
     git.run("add", "b")
     author = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "o@e"}
     _commit(git, "second\n\nbody ü\n".encode(), 2000, GIT_AUTHOR_DATE="1700000000 +0130", **author)
-    git.run("merge", "--quiet", "--no-edit", "side", env=_at(4000))
+    merge(git, "side", quiet=True, env=_at(4000))
     switch(git, "copy", quiet=True, create=True, start_point="first")
     git.run("cherry-pick", "side~", env=_at(5000))
     switch(git, "main", quiet=True)

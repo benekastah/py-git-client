@@ -11,10 +11,17 @@ import threading
 from pathlib import Path
 
 import pytest
+from conftest import pushed
 
 import git_client
 import git_client.testing
-from git_client import Git, commit, create_branch, resolve
+from git_client import (
+    Git,
+    PushUpdate,
+    commit,
+    create_branch,
+    resolve,
+)
 from git_client.testing import RepoTemplates
 
 README = Path(__file__).parent.parent / "README.md"
@@ -39,7 +46,7 @@ def make_readme_repository(directory: Path) -> None:
     (directory / "path" / "to" / "repo" / "README.md").write_bytes(b"# A repository\n")
     repo.run("add", "README.md")
     commit(repo, "first", quiet=True)
-    repo.run("push", "--quiet", "--set-upstream", "origin", "main")
+    pushed(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
     repo.run("remote", "add", "upstream", "../../../origin.git")
     for branch in ("a", "b", "old"):
         create_branch(repo, branch)

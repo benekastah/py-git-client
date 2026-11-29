@@ -797,21 +797,25 @@ def test_env_is_added_to_each_commands_environment(repo: Git) -> None:
     assert [commit.author.name for commit in found] == ["Command", "Client"]
 
 
+def author_name(git: Git) -> str:
+    """The author's name git would put in a commit now: fails the test if it has none."""
+    ident = git.var("GIT_AUTHOR_IDENT")
+    assert ident is not None, "git has no author identity"
+    return ident.split(" <")[0]
+
+
 def test_each_command_gets_the_environment_as_it_is_then(
     repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The library keeps the environment it built for git till ours, or the client's, changes.
-    def author() -> str:
-        return repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0]
-
-    names = [author()]
+    names = [author_name(repo)]
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Ours")
-    names.append(author())
+    names.append(author_name(repo))
     repo.env["GIT_AUTHOR_NAME"] = "The client's"
-    names.append(author())
+    names.append(author_name(repo))
     del repo.env["GIT_AUTHOR_NAME"]
     monkeypatch.delenv("GIT_AUTHOR_NAME")
-    names.append(author())
+    names.append(author_name(repo))
 
     assert names == [names[0], "Ours", "The client's", names[0]]
     assert names[0] not in ("Ours", "The client's")
@@ -823,9 +827,9 @@ def test_each_command_gets_the_environment_of_an_os_environ_put_in_its_place(
     # As mock.patch("os.environ", {...}) does.
     environ = {**os.environ, "GIT_AUTHOR_NAME": "First"}
     monkeypatch.setattr(os, "environ", environ)
-    names = [repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0]]
+    names = [author_name(repo)]
     environ["GIT_AUTHOR_NAME"] = "Second"
-    names.append(repo.run("var", "GIT_AUTHOR_IDENT").split(" <")[0])
+    names.append(author_name(repo))
 
     assert names == ["First", "Second"]
 
