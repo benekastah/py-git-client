@@ -330,8 +330,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `ReadOnlyGit` and `Git.read_only()` no longer take: `ReadOnlyGit(..., native=True)` becomes
   `ReadOnlyGit(...)`, `git.read_only(native=True)` becomes `git.read_only()` (which now keeps
   the client's backend), and a tool that wants every read to be a git process passes
-  `backend=Backend.GIT`. A `Git` reads in-process too now (only `ReadOnlyGit` did): so far,
-  `resolve` and `CatFile` of full SHA-1 ids (maybe with `^{<type>}`). What each tool must
+  `backend=Backend.GIT`. A `Git` reads in-process too now (only `ReadOnlyGit` did): `CatFile`
+  and `rev_parse`, as their entries below say (with this change alone, full SHA-1 ids, maybe
+  with `^{<type>}`). What each tool must
   change, or check:
   - git-stack: `StackGit` overrides `environment`, which in-process reads honor (one that
     sets `GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME` and the like has git answer), so it needs no
@@ -358,8 +359,16 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   calls, `rev_parse(git, git_path=[*names])` and `rev_parse(git, "HEAD",
   symbolic_full_name=True)`, whose `[name]` is `Head.branch` ("refs/heads/main"), "HEAD" for
   `Head(detached=True)`, or None for `Head()`. That's a process more where the paths were
-  asked with HEAD (git-recommit's and git-stack's `git_paths` calls don't ask for HEAD, so
-  they don't change otherwise). `PerformanceRecorder` names those reads "rev_parse".
+  asked with HEAD. `PerformanceRecorder` names those reads "rev_parse". What each tool
+  changes:
+  - git-stack: `git_client.git_common_dir(git)` (`git_stack/git.py`) becomes
+    `rev_parse(git, git_common_dir=True)`, and `git_client.git_paths(git, *names)`,
+    `rev_parse(git, git_path=[*names])`. Its `toplevel()` is its own, so it doesn't change.
+  - git-recommit: `GitClient.git_paths` wraps `git_client.git_paths(self, *names)`, which
+    becomes `rev_parse(self, git_path=[*names])`; its callers don't change.
+  - move-forward: `git_dir(git)` and `git_common_dir(git)` (re-exported by
+    `move_forward.api.git`) become `rev_parse(git, git_dir=True)` and `rev_parse(git,
+    git_common_dir=True)`.
 
 ### Added
 
@@ -800,7 +809,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   inherit_output=True)`, which also gives it each destination's report.
 
 - Reads through libgit2 (pygit2), in-process: `Backend` and `NeedsGitError` (see "What a
-  tool may need to change"). So far, full SHA-1 object ids are resolved and read in-process.
+  tool may need to change"), and `rev_parse` and `CatFile` answered in-process (see
+  their entries there).
 - Pass `performance=PerformanceRecorder()` to a client to collect in-memory events
   with monotonic start and end times. Share a recorder across clients or threads.
   `read_only()` carries it forward, and `recorder.events` gives an immutable snapshot
