@@ -130,7 +130,7 @@ def test_bad_with_only_skipped_commits_left_gives_the_candidates(repo: Git) -> N
 
 
 def _fork(git: Git) -> None:
-    """A branch, "side", with a commit "s1" on "first", and main one on, "c2"."""
+    """A branch, "side", off main's current head with a commit "s1", and main one on, "c2"."""
     switch(git, create="side", quiet=True)
     commit(git, "s1", allow_empty=True, quiet=True)
     switch(git, "main", quiet=True)

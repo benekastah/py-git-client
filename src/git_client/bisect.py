@@ -8,7 +8,8 @@ from dataclasses import dataclass
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from, stdout_of
 
-# What git prints on stdout, in English (see Git.process), for each step (2.36 to 2.56; from
+# What git prints on stdout, in English (see Git.process) and with the default terms (good
+# and bad: a bisect started with others raises GitError where these don't match), for each step (2.36 to 2.56; from
 # 2.55 with "bad" in quotes): the commit it checked out to test next ("[<id>] subject",
 # after "Bisecting: ..."), the first bad commit, or the candidates when only skipped commits
 # are left, after which it exits with status 2.
