@@ -53,14 +53,15 @@ stopping:
   `parse_revisions`), which maps git's documented operators to the objects and leaves names to
   git. `rev_parse` takes objects too, refusing operators in a str.
 - **Typed results, not output.** A write returns what it did, read from the repository
-  afterwards (in-process, from libgit2), never git's printed text, so its type is the same
-  under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,
-  kind)`, `kind` an enum (up to date, fast-forward, merge, and for a rebasing pull, rebase);
-  `cherry_pick`, `revert` and `am` the new commits' ids; `rebase` always a `RebaseResult(head, moved_refs=...)`, whether or not
-  `update_refs` moved any; `reset`, `switch` and `restore` the new HEAD where useful, else
-  None; `bisect_*` a `BisectStep` (maintainer, confirmed each). Text stays only where it is the
-  answer (`stripspace`, `format_patch`, `hook_run`'s hook output). Failures keep git's message
-  in the error.
+  afterwards (in-process where libgit2 answers; `pull`'s FETCH_HEAD from one git), never git's
+  printed text, so its type is the same under any backend: `commit` the new commit's id;
+  `merge` and `pull` a `MergeResult(head, kind)`, `kind` an enum (up to date, fast-forward,
+  merge, and for a rebasing pull, rebase); `cherry_pick`, `revert` and `am` the new commits'
+  ids; `rebase` always a `RebaseResult(head, moved_refs=...)`, whether or not `update_refs`
+  moved any; `reset`, `switch` and `restore` the new HEAD where useful, else None; `bisect_*` a
+  `BisectStep` (maintainer, confirmed each). Text stays only where it is the answer
+  (`stripspace`, `format_patch`, `hook_run`'s hook output). Failures keep git's message in the
+  error.
 - **Scoped objects:** `rebase_in_progress(git) -> StoppedRebase | None` (and one for each
   operation) gives the object, whose `continue_()`, `abort()` and `skip()` call those
   functions, which stay, passing `inherit_output`, `stdout` and `timeout` (and `edit` to a

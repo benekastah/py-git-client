@@ -1383,8 +1383,12 @@ git knows no worktree (a bare repository, or from in the git directory), these t
 status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
 status` (in English, its long format), and gives the set of operations it says are in
 progress: it sees every state git records, at the cost of a `git status`. `repository_state`
-gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Those two
-take a `ReadOnlyGit`, and the `*_in_progress` a `Git`, as the objects they give write:
+gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
+takes a `ReadOnlyGit` (or a `Git`). The objects the `*_in_progress` give hold the client
+given, and are generic over it (`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit`
+says what's stopped, but only one holding a `Git` goes on with it or aborts it. Its methods
+take a `self` holding a `Git`, so a type checker refuses them on the other, and they raise
+`TypeError` there at runtime:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1393,8 +1397,8 @@ reader = ReadOnlyGit("path/to/repo")
 assert repository_state(reader) == RepositoryState.NONE
 # Of "merge", "cherry-pick", "revert", "rebase", "am" and "bisect".
 assert in_progress(reader) == frozenset()
-assert rebase_in_progress(Git("path/to/repo")) is None  # in-process here
-# Or, during a rebase, its StoppedRebase, e.g. to abort it:
+assert rebase_in_progress(reader) is None  # in-process here
+# Or, during a rebase, its StoppedRebase, e.g. to abort it, holding a Git:
 if stopped := rebase_in_progress(Git("path/to/repo")):
     stopped.abort()
 ```
@@ -1537,8 +1541,8 @@ arguments as `Git` and offers the library's fixed read operations: `var`, `prefi
 and `object_id_length()`, and the functions that take one: `rev_parse`, `for_each_ref`,
 `config_list`, `config_get`, `config_get_colorbool`, `stripspace`, `rev_list`, `reflog`,
 `diff_tree`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
-`in_progress`, and `CatFile`. The functions that write take a `Git` (and so do the
-`*_in_progress` of each operation, which give an object that writes), so a type checker flags a write given a `ReadOnlyGit`, and neither client
+`in_progress`, the `*_in_progress` of each operation, and `CatFile`. The functions that
+write take a `Git`, so a type checker flags a write given a `ReadOnlyGit`, and neither client
 runs a command line of the caller's: the library doesn't try to tell from a command line
 whether git would write (that's git's to decide, and it has no read-only mode to ask), it
 just doesn't take one. `Git` extends it, so a function that only reads takes a

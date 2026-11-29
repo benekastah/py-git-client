@@ -9,11 +9,13 @@ from dataclasses import dataclass
 from git_client.client import (
     CLIENT_TIMEOUT,
     Git,
+    ReadOnlyGit,
     Timeout,
     decode,
     error_from,
     git_process,
     stdout_of,
+    writer,
 )
 from git_client.revisions import Rev, revision_arg
 
@@ -52,32 +54,38 @@ class BisectStep:
 
 
 @dataclass(frozen=True)
-class Bisect:
+class Bisect[C: ReadOnlyGit]:
     """A bisect in `git`'s worktree, whose methods each call the function of their name
     (`good` calls `bisect_good`, ...). `first_step` is what git said as `bisect_start` started
     it: the commit to test, or the first bad commit if what it was told already says; it
     stays as it was, and each method returns its own step. Making one reads nothing, so
     `Bisect(git)` is the bisect in progress, its `first_step` empty, as `bisect_in_progress`
-    gives it where there is one."""
+    gives it where there is one. Generic over the client it holds, as the `Stopped*` objects
+    are: the methods write, so they take a `self` holding a `Git`, and raise TypeError for a
+    `ReadOnlyGit`'s."""
 
-    git: Git
+    git: C
     first_step: BisectStep = BisectStep()
 
-    def good(self, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    def good(self: Bisect[Git], *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
         """`bisect_good(git, *commits)`: these commits (HEAD if none) don't have the bug."""
-        return bisect_good(self.git, *commits, timeout=timeout)
+        return bisect_good(writer(self.git), *commits, timeout=timeout)
 
-    def bad(self, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    def bad(
+        self: Bisect[Git], commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
+    ) -> BisectStep:
         """`bisect_bad(git, commit)`: this commit (HEAD if None) has the bug."""
-        return bisect_bad(self.git, commit, timeout=timeout)
+        return bisect_bad(writer(self.git), commit, timeout=timeout)
 
-    def skip(self, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    def skip(self: Bisect[Git], *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
         """`bisect_skip(git, *commits)`: these commits (HEAD if none) can't be tested."""
-        return bisect_skip(self.git, *commits, timeout=timeout)
+        return bisect_skip(writer(self.git), *commits, timeout=timeout)
 
-    def reset(self, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+    def reset(
+        self: Bisect[Git], commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
+    ) -> None:
         """`bisect_reset(git, commit)`: end the bisect (if there is one)."""
-        bisect_reset(self.git, commit, timeout=timeout)
+        bisect_reset(writer(self.git), commit, timeout=timeout)
 
 
 def bisect_start(
@@ -86,7 +94,7 @@ def bisect_start(
     good: Sequence[Rev] = (),
     *,
     timeout: Timeout = CLIENT_TIMEOUT,
-) -> Bisect:
+) -> Bisect[Git]:
     """Start a bisect, with one `git bisect start`, and return it: given `bad` (a commit with
     the bug) and any `good` ones (without), git checks out the commit halfway, its
     `first_step`'s `next` (or gives the first bad commit, if they're adjacent); given no good

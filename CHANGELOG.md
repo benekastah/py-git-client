@@ -393,12 +393,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
   `bisect_in_progress` are new: each gives that operation if it's in progress as git status
   would say, as its object (`StoppedRebase`, `StoppedAm`, `StoppedMerge`, `StoppedRevert`,
-  `StoppedCherryPick`, `Bisect`, holding the client), or None, in-process where libgit2 can
-  tell as git would, else from one `git status`; they take a `Git`, which the object needs. A
-  tool that asked `"rebase" in operations_in_progress(git)` for one operation can ask
-  `rebase_in_progress(git)` (a `Git`; from a `ReadOnlyGit`, keep `in_progress`), usually
-  without a process, and go on with or abort what it gives (`if stopped :=
-  rebase_in_progress(git): stopped.abort()`).
+  `StoppedCherryPick`, `Bisect`, holding the client given and generic over it), or None,
+  in-process where libgit2 can tell as git would, else from one `git status`. A tool that
+  asked `"rebase" in operations_in_progress(git)` for one operation can ask
+  `rebase_in_progress(git)`, usually without a process, and, from a `Git`, go on with or abort
+  what it gives (`if stopped := rebase_in_progress(git): stopped.abort()`). The objects'
+  methods write, so they take a `self` holding a `Git`: on one holding a `ReadOnlyGit` a type
+  checker refuses them, and they raise `TypeError`.
 - `merge_base` answers in-process (with `Backend.SMART` or `Backend.LIBGIT2`), for names in
   the syntax `rev_parse` answers in-process: `is_ancestor` (libgit2's
   `git_graph_descendant_of`), `independent`, and with no mode, two commits where one is the

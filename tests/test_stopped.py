@@ -38,6 +38,7 @@ from git_client import (
     format_patch,
     in_progress,
     merge,
+    merge_in_progress,
     rebase,
     rev_list,
     revert,
@@ -150,6 +151,19 @@ def test_a_stopped_am_is_aborted(repo: Git) -> None:
     assert rev(repo, "HEAD") == before
 
 
+def test_the_stopped_merge_a_git_reads_goes_on(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        merge(repo, "b")
+    _resolve(repo)
+
+    stopped = merge_in_progress(repo)
+
+    assert stopped == StoppedMerge(repo)
+    assert stopped is not None
+    assert stopped.continue_() == MergeResult(rev(repo, "HEAD"), MergeKind.MERGE)
+    assert merge_in_progress(repo) is None
+
+
 def test_with_nothing_stopped_it_raises(repo: Git) -> None:
     with pytest.raises(GitError):
         StoppedRebase(repo).continue_()
@@ -214,7 +228,7 @@ def test_each_method_is_its_operations_action_with_the_options_given(
 
 
 @pytest.mark.parametrize("stopped", [StoppedMerge, StoppedRevert])
-def test_continue_passes_edit_on(repo: Git, stopped: Callable[[Git], StoppedMerge]) -> None:
+def test_continue_passes_edit_on(repo: Git, stopped: Callable[[Git], StoppedMerge[Git]]) -> None:
     with pytest.raises(ValueError, match="inherit_output"):
         stopped(repo).continue_(edit=True)
 
