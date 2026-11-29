@@ -212,8 +212,8 @@ own program and may rely on any variable, which the library can't model.
 `object_directory=`, `ceiling_directories=`, `config=`, `global_config=` and
 `literal_history=` in place of `env=`; the functions that make commits take `author=` and
 `committer=` (`Signature`s), and the index commands `index=` (a `TemporaryIndex`, step 5);
-no typed function takes `env=` but `hook_run`. What the tools
-pass (see CHANGELOG): git-stack and git-recommit only to raw runners, move-forward nothing.
+no typed function takes `env=` but `hook_run`. What the tools pass (see CHANGELOG):
+git-stack and git-recommit only to raw runners, move-forward nothing.
 The raw runners keep a command's `env`, and `Git.environment` stays public and overridable
 (git-stack's `StackGit` overrides it for GIT_STACK_LOCK_HELD), till step 6. No network
 argument was needed: no tool passes one (tests set GIT_SSH_COMMAND and the like in

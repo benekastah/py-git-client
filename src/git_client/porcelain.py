@@ -262,16 +262,14 @@ def _act(
         raise ValueError(f"edit opens the editor for a commit, which --{action} doesn't make")
     if action == "abort" and identities:
         raise ValueError("--abort makes no commit: give no author or committer")
-    env = identities
     _refuse_edit(edit, inherit_output)
-    if action == "continue" and not edit:
-        env = {**(env or {}), "GIT_EDITOR": ":"}
+    no_editor = action == "continue" and not edit
     return _write(
         git,
         (operation, f"--{action}"),
         inherit_output=inherit_output,
         stdout=stdout,
-        env=env,
+        env={**(identities or {}), "GIT_EDITOR": ":"} if no_editor else identities,
         timeout=timeout,
         can_conflict=action != "abort",
     )

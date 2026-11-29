@@ -1164,9 +1164,9 @@ date), or git's own if None: `commit`, `merge` and `revert` an `author` and a `c
 `cherry_pick`, `rebase` and `am` a `committer`, as each commit keeps its author (or takes its
 patch's); `pull` a `committer`, and an `author` for a merge commit (not with `rebase=True`);
 and `sequence`, `continue_` and `skip` both, for the commits going on makes (an `author` only
-for a merge or a revert; an abort, which makes none, takes neither). They reach hooks as git's variables for them
-(`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann", "ann@example.com",
-datetime.now().astimezone()))`.
+for a merge or a revert; an abort, which makes none, takes neither). They reach hooks as
+git's variables for them (`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann",
+"ann@example.com", datetime.now().astimezone()))`.
 
 `switch` passes its arguments to git as they are, and git decides what they mean: a target
 that names no branch but a remote's (`origin/feat` for `"feat"`) makes git create that branch
