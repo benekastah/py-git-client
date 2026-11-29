@@ -172,8 +172,10 @@ the shape of the code or a rule here changes.
   which only git reads and writes, so git keeps its stat cache; and the revision parser
   (`revision_syntax.py`) maps git's documented revision operators (`gitrevisions(7)`) to the
   objects, leaving every name, opaque, to git or libgit2 to resolve (no ref-precedence or
-  short-id rules), and refusing what it doesn't map. Before adding a function, ask which git
-  command answers it.
+  short-id rules), and refusing what it doesn't map. It follows two small rules of git's that
+  it relies on: `HEAD@{upstream}` is the current branch's upstream (`Upstream()`), and
+  `u`, `upstream` and `push` in `@{...}` match in any case. Before adding a function, ask
+  which git command answers it.
 - **No raw subprocess access for library users: typed functions for every operation.**
   Functions take typed arguments and keyword switches; callers never pass command-line syntax
   around (`push` takes `PushUpdate`s and `atomic=...`, not refspecs and `--atomic`). They

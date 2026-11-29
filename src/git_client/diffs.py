@@ -197,9 +197,13 @@ def diff_tree(
     of them, within `timeout`. Raises ValueError, starting no git, for a str that isn't
     only a name (see `Rev`); UnknownRevisionError for a name that names nothing,
     WrongTypeError for one that names what isn't a commit (or in a pair, a tree), and GitError
-    for a MergeBase of commits with no history in common: the MergeBases' errors first (git's
-    for the first bad name among them, or the first with no merge base), then the first bad
-    name of the others, in order. As it uses a CatFile, a FakeGit can't answer it."""
+    for a MergeBase of commits with no history in common. Which is raised first: ValueError,
+    for any diff; then, of the MergeBases, in order, the first libgit2 finds no merge base for
+    (with Backend.LIBGIT2, NeedsGitError for the first it can't be sure of), before any git
+    starts; then the rev-parse's error for those left to git: git's for the first bad name
+    among them, or else GitError for the first with no merge base; then the CatFile's, for
+    the first bad name of all the diffs', in order. As it uses a CatFile, a FakeGit can't
+    answer it."""
     if isinstance(output, Patch):
         formats = ["--raw", "--numstat", "-p", "--full-index", f"-U{output.context}"]
         formats += ["--binary"] if output.binary else []
