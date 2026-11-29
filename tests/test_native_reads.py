@@ -16,7 +16,6 @@ from git_client import (
     ReadOnlyGit,
     RefUpdate,
     encode,
-    hash_blobs,
     hash_object,
     mktree,
     pack_refs,
@@ -98,8 +97,8 @@ def test_repository_environment_override_uses_git(
 def test_replace_ref_uses_git_even_when_added_after_a_native_read(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    original = hash_blobs(repo, [encode("original")])[0]
-    replacement = hash_blobs(repo, [encode("replacement")])[0]
+    original = hash_object(repo, [encode("original")], write=True)[0]
+    replacement = hash_object(repo, [encode("replacement")], write=True)[0]
     with CatFile(repo.read_only(native=True)) as objects:
         assert objects.read(original) == ("blob", b"original")
         replace(repo, original, replacement)
@@ -170,8 +169,8 @@ def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list
 
 
 def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
-    original = hash_blobs(repo, [encode("original")])[0]
-    replacement = hash_blobs(repo, [encode("replacement")])[0]
+    original = hash_object(repo, [encode("original")], write=True)[0]
+    replacement = hash_object(repo, [encode("replacement")], write=True)[0]
     update_ref(repo, [RefUpdate(f"refs/replace/{original.upper()}", replacement)])
     pack_refs(repo, all=True)
     with CatFile(repo.read_only(native=True)) as objects:

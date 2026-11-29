@@ -28,7 +28,7 @@ from git_client import (
     for_each_ref,
     format_patch,
     git_paths,
-    hash_blobs,
+    hash_object,
     init,
     ls_files,
     merge,
@@ -116,7 +116,9 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
 
 
 def test_replace_and_replace_delete(repo: Git) -> None:
-    original, replacement, other = hash_blobs(repo, [b"original\n", b"replacement\n", b"o\n"])
+    original, replacement, other = hash_object(
+        repo, [b"original\n", b"replacement\n", b"o\n"], write=True
+    )
 
     replace(repo, original, replacement)
     replace(repo, other, replacement)
@@ -130,7 +132,9 @@ def test_replace_and_replace_delete(repo: Git) -> None:
 
 
 def test_replace_of_one_replaced_raises_unless_forced(repo: Git) -> None:
-    original, first, second = hash_blobs(repo, [b"original\n", b"first\n", b"second\n"])
+    original, first, second = hash_object(
+        repo, [b"original\n", b"first\n", b"second\n"], write=True
+    )
     replace(repo, original, first)
 
     with pytest.raises(GitError, match="already exists"):

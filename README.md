@@ -15,13 +15,13 @@ what git-stack, git-recommit and move-forward share for that:
   their upstreams, symbolic refs, HEAD and typed tracking fields (`for_each_ref`), patch ids for many
   walks and diffs (`patch_id`, one `git patch-id` for all), where git keeps many files in the
   git directory (`git_paths`), the git directory and the common one (`git_dir`,
-  `git_common_dir`), blobs as they are (`hash_blobs`), and ref updates in one transaction
+  `git_common_dir`), objects (`hash_object`), and ref updates in one transaction
   (`update_ref`; `ref_transaction` to prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
   (`ls_remote`), and the URLs git fetches each from and pushes it to (`remote`).
-- **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
-  through its filters (`hash_blob_at`), a three-way merge of contents (`merge_file`), and
-  branches created, renamed, deleted (many in one process) and given upstreams.
+- **Other writes and merges**, each one process: a three-way merge of contents
+  (`merge_file`), and branches created, renamed, deleted (many in one process) and given
+  upstreams (`branch`).
 - **Merges of many pairs of commits in one process** (`merge_tree`, git 2.39's `git
   merge-tree --stdin`; on git 2.38, one each), each with a merge base of its own if given
   (git 2.40), as for a cherry-pick: each merge's tree and conflicted paths, or why git
@@ -56,8 +56,7 @@ from git_client import (
     git_dir,
     git_paths,
     git_paths_and_head,
-    hash_blob_at,
-    hash_blobs,
+    hash_object,
     merge_file,
     resolve,
     toplevel,
@@ -153,10 +152,10 @@ own, common = git_dir(git), git_common_dir(git)
 top = toplevel(git)
 
 # Blobs: as they are (no filters or line-ending conversion), written, with one process...
-[raw] = hash_blobs(git, [b"one\r\n"])
+[raw] = hash_object(git, [b"one\r\n"], write=True)
 # ...or as `git add` would store one at a path (its clean filter, `text`, core.autocrlf), and
 # written only if asked.
-cleaned = hash_blob_at(git, "notes.txt", b"one\r\n", write=True)
+cleaned = hash_object(git, [b"one\r\n"], path="notes.txt", write=True)[0]
 # From a subdirectory, for a path as git reports it (from the top): paths_from_top=True.
 
 # A three-way merge of contents, writing nothing to the repository: the result, with conflict
@@ -589,14 +588,14 @@ from git_client import (
     RefUpdate,
     Signature,
     TreeEntry,
-    hash_blobs,
+    hash_object,
     resolve,
     update_ref,
 )
 from git_client import commit_tree, mktree
 
 git = Git("path/to/repo")
-[blob] = hash_blobs(git, [b"print('hello')\n"])
+[blob] = hash_object(git, [b"print('hello')\n"], write=True)
 # hash_object(git, contents, type="commit", literally=False, write=True, path=None): any
 # type of object, through a path's filters (from the top with paths_from_top=True), or as it
 # is (git hash-object)
@@ -685,7 +684,7 @@ from git_client import (
     Git,
     IndexEntry,
     clone,
-    hash_blobs,
+    hash_object,
     init,
     read_tree,
     remote_add,
@@ -706,7 +705,7 @@ remote_set_head(git, "origin", None, auto=True)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
 # A tree made in a temporary index, leaving the real one as it is:
 index = "../temporary-index"  # from the client's directory
-[blob] = hash_blobs(git, [b"print('hi')\n"])
+[blob] = hash_object(git, [b"print('hi')\n"], write=True)
 read_tree(git, "HEAD", index_file=index)  # None: an empty index
 update_index(git, [IndexEntry("100755", blob, "tool.py")], index_file=index)  # mode "0" removes
 tree = write_tree(git, index_file=index)

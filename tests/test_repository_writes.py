@@ -21,7 +21,7 @@ from git_client import (
     fetch,
     for_each_ref,
     git_dir,
-    hash_blobs,
+    hash_object,
     init,
     ls_tree,
     merge,
@@ -280,7 +280,7 @@ def test_move_of_a_missing_file_raises(repo: Git) -> None:
 def test_update_index_sets_and_removes_entries_in_one_process(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    [blob] = hash_blobs(repo, [b"new\n"])
+    [blob] = hash_object(repo, [b"new\n"], write=True)
     git_calls.clear()
 
     update_index(
@@ -309,7 +309,7 @@ def test_update_index_refuses_a_path_git_cant_take(repo: Git) -> None:
 
 def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:
     index = tmp_path / "index"
-    [blob] = hash_blobs(repo, [b"b\n"])
+    [blob] = hash_object(repo, [b"b\n"], write=True)
 
     read_tree(repo, "HEAD", index_file=index)
     update_index(repo, [IndexEntry("100644", blob, "b")], index_file=index)
@@ -331,7 +331,7 @@ def test_read_tree_takes_a_tree_that_looks_like_an_option(repo: Git) -> None:
 def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) -> None:
     init(Git(tmp_path), "repo", object_format="sha256")
     made = Git(tmp_path / "repo")
-    [blob] = hash_blobs(made, [b"a\n"])
+    [blob] = hash_object(made, [b"a\n"], write=True)
     update_index(made, [IndexEntry("100644", blob, "a"), IndexEntry("100644", blob, "b")])
 
     update_index(made, [IndexEntry("0", "0" * 64, "a")])

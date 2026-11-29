@@ -15,7 +15,7 @@ from git_client import (
     blame,
     commit_tree,
     decode,
-    hash_blobs,
+    hash_object,
     mktree,
     tag,
 )
@@ -32,7 +32,9 @@ def make_history(git: Git) -> None:
     """Commits made of trees git builds: `c1`, a root commit, with `f` ("a", "b", "c") and a
     binary file, `bin`; `c2`, which changes `f`'s "b" to "B" and adds "d"; and `c3`, which
     renames `f` to RENAMED, adding "e" with no newline after it."""
-    blobs = hash_blobs(git, [b"a\nb\nc\n", b"x\0y\nz\n", b"a\nB\nc\nd\n", b"a\nB\nc\nd\ne"])
+    blobs = hash_object(
+        git, [b"a\nb\nc\n", b"x\0y\nz\n", b"a\nB\nc\nd\n", b"a\nB\nc\nd\ne"], write=True
+    )
     f1, binary, f2, f3 = (blob.encode() for blob in blobs)
 
     def commit(name: str, *entries: tuple[bytes, bytes], parent: str = "") -> None:

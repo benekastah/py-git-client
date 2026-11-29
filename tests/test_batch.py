@@ -42,8 +42,6 @@ from git_client import (
     git_dir,
     git_paths,
     git_paths_and_head,
-    hash_blob_at,
-    hash_blobs,
     hash_object,
     init,
     merge,
@@ -844,12 +842,12 @@ def test_patch_ids_raises_for_patch_id_output_git_doesnt_document(output: bytes)
         patch_id(git, [CommitPatches(Revisions("HEAD"))])
 
 
-def test_hash_blobs_writes_each_as_it_is(repo: Git) -> None:
+def test_hash_object_writes_each_as_it_is(repo: Git) -> None:
     # Which would have git write one\r\n as one\n.
     repo.write_configs(ConfigSet("core.autocrlf", "true"))
     contents = [b"one\r\n", b"", b"three\n"]
 
-    ids = hash_blobs(repo, contents)
+    ids = hash_object(repo, contents, write=True)
 
     assert [read_blob(repo, blob) for blob in ids] == contents
 
@@ -934,26 +932,28 @@ def has_object(git: Git, object_id: str) -> bool:
     return resolve(git, object_id)[0] is not None
 
 
-def test_hash_blob_at_hashes_content_through_its_paths_filters(repo: Git) -> None:
+def test_hash_object_at_a_path_hashes_content_through_its_paths_filters(repo: Git) -> None:
     (Path(repo.directory) / ".gitattributes").write_bytes(b"*.txt text\n")
 
     # .txt files are text, so git stores them with LF line endings; others as they are.
-    assert hash_blob_at(repo, "notes.txt", b"one\r\ntwo\r\n") == blob_id(repo, b"one\ntwo\n")
-    assert hash_blob_at(repo, "data.bin", b"one\r\n") == blob_id(repo, b"one\r\n")
-    # Unlike hash_blobs, which writes content as it is.
-    [as_it_is] = hash_blobs(repo, [b"one\r\ntwo\r\n"])
+    assert hash_object(repo, [b"one\r\ntwo\r\n"], path="notes.txt")[0] == blob_id(
+        repo, b"one\ntwo\n"
+    )
+    assert hash_object(repo, [b"one\r\n"], path="data.bin")[0] == blob_id(repo, b"one\r\n")
+    # Unlike without a path, which writes content as it is.
+    [as_it_is] = hash_object(repo, [b"one\r\ntwo\r\n"], write=True)
     assert as_it_is == blob_id(repo, b"one\r\ntwo\r\n")
 
 
-def test_hash_blob_at_runs_the_paths_clean_filter(repo: Git) -> None:
+def test_hash_object_at_a_path_runs_the_paths_clean_filter(repo: Git) -> None:
     # git's own program, as a filter every system can run.
     (Path(repo.directory) / ".gitattributes").write_bytes(b"*.md filter=strip\n")
     repo.write_configs(ConfigSet("filter.strip.clean", "git stripspace"))
 
-    assert hash_blob_at(repo, "notes.md", b"a  \n\n\n") == blob_id(repo, b"a\n")
+    assert hash_object(repo, [b"a  \n\n\n"], path="notes.md")[0] == blob_id(repo, b"a\n")
 
 
-def test_hash_blob_at_takes_a_path_from_the_clients_directory(repo: Git) -> None:
+def test_hash_object_at_a_path_takes_a_path_from_the_clients_directory(repo: Git) -> None:
     top = Path(repo.directory)
     (top / ".gitattributes").write_bytes(b"*.txt text\n")
     (top / "sub").mkdir()
@@ -961,13 +961,13 @@ def test_hash_blob_at_takes_a_path_from_the_clients_directory(repo: Git) -> None
     as_it_is = blob_id(repo, b"one\r\n")
 
     # notes.txt, from sub, is sub/notes.txt, which isn't text: its CRLF stays.
-    assert hash_blob_at(Git(top / "sub"), "notes.txt", b"one\r\n") == as_it_is
+    assert hash_object(Git(top / "sub"), [b"one\r\n"], path="notes.txt")[0] == as_it_is
     # The same file, from the top, as git prints paths, to a client there.
-    assert hash_blob_at(repo, "sub/notes.txt", b"one\r\n") == as_it_is
-    assert hash_blob_at(repo, "notes.txt", b"one\r\n") != as_it_is
+    assert hash_object(repo, [b"one\r\n"], path="sub/notes.txt")[0] == as_it_is
+    assert hash_object(repo, [b"one\r\n"], path="notes.txt")[0] != as_it_is
 
 
-def test_hash_blob_at_takes_a_path_from_the_top_if_asked(repo: Git) -> None:
+def test_hash_object_at_a_path_takes_a_path_from_the_top_if_asked(repo: Git) -> None:
     top = Path(repo.directory)
     (top / ".gitattributes").write_bytes(b"*.txt text\n")
     (top / "sub" / "deep").mkdir(parents=True)
@@ -977,15 +977,23 @@ def test_hash_blob_at_takes_a_path_from_the_top_if_asked(repo: Git) -> None:
 
     for directory in (top / "sub", top / "sub" / "deep"):
         client = Git(directory)
-        assert hash_blob_at(client, "sub/notes.txt", b"one\r\n", paths_from_top=True) == as_it_is
-        assert hash_blob_at(client, "notes.txt", b"one\r\n", paths_from_top=True) == converted
+        assert (
+            hash_object(client, [b"one\r\n"], path="sub/notes.txt", paths_from_top=True)[0]
+            == as_it_is
+        )
+        assert (
+            hash_object(client, [b"one\r\n"], path="notes.txt", paths_from_top=True)[0] == converted
+        )
         # A path as the filesystem has it, in bytes, as well.
-        assert hash_blob_at(client, b"sub/notes.txt", b"one\r\n", paths_from_top=True) == as_it_is
+        assert (
+            hash_object(client, [b"one\r\n"], path=b"sub/notes.txt", paths_from_top=True)[0]
+            == as_it_is
+        )
     # At the top, from the top is from the directory.
-    assert hash_blob_at(repo, "sub/notes.txt", b"one\r\n", paths_from_top=True) == as_it_is
+    assert hash_object(repo, [b"one\r\n"], path="sub/notes.txt", paths_from_top=True)[0] == as_it_is
 
 
-def test_hash_blob_at_takes_a_path_from_the_top_outside_the_worktree(
+def test_hash_object_at_a_path_takes_a_path_from_the_top_outside_the_worktree(
     repo: Git, tmp_path: Path
 ) -> None:
     top = Path(repo.directory)
@@ -997,15 +1005,15 @@ def test_hash_blob_at_takes_a_path_from_the_top_outside_the_worktree(
     env = {"GIT_DIR": str(top / ".git"), "GIT_WORK_TREE": str(top)}
     client = Git(outside, env=env)
 
-    found = hash_blob_at(client, "sub/notes.txt", b"one\r\n", paths_from_top=True)
+    found = hash_object(client, [b"one\r\n"], path="sub/notes.txt", paths_from_top=True)[0]
     assert found == blob_id(repo, b"one\n")
 
 
-def test_hash_blob_at_writes_the_blob_only_if_asked(repo: Git) -> None:
+def test_hash_object_at_a_path_writes_the_blob_only_if_asked(repo: Git) -> None:
     (Path(repo.directory) / ".gitattributes").write_bytes(b"*.txt text\n")
 
-    hashed = hash_blob_at(repo, "only-hashed.txt", b"only hashed\r\n")
-    written = hash_blob_at(repo, "written.txt", b"written\r\n", write=True)
+    hashed = hash_object(repo, [b"only hashed\r\n"], path="only-hashed.txt")[0]
+    written = hash_object(repo, [b"written\r\n"], path="written.txt", write=True)[0]
 
     assert not has_object(repo, hashed)
     assert read_blob(repo, written) == b"written\n"
@@ -1096,7 +1104,7 @@ def test_merge_file_raises_if_git_cant_merge(repo: Git) -> None:
 
 def test_nothing_to_do_starts_no_git(repo: Git, git_calls: list[list[str]]) -> None:
     assert git_paths(repo) == []
-    assert hash_blobs(repo, []) == []
+    assert hash_object(repo, [], write=True) == []
     assert patch_id(repo, []) == []
     update_ref(repo, [])
 
