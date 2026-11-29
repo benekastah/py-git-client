@@ -71,7 +71,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   which kept HEAD's, becomes `commit(git, amend=Amend(no_edit=True))`; `amend=True` (or
   `Amend()`) now needs a message. `commit` no longer takes `no_edit`: `commit(git,
   no_edit=True)`, which took the message a stopped cherry-pick or revert prepared, becomes
-  `continue_(git, "cherry-pick")` (or `"revert"`), or a commit with a message of the tool's.
+  `continue_(git, "cherry-pick")` (or `"revert"`), the same only for a single or last pick:
+  `continue_` goes on with the picks after it too, where `commit` made the one commit. A tool
+  that wants that one alone commits with a message of its own.
 - `remote_set_head`'s `branch` is `head`, and it takes `auto=True` (with `head` None), which
   points the remote's HEAD where the remote says (`git remote set-head --auto`, asking the
   remote). A tool that passed `branch=` by name passes `head=`.

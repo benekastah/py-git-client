@@ -19,6 +19,7 @@ from git_client import (
     EmptyCherryPickError,
     Git,
     GitError,
+    Message,
     Operation,
     OperationInProgressError,
     Revisions,
@@ -690,6 +691,15 @@ def test_revert_conflict_raises_conflict_error(repo: Git) -> None:
 
 
 # commit
+
+
+@pytest.mark.parametrize("text", ["a\0b", b"a\0b"])
+def test_a_message_refuses_a_nul(repo: Git, text: str | bytes, git_calls: list[GitCall]) -> None:
+    with pytest.raises(ValueError, match="NUL"):
+        Message(text)
+    with pytest.raises(ValueError, match="NUL"):
+        commit(repo, text)
+    assert git_calls == []
 
 
 def test_commit_all_commits_tracked_changes_alone(repo: Git) -> None:

@@ -2,7 +2,7 @@
 many tags at objects in one process, see `update_ref`)."""
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, stdout_of
-from git_client.porcelain import Message
+from git_client.porcelain import Message, message_args
 
 
 def tag(
@@ -16,14 +16,13 @@ def tag(
     """Make the tag `name` (`refs/tags/<name>`) at `target` (a revision naming any object),
     with one `git tag`: lightweight, a ref straight to it, or with `annotate`, annotated, a
     tag object holding that message (`--annotate`, the message on stdin: a str cleaned up as
-    git does by default, "strip", or a `Message` with its `cleanup`). Raises GitError if git refuses:
-    e.g. a tag that exists ("already exists"), a name git doesn't take, or a target that
-    names nothing; ValueError for a message holding a NUL."""
+    git does by default, "strip", or a `Message` with its `cleanup`). Raises GitError if git
+    refuses: e.g. a tag that exists ("already exists"), a name git doesn't take, or a target
+    that names nothing; ValueError for a message holding a NUL."""
     args: list[str] = ["tag"]
     stdin = None
     if annotate is not None:
-        message = Message(annotate) if isinstance(annotate, str) else annotate
-        options, stdin = message.args(stdin=True)
+        options, stdin = message_args(annotate, stdin=True)
         args += ["--annotate", *options]
     args += ["--end-of-options", name, target]
     stdout_of(args, git.process(*args, capture_output=True, input=stdin, timeout=timeout))

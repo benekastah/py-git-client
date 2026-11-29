@@ -43,25 +43,32 @@ class Message:
     take a str for one with git's cleanup: `text`, and `cleanup`, how git cleans it up
     (`--cleanup`: "verbatim" keeps it as it is, "strip" drops comment lines and surrounding
     blank lines, ...), or git's default (None: for a commit or a merge, as git's config
-    `commit.cleanup` says; for a tag, "strip"). A bytes `text` goes
-    on stdin as it is (`--file=-`; not to `merge`, which reads no message there). A message
-    holding a NUL raises ValueError."""
+    `commit.cleanup` says; for a tag, "strip"). A bytes `text` goes on stdin as it is
+    (`--file=-`; not to `merge`, which reads no message there). A message holding a NUL
+    raises ValueError."""
 
     text: str | bytes
     cleanup: Cleanup | None = None
 
-    def args(self, *, stdin: bool) -> tuple[tuple[str, ...], bytes | None]:
-        """The command line's options for the message, and what goes on stdin: a str on the
-        command line (`--message`), unless `stdin`, and a bytes text always on stdin."""
+    def __post_init__(self) -> None:
         text = self.text
         if "\0" in text if isinstance(text, str) else b"\0" in text:
             raise ValueError("a message can't hold a NUL")
-        cleanup = () if self.cleanup is None else (f"--cleanup={self.cleanup}",)
-        if isinstance(self.text, str) and not stdin:
-            return (*cleanup, f"--message={self.text}"), None
-        return (*cleanup, "--file=-"), encode(self.text) if isinstance(
-            self.text, str
-        ) else self.text
+
+
+def message_args(
+    message: str | bytes | Message, *, stdin: bool
+) -> tuple[tuple[str, ...], bytes | None]:
+    """The command line's options for a message, and what goes on stdin: a str on the command
+    line (`--message`), unless `stdin`, and bytes always on stdin (`--file=-`)."""
+    if not isinstance(message, Message):
+        message = Message(message)
+    cleanup = () if message.cleanup is None else (f"--cleanup={message.cleanup}",)
+    if isinstance(message.text, bytes):
+        return (*cleanup, "--file=-"), message.text
+    if stdin:
+        return (*cleanup, "--file=-"), encode(message.text)
+    return (*cleanup, f"--message={message.text}"), None
 
 
 @dataclass(frozen=True)
@@ -317,11 +324,11 @@ def merge(
     if commit is None:
         raise ValueError("merge needs a commit, or an action")
     _refuse_edit(edit, inherit_output)
-    if isinstance(message, str):
-        message = Message(message)
-    if message is not None and isinstance(message.text, bytes):
-        raise ValueError("merge takes no bytes message: git merge reads none on stdin")
-    given = () if message is None else message.args(stdin=False)[0]
+    given: tuple[str, ...] = ()
+    if message is not None:
+        given, stdin = message_args(message, stdin=False)
+        if stdin is not None:
+            raise ValueError("merge takes no bytes message: git merge reads none on stdin")
     switches = {
         "--quiet": quiet,
         "--ff-only": ff == "only",
@@ -562,9 +569,7 @@ def commit(
     given: tuple[str, ...] = ()
     stdin = None
     if message is not None:
-        given, stdin = (message if isinstance(message, Message) else Message(message)).args(
-            stdin=False
-        )
+        given, stdin = message_args(message, stdin=False)
     args = ("commit", *(switch for switch, on in switches.items() if on), *given)
     return _write(
         git,

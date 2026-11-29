@@ -42,16 +42,17 @@ the shape of the code or a rule here changes.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree is
-  in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
+  and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree
+  is in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
   `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
-  headlines; `worktree_add`, `worktree_remove`,
-  `worktree_prune` and `worktree_lock`, `git worktree`'s writes.
+  headlines; `worktree_add`, `worktree_remove`, `worktree_prune` and `worktree_lock`, `git
+  worktree`'s writes.
 - `src/git_client/hooks.py`: `hook_run` (`git hook run`) and `stripspace` (`git stripspace`).
 - `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `ls_remote` and
   `remote`; `remote_add` and `remote_set_head`.
 - `src/git_client/repository.py`: `init` and `clone`, one git each.
-- `src/git_client/tags.py`: `tag`, one `git tag` each.
+- `src/git_client/tags.py`: `tag`, one `git tag` each, its `annotate` a str or porcelain's
+  `Message`.
 - `src/git_client/objects.py`: `mktree` (one `git mktree --batch` for many trees) and
   `commit_tree` (`git commit-tree`, one process each); `replace`, and `replace_delete` (one
   `git replace -d` for many); and `hash_object` (`git hash-object`).
@@ -73,7 +74,8 @@ the shape of the code or a rule here changes.
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,
   `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull`, `bisect_start`, `am`), one
-  git each, and `sequence`, which goes on with, aborts or skips a stopped operation through
+  git each; `Message`, a message and its cleanup, which `commit`, `merge` and `tags.tag` take,
+  and `Amend`, `commit`'s `amend`; and `sequence`, which goes on with, aborts or skips a stopped operation through
   its function's `action=` (`continue_`, `abort` and `skip` call it), their output
   captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script `rebase(stop_at=)`
   gives git as its sequence editor, which marks those commits "edit" in the todo list.
@@ -146,9 +148,15 @@ the shape of the code or a rule here changes.
   named after it** (`tag`, `mv`, `remote_add`, `stash_push`, `worktree_lock`), git's options
   as its arguments and keyword switches rather than more functions. A mode of one command
   is an option of its function too, even where it returns something different (typed with
-  overloads: `git branch -d` reports what it deleted). A function that isn't one git command
-  (a composite or shortcut) needs a strong justification, such as an extremely common use
-  (`snapshot_tree`). Before adding a function, ask which git command it is, and name it so.
+  overloads: `git branch -d` reports what it deleted). A mode is an object where it has
+  options of its own (`MoveBranch`, `ForkPoint`), taking a str too where it has a simple case
+  (`branch(create="topic")` or `create=CreateBranch(...)`), and a literal or bool where it has
+  none (`diff_tree(output="numstat")`, `merge_base(independent=True)`). A group of options
+  git takes the same on several commands is one object they share: `CreateBranch` for `git
+  branch`, `git switch -c` and `git worktree add -b`; `Message` for `git commit`, `git merge`
+  and `git tag`. A function that isn't one git command (a composite or shortcut) needs a
+  strong justification, such as an extremely common use (`snapshot_tree`). Before adding a
+  function, ask which git command it is, and name it so.
 - **A command's function takes every option the library supports for it** (`rebase`,
   `diff_tree`, ...).
 - **No helpers that only call a more general function.** The exception is going on with a
