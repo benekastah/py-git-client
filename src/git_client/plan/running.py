@@ -243,12 +243,14 @@ class Plan:
         """The groups to run now, of the nodes `left` (in program order): see Plan. Settles
         a node that settle() gives an outcome. A node whose questions raise fails, as may one
         settle() fails: nothing after it in program order is chosen, and the plan halts after
-        running what's before it."""
+        running what's before it, its writes too (no later round would run them)."""
         may_run: list[Node[object]] = []
         before: list[Node[object]] = []  # the nodes left before this one
+        halting = False
         for node in left:
             if all(input.done for input in node.inputs()):
                 if not self._ask(node):
+                    halting = True
                     break  # it failed: the first failure halts the plan
                 if not any(self._conflict(earlier, node) for earlier in before):
                     self._giving = {node}
@@ -258,6 +260,7 @@ class Plan:
                         self._giving = set()
                     if settled:
                         if node.error is not None:
+                            halting = True
                             break  # settled as failed: likewise
                         self._cost += plan_cost.node_base_cost
                         continue  # given its outcome: finished
@@ -267,7 +270,9 @@ class Plan:
             may_run = may_run[:1]
         reads = [node for node in may_run if (access := self._access[node]) and not access.writes]
         groups: dict[Hashable, list[Node[object]]] = {}
-        for node in reads or may_run:
+        # The nodes that may run don't conflict with each other: only to let the writes wait
+        # for later ones to share their groups do the reads go first, unless nothing is later.
+        for node in may_run if halting else reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
         return list(groups.values())
 

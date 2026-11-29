@@ -420,3 +420,21 @@ def test_nodes_of_a_commute_class_batch_whatever_the_hooks(repo: Git, safe_hooks
     plan.execute()
 
     assert groups == [3]
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_a_node_whose_question_fails_lets_the_writes_before_it_run(repo: Git, hook: str) -> None:
+    # In program order the write and the read run before the broken node: so they do here,
+    # though the read would otherwise run first, and the write wait for a later round.
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    written = plan.add(Put(cells, Value("x"), Value(1)))
+    read = plan.add(Take(cells, "y"))
+    broken = plan.add(Broken(hook))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is broken
+    assert (raised.value.state.ran, raised.value.state.not_run) == ((written, read), ())
+    assert cells == {"x": 2}

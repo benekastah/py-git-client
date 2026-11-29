@@ -46,7 +46,8 @@ inputs haven't run (its resources aren't known yet).
   a time, and is accepted by design.
 - **The first failure halts the plan.** Nothing more starts, not even the round's later
   groups (a node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, as
-  the round is chosen, leaves out of it every node after it in program order). `execute()`
+  the round is chosen, leaves out of it every node after it in program order, and runs every
+  node before it that may run, its writes too, as program order would). `execute()`
   raises `ExecutionException`, for the first failure in program order, with a `PlanState`
   (also `Plan.state()`): the nodes that ran (with readable results), those that failed (with
   their errors), those that didn't run, and which of the ones that ran can't be undone
