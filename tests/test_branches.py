@@ -8,7 +8,9 @@ from git_client import (
     Git,
     GitError,
     RefUpdate,
-    config_values,
+    check_ref_format,
+    commit_tree,
+    config_get,
     create_branch,
     delete_branches,
     remote_add,
@@ -16,9 +18,7 @@ from git_client import (
     resolve,
     set_upstream,
     switch,
-    update_refs,
-    valid_branch_name,
-    write_commit,
+    update_ref,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -30,14 +30,14 @@ def make_branches(git: Git) -> None:
     """On make_repo's main: `merged` at main, with config of its own, `ahead` a commit past
     it, and `previous`, checked out before main (so `@{-1}` names it); a remote, `origin`
     (never fetched), with `topic`, at main's commit."""
-    ahead = write_commit(git, "main^{tree}", ["main"], "ahead\n")
+    ahead = commit_tree(git, "main^{tree}", ["main"], "ahead\n")
     create_branch(git, "merged")
     git.write_configs(ConfigSet("branch.merged.note", "kept until deleted"))
     create_branch(git, "ahead", ahead)
     switch(git, "previous", quiet=True, create=True)
     switch(git, "main", quiet=True)
     remote_add(git, "origin", "../nowhere")
-    update_refs(git, [RefUpdate("refs/remotes/origin/topic", "main")])
+    update_ref(git, [RefUpdate("refs/remotes/origin/topic", "main")])
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def tip(git: Git, branch: str) -> str | None:
 def upstream(git: Git, branch: str) -> list[str]:
     """branch's remote and merge config, as set."""
     keys = (f"branch.{branch}.remote", f"branch.{branch}.merge")
-    values = config_values(git, *keys)
+    values = config_get(git, *keys)
     return [values[key] or "" for key in keys]
 
 
@@ -69,7 +69,7 @@ def test_delete_branches_deletes_all_with_one_process(
     assert calls == [["-c", "core.abbrev=no", "branch", "-D"]]
     assert tip(branches, "ahead") is None and tip(branches, "merged") is None
     # git drops its config too
-    assert config_values(branches, "branch.merged.note")["branch.merged.note"] is None
+    assert config_get(branches, "branch.merged.note")["branch.merged.note"] is None
 
 
 def test_delete_branches_deletes_what_git_can_and_says_why_not(branches: Git) -> None:
@@ -172,7 +172,7 @@ def test_rename_branch_refuses_an_existing_name_unless_forced(branches: Git) -> 
 
 def test_rename_branch_and_set_upstream_read_names_as_names(branches: Git) -> None:
     # A ref no branch command would make, which read as an option is an unknown one.
-    update_refs(branches, [RefUpdate("refs/heads/-x", "main")])
+    update_ref(branches, [RefUpdate("refs/heads/-x", "main")])
 
     set_upstream(branches, "-x", "origin/topic")
     assert upstream(branches, "-x") == ["origin", "refs/heads/topic"]
@@ -202,18 +202,18 @@ def test_set_upstream_raises_as_git_refuses(branches: Git) -> None:
 
 @pytest.mark.parametrize("name", ["good", "a/b", "@"])
 def test_valid_branch_name(branches: Git, name: str, git_calls: list[GitCall]) -> None:
-    assert valid_branch_name(branches.read_only(), name)
+    assert check_ref_format(branches.read_only(), name)
     assert [call[:2] for call in git_calls] == [["check-ref-format", "--branch"]]
 
 
 # "@{-1}" names a branch (previous), but isn't one's name.
 @pytest.mark.parametrize("name", ["a..b", "HEAD", "-x", "", "a b", "x/", "@{-1}", "@{u}"])
 def test_invalid_branch_name(branches: Git, name: str) -> None:
-    assert not valid_branch_name(branches, name)
+    assert not check_ref_format(branches, name)
 
 
 def test_valid_branch_name_raises_when_git_fails_otherwise() -> None:
     git = FakeGit()
     git.respond(["check-ref-format"], stderr="usage: git check-ref-format\n", returncode=129)
     with pytest.raises(GitError, match="usage"):
-        valid_branch_name(git, "a")
+        check_ref_format(git, "a")

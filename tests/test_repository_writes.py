@@ -19,24 +19,24 @@ from git_client import (
     clone,
     commit,
     fetch,
+    for_each_ref,
     git_dir,
     hash_blobs,
     init,
+    ls_tree,
     merge,
     mv,
     read_tree,
-    refs,
+    remote,
     remote_add,
     remote_set_head,
-    remotes,
     resolve,
     status,
     switch,
     symbolic_ref,
     tag,
-    tree_entries,
     update_index,
-    update_refs,
+    update_ref,
     write_tree,
 )
 from git_client.testing import GitCall
@@ -121,7 +121,7 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     tag(repo, "light")
     tag(repo, "annotated", "main", message="Release")
 
-    found = refs(repo, "refs/tags/")
+    found = for_each_ref(repo, "refs/tags/")
     assert found["refs/tags/light"].object == head
     annotated = found["refs/tags/annotated"].object
     assert annotated != head
@@ -155,7 +155,10 @@ def test_create_tag_takes_a_name_and_target_that_look_like_options(repo: Git) ->
 def test_create_tag_of_a_tree(repo: Git) -> None:
     tag(repo, "tree", "main^{tree}")
 
-    assert refs(repo, "refs/tags/tree")["refs/tags/tree"].object == resolve(repo, "main^{tree}")[0]
+    assert (
+        for_each_ref(repo, "refs/tags/tree")["refs/tags/tree"].object
+        == resolve(repo, "main^{tree}")[0]
+    )
 
 
 def test_create_tag_that_exists_raises(repo: Git) -> None:
@@ -174,25 +177,25 @@ def test_add_remote_and_set_its_head(repo: Git, tmp_path: Path) -> None:
 
     remote_set_head(repo, "origin", "main")
 
-    assert "origin" in remotes(repo)
-    head = refs(repo, "refs/remotes/origin/HEAD")["refs/remotes/origin/HEAD"]
+    assert "origin" in remote(repo)
+    head = for_each_ref(repo, "refs/remotes/origin/HEAD")["refs/remotes/origin/HEAD"]
     assert head.symref == "refs/remotes/origin/main"
 
     remote_set_head(repo, "origin", None)
 
-    assert refs(repo, "refs/remotes/origin/HEAD") == {}
+    assert for_each_ref(repo, "refs/remotes/origin/HEAD") == {}
 
 
 def test_remote_names_that_look_like_options(repo: Git) -> None:
     remote_add(repo, "-x", "https://example.invalid/repo.git")
-    update_refs(repo, [RefUpdate("refs/remotes/-x/main", "HEAD")])
+    update_ref(repo, [RefUpdate("refs/remotes/-x/main", "HEAD")])
 
     remote_set_head(repo, "-x", "main")
 
-    head = refs(repo, "refs/remotes/-x/HEAD")["refs/remotes/-x/HEAD"]
+    head = for_each_ref(repo, "refs/remotes/-x/HEAD")["refs/remotes/-x/HEAD"]
     assert head.symref == "refs/remotes/-x/main"
     remote_set_head(repo, "-x", None)
-    assert refs(repo, "refs/remotes/-x/HEAD") == {}
+    assert for_each_ref(repo, "refs/remotes/-x/HEAD") == {}
 
 
 def test_add_remote_that_exists_raises(repo: Git) -> None:
@@ -207,13 +210,13 @@ def test_add_remote_that_exists_raises(repo: Git) -> None:
 def test_set_symbolic_ref_points_a_ref_at_another(repo: Git) -> None:
     symbolic_ref(repo, "refs/heads/sym", "refs/heads/main", message="pointed")
 
-    assert refs(repo, "refs/heads/sym")["refs/heads/sym"].symref == "refs/heads/main"
+    assert for_each_ref(repo, "refs/heads/sym")["refs/heads/sym"].symref == "refs/heads/main"
 
 
 def test_set_symbolic_ref_of_head_switches_without_a_checkout(repo: Git) -> None:
     symbolic_ref(repo, "HEAD", "refs/heads/unborn")
 
-    assert refs(repo, "refs/heads/").keys() == {"refs/heads/main"}
+    assert for_each_ref(repo, "refs/heads/").keys() == {"refs/heads/main"}
     branch = status(repo, branch=True).branch
     assert branch is not None
     assert (branch.commit, branch.head) == (None, "unborn")
@@ -245,7 +248,7 @@ def test_move_of_many_into_a_directory_is_one_process(repo: Git, git_calls: list
     mv(repo, ["a", "b"], "dir")
 
     assert len(git_calls) == 1
-    assert sorted(entry.path for entry in tree_entries(repo, write_tree(repo), recursive=True)) == [
+    assert sorted(entry.path for entry in ls_tree(repo, write_tree(repo), recursive=True)) == [
         "dir/a",
         "dir/b",
     ]
@@ -280,7 +283,7 @@ def test_update_index_sets_and_removes_entries_in_one_process(
     )
 
     assert len(git_calls) == 1
-    entries = {e.path: (e.mode, e.id) for e in tree_entries(repo, write_tree(repo))}
+    entries = {e.path: (e.mode, e.id) for e in ls_tree(repo, write_tree(repo))}
     assert entries == {"tool": ("100755", blob), "mod": ("160000", "1" * 40)}
 
 
@@ -303,7 +306,7 @@ def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path
     tree = write_tree(repo, index_file=index)
     read_tree(repo, None, index_file=index)  # --empty
 
-    assert sorted(e.path for e in tree_entries(repo, tree)) == ["a", "b"]
+    assert sorted(e.path for e in ls_tree(repo, tree)) == ["a", "b"]
     assert write_tree(repo, index_file=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     # The real index is as it was.
     assert write_tree(repo) == resolve(repo, "HEAD^{tree}")[0]
@@ -323,7 +326,7 @@ def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) ->
 
     update_index(made, [IndexEntry("0", "0" * 64, "a")])
 
-    assert [e.path for e in tree_entries(made, write_tree(made))] == ["b"]
+    assert [e.path for e in ls_tree(made, write_tree(made))] == ["b"]
 
 
 def test_write_tree_of_an_index_with_a_conflict_raises(repo: Git) -> None:

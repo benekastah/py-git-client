@@ -19,14 +19,14 @@ from git_client import (
     RefUpdate,
     UnknownRevisionError,
     WrongTypeError,
+    commit_tree,
     decode,
+    for_each_ref,
     hash_blobs,
-    merge_trees,
+    merge_tree,
     read_tree,
-    refs,
     update_index,
-    update_refs,
-    write_commit,
+    update_ref,
     write_tree,
 )
 from git_client import clone as clone_repo
@@ -57,7 +57,7 @@ def commit(git: Git, parent: str | None, changes: Mapping[bytes, bytes | None]) 
     update_index(git, entries, index_file=index)
     tree = write_tree(git, index_file=index)
     index.unlink()
-    return write_commit(git, tree, [parent] if parent else [], "c\n")
+    return commit_tree(git, tree, [parent] if parent else [], "c\n")
 
 
 def make_branches(git: Git) -> None:
@@ -124,14 +124,14 @@ def make_branches(git: Git) -> None:
         else:
             path.unlink()
     for name, object_id in branches.items():
-        update_refs(git, [RefUpdate(f"refs/heads/{name}", object_id)])
+        update_ref(git, [RefUpdate(f"refs/heads/{name}", object_id)])
 
 
 @pytest.fixture
 def merges(repo_from: Callable[[str, Changes], Git]) -> tuple[Git, dict[str, str]]:
     """A repository with make_branches' branches, and each branch's commit by name."""
     git = repo_from("merges", make_branches)
-    return git, {name[len("refs/heads/") :]: ref.object for name, ref in refs(git).items()}
+    return git, {name[len("refs/heads/") :]: ref.object for name, ref in for_each_ref(git).items()}
 
 
 def merged_alone(git: Git, ours: str, theirs: str) -> MergeResult:
@@ -166,7 +166,7 @@ def test_each_pair_gives_what_merge_tree_gives_for_it_alone(
     git, ids = merges
     pairs = [(ids[ours], ids[theirs]) for ours, theirs in KINDS]
 
-    results = merge_trees(git, pairs)
+    results = merge_tree(git, pairs)
 
     assert results == [merged_alone(git, ours, theirs) for ours, theirs in pairs]
     clean, content, rename_delete, add_add, file_directory, landed, same, odd = results
@@ -188,7 +188,7 @@ def test_many_pairs_take_one_process(
     git, ids = merges
     pairs = [(ids[ours], ids[theirs]) for ours, theirs in KINDS] * 25
 
-    results = merge_trees(git, pairs)
+    results = merge_tree(git, pairs)
 
     assert len(results) == 200
     assert results[:8] * 25 == results  # a pair repeated gives the same result
@@ -212,7 +212,7 @@ def test_a_pair_git_cant_merge_gets_its_error_and_the_rest_their_results(
         (ids["landed"], ids["x"]),
     ]
 
-    results = merge_trees(git, pairs)
+    results = merge_tree(git, pairs)
 
     # git stops at a pair it can't merge: the rest go to another process.
     assert len(git_calls) == 4
@@ -255,7 +255,7 @@ def test_a_pair_whose_objects_git_cant_read_gets_its_error_wherever_it_is(
     pairs = [*good]
     pairs.insert(where, (ids[ours], ids[theirs]))
 
-    results = merge_trees(git, pairs)
+    results = merge_tree(git, pairs)
 
     # The process that stopped at it, and one for the pairs after it.
     assert len(git_calls) == 2
@@ -297,7 +297,7 @@ def test_a_pair_git_cant_merge_first_gets_its_error(
         monkeypatch.setattr(git_client.merging, "_STDIN", "--no-such-option")
     good = [(ids["x"], ids["y"])] if followed else []
 
-    first, *rest = merge_trees(git, [(ids["main"], ids[theirs]), *good])
+    first, *rest = merge_tree(git, [(ids["main"], ids[theirs]), *good])
 
     assert first.error is not None and type(first.error) is error
     assert re.search(says, first.error.stderr, re.MULTILINE)
@@ -314,7 +314,7 @@ def test_a_failure_not_about_one_pair_is_raised_even_after_a_merge() -> None:
     git.respond(["merge-tree"], stdout=f"1\0{'a' * 40}\0\0", stderr=stderr, returncode=128)
 
     with pytest.raises(GitError, match="insufficient permission"):
-        merge_trees(git, [("b" * 40, "c" * 40)] * 3)
+        merge_tree(git, [("b" * 40, "c" * 40)] * 3)
 
     assert len(git.calls) == 1
 
@@ -334,7 +334,7 @@ def test_a_failure_to_read_what_isnt_an_object_is_raised(stderr: str) -> None:
     git.respond(["merge-tree"], stderr=stderr, returncode=128)
 
     with pytest.raises(GitError, match="/some/path"):
-        merge_trees(git, [("b" * 40, "c" * 40)] * 2)
+        merge_tree(git, [("b" * 40, "c" * 40)] * 2)
 
 
 @NEEDS_STDIN
@@ -349,7 +349,7 @@ def test_an_object_a_partial_clone_cant_fetch_is_raised_at_once(
         "y": commit(repo, head, {b"y": b"y\n"}),
     }
     for name, object_id in ids.items():
-        update_refs(repo, [RefUpdate(f"refs/heads/{name}", object_id)])
+        update_ref(repo, [RefUpdate(f"refs/heads/{name}", object_id)])
     repo.write_configs(ConfigSet("uploadpack.allowFilter", "true"))
     git, origin = repo, Path(repo.directory)
     clone = tmp_path / "clone"
@@ -360,7 +360,7 @@ def test_an_object_a_partial_clone_cant_fetch_is_raised_at_once(
     pairs = [(ids["x"], ids["y"]), (ids["ours"], ids["theirs"]), (ids["x"], ids["y"])]
 
     with pytest.raises(MissingObjectError, match="could not fetch"):
-        merge_trees(Git(clone), pairs)
+        merge_tree(Git(clone), pairs)
 
     # Not a fetch, and its wait, for each pair left: each would fail the same way.
     assert len(git_calls) == 1
@@ -380,7 +380,7 @@ def test_without_stdin_each_pair_takes_a_process_of_its_own_and_gets_the_same_re
     monkeypatch.setattr(git_client.merging, "_STDIN", "--no-such-option")
     git_calls.clear()
 
-    results = merge_trees(git, pairs)
+    results = merge_tree(git, pairs)
 
     # The batch, refused, then one for each pair.
     assert len(git_calls) == 1 + len(pairs)
@@ -404,8 +404,8 @@ def test_without_write_tree_it_says_which_git_it_needs(
         monkeypatch.setattr(git_client.merging, "_STDIN", "--no-such-option")
         monkeypatch.setattr(git_client.merging, "_WRITE_TREE", "--no-such-option")
 
-    with pytest.raises(GitError, match=r"merge_trees needs git 2\.38 or newer"):
-        merge_trees(git, [(ids["x"], ids["y"])])
+    with pytest.raises(GitError, match=r"merge_tree needs git 2\.38 or newer"):
+        merge_tree(git, [(ids["x"], ids["y"])])
 
 
 @NEEDS_WRITE_TREE
@@ -415,7 +415,7 @@ def test_conflicted_paths_are_from_the_clients_directory(
     git, ids = merges
     (Path(git.directory) / "sub").mkdir()
 
-    [result] = merge_trees(Git(Path(git.directory) / "sub"), [(ids["ours"], ids["theirs"])])
+    [result] = merge_tree(Git(Path(git.directory) / "sub"), [(ids["ours"], ids["theirs"])])
 
     assert result.conflicts == ("../a",)
 
@@ -431,7 +431,7 @@ def test_anything_but_a_full_object_id_is_refused_before_git_starts(
     git_calls.clear()
 
     with pytest.raises(ValueError, match="full object id"):
-        merge_trees(repo, [(head, head), (head, name)])
+        merge_tree(repo, [(head, head), (head, name)])
 
     assert git_calls == []
 
@@ -439,11 +439,11 @@ def test_anything_but_a_full_object_id_is_refused_before_git_starts(
 @pytest.mark.usefixtures("outside_any_repository")
 def test_outside_a_repository_it_raises() -> None:
     with pytest.raises(NotARepositoryError):
-        merge_trees(Git("."), [("a" * 40, "b" * 40)] * 3)
+        merge_tree(Git("."), [("a" * 40, "b" * 40)] * 3)
 
 
 def test_no_pairs_start_no_git(repo: Git, git_calls: list[GitCall]) -> None:
-    assert merge_trees(repo, []) == []
+    assert merge_tree(repo, []) == []
     assert git_calls == []
 
 
@@ -479,7 +479,7 @@ def test_output_git_never_gives_raises_with_gits_status_and_stderr(
     )
 
     with pytest.raises(GitError, match=says) as raised:
-        merge_trees(git, [("b" * 40, "c" * 40)] * 2)
+        merge_tree(git, [("b" * 40, "c" * 40)] * 2)
 
     assert raised.value.returncode == returncode
     assert raised.value.stderr == "warning: what git said\n"
@@ -509,7 +509,7 @@ def test_a_merge_with_a_base_cherry_picks_and_pairs_merge_as_before(
 
     # stacked's own change (z), onto y: with x, stacked's parent, as the base, not main, the
     # merge base, whose change (x) a merge would bring too.
-    pair, picked, merged = merge_trees(
+    pair, picked, merged = merge_tree(
         git,
         [
             (ids["x"], ids["y"]),
@@ -530,7 +530,7 @@ def test_with_a_base_trees_are_enough(merges: tuple[Git, dict[str, str]]) -> Non
     git, ids = merges
     ours, theirs, base = (tree_of(git, ids[name]) for name in ("y", "stacked", "x"))
 
-    [picked] = merge_trees(git, [Merge(ours, theirs, base=base)])
+    [picked] = merge_tree(git, [Merge(ours, theirs, base=base)])
 
     assert picked == MergeResult(True, tree_of(git, ids["picked"]))
 
@@ -542,7 +542,7 @@ def test_a_base_git_cant_read_gets_its_error_and_the_rest_their_results(
     git, ids = merges
     missing = "1" * 40
 
-    pair, failed, picked = merge_trees(
+    pair, failed, picked = merge_tree(
         git,
         [
             (ids["x"], ids["y"]),
@@ -569,9 +569,9 @@ def test_with_a_base_on_git_older_than_2_40_it_says_which_git_it_needs(
         monkeypatch.setattr(git_client.merging, "_BASE_SEPARATOR", "-no-such-separator-")
 
     with pytest.raises(GitError, match="malformed input line") as raised:
-        merge_trees(git, [(ids["x"], ids["y"]), Merge(ids["y"], ids["stacked"], base=ids["x"])])
+        merge_tree(git, [(ids["x"], ids["y"]), Merge(ids["y"], ids["stacked"], base=ids["x"])])
 
-    assert "merge_trees needs git 2.40 or newer for a merge base" in str(raised.value.__notes__)
+    assert "merge_tree needs git 2.40 or newer for a merge base" in str(raised.value.__notes__)
 
 
 @NEEDS_WRITE_TREE
@@ -586,8 +586,8 @@ def test_with_a_base_on_git_2_38_it_says_which_git_it_needs(
     if git_version >= (2, 40):
         monkeypatch.setattr(git_client.merging, "_MERGE_BASE", "--no-such-option")
 
-    with pytest.raises(GitError, match=r"merge_trees needs git 2\.40 or newer for a merge base"):
-        merge_trees(git, [Merge(ids["y"], ids["stacked"], base=ids["x"])])
+    with pytest.raises(GitError, match=r"merge_tree needs git 2\.40 or newer for a merge base"):
+        merge_tree(git, [Merge(ids["y"], ids["stacked"], base=ids["x"])])
 
 
 @pytest.mark.parametrize("name", ["-x", "main", "a" * 39, "a" * 40 + " --"])
@@ -598,7 +598,7 @@ def test_a_base_but_a_full_object_id_is_refused_before_git_starts(
     git_calls.clear()
 
     with pytest.raises(ValueError, match="full object id"):
-        merge_trees(repo, [Merge(head, head, base=name)])
+        merge_tree(repo, [Merge(head, head, base=name)])
 
     assert git_calls == []
 
@@ -608,6 +608,6 @@ def test_a_tuple_of_three_is_refused_before_git_starts(repo: Git, git_calls: lis
     git_calls.clear()
 
     with pytest.raises(ValueError, match="too many values"):
-        merge_trees(repo, [(head, head, head)])  # pyright: ignore[reportArgumentType]
+        merge_tree(repo, [(head, head, head)])  # pyright: ignore[reportArgumentType]
 
     assert git_calls == []

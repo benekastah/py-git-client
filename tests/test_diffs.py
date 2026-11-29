@@ -18,14 +18,14 @@ from git_client import (
     UnknownRevisionError,
     WrongTypeError,
     changed_paths,
+    commit_tree,
     decode,
     hash_blobs,
     line_changes,
+    ls_tree,
+    mktree,
     patches,
     tag,
-    tree_entries,
-    write_commit,
-    write_trees,
 )
 from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, GitCall
@@ -53,7 +53,7 @@ def make_diffs(git: Git) -> None:
 
     def tree(*entries: tuple[str, str, bytes]) -> str:
         kinds: dict[str, Literal["tree", "commit"]] = {"040000": "tree", "160000": "commit"}
-        [written] = write_trees(
+        [written] = mktree(
             git,
             [
                 [
@@ -65,7 +65,7 @@ def make_diffs(git: Git) -> None:
         return written
 
     def commit(tree: str, *parents: str, message: str = "x") -> str:
-        return write_commit(git, tree, parents, f"{message}\n")
+        return commit_tree(git, tree, parents, f"{message}\n")
 
     p0 = commit(
         tree(
@@ -337,7 +337,7 @@ def test_patches_answers_each_diff_in_order(diffs: Git) -> None:
 def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     # A blank line of context, and one that would start a file's part if it started a line.
     old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
-    trees = write_trees(diffs, [[TreeEntry("100644", "blob", blob, "café")] for blob in (old, new)])
+    trees = mktree(diffs, [[TreeEntry("100644", "blob", blob, "café")] for blob in (old, new)])
     diffs.write_configs(
         # " " before a blank line: none
         ConfigSet("diff.suppressBlankEmpty", "true"),
@@ -406,7 +406,7 @@ def test_changed_paths_refuses_one_diff_for_many() -> None:
 
 
 def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]) -> None:
-    entries = tree_entries(diffs.read_only(), "p1")
+    entries = ls_tree(diffs.read_only(), "p1")
 
     top = [
         "*", ":x", "a", "bin", "caf\udce9", "df", "dir", "fd", "gitl", "kept", "link",
@@ -422,7 +422,7 @@ def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]
 
 
 def test_tree_entries_recurses_if_asked(diffs: Git) -> None:
-    paths = [entry.path for entry in tree_entries(diffs, "p1^{tree}", recursive=True)]
+    paths = [entry.path for entry in ls_tree(diffs, "p1^{tree}", recursive=True)]
 
     assert "dir/f" in paths
     assert "dir" not in paths
@@ -434,25 +434,25 @@ def test_tree_entries_takes_only_the_paths_asked_for(
     monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "0")  # which would take ":x" as magic
 
     def paths(*asked: str, recursive: bool = False) -> list[str]:
-        return [e.path for e in tree_entries(diffs, "p1", asked, recursive=recursive)]
+        return [e.path for e in ls_tree(diffs, "p1", asked, recursive=recursive)]
 
     assert paths("*", ":x", "dir", "nope", "-r") == ["*", ":x", "dir"]
     assert paths("dir", recursive=True) == ["dir/f"]
     assert paths("dir/") == ["dir/f"]
     below = Path(diffs.directory, "below")
     below.mkdir()
-    assert [e.path for e in tree_entries(Git(below), "p1", ["a"])] == ["a"]  # from the top
+    assert [e.path for e in ls_tree(Git(below), "p1", ["a"])] == ["a"]  # from the top
 
 
 @pytest.mark.parametrize("tree", ["nope", "-x"])
 def test_tree_entries_raises_for_a_name_that_names_no_tree(diffs: Git, tree: str) -> None:
     with pytest.raises(UnknownRevisionError):
-        tree_entries(diffs, tree)
+        ls_tree(diffs, tree)
 
 
 def test_tree_entries_raises_for_a_name_of_a_blob(diffs: Git) -> None:
     with pytest.raises(WrongTypeError, match="not a tree object"):
-        tree_entries(diffs, "p1:a")
+        ls_tree(diffs, "p1:a")
 
 
 @pytest.mark.parametrize(
@@ -469,4 +469,4 @@ def test_tree_entries_raises_for_output_git_doesnt_document(output: bytes) -> No
     git.respond(["ls-tree"], output)
 
     with pytest.raises(GitError, match="ls-tree printed"):
-        tree_entries(git, "p0")
+        ls_tree(git, "p0")

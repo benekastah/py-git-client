@@ -13,11 +13,11 @@ from git_client import (
     TreeEntry,
     UnknownRevisionError,
     blame,
+    commit_tree,
     decode,
     hash_blobs,
+    mktree,
     tag,
-    write_commit,
-    write_trees,
 )
 from git_client.client import CLIENT_TIMEOUT, Timeout
 from git_client.testing import FakeGit, GitCall
@@ -36,11 +36,11 @@ def make_history(git: Git) -> None:
     f1, binary, f2, f3 = (blob.encode() for blob in blobs)
 
     def commit(name: str, *entries: tuple[bytes, bytes], parent: str = "") -> None:
-        [tree] = write_trees(
+        [tree] = mktree(
             git,
             [[TreeEntry("100644", "blob", id.decode(), decode(path)) for path, id in entries]],
         )
-        tag(git, name, write_commit(git, tree, [parent] if parent else [], f"{name}\n"))
+        tag(git, name, commit_tree(git, tree, [parent] if parent else [], f"{name}\n"))
 
     commit("c1", (b"f", f1), (b"bin", binary))
     commit("c2", (b"f", f2), (b"bin", binary), parent="c1")

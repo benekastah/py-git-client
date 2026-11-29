@@ -47,7 +47,7 @@ def is_ancestor(
     is it), as git sees that history (with its replace refs, grafts and shallow boundary).
 
     One `git merge-base --is-ancestor` per pair, as git has no form for many pairs (for many
-    refs against one commit, `refs(merged=...)` asks it once). Raises UnknownRevisionError for
+    refs against one commit, `for_each_ref(merged=...)` asks it once). Raises UnknownRevisionError for
     a name that names nothing, WrongTypeError for one that names no commit (e.g. a tree), and
     ValueError for one that holds a NUL."""
     _, lines = _merge_base(git, "--is-ancestor", revisions=(ancestor, descendant), timeout=timeout)

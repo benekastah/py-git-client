@@ -36,12 +36,10 @@ from git_client import (
     RefUpdate,
     Revisions,
     UnknownRevisionError,
-    add_worktree,
     clone,
     commit,
-    commits,
-    config,
-    config_values,
+    config_get,
+    config_list,
     create_branch,
     decode,
     find_git,
@@ -50,10 +48,12 @@ from git_client import (
     init,
     printable,
     resolve,
+    rev_list,
     submodule_add,
     toplevel,
     update_index,
-    update_refs,
+    update_ref,
+    worktree_add,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
@@ -84,7 +84,7 @@ def test_run_returns_stdout_stripped(repo: Git) -> None:
 @pytest.mark.parametrize("char", ["\x85", "\u2028", "\u2029"])
 def test_run_keeps_a_last_character_that_is_not_ascii_space(repo: Git, char: str) -> None:
     # Which str.strip() would take off, though git allows it at the end of a ref name.
-    update_refs(repo, [RefUpdate(f"refs/heads/z{char}", rev(repo, "HEAD"))])
+    update_ref(repo, [RefUpdate(f"refs/heads/z{char}", rev(repo, "HEAD"))])
 
     assert repo.run("for-each-ref", "--format=%(refname)", "refs/heads/z*") == f"refs/heads/z{char}"
 
@@ -183,7 +183,7 @@ def add_places(repo: Git) -> None:
     (`bare.git`)."""
     top = Path(repo.directory)
     (top / "sub" / "deep" / "er").mkdir(parents=True)
-    add_worktree(repo, str(top.parent / "linked"), "HEAD")
+    worktree_add(repo, str(top.parent / "linked"), "HEAD")
     (top.parent / "linked" / "sub").mkdir()
     submodule_add(Git(repo.directory, env=ALLOW_FILE_PROTOCOL), "./", "mod")
     (top / "mod" / "sub").mkdir()
@@ -275,7 +275,7 @@ def test_git_paths_and_head_takes_a_path_with_a_newline_on_an_unborn_branch(
 def test_a_top_whose_path_ends_in_a_line_of_true_isnt_taken_for_the_marker(
     repo: Git, tmp_path: Path
 ) -> None:
-    update_refs(repo, [RefUpdate("refs/heads/HEAD", "HEAD")])  # so git prints no HEAD line
+    update_ref(repo, [RefUpdate("refs/heads/HEAD", "HEAD")])  # so git prints no HEAD line
     top = tmp_path / "w\ntrue"
     top.mkdir()
     env = {"GIT_DIR": str(Path(repo.directory) / ".git"), "GIT_WORK_TREE": str(top)}
@@ -539,7 +539,7 @@ def test_resolve_gives_none_for_a_name_that_isnt_one_line(
 
 
 def test_resolve_takes_a_name_that_looks_like_an_option_as_a_name(repo: Git) -> None:
-    update_refs(repo, [RefUpdate("refs/tags/-x", "HEAD")])
+    update_ref(repo, [RefUpdate("refs/tags/-x", "HEAD")])
 
     assert resolve(repo, "-x") == [rev(repo, "HEAD")]
 
@@ -698,7 +698,9 @@ def test_write_configs_says_what_each_change_did(repo: Git) -> None:
         ConfigResult.NOT_FOUND,
         ConfigResult.CHANGED,
     ]
-    found = {key: values for key, values in config(repo).items() if key.startswith("branch.m.")}
+    found = {
+        key: values for key, values in config_list(repo).items() if key.startswith("branch.m.")
+    }
     assert found == {"branch.m.x": ["1"], "branch.m.z": ["new"]}
 
 
@@ -734,7 +736,7 @@ def test_write_configs_tells_an_empty_value_to_unset_from_none(repo: Git) -> Non
 
     # The empty value only; then both of y's values are 1, which git won't choose between.
     assert results == [ConfigResult.CHANGED, ConfigResult.SEVERAL_VALUES]
-    assert config(repo)["branch.m.x"] == ["2"]
+    assert config_list(repo)["branch.m.x"] == ["2"]
 
 
 def test_write_configs_tries_an_unset_again_while_locked(repo: Git) -> None:
@@ -759,8 +761,8 @@ def test_write_configs_adds_values_and_renames_sections(repo: Git) -> None:
     )
 
     assert results == [ConfigResult.CHANGED] * 3
-    assert config(repo).get("branch.n.x") == ["1", "2"]
-    assert "branch.m.x" not in config(repo)
+    assert config_list(repo).get("branch.n.x") == ["1", "2"]
+    assert "branch.m.x" not in config_list(repo)
 
 
 def test_write_configs_rename_of_no_section_raises(repo: Git) -> None:
@@ -775,9 +777,9 @@ def test_write_configs_to_a_file_or_a_scope(repo: Git, tmp_path: Path) -> None:
     client.write_configs(ConfigSet("x.y", "in a file"), ConfigAdd("x.z", "1"), file=file)
     client.write_configs(ConfigSet("user.name", "Only This Test"), scope="global")
 
-    assert "x.y" not in config(client)  # the file isn't read
+    assert "x.y" not in config_list(client)  # the file isn't read
     assert file.read_text(encoding="utf-8") == "[x]\n\ty = in a file\n\tz = 1\n"
-    assert config_values(client, "user.name")["user.name"] == "Only This Test"
+    assert config_get(client, "user.name")["user.name"] == "Only This Test"
     assert global_file.exists()
 
 
@@ -788,7 +790,7 @@ def test_write_configs_to_the_local_or_worktree_scope(repo: Git) -> None:
     repo.write_configs(ConfigSet("x.worktree", "2"), scope="worktree")
 
     [top] = git_paths(repo, "config.worktree")
-    assert config_values(repo, "x.local", "x.worktree") == {"x.local": "1", "x.worktree": "2"}
+    assert config_get(repo, "x.local", "x.worktree") == {"x.local": "1", "x.worktree": "2"}
     assert "worktree = 2" in top.read_text(encoding="utf-8")
 
 
@@ -861,7 +863,7 @@ def test_env_is_added_to_each_commands_environment(repo: Git) -> None:
     commit(client, "by client", quiet=True, allow_empty=True)
     commit(client, "by command", quiet=True, allow_empty=True, env={"GIT_AUTHOR_NAME": "Command"})
 
-    found = commits(client, Revisions("HEAD"), max_count=2)
+    found = rev_list(client, Revisions("HEAD"), max_count=2)
     assert [commit.author.name for commit in found] == ["Command", "Client"]
 
 

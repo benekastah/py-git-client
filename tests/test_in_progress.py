@@ -21,7 +21,6 @@ from git_client import (
     RepositoryState,
     Revisions,
     add,
-    add_worktree,
     am,
     bisect_start,
     commit,
@@ -34,6 +33,7 @@ from git_client import (
     repository_state,
     reset,
     switch,
+    worktree_add,
 )
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
@@ -73,7 +73,7 @@ def make_stopped(directory: Path) -> None:
     mailbox = format_patch(git, Revisions("b", "b~1"))
 
     def worktree(name: str, commit: str = "main") -> Git:
-        add_worktree(git, f"../{name}", commit, detach=True)
+        worktree_add(git, f"../{name}", commit, detach=True)
         return Git(directory / name)
 
     def write(at: Git, path: str, text: str) -> None:

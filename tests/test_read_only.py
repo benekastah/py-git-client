@@ -15,12 +15,12 @@ from git_client import (
     Git,
     GitCache,
     ReadOnlyGit,
-    config,
+    config_list,
+    for_each_ref,
     git_common_dir,
     git_dir,
     git_paths,
     git_paths_and_head,
-    refs,
     resolve,
 )
 from git_client import clone as clone_repo
@@ -66,8 +66,8 @@ def typed_reads(git: ReadOnlyGit, repo: Git) -> None:
     assert (git_dir(git), git_common_dir(git)) == (git_dir(repo), git_common_dir(repo))
     assert git_paths(git, "HEAD") == git_paths(repo, "HEAD")
     assert git_paths_and_head(git, "index")[1].branch == "refs/heads/main"
-    assert refs(git)["refs/heads/main"].object == head
-    assert config(git) == config(repo)
+    assert for_each_ref(git)["refs/heads/main"].object == head
+    assert config_list(git) == config_list(repo)
     with CatFile(git) as cat_file:
         assert cat_file.resolve("HEAD") == head
 
@@ -104,8 +104,8 @@ def test_a_git_subclass_sees_every_process_its_typed_reads_start(
     git_dir(git)
     git_paths(git, "HEAD")
     git_paths_and_head(git, "index")
-    refs(git)
-    config(git)
+    for_each_ref(git)
+    config_list(git)
     with CatFile(git) as cat_file:
         cat_file.resolve("HEAD")
 

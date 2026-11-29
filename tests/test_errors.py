@@ -31,12 +31,12 @@ from git_client import (
     commit,
     create_branch,
     fetch,
+    ls_remote,
+    ls_tree,
     remote_add,
-    remote_refs,
     resolve,
     status,
     switch,
-    tree_entries,
 )
 
 
@@ -296,7 +296,7 @@ def test_a_remote_that_isnt_a_repository(repo: Git, tmp_path: Path) -> None:
     (tmp_path / "plain").mkdir()
 
     with pytest.raises(RemoteError):
-        remote_refs(repo, str(tmp_path / "plain"))
+        ls_remote(repo, str(tmp_path / "plain"))
 
 
 def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
@@ -304,7 +304,7 @@ def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
     ssh = f'"{Path(sys.executable).as_posix()}" -c "import sys; sys.exit(255)"'
 
     with pytest.raises(RemoteError):
-        remote_refs(
+        ls_remote(
             repo,
             "ssh://example.invalid/repo.git",
             env={"GIT_SSH_COMMAND": ssh, "GIT_ALLOW_PROTOCOL": "ssh"},
@@ -340,7 +340,7 @@ LOCAL_HTTP = {"GIT_ALLOW_PROTOCOL": "http", "no_proxy": "*", "NO_PROXY": "*"}
 
 def test_a_remote_with_no_such_repository(repo: Git, not_found: str) -> None:
     with pytest.raises(RemoteError):
-        remote_refs(repo, not_found, env=LOCAL_HTTP)
+        ls_remote(repo, not_found, env=LOCAL_HTTP)
 
 
 def test_a_remote_that_cant_be_reached(repo: Git) -> None:
@@ -349,7 +349,7 @@ def test_a_remote_that_cant_be_reached(repo: Git) -> None:
         port = closed.getsockname()[1]
 
     with pytest.raises(RemoteError):
-        remote_refs(repo, f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
+        ls_remote(repo, f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
 
 
 # The repo_from fixture's type (see conftest.py).
@@ -455,7 +455,7 @@ NEEDS_NO_LAZY_FETCH = pytest.mark.needs_git(2, 45, reason="for GIT_NO_LAZY_FETCH
 # Older git says only why the fetch failed, not which object it couldn't fetch.
 @pytest.mark.needs_git(2, 39, reason="for its 'could not fetch <id> from promisor remote'")
 def test_an_object_a_partial_clone_cant_fetch(unfetchable: Git) -> None:
-    [entry] = tree_entries(unfetchable, "HEAD", ["a"])  # which reads only the tree
+    [entry] = ls_tree(unfetchable, "HEAD", ["a"])  # which reads only the tree
     blob = entry.id
 
     with pytest.raises(MissingObjectError):
@@ -476,7 +476,7 @@ def test_a_read_only_client_takes_a_blob_a_partial_clone_lacks_as_naming_nothing
     # cat-file says only that it's missing, as of a name that names nothing: git doesn't say
     # why, so neither can the library, short of a process of its own per name.
     reader = partial_clone.read_only()
-    [entry] = tree_entries(partial_clone, "HEAD", ["a"])  # which reads only the tree
+    [entry] = ls_tree(partial_clone, "HEAD", ["a"])  # which reads only the tree
     blob = entry.id
 
     assert resolve(reader, blob)[0] is None

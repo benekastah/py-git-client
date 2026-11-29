@@ -21,18 +21,18 @@ from git_client import (
     RemoteRefs,
     RemoteUrls,
     commit,
+    commit_tree,
     create_branch,
     fetch,
+    for_each_ref,
     init,
+    ls_remote,
     pull,
-    refs,
+    remote,
     remote_add,
-    remote_refs,
-    remotes,
     resolve,
     symbolic_ref,
-    update_refs,
-    write_commit,
+    update_ref,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -51,11 +51,11 @@ def make_remote(git: Git) -> None:
     tree = rev(git, "HEAD^{tree}")
     ids = {
         "first": first,
-        "next": write_commit(git, tree, [first], "next\n"),
-        "other": write_commit(git, tree, [first], "other\n"),
-        "loose": write_commit(git, tree, [], "loose\n"),
+        "next": commit_tree(git, tree, [first], "next\n"),
+        "other": commit_tree(git, tree, [first], "other\n"),
+        "loose": commit_tree(git, tree, [], "loose\n"),
     }
-    update_refs(git, [RefUpdate(f"refs/ids/{name}", object_id) for name, object_id in ids.items()])
+    update_ref(git, [RefUpdate(f"refs/ids/{name}", object_id) for name, object_id in ids.items()])
     init(git, "../origin.git", bare=True)
     # Relative, so a copy of the template fetches from its own copy of origin.
     remote_add(git, "origin", "../origin.git")
@@ -69,28 +69,28 @@ def make_remote(git: Git) -> None:
     changes = {"heads/moved": ids["next"], "heads/forced": ids["loose"], "heads/gone": None,
                "heads/new": ids["next"], "tags/late": ids["other"]}  # fmt: skip
     origin = Git(Path(git.directory).parent / "origin.git")
-    update_refs(origin, [RefUpdate(f"refs/{ref}", to) for ref, to in changes.items()])
+    update_ref(origin, [RefUpdate(f"refs/{ref}", to) for ref, to in changes.items()])
 
 
 @pytest.fixture
-def remote(repo_from: Callable[[str, Changes], Git]) -> tuple[Git, dict[str, str]]:
+def origin_fetched(repo_from: Callable[[str, Changes], Git]) -> tuple[Git, dict[str, str]]:
     """make_remote's repository, and its refs/ids/ commits by name."""
     git = repo_from("remote", make_remote)
-    ids = refs(git, "refs/ids/")
+    ids = for_each_ref(git, "refs/ids/")
     return git, {name.removeprefix("refs/ids/"): ref.object for name, ref in ids.items()}
 
 
 def tracking(git: Git) -> dict[str, str]:
     """The repository's remote-tracking refs and tags, and where each points."""
-    found = refs(git, "refs/remotes/", "refs/tags/")
+    found = for_each_ref(git, "refs/remotes/", "refs/tags/")
     return {name: ref.object for name, ref in found.items()}
 
 
 @NEEDS_PORCELAIN
 def test_fetch_updates_and_prunes_and_reports_each_ref(
-    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+    origin_fetched: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     first, next_, loose = ids["first"], ids["next"], ids["loose"]
     git_calls.clear()
 
@@ -115,9 +115,9 @@ def test_fetch_updates_and_prunes_and_reports_each_ref(
 
 @NEEDS_PORCELAIN
 def test_refspecs_say_where_each_goes_and_only_force_forces(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
 
     result = fetch(
         git,
@@ -140,14 +140,14 @@ def test_refspecs_say_where_each_goes_and_only_force_forces(
         FetchRef("refs/remotes/origin/forced", FetchStatus.FORCED, ids["first"], ids["loose"]),
         FetchRef("refs/remotes/origin/moved", FetchStatus.FAST_FORWARD, ids["first"], ids["next"]),
     }
-    heads = refs(git, "refs/heads/")
+    heads = for_each_ref(git, "refs/heads/")
     assert heads["refs/heads/local"].object == ids["first"]
     assert heads["refs/heads/local-forced"].object == ids["loose"]
 
 
 @NEEDS_PORCELAIN
-def test_tags_and_no_fetch_head(remote: tuple[Git, dict[str, str]]) -> None:
-    git, ids = remote
+def test_tags_and_no_fetch_head(origin_fetched: tuple[Git, dict[str, str]]) -> None:
+    git, ids = origin_fetched
 
     result = fetch(git, ["origin"], [FetchRefspec("refs/heads/moved")], tags=True,
                    write_fetch_head=False)  # fmt: skip
@@ -162,15 +162,15 @@ def test_tags_and_no_fetch_head(remote: tuple[Git, dict[str, str]]) -> None:
 
 
 def test_before_git_2_41_it_fetches_and_reports_no_refs(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
     git_calls: list[GitCall],
     monkeypatch: pytest.MonkeyPatch,
     git_version: tuple[int, int, int],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     if git_version >= (2, 41):
         # As git 2.40 does --porcelain, which its fetch doesn't know.
-        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
     git_calls.clear()
 
     result = fetch(git, ["origin"], [FetchRefspec("refs/heads/new", "refs/remotes/origin/new")])
@@ -188,9 +188,9 @@ def add_second(git: Git) -> None:
 
 @NEEDS_PORCELAIN
 def test_several_remotes_are_fetched_by_one_git(
-    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+    origin_fetched: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     first, next_, loose = ids["first"], ids["next"], ids["loose"]
     add_second(git)
     git_calls.clear()
@@ -215,9 +215,9 @@ def test_several_remotes_are_fetched_by_one_git(
 
 @NEEDS_PORCELAIN
 def test_several_remotes_are_reported_whatever_fetch_parallel_says(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     add_second(git)
     # In parallel, git would print each child fetch's porcelain lines on stderr.
     git.write_configs(ConfigSet("fetch.parallel", "0"))
@@ -230,15 +230,15 @@ def test_several_remotes_are_reported_whatever_fetch_parallel_says(
 
 
 def test_several_remotes_before_git_2_41(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
     git_calls: list[GitCall],
     monkeypatch: pytest.MonkeyPatch,
     git_version: tuple[int, int, int],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     add_second(git)
     if git_version >= (2, 41):
-        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
     git_calls.clear()
 
     result = fetch(git, ["origin", "second"], tags=False)
@@ -251,9 +251,9 @@ def test_several_remotes_before_git_2_41(
 
 
 def test_a_remote_that_fails_among_several_leaves_the_others_fetched(
-    remote: tuple[Git, dict[str, str]], git_version: tuple[int, int, int]
+    origin_fetched: tuple[Git, dict[str, str]], git_version: tuple[int, int, int]
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     remote_add(git, "nowhere", "../no-such-repository")
 
     result = fetch(git, ["nowhere", "origin"], tags=False)
@@ -351,9 +351,9 @@ def test_a_line_not_shaped_as_porcelain_is_skipped(line: str) -> None:
 
 @pytest.mark.needs_git(2, 48, reason="for followRemoteHEAD")
 def test_gits_warning_among_the_porcelain_lines_is_skipped(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     # git prints its warning that origin's HEAD isn't what origin/HEAD says to stdout, among
     # the refs, even with --porcelain.
     symbolic_ref(origin(git), "HEAD", "refs/heads/kept")
@@ -385,14 +385,14 @@ class Recording(Git):
     [pytest.param(True, marks=NEEDS_PORCELAIN, id="porcelain"), pytest.param(False, id="without")],
 )
 def test_fetch_runs_git_with_the_env_and_timeout_given(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
     monkeypatch: pytest.MonkeyPatch,
     git_version: tuple[int, int, int],
     porcelain: bool,
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     if not porcelain and git_version >= (2, 41):
-        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
     recording = Recording(git.directory)
     recording.seen = []
     # A remote named only by this env.
@@ -404,16 +404,16 @@ def test_fetch_runs_git_with_the_env_and_timeout_given(
                    env=env, timeout=30.0)  # fmt: skip
 
     assert result.returncode == 0
-    assert refs(git, "refs/heads/fetched")["refs/heads/fetched"].object == ids["next"]
+    assert for_each_ref(git, "refs/heads/fetched")["refs/heads/fetched"].object == ids["next"]
     assert recording.seen == [(env, 30.0)] * (1 if porcelain else 2)
 
 
 def test_an_inherited_fetch_leaves_its_output_to_the_tool(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
     git_calls: list[GitCall],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     git_calls.clear()
 
     result = fetch(git, ["origin"], prune=True, tags=False, inherit_output=True)
@@ -427,9 +427,9 @@ def test_an_inherited_fetch_leaves_its_output_to_the_tool(
 
 
 def test_an_inherited_fetch_of_several_remotes_is_one_git(
-    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+    origin_fetched: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     add_second(git)
     git_calls.clear()
 
@@ -485,7 +485,7 @@ def make_superproject(git: Git) -> None:
     Git(top).run(*allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
     Git(top / "clone").write_configs(ConfigSet("protocol.file.allow", "always"))
     commit(git, "new", quiet=True, allow_empty=True)
-    update_refs(git, [RefUpdate("refs/ids/new", "HEAD")])
+    update_ref(git, [RefUpdate("refs/ids/new", "HEAD")])
     pull(Git(top / "super" / "sub"), "origin", ["main"], quiet=True)
     commit(sup, "move sub", quiet=True, all=True)
 
@@ -508,7 +508,7 @@ def test_fetch_fetches_no_submodules_on_any_git(
     new = rev(sub, "refs/ids/new")
     clone = Path(sub.directory).parent / "clone"
     if how == "without" and git_version >= (2, 41):
-        monkeypatch.setattr("git_client.remote._PORCELAIN", "--no-such-option")
+        monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
 
     result = fetch(Git(clone), ["origin"], inherit_output=how == "inherited")
 
@@ -523,13 +523,13 @@ def origin(git: Git) -> Git:
 
 
 def test_remote_refs_lists_every_ref_and_symref(
-    remote: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+    origin_fetched: tuple[Git, dict[str, str]], git_calls: list[GitCall]
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     symbolic_ref(origin(git), "HEAD", "refs/heads/kept")
     git_calls.clear()
 
-    found = remote_refs(git, "origin", symrefs=True)
+    found = ls_remote(git, "origin", symrefs=True)
 
     assert len(git_calls) == 1
     assert found == RemoteRefs(
@@ -546,30 +546,32 @@ def test_remote_refs_lists_every_ref_and_symref(
     )
 
 
-def test_remote_refs_takes_patterns_and_heads_only(remote: tuple[Git, dict[str, str]]) -> None:
-    git, ids = remote
+def test_remote_refs_takes_patterns_and_heads_only(
+    origin_fetched: tuple[Git, dict[str, str]],
+) -> None:
+    git, ids = origin_fetched
     patterns = ["refs/heads/moved", "refs/heads/gone", "late", "new"]
 
-    found = remote_refs(git.read_only(), "origin", patterns, heads=True)
+    found = ls_remote(git.read_only(), "origin", patterns, heads=True)
 
     assert found == RemoteRefs({"refs/heads/moved": ids["next"], "refs/heads/new": ids["next"]})
 
 
-def test_remote_refs_runs_with_the_env_given(remote: tuple[Git, dict[str, str]]) -> None:
-    git, ids = remote
+def test_remote_refs_runs_with_the_env_given(origin_fetched: tuple[Git, dict[str, str]]) -> None:
+    git, ids = origin_fetched
     # A URL rewritten from a name only this env gives.
     url = Path(origin(git).directory).as_posix()
     env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{url}.insteadOf",
            "GIT_CONFIG_VALUE_0": "probe"}  # fmt: skip
 
-    found = remote_refs(git, "probe", ["refs/heads/kept"], env=env)
+    found = ls_remote(git, "probe", ["refs/heads/kept"], env=env)
 
     assert found == RemoteRefs({"refs/heads/kept": ids["first"]})
 
 
 def test_remote_refs_raises_what_git_says(repo: Git) -> None:
     with pytest.raises(GitError, match="'no-such-remote' does not appear to be a git repository"):
-        remote_refs(repo, "no-such-remote")
+        ls_remote(repo, "no-such-remote")
 
 
 @pytest.mark.parametrize(
@@ -581,7 +583,7 @@ def test_remote_refs_raises_for_output_git_never_gives(stdout: str) -> None:
     git.respond(["ls-remote"], stdout=stdout)
 
     with pytest.raises(GitError, match="ls-remote printed what it can't read"):
-        remote_refs(git, "origin")
+        ls_remote(git, "origin")
 
 
 def configured(git: Git, config: str) -> Git:
@@ -613,7 +615,7 @@ def test_remotes_are_the_urls_git_fetches_from_and_pushes_to(
     git = configured(repo, REWRITES)
     git_calls.clear()
 
-    assert remotes(git.read_only(), ["b", "a"]) == {
+    assert remote(git.read_only(), ["b", "a"]) == {
         "b": RemoteUrls(fetch=("ssh://fetch/host/b",), push=("ssh://fetch/other/b",)),
         "a": RemoteUrls(fetch=("ssh://fetch/host/a",), push=("ssh://push/a",)),
     }
@@ -624,16 +626,16 @@ def test_remotes_asks_only_the_urls_asked_for(repo: Git, git_calls: list[GitCall
     git = configured(repo, REWRITES)
     git_calls.clear()
 
-    assert remotes(git, ["b", "a"], push_urls=False) == {
+    assert remote(git, ["b", "a"], push_urls=False) == {
         "b": RemoteUrls(fetch=("ssh://fetch/host/b",), push=()),
         "a": RemoteUrls(fetch=("ssh://fetch/host/a",), push=()),
     }
-    assert remotes(git, ["b"], fetch_urls=False) == {
+    assert remote(git, ["b"], fetch_urls=False) == {
         "b": RemoteUrls(fetch=(), push=("ssh://fetch/other/b",))
     }
     assert len(git_calls) == 3  # one for each remote and URL asked for
     with pytest.raises(ValueError, match="no URLs"):
-        remotes(git, ["b"], fetch_urls=False, push_urls=False)
+        remote(git, ["b"], fetch_urls=False, push_urls=False)
 
 
 def test_remotes_lists_every_url(repo: Git) -> None:
@@ -646,7 +648,7 @@ def test_remotes_lists_every_url(repo: Git) -> None:
     pushurl = p3
 """)  # fmt: skip
 
-    assert remotes(git, ["r"]) == {"r": RemoteUrls(fetch=("a 1", "a2"), push=("p1", "p2", "p3"))}
+    assert remote(git, ["r"]) == {"r": RemoteUrls(fetch=("a 1", "a2"), push=("p1", "p2", "p3"))}
 
 
 def remotes_elsewhere(repo: Git, tmp_path: Path) -> Git:
@@ -671,13 +673,13 @@ def test_remotes_of_none_named_are_every_remote_get_url_takes(
     git = remotes_elsewhere(repo, tmp_path)
     git_calls.clear()
 
-    found = remotes(git)
+    found = remote(git)
 
     assert list(found) == ["a", "b", "n o"]  # g and cmd left out
     assert found["n o"] == RemoteUrls(fetch=("n o",), push=("n o",))  # its name: a path
     assert len(git_calls) == 1 + 2 * 3 + 2  # the names, each remote's, and two refusals
     with pytest.raises(GitError, match="No such remote 'g'"):
-        remotes(git, ["g"])  # named: git's error
+        remote(git, ["g"])  # named: git's error
 
 
 def test_remotes_names_alone_are_every_remote_git_lists_from_one_process(
@@ -686,7 +688,7 @@ def test_remotes_names_alone_are_every_remote_git_lists_from_one_process(
     git = remotes_elsewhere(repo, tmp_path)
     git_calls.clear()
 
-    found = remotes(git.read_only(), fetch_urls=False, push_urls=False)
+    found = remote(git.read_only(), fetch_urls=False, push_urls=False)
 
     assert sorted(found) == ["a", "b", "cmd", "g", "n o"]
     assert set(found.values()) == {RemoteUrls(fetch=(), push=())}
@@ -694,13 +696,13 @@ def test_remotes_names_alone_are_every_remote_git_lists_from_one_process(
 
 
 def test_remotes_of_no_names_given_is_empty_without_git(git_calls: list[GitCall]) -> None:
-    assert remotes(FakeGit(), []) == {}
+    assert remote(FakeGit(), []) == {}
     assert git_calls == []
 
 
 def test_remotes_refuses_one_name_for_names() -> None:
     with pytest.raises(TypeError, match="not one"):
-        remotes(FakeGit(), "origin")
+        remote(FakeGit(), "origin")
 
 
 def test_remotes_raises_for_another_failure_of_get_url() -> None:
@@ -709,16 +711,16 @@ def test_remotes_raises_for_another_failure_of_get_url() -> None:
     git.respond(["remote"], "r\n")
 
     with pytest.raises(GitError, match="bad config"):
-        remotes(git)
+        remote(git)
 
 
 def test_remotes_of_a_repository_with_none_is_empty(repo: Git) -> None:
-    assert remotes(repo) == {}
+    assert remote(repo) == {}
 
 
 def test_remotes_of_no_remote_raises(repo: Git) -> None:
     with pytest.raises(GitError, match="No such remote '-r'"):
-        remotes(repo, ["-r"])
+        remote(repo, ["-r"])
 
 
 # Names git takes that str.splitlines() would split: line and paragraph separators, and NEL.
@@ -727,14 +729,14 @@ ODD = ["a b", "c\u0085d", "e f"]
 
 def add_odd_branches(git: Git, target: str) -> None:
     """Add a branch of each ODD name to make_remote's origin, at target."""
-    update_refs(origin(git), [RefUpdate(f"refs/heads/{name}", target) for name in ODD])
+    update_ref(origin(git), [RefUpdate(f"refs/heads/{name}", target) for name in ODD])
 
 
 @NEEDS_PORCELAIN
 def test_fetch_reports_refs_whose_names_splitlines_would_split(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     add_odd_branches(git, ids["next"])
     specs = [FetchRefspec(f"refs/heads/{name}", f"refs/heads/{name}") for name in ODD]
 
@@ -745,12 +747,12 @@ def test_fetch_reports_refs_whose_names_splitlines_would_split(
 
 
 def test_remote_refs_lists_refs_whose_names_splitlines_would_split(
-    remote: tuple[Git, dict[str, str]],
+    origin_fetched: tuple[Git, dict[str, str]],
 ) -> None:
-    git, ids = remote
+    git, ids = origin_fetched
     add_odd_branches(git, ids["next"])
 
-    found = remote_refs(git, "origin", heads=True)
+    found = ls_remote(git, "origin", heads=True)
 
     assert {f"refs/heads/{name}" for name in ODD} <= found.refs.keys()
     assert found.refs[f"refs/heads/{ODD[0]}"] == ids["next"]
@@ -759,4 +761,4 @@ def test_remote_refs_lists_refs_whose_names_splitlines_would_split(
 def test_remotes_keeps_a_url_that_splitlines_would_split(repo: Git) -> None:
     git = configured(repo, '[remote "r"]\n    url = https://host/a b\u0085c\n')
 
-    assert remotes(git, ["r"])["r"].fetch == ("https://host/a b\u0085c",)
+    assert remote(git, ["r"])["r"].fetch == ("https://host/a b\u0085c",)

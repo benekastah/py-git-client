@@ -43,7 +43,7 @@ class Signature:
     real offset, a year past 9999), which git takes, and fsck only warns of.
 
     `raw_date` is the date as git's `--date=raw` prints it (`<seconds> <zone>`, e.g.
-    "1700000000 +0100"), set by `commits`, so `write_commit` can write a date `date` can't
+    "1700000000 +0100"), set by `rev_list`, so `commit_tree` can write a date `date` can't
     hold; None where git prints none (a date it can't read, e.g. one missing or with no
     zone), and for a Signature made otherwise. `==` leaves it out."""
 
@@ -57,8 +57,8 @@ class Signature:
 class Commit:
     """A commit, as git reads it: its full id, its parents' (in order: the first is the one
     a merge was made on), its author and committer, its subject (git's: the first paragraph
-    of its message, on one line), and its whole message, as written, if `commits` was asked
-    for it (else None). `short_id`, if `commits` was asked for it (else None), is the id as
+    of its message, on one line), and its whole message, as written, if `rev_list` was asked
+    for it (else None). `short_id`, if `rev_list` was asked for it (else None), is the id as
     git abbreviates it (`%h`): as long as `core.abbrev` says, or longer, to be unique in the
     repository, as git decides; for showing, not keeping. `==` leaves it out. Text is UTF-8,
     which git reencodes each message to; bytes that aren't are kept as surrogates (see
@@ -164,7 +164,7 @@ class Revisions:
 
 
 @record_read("git")
-def commits(
+def rev_list(
     git: ReadOnlyGit,
     revisions: Revisions,
     *,
@@ -290,7 +290,7 @@ def walk_arguments(
 @record_read("git")
 def count(git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT) -> int:
     """How many commits `revisions` describes, from one `git rev-list --count` (see
-    `commits`)."""
+    `rev_list`)."""
     return int(_rev_list(git, revisions, "--count", timeout=timeout))
 
 
@@ -299,7 +299,7 @@ def any_commit(
     git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> bool:
     """Whether `revisions` describes any commit, from one `git rev-list --max-count=1`, which
-    stops at the first (see `commits`)."""
+    stops at the first (see `rev_list`)."""
     return bool(_rev_list(git, revisions, "--max-count=1", timeout=timeout).strip())
 
 
@@ -319,7 +319,7 @@ class ReflogEntry:
 
 
 @record_read("git")
-def reflogs(
+def reflog(
     git: ReadOnlyGit, *refs: str, timeout: Timeout = CLIENT_TIMEOUT
 ) -> dict[str, list[ReflogEntry]]:
     """Each ref's reflog, newest first, by the ref as given (each once, in the order given):

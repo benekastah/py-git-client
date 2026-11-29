@@ -233,7 +233,7 @@ class Worktree:
 
 
 @record_read("git")
-def worktrees(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> list[Worktree]:
+def worktree_list(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> list[Worktree]:
     """The repository's worktrees, the main one first, from one `git worktree list
     --porcelain -z` (git 2.36). Raises GitError if git fails (e.g. NotARepositoryError)."""
     found: list[Worktree] = []
@@ -415,7 +415,7 @@ def no_operation_in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIME
             raise OperationInProgressError(_STATUS, None, "", operation=operation)
 
 
-def add_worktree(
+def worktree_add(
     git: Git,
     path: str | os.PathLike[str],
     commit: str,
@@ -430,12 +430,12 @@ def add_worktree(
     UnknownRevisionError if `commit` names nothing, and GitError for what else git refuses
     (e.g. a path that exists and isn't empty). If the post-checkout hook fails, it raises
     GitError (with the hook's exit status) though git has added the worktree, which stays:
-    the caller removes it if it doesn't want it (`remove_worktree(..., force=True)`)."""
+    the caller removes it if it doesn't want it (`worktree_remove(..., force=True)`)."""
     args = ("worktree", "add", *(["--detach"] if detach else []), "--", os.fsencode(path), commit)
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 
 
-def remove_worktree(
+def worktree_remove(
     git: Git,
     path: str | os.PathLike[str],
     *,
@@ -450,7 +450,7 @@ def remove_worktree(
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 
 
-def prune_worktrees(git: Git, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+def worktree_prune(git: Git, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """Forget the worktrees git would prune (e.g. one whose directory is gone, unless it's
     locked: see `Worktree.prunable`), with one `git worktree prune`."""
     args = ("worktree", "prune")
@@ -464,8 +464,8 @@ def worktree_lock(
     reason: str | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
-    """Lock the linked worktree at `path`, so that `prune_worktrees` keeps it even if its
-    directory is gone and `remove_worktree` refuses it, with one `git worktree lock`, giving
+    """Lock the linked worktree at `path`, so that `worktree_prune` keeps it even if its
+    directory is gone and `worktree_remove` refuses it, with one `git worktree lock`, giving
     `reason` (`--reason`, kept as it is). Raises GitError if git refuses: e.g. one locked
     already ("already locked"), or the main worktree."""
     args = ["worktree", "lock", *(["--reason", reason] if reason is not None else [])]

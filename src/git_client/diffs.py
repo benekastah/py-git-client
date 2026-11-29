@@ -449,7 +449,7 @@ class TreeEntry:
 
 
 @record_read("git")
-def tree_entries(
+def ls_tree(
     git: ReadOnlyGit,
     tree: str,
     paths: Sequence[str] = (),

@@ -26,7 +26,7 @@ _BASE_SEPARATOR = "--"
 # What git before 2.40 says of a line of stdin with a merge base.
 _MALFORMED = "fatal: malformed input line"
 
-# What merge_trees asks of every merge: conflicted paths, each once, and not the messages
+# What merge_tree asks of every merge: conflicted paths, each once, and not the messages
 # ("Auto-merging a", "CONFLICT (content): ..."), which git's documentation says aren't made
 # to be parsed (a submodule's conflict adds lines of plain text among them).
 _OUTPUT = ("--name-only", "--no-messages")
@@ -55,7 +55,7 @@ _SAYS_OF_THE_PAIR = re.compile(
 
 @dataclass(frozen=True)
 class Merge:
-    """A merge for `merge_trees`, by full object ids: theirs into ours, as `git merge-tree
+    """A merge for `merge_tree`, by full object ids: theirs into ours, as `git merge-tree
     --write-tree [--merge-base=<base>] <ours> <theirs>` merges them. With no `base`, git finds
     their merge base, as for a pair (ours, theirs). With one, git takes it as their only merge
     base: a cherry-pick of commit C onto ours is `Merge(ours, C, base=<C's parent>)`. From git
@@ -68,7 +68,7 @@ class Merge:
 
 @dataclass(frozen=True)
 class MergeResult:
-    """What `merge_trees` gives for one pair, as `git merge-tree --write-tree` gives it.
+    """What `merge_tree` gives for one pair, as `git merge-tree --write-tree` gives it.
     `clean`: whether the merge had no conflicts (True or False), or None if git couldn't merge
     the pair at all, in which case `error` says why. `tree`: the id of the merged tree (None
     if git couldn't merge), with conflict markers in conflicted files, which name the commits
@@ -84,7 +84,7 @@ class MergeResult:
     error: GitError | None = None
 
 
-def merge_trees(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeResult]:
+def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeResult]:
     """Merge each pair of commits (ours, theirs), given by their full object ids, as `git
     merge-tree --write-tree <ours> <theirs>` does, or each Merge (which can give a merge base),
     and give a MergeResult for each, in order, with one `git merge-tree --stdin` for them all,
@@ -125,7 +125,7 @@ def merge_trees(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[Merg
     for merge in merges:
         for object_id in (merge.ours, merge.theirs, merge.base):
             if object_id is not None and not OBJECT_ID.fullmatch(object_id):
-                raise ValueError(f"merge_trees takes full object ids, not {object_id!r}")
+                raise ValueError(f"merge_tree takes full object ids, not {object_id!r}")
     results: list[MergeResult] = []
     while len(results) < len(merges):
         rest = merges[len(results) :]
@@ -144,7 +144,7 @@ def merge_trees(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[Merg
         # git stopped at the next pair.
         if rest[len(merged)].base is not None and decode(result.stderr).startswith(_MALFORMED):
             error = error_from(args, result)
-            error.add_note("merge_trees needs git 2.40 or newer for a merge base")
+            error.add_note("merge_tree needs git 2.40 or newer for a merge base")
             raise error
         results.append(_failed(args, result))
     return results
@@ -157,7 +157,7 @@ def _line(merge: Merge) -> str:
 
 
 def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeResult]:
-    """merge_trees for a git whose merge-tree takes no --stdin: a process for each merge."""
+    """merge_tree for a git whose merge-tree takes no --stdin: a process for each merge."""
     results: list[MergeResult] = []
     for merge in merges:
         base = () if merge.base is None else (f"{_MERGE_BASE}={merge.base}",)
@@ -166,9 +166,9 @@ def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeResult]:
         result = git.process(*args, capture_output=True)
         if result.returncode == _USAGE:
             needs = (
-                "merge_trees needs git 2.38 or newer, whose merge-tree has --write-tree"
+                "merge_tree needs git 2.38 or newer, whose merge-tree has --write-tree"
                 if merge.base is None
-                else "merge_trees needs git 2.40 or newer for a merge base"
+                else "merge_tree needs git 2.40 or newer for a merge base"
             )
             raise GitError(args, result.returncode, decode(result.stderr) + needs)
         # Exit status 1 is a conflict, but also a commit git can't find, for which it prints
@@ -196,7 +196,7 @@ def _merges(
     while start + 1 < finished:
         status, tree = fields[start], fields[start + 1]
         if status not in (b"0", b"1") or not OBJECT_ID.fullmatch(decode(tree)):
-            raise _unexpected(args, result, "merge-tree printed what merge_trees can't read")
+            raise _unexpected(args, result, "merge-tree printed what merge_tree can't read")
         end = start + 2
         while end < finished and fields[end]:
             end += 1
@@ -223,7 +223,7 @@ def _failed(args: Sequence[Arg], result: subprocess.CompletedProcess[bytes]) -> 
 def _unexpected(
     args: Sequence[Arg], result: subprocess.CompletedProcess[bytes], why: str
 ) -> GitError:
-    """The GitError for output of git's that merge_trees can't take, saying why in a note."""
+    """The GitError for output of git's that merge_tree can't take, saying why in a note."""
     error = GitError(args, result.returncode, decode(result.stderr), decode(result.stdout))
     error.add_note(why)
     return error

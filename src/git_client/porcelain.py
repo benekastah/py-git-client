@@ -507,7 +507,7 @@ def commit(
 
     A bytes `message` is given as it is, on stdin (`--file=-`): git labels it as
     i18n.commitEncoding says, taking bytes that aren't UTF-8 as Latin-1 where that's UTF-8
-    (as `write_commit` describes).
+    (as `commit_tree` describes).
     `no_edit` without a message takes the one git prepared (e.g. a stopped cherry-pick's) as
     it is (`--no-edit`). `cleanup` says how git cleans up the message (`--cleanup`: "verbatim"
     keeps it as it is)."""

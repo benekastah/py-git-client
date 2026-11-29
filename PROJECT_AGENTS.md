@@ -23,37 +23,37 @@ the shape of the code or a rule here changes.
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: reads and writes that each take one git process, but `resolve`,
-  which takes one more after each name cat-file exits on, and `patch_ids`, which takes one `git
+  which takes one more after each name cat-file exits on, and `patch_id`, which takes one `git
   patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
-- `src/git_client/history.py`: `commits`, `count` and `any_commit`, a `git rev-list` each for
-  the commits a `Revisions` describes, parsed into `Commit`s; and `reflogs`, one `git log
+- `src/git_client/history.py`: `rev_list`, `count` and `any_commit`, a `git rev-list` each for
+  the commits a `Revisions` describes, parsed into `Commit`s; and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
 - `src/git_client/ancestry.py`: `is_ancestor`, `merge_bases`, `independent` and
   `fork_point`, each one `git merge-base`.
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
-  --stdin` for many diffs, after a CatFile resolves their names; and `tree_entries`, a `git
+  --stdin` for many diffs, after a CatFile resolves their names; and `ls_tree`, a `git
   ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
-  splitting at headers) are `patch_ids`' too: a change to them changes patch ids.
+  splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
-- `src/git_client/merging.py`: `merge_trees`, many `git merge-tree --write-tree` in one
+- `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one
   process.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),
-  and `worktrees`, the repository's (`git worktree list --porcelain -z`); what a worktree is
+  and `worktree_list`, the repository's (`git worktree list --porcelain -z`); what a worktree is
   in the middle of: `repository_state`, libgit2's `RepositoryState` (in-process, through
   `native.read_repository_state`), and `operations_in_progress`, from `git status`'s
-  headlines, which `no_operation_in_progress` raises for; `add_worktree`, `remove_worktree`,
-  `prune_worktrees` and `worktree_lock`, `git worktree`'s writes.
-- `src/git_client/hooks.py`: `run_hook` (`git hook run`) and `stripspace` (`git stripspace`).
-- `src/git_client/remote.py`: `fetch`, and what it did to each ref; `remote_refs` and
-  `remotes`; `remote_add` and `remote_set_head`.
+  headlines, which `no_operation_in_progress` raises for; `worktree_add`, `worktree_remove`,
+  `worktree_prune` and `worktree_lock`, `git worktree`'s writes.
+- `src/git_client/hooks.py`: `hook_run` (`git hook run`) and `stripspace` (`git stripspace`).
+- `src/git_client/remotes.py`: `fetch`, and what it did to each ref; `ls_remote` and
+  `remote`; `remote_add` and `remote_set_head`.
 - `src/git_client/repository.py`: `init` and `clone`, one git each.
 - `src/git_client/tags.py`: `tag`, one `git tag` each.
-- `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
-  `write_commit` (`git commit-tree`, one process each); `replace`, and `replace_delete` (one
+- `src/git_client/objects.py`: `mktree` (one `git mktree --batch` for many trees) and
+  `commit_tree` (`git commit-tree`, one process each); `replace`, and `replace_delete` (one
   `git replace -d` for many); and `hash_object` (`git hash-object`).
 - `src/git_client/stash.py`: `stash_push`, `stash_pop` and `stash_create`, a `git stash`
   subcommand each.
@@ -67,7 +67,7 @@ the shape of the code or a rule here changes.
   `read_tree`, `write_tree` and `ls_files`.
 - `src/git_client/branches.py`: `Git`'s typed branch writes, each one `git branch`
   (`delete_branches`, `create_branch`, `rename_branch`, `set_upstream`), `symbolic_ref`
-  (`git symbolic-ref`), and `valid_branch_name`, a `git check-ref-format --branch`.
+  (`git symbolic-ref`), and `check_ref_format`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,
@@ -100,18 +100,30 @@ the shape of the code or a rule here changes.
   opt-in native backend of `ReadOnlyGit`, and `repository_state`). It's imported where it's
   used, not at import time, which it would make about 65% slower; but nothing copes with it
   missing. The `pygit2` extra is empty, kept so `py-git-client[pygit2]` still installs.
-- **pygit2 where it behaves as git does; a git subprocess where it doesn't.** Use pygit2
-  (libgit2) only where its behavior is the same as git's, proven by differential tests
-  against real git: for reads, and for writes only where no difference is expected; native
-  reads are opt-in (`native=True`), so each keeps a git-process path. The exception, by the
-  maintainer's choice, is `repository_state`: libgit2's own answer, its differences from git
-  documented and tested, beside `operations_in_progress`, git's. Use a git
-  subprocess wherever it would differ: the network (push, fetch), hooks (libgit2 runs none,
-  and hooks are never skipped; checking in Python that none is installed would itself
-  reimplement git), signing, filters, merge strategy (libgit2's merge isn't merge-ort), and
-  anything that depends on git config semantics (`--fork-point`, `status`). So a write that
-  can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge, rebase,
-  cherry-pick, checkout, reset, worktree commands) is a git process, and so are config writes.
+- **pygit2 where it can; git where libgit2 would answer differently.** Use pygit2 (libgit2)
+  wherever possible: it answers in-process, with no git process. Where its behavior differs
+  from git's, detect whether the case at hand uses the difference (e.g. a repository with
+  replace refs, reftable or SHA-256, a partial clone), and send it to pygit2 if not and to
+  one git process if so. Where a difference is insignificant, or has a workaround, consider
+  pygit2 anyway: a workaround costs at most one git process, ideally none. Whether libgit2
+  behaves as git does is decided from their documentation, and their code where that's not
+  enough, not by testing libgit2 ourselves; each difference the library works around, and
+  how it's detected, is documented in the code, and the detection tested. Reads always go to
+  libgit2, so their cost is predictable; each read's docstring says what it costs (in-process,
+  and when it takes a git process). A client's backend chooses: git alone, libgit2 alone
+  (strict: it raises where a case needs a workaround or git), or libgit2 with workarounds and
+  fallbacks applied automatically (the default). That's being built (step 1 of
+  `docs/in_progress.md`): until then native reads are opt-in (`native=True`).
+  `repository_state` is libgit2's own answer by the maintainer's choice, beside
+  `operations_in_progress`, git's. Some differences can't be detected without
+  reimplementing git, so those stay git processes: the network (push, fetch), hooks (libgit2
+  runs none, hooks are never skipped, and finding out in Python whether one is installed
+  would itself reimplement git), signing, filters, merge strategy (libgit2's merge isn't
+  merge-ort), and what depends on git config semantics (`--fork-point`, `status`). So a
+  write that can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge,
+  rebase, cherry-pick, checkout, reset, worktree commands) is a git process, and so are
+  config writes; but where hooks are the only difference and the caller skips them
+  (`no_verify=True`), it's pygit2.
 - **A git client only: never reimplement git.** The library starts git (or asks libgit2
   where it's equivalent, above) and parses the answer. It never decides in Python what git
   decides: no walking objects, refs or worktrees, no reading or editing files in a git
@@ -127,7 +139,27 @@ the shape of the code or a rule here changes.
   return parsed results, from plumbing or documented machine-readable formats, covering the
   fields consumers need and extended as they need more. The raw runners (`Git.run`,
   `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`) become private once
-  every operation is typed.
+  every operation is typed. Plumbing a caller needs (the tests included: they use no raw
+  runner) becomes public API, typed like the rest.
+- **The public API is as small as it can be: one function per git command or subcommand,
+  named after it** (`tag`, `mv`, `remote_add`, `stash_push`, `worktree_lock`), git's options
+  as its arguments and keyword switches rather than more functions. A mode of one command
+  is an option of its function too, even where it returns something different (typed with
+  overloads: `git branch -d` reports what it deleted). A function that isn't one git command
+  (a composite or shortcut) needs a strong justification, such as an extremely common use
+  (`snapshot_tree`). Before adding a function, ask which git command it is, and name it so.
+- **A command's function takes every option the library supports for it** (`rebase`,
+  `diff_tree`, ...).
+- **No helpers that only call a more general function.** The exception is going on with a
+  stopped operation: `continue_`, `abort` and `skip` call `sequence`, which calls the
+  operation's own function (`rebase(action="continue")`). Such a function never builds the
+  command line itself.
+- **No raw environment in the API.** An environment variable git reads is an implementation
+  detail: each one a caller needs is an optional argument, named for what it does rather
+  than for the variable, of the function it affects (`index_file=` for `GIT_INDEX_FILE`), or
+  of `Git` and `ReadOnlyGit` for one that applies to every command a client runs. The one
+  exception is `hook_run(env=)`: a hook is the user's own program and may rely on any
+  variable, which the library can't model.
 - **Every typed function that git can batch batches.** Its signature always accepts one or
   more of the thing that can be batched (a sequence parameter; results keyed by or ordered
   like the input), never one function for the single case and another for the batch case.
@@ -177,7 +209,13 @@ the shape of the code or a rule here changes.
   records work separately so the lifetime of a persistent process can include idle time.
 - **Real git, not mocks, in this library's tests:** what it promises is how git behaves.
   `FakeGit` is for projects using it, to unit-test the commands they run, once this library
-  has shown how git answers them.
+  has shown how git answers them. Tests set up repositories and check results with the
+  typed public API. Where git's own answer is what a typed function is checked against (an
+  oracle: `rev-parse --show-prefix` against `prefix`), the test runs the real git with
+  `subprocess` through `tests/oracle.py`, not through the library, which would check the
+  function against itself, and not a mock, which only pins the command line and can't catch
+  a difference between git versions or systems. Tests of the runners themselves (timeouts,
+  encodings, process groups) go through `start_process` and `read_process`.
 - **Errors are the library's own**, never subprocess's: which `GitError` a failure raises is
   read from git's message (in English: commands whose output is read run with
   `GIT_TEXTDOMAINDIR` naming no directory, which leaves the user's locale to what git runs),

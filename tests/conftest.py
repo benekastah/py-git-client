@@ -14,7 +14,7 @@ from git_client import (
     ReadOnlyGit,
     add,
     commit,
-    config_values,
+    config_get,
     decode,
     find_git,
     init,
@@ -170,9 +170,9 @@ def rev(git: ReadOnlyGit, name: str) -> str:
 
 
 def config_value(git: ReadOnlyGit, key: str) -> str:
-    """`key`'s value (its last, as git reads one), from `config_values`: fails the test if it
+    """`key`'s value (its last, as git reads one), from `config_get`: fails the test if it
     isn't set."""
-    value = config_values(git, key)[key]
+    value = config_get(git, key)[key]
     assert value is not None, f"{key} isn't set"
     return value
 

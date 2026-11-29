@@ -50,7 +50,7 @@ from git_client.errors import (
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
 
-# What patch_ids gives each `log -p` and `diff-tree -p`, against the user's config, which would
+# What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
 # drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
 # textconv, diff.submodule, diff.renames, diff.interHunkContext, diff.algorithm), and so that
 # diff-tree, which reads none of that config, gives what `log -p` gives by default. Each spec's
@@ -90,19 +90,19 @@ _LOG_SETTINGS = (
 # it); above it, git failed.
 _MOST_CONFLICTS = 127
 
-# The patch that patch_ids puts after each command's output, to mark where it ends.
+# The patch that patch_id puts after each command's output, to mark where it ends.
 _END_MARKER_DIFF = "diff --git a/end b/end\n--- a/end\n+++ b/end\n@@ -0,0 +1 @@\n+end\n"
 
 
 @record_read("git")
-def config(git: ReadOnlyGit) -> dict[str, list[str | None]]:
+def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     """Every config entry git sees for the repository (system, global, local, worktree and
     included files), from one `git config --list -z`, with each key's values in the order git
     reads them. A key with no value at all (`[core]` then `bare`, which git reads as true) has
     None, unlike one set to nothing (`bare =`, which git reads as false), which has "".
 
     The keys are exactly what git prints: section and name in lower case, the subsection as
-    written. So a lookup uses that form: `config(git).get("init.defaultbranch")`, not
+    written. So a lookup uses that form: `config_list(git).get("init.defaultbranch")`, not
     `"init.defaultBranch"`, which finds nothing, with no error; `branch.Topic.pushremote`
     keeps `Topic`. For a key a user typed, a tool runs `git config --get <key>` (one process),
     so git reads it and says what's wrong with it."""
@@ -118,7 +118,7 @@ def config(git: ReadOnlyGit) -> dict[str, list[str | None]]:
 type ConfigType = Literal[
     "bool", "int", "bool-or-int", "bool-or-str", "path", "expiry-date", "color"
 ]
-"""How `config_values` has git read values: as `git config --type` names its types."""
+"""How `config_get` has git read values: as `git config --type` names its types."""
 
 type ConfigValue = str | bool | int | Path
 
@@ -127,37 +127,31 @@ _ERE_SPECIAL = re.compile(r"[.\[\\()*+?{|^$]")
 
 
 @overload
-def config_values(git: ReadOnlyGit, *keys: str, type: None = None) -> dict[str, str | None]: ...
+def config_get(git: ReadOnlyGit, *keys: str, type: None = None) -> dict[str, str | None]: ...
 @overload
-def config_values(
-    git: ReadOnlyGit, *keys: str, type: Literal["bool"]
-) -> dict[str, bool | None]: ...
+def config_get(git: ReadOnlyGit, *keys: str, type: Literal["bool"]) -> dict[str, bool | None]: ...
 @overload
-def config_values(
+def config_get(
     git: ReadOnlyGit, *keys: str, type: Literal["int", "expiry-date"]
 ) -> dict[str, int | None]: ...
 @overload
-def config_values(
+def config_get(
     git: ReadOnlyGit, *keys: str, type: Literal["bool-or-int"]
 ) -> dict[str, bool | int | None]: ...
 @overload
-def config_values(
+def config_get(
     git: ReadOnlyGit, *keys: str, type: Literal["bool-or-str"]
 ) -> dict[str, bool | str | None]: ...
 @overload
-def config_values(
-    git: ReadOnlyGit, *keys: str, type: Literal["color"]
-) -> dict[str, str | None]: ...
+def config_get(git: ReadOnlyGit, *keys: str, type: Literal["color"]) -> dict[str, str | None]: ...
 @overload
-def config_values(
-    git: ReadOnlyGit, *keys: str, type: Literal["path"]
-) -> dict[str, Path | None]: ...
+def config_get(git: ReadOnlyGit, *keys: str, type: Literal["path"]) -> dict[str, Path | None]: ...
 @overload
-def config_values(
+def config_get(
     git: ReadOnlyGit, *keys: str, type: ConfigType | None
 ) -> Mapping[str, ConfigValue | None]: ...
 @record_read("git")
-def config_values(
+def config_get(
     git: ReadOnlyGit, *keys: str, type: ConfigType | None = None
 ) -> dict[str, ConfigValue | None]:
     """Each key's value, as `git config --get` gives it (the last one, from every config file
@@ -171,7 +165,7 @@ def config_values(
     git reads one type per process, so values of several types take a call (a process) each.
     A value git can't read as `type` raises GitError, for every key of the call.
 
-    The keys are as `config` gives them: section and name in lower case, the subsection as
+    The keys are as `config_list` gives them: section and name in lower case, the subsection as
     written. "commit.gpgSign" finds nothing, with no error, and neither does a key that isn't
     one (e.g. "nosection")."""
     if not keys:
@@ -211,9 +205,9 @@ def _typed(value: str, type: ConfigType | None) -> ConfigValue:
 
 
 @record_read("git")
-def color_enabled(git: ReadOnlyGit, key: str, *, stdout_is_tty: bool) -> bool:
+def config_get_colorbool(git: ReadOnlyGit, key: str, *, stdout_is_tty: bool) -> bool:
     """Whether to color output as git decides for a color setting (e.g. "color.stack", as
-    `config` gives keys), from `git config --get-colorbool`: by its value, or color.ui's
+    `config_list` gives keys), from `git config --get-colorbool`: by its value, or color.ui's
     where it isn't set; for "auto" (the default), only where `stdout_is_tty` (or the
     environment's GIT_PAGER_IN_USE says git's pager is running) and its TERM is set and isn't
     "dumb". Raises GitError for a value git can't read."""
@@ -234,7 +228,7 @@ class Track:
     gone: bool = False
 
 
-# A key `refs` sorts by, as `git for-each-ref --sort` takes it: "-" sorts it in reverse.
+# A key `for_each_ref` sorts by, as `git for-each-ref --sort` takes it: "-" sorts it in reverse.
 type SortKey = Literal[
     "refname",
     "-refname",
@@ -249,11 +243,11 @@ type SortKey = Literal[
 
 @dataclass(frozen=True)
 class Ref:
-    """A ref, from `refs`: its full name, the object it points to, the full name of its
+    """A ref, from `for_each_ref`: its full name, the object it points to, the full name of its
     upstream (or ""), the full name of the ref it's a symbolic ref to (or ""), and whether
     HEAD is on it.
 
-    The rest are None unless `refs` was asked for them. With `remotes`: the remote its
+    The rest are None unless `for_each_ref` was asked for them. With `remotes`: the remote its
     upstream is on ("." for a local branch, "" with no upstream) and the upstream's name
     there; the full name of the remote-tracking ref git would push it to (`%(push)`, ""
     where git would push it nowhere it tracks); and its configured push remote
@@ -293,7 +287,7 @@ _NO_BASE = re.compile(r"^fatal: failed to find '.*'$", re.MULTILINE)
 
 
 @record_read("git")
-def refs(
+def for_each_ref(
     git: ReadOnlyGit,
     *patterns: str,
     contains: str | None = None,
@@ -769,7 +763,7 @@ def _check_context(context: int) -> None:
 
 
 def _diff_settings(reverse: bool, context: int) -> tuple[str, ...]:
-    """What each patch_ids command gets for a spec's `reverse` and `context`. With -R, git
+    """What each patch_id command gets for a spec's `reverse` and `context`. With -R, git
     swaps the prefixes too: given swapped, a reversed patch names its files as a revert's
     does, so the two have the same id."""
     prefixes = ("b/", "a/") if reverse else ("a/", "b/")
@@ -783,7 +777,7 @@ def _diff_settings(reverse: bool, context: int) -> tuple[str, ...]:
 
 
 @record_read("git")
-def patch_ids(
+def patch_id(
     git: ReadOnlyGit,
     specs: Sequence[CommitPatches | DiffPatch],
     *,
@@ -797,7 +791,7 @@ def patch_ids(
     repository and in every submodule (each as the commit it moves from and to), none through a
     textconv, with git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and
     none more between hunks) and the myers algorithm: the ids `git log -p | git patch-id
-    --stable` gives with git's default config. A walk is as `commits` walks the Revisions,
+    --stable` gives with git's default config. A walk is as `rev_list` walks the Revisions,
     checking no signatures. The attributes git reads still apply (the worktree's
     `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes` and
     `core.attributesFile`): a file marked `binary` or `-diff` there, or with a
@@ -846,7 +840,7 @@ def patch_ids(
 def _diff_patches(
     git: ReadOnlyGit, specs: list[DiffPatch], length: int, timeout: Timeout
 ) -> list[bytes]:
-    """Each spec's patches, as patch_ids reads them: after a line naming the commit (a pair's
+    """Each spec's patches, as patch_id reads them: after a line naming the commit (a pair's
     all zeros), what diff-tree printed for it."""
     lines = diff_tree_lines(git, [spec.diff for spec in specs]) if specs else []
     groups: dict[tuple[bool, int], list[int]] = {}
@@ -957,7 +951,7 @@ def merge_file(
 
 @dataclass(frozen=True)
 class RefUpdate:
-    """A change to a ref, for `update_refs`: point `ref` at `new`, or delete it if `new` is
+    """A change to a ref, for `update_ref`: point `ref` at `new`, or delete it if `new` is
     None; and if `old` is given, only if the ref points there now (all zeros: only if it
     doesn't exist yet)."""
 
@@ -966,7 +960,7 @@ class RefUpdate:
     old: str | None = None
 
 
-def update_refs(git: Git, updates: Iterable[RefUpdate], message: str | None = None) -> None:
+def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = None) -> None:
     """Make every update in one transaction (`git update-ref --stdin`): all of them, or, if
     any can't be made (e.g. a ref isn't at its `old`), none. `message` goes in the reflogs.
     Raises GitError if they weren't made."""

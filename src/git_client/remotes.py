@@ -234,7 +234,7 @@ def _object(object_id: str) -> str | None:
 
 @dataclass(frozen=True)
 class RemoteRefs:
-    """What `remote_refs` found, as `git ls-remote` lists it: `refs`, each ref's object id, by
+    """What `ls_remote` found, as `git ls-remote` lists it: `refs`, each ref's object id, by
     its full name (`HEAD` too, and an annotated tag's object as `refs/tags/<tag>^{}` beside
     the tag's own); `symrefs`, each symbolic ref's target, by name (asked for only)."""
 
@@ -242,7 +242,7 @@ class RemoteRefs:
     symrefs: dict[str, str] = field(default_factory=dict[str, str])
 
 
-def remote_refs(
+def ls_remote(
     git: ReadOnlyGit,
     remote: str,
     patterns: Iterable[str] = (),
@@ -284,7 +284,7 @@ class RemoteUrls:
     """The URLs git fetches a remote from (`fetch`) and pushes it to (`push`: its pushurls,
     else its URLs), each as git rewrites it (url.<base>.insteadOf, and for a push URL that
     isn't a pushurl, url.<base>.pushInsteadOf first), in the order its config gives them;
-    () for those `remotes` wasn't asked for (git gives at least one for a remote: with no URL,
+    () for those `remote` wasn't asked for (git gives at least one for a remote: with no URL,
     its name)."""
 
     fetch: tuple[str, ...]
@@ -296,7 +296,7 @@ _NO_SUCH_REMOTE = re.compile(r"^error: No such remote '", re.MULTILINE)
 
 
 @record_read("git")
-def remotes(
+def remote(
     git: ReadOnlyGit,
     names: Sequence[str] | None = None,
     *,
@@ -316,7 +316,7 @@ def remotes(
 
     Raises GitError if git fails, e.g. for a remote named that the repository's own config
     doesn't name: get-url ignores one set only in the global or system config, by `-c` or by
-    the environment (which `fetch` and `remote_refs` take), so with `names` None and URLs to
+    the environment (which `fetch` and `ls_remote` take), so with `names` None and URLs to
     ask, such a remote, which `git remote` lists, is left out. Raises TypeError for a str as
     `names`, and ValueError for names with neither kind of URL to ask. A `FakeGit` test
     responds to `["remote"]` (for the names) and `["remote", "get-url"]`."""

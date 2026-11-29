@@ -18,13 +18,13 @@ from git_client import (
     encode,
     hash_blobs,
     hash_object,
+    mktree,
     pack_refs,
     replace,
     replace_delete,
     resolve,
     tag,
-    update_refs,
-    write_trees,
+    update_ref,
 )
 from git_client.testing import GitCall
 
@@ -160,7 +160,7 @@ def test_native_read_respects_alternate_global_config(
 
 def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
     commit, tree = rev(repo, "HEAD"), rev(repo, "HEAD^{tree}")
-    [empty] = write_trees(repo, [[]])
+    [empty] = mktree(repo, [[]])
     replace(repo, tree, empty)
     pack_refs(repo, all=True)
     git_calls.clear()
@@ -172,7 +172,7 @@ def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list
 def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
     original = hash_blobs(repo, [encode("original")])[0]
     replacement = hash_blobs(repo, [encode("replacement")])[0]
-    update_refs(repo, [RefUpdate(f"refs/replace/{original.upper()}", replacement)])
+    update_ref(repo, [RefUpdate(f"refs/replace/{original.upper()}", replacement)])
     pack_refs(repo, all=True)
     with CatFile(repo.read_only(native=True)) as objects:
         assert objects.read(original) == ("blob", b"replacement")
