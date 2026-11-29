@@ -396,7 +396,9 @@ def format_patch(
     does, from the root (`--root`), not since that commit as `git format-patch <commit>`
     alone would. Merges are left out, as git leaves them. The user's `format.*` config is
     left out too (`FORMAT_PATCH_DEFAULTS`, `FORMAT_PATCH_OPTIONS`): no cover letter,
-    signature, extra headers or base, whatever it says. Raises GitError if git fails."""
+    signature, extra headers or base, whatever it says. The patches themselves follow the
+    user's diff config (`diff.context`, `diff.srcPrefix`, `core.abbrev`, ...), as `git
+    format-patch` does: they still apply with `am`. Raises GitError if git fails."""
     walk, input, env = walk_arguments(revisions)
     args = (*FORMAT_PATCH_DEFAULTS, "format-patch", *FORMAT_PATCH_OPTIONS, "--stdout", "--root")
     args = (*args, *walk)
