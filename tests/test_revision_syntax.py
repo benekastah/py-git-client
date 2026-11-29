@@ -5,6 +5,7 @@ operators."""
 from collections.abc import Callable
 
 import pytest
+from oracle import git_result
 from test_revisions import make_revisions
 
 from git_client import (
@@ -213,6 +214,16 @@ def test_parse_revisions_refuses_what_it_doesnt_read(text: str) -> None:
 def test_parse_revisions_refuses_a_path(text: str) -> None:
     with pytest.raises(ValueError, match="names no commit"):
         parse_revisions(text)
+
+
+def test_parse_revisions_refuses_an_exclude_of_ats_parents_as_git_does(revs: Git) -> None:
+    # git reads "@^@" as HEAD's parents, but refuses "^@^@": give "^HEAD^@".
+    assert git_result(revs.directory, "rev-list", "HEAD", "^@^@", "--").returncode != 0
+    with pytest.raises(ValueError, match="HEAD"):
+        parse_revisions(["HEAD", "^@^@"])
+    assert parse_revisions(["@^@", "^HEAD^@"]) == Revisions(
+        [AllParents("HEAD")], [AllParents("HEAD")]
+    )
 
 
 @pytest.mark.parametrize("text", ["..", "..."])

@@ -91,7 +91,8 @@ def parse_revisions(texts: str | Sequence[str]) -> Revisions:
     one of a walk's forms, as `git rev-list` takes them on its command line: `<a>..<b>` (b,
     excluding a), `<a>...<b>` (a `SymmetricDifference`), either side left out for HEAD,
     `^<rev>` (an exclude), `<rev>^@` (`AllParents`; `^<rev>^@` excludes them). Raises
-    ValueError naming the form for `<rev>^!` and `<rev>^-`, which aren't supported, for a
+    ValueError naming the form for `<rev>^!` and `<rev>^-`, which aren't supported, for
+    `^@^@`, which git refuses (`^HEAD^@` excludes HEAD's parents), for a
     path (`<rev>:<path>`, `:<path>`: a blob or tree, no commit, even one holding `..`, which
     git's walk would read as a range: `HEAD:x..main` is a path here), for `..` or `...` alone, and as `parse_revision` does; and as `Revisions` does (e.g. for
     no include). For its other options, give `Revisions(walk.include, walk.exclude, ...)`."""
@@ -104,6 +105,9 @@ def parse_revisions(texts: str | Sequence[str]) -> Revisions:
         if head.endswith("^!") or re.search(r"\^-[0-9]*$", head):
             raise ValueError(f"{text!r}: ^! and ^- aren't supported: give their ranges")
         if text.startswith("^"):
+            if text == "^@^@":
+                # git reads "@^@" as HEAD's parents, but refuses to exclude them so.
+                raise ValueError(f"{text!r}: git refuses it: give ^HEAD^@")
             exclude.append(_walk_item(text[1:]))
             continue
         if text in ("..", "..."):
