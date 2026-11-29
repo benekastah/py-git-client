@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable
@@ -11,25 +12,26 @@ from oracle import git_output
 from git_client import (
     Changed,
     ConflictError,
+    CreateBranch,
+    DeleteBranches,
     Git,
     GitError,
     Ignored,
     ReadOnlyGit,
     Renamed,
+    SetUpstream,
     StatusBranch,
     SubmoduleState,
     UnknownRevisionError,
     Unmerged,
     Untracked,
     add,
+    branch,
     clone,
     commit,
-    create_branch,
-    delete_branches,
     init,
     merge,
     mv,
-    set_upstream,
     status,
     switch,
     worktree_add,
@@ -147,7 +149,7 @@ def test_status_reports_a_submodules_state(repo_from: RepoFrom) -> None:
 
 def test_status_reports_a_conflict(repo: Git) -> None:
     top = Path(repo.directory)
-    switch(repo, "other", quiet=True, create=True)
+    switch(repo, create="other", quiet=True)
     (top / "a").write_bytes(b"other\n")
     commit(repo, "other", quiet=True, all=True)
     switch(repo, "main", quiet=True)
@@ -160,14 +162,14 @@ def test_status_reports_a_conflict(repo: Git) -> None:
 
 
 def test_status_reports_the_branch_its_upstream_and_counts(repo: Git) -> None:
-    create_branch(repo, "base")
+    branch(repo, create="base")
     commit(repo, "ahead", quiet=True, allow_empty=True)
-    set_upstream(repo, "main", "base")
+    branch(repo, set_upstream=SetUpstream("main", "base"))
     head = rev(repo, "HEAD")
 
     assert status(repo, branch=True).branch == StatusBranch(head, "main", "base", (1, 0))
 
-    delete_branches(repo, ["base"], force=True)
+    branch(repo, delete=DeleteBranches(["base"], force=True))
 
     assert status(repo, branch=True).branch == StatusBranch(head, "main", "base", None)
 
@@ -175,7 +177,7 @@ def test_status_reports_the_branch_its_upstream_and_counts(repo: Git) -> None:
 
     assert status(repo, branch=True).branch == StatusBranch(head, None, None, None)
 
-    switch(repo, "new", orphan=True, quiet=True)
+    switch(repo, orphan="new", quiet=True)
 
     assert status(repo, branch=True).branch == StatusBranch(None, "new", None, None)
 
@@ -206,7 +208,7 @@ def same(path: str | Path) -> Path:
 
 def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
     head = rev(repo, "HEAD")
-    create_branch(repo, "topic")
+    branch(repo, create="topic")
     worktree_add(repo, str(tmp_path / "linked"), "topic")
     worktree_add(repo, str(tmp_path / "detached"), "HEAD", detach=True)
     worktree_lock(repo, tmp_path / "detached", reason="on a\nstick")
@@ -305,7 +307,7 @@ def test_status_skips_a_header_it_doesnt_know() -> None:
 def test_add_worktree_checks_out_a_commit_or_a_branch(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    create_branch(repo, "topic")
+    branch(repo, create="topic")
     head = rev(repo, "HEAD")
 
     worktree_add(repo, tmp_path / "detached", "topic", detach=True)
@@ -378,3 +380,39 @@ def test_add_worktree_raises_when_post_checkout_fails_but_leaves_the_worktree(
 
     assert raised.value.returncode == 7
     assert [same(w.path) for w in worktree_list(repo)[1:]] == [same(tmp_path / "linked")]
+
+
+def test_worktree_add_creates_a_branch(repo: Git, tmp_path: Path) -> None:
+    worktree_add(repo, tmp_path / "one", create="one")
+    worktree_add(repo, tmp_path / "two", create=CreateBranch("two", "HEAD", track=False))
+    branch(repo, create="free")
+    worktree_add(repo, tmp_path / "free", create=CreateBranch("free", force=True))
+
+    assert {w.branch for w in worktree_list(repo)[1:]} == {
+        "refs/heads/one",
+        "refs/heads/two",
+        "refs/heads/free",
+    }
+
+
+@pytest.mark.parametrize(
+    ("commit", "create", "detach", "message"),
+    [
+        ("HEAD", "x", False, "no commit"),
+        (None, "x", True, "no detach"),
+        (None, CreateBranch("x", track="inherit"), False, "track='inherit'"),
+        (None, None, False, "a commit to check out"),
+    ],
+)
+def test_worktree_add_refuses_create_with_a_commit_detach_or_inherit_and_neither(
+    repo: Git,
+    tmp_path: Path,
+    commit: str | None,
+    create: str | CreateBranch | None,
+    detach: bool,
+    message: str,
+    git_calls: list[GitCall],
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        worktree_add(repo, tmp_path / "w", commit, create=create, detach=detach)
+    assert git_calls == []

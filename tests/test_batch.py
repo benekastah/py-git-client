@@ -14,6 +14,7 @@ from git_client import (
     CommitPatches,
     ConfigAdd,
     ConfigSet,
+    CreateBranch,
     DiffPatch,
     Git,
     GitCache,
@@ -25,14 +26,15 @@ from git_client import (
     Ref,
     RefUpdate,
     Revisions,
+    SetUpstream,
     Track,
     UnknownRevisionError,
     add,
+    branch,
     cherry_pick,
     clone,
     commit,
     config_list,
-    create_branch,
     decode,
     fetch,
     for_each_ref,
@@ -55,7 +57,6 @@ from git_client import (
     resolve,
     rev_list,
     revert,
-    set_upstream,
     switch,
     symbolic_ref,
     tag,
@@ -133,8 +134,8 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
     clone(repo, repo.directory, str(origin), bare=True)
     remote_add(repo, "origin", str(origin))
     fetch(repo, ["origin"])
-    set_upstream(repo, "main", "origin/main")
-    create_branch(repo, "topic")
+    branch(repo, set_upstream=SetUpstream("main", "origin/main"))
+    branch(repo, create="topic")
     remote_set_head(repo, "origin", "main")
 
     found = for_each_ref(repo, "refs/heads/", "refs/remotes/")
@@ -152,14 +153,14 @@ def test_refs_names_a_branch_fully_even_when_a_tag_has_its_name(repo: Git) -> No
     # %(refname:short) would give the branch as "heads/v1", which names no branch.
     tag(repo, "v1")
     commit(repo, "second", quiet=True, allow_empty=True)
-    create_branch(repo, "v1")
-    set_upstream(repo, "v1", "main")
+    branch(repo, create="v1")
+    branch(repo, set_upstream=SetUpstream("v1", "main"))
 
-    branch = for_each_ref(repo, "refs/heads/")["refs/heads/v1"]
+    ref = for_each_ref(repo, "refs/heads/")["refs/heads/v1"]
 
-    assert branch.object == rev(repo, "refs/heads/v1")
-    assert branch.object != rev(repo, "refs/tags/v1")
-    assert branch.upstream == "refs/heads/main"
+    assert ref.object == rev(repo, "refs/heads/v1")
+    assert ref.object != rev(repo, "refs/tags/v1")
+    assert ref.upstream == "refs/heads/main"
 
 
 def test_refs_keeps_bytes_that_arent_utf8_for_printable_to_replace(repo: Git) -> None:
@@ -177,13 +178,13 @@ def test_refs_keeps_bytes_that_arent_utf8_for_printable_to_replace(repo: Git) ->
 
 def test_refs_splits_its_listing_only_where_git_does(repo: Git) -> None:
     # Python's splitlines would split this name too.
-    create_branch(repo, "a\u2028b")
+    branch(repo, create="a\u2028b")
 
     assert set(for_each_ref(repo, "refs/heads/")) == {"refs/heads/main", "refs/heads/a\u2028b"}
 
 
 def test_refs_takes_a_pattern_that_looks_like_an_option_as_a_pattern(repo: Git) -> None:
-    create_branch(repo, "topic")
+    branch(repo, create="topic")
 
     assert for_each_ref(repo, "--points-at=topic") == {}
 
@@ -198,18 +199,18 @@ def _branches_that_track(git: Git) -> None:
         env = {"GIT_COMMITTER_DATE": f"2020-01-0{day}T00:00:00+00:00"}
         commit(git, message, quiet=True, allow_empty=True, env=env)
 
-    create_branch(git, "behind")
-    create_branch(git, "topic")
+    branch(git, create="behind")
+    branch(git, create="topic")
     dated_commit("second", 2)
-    create_branch(git, "synced")
-    create_branch(git, "gone")
-    switch(git, "ahead", quiet=True, create=True)
+    branch(git, create="synced")
+    branch(git, create="gone")
+    switch(git, create="ahead", quiet=True)
     dated_commit("ahead", 4)
     switch(git, "topic", quiet=True)
     dated_commit("topic", 3)
     switch(git, "main", quiet=True)
-    for branch in ("synced", "ahead", "behind", "topic"):
-        set_upstream(git, branch, "main")
+    for name in ("synced", "ahead", "behind", "topic"):
+        branch(git, set_upstream=SetUpstream(name, "main"))
     remote_add(git, "origin", "https://example.invalid/repo.git")
     git.write_configs(
         ConfigSet("branch.gone.remote", "origin"),
@@ -261,8 +262,8 @@ def test_refs_reads_where_each_branch_fetches_from_and_pushes_to(tracking: Git) 
 def test_refs_reads_each_refs_and_upstreams_short_name_as_git_shortens_it(
     tracking: Git,
 ) -> None:
-    create_branch(tracking, "v1", "topic", track=True)  # named like a tag
-    set_upstream(tracking, "main", "refs/heads/v1")
+    branch(tracking, create=CreateBranch("v1", "topic", track=True))  # named like a tag
+    branch(tracking, set_upstream=SetUpstream("main", "refs/heads/v1"))
 
     found = for_each_ref(tracking, short_names=True)
 
@@ -358,7 +359,7 @@ def command_name(call: list[str]) -> str:
 def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     repo: Git, git_calls: list[list[str]]
 ) -> None:
-    switch(repo, "topic", quiet=True, create=True)
+    switch(repo, create="topic", quiet=True)
     for name in ("b", "c"):
         (Path(repo.directory) / name).write_bytes(f"{name}\n".encode())
         add(repo, [name])
@@ -508,7 +509,7 @@ def topic_changing(repo_from: RepoFrom, path: str, after: bytes = b"after\n") ->
         file.write_bytes(b"before\n")
         add(repo, [path])
         commit(repo, f"add {path}", quiet=True)
-        switch(repo, "topic", quiet=True, create=True)
+        switch(repo, create="topic", quiet=True)
         file.write_bytes(after)
         commit(repo, f"change {path}", quiet=True, all=True)
 
@@ -534,7 +535,7 @@ def test_patch_ids_sees_a_submodule_the_config_ignores(repo: Git) -> None:
     add(repo, [".gitmodules"])
     update_index(repo, [IndexEntry("160000", f"{'1' * 40}", "mod")])
     commit(repo, "add mod", quiet=True)
-    switch(repo, "topic", quiet=True, create=True)
+    switch(repo, create="topic", quiet=True)
     update_index(repo, [IndexEntry("160000", f"{'2' * 40}", "mod")])
     commit(repo, "move mod", quiet=True)
     expected = patch_id(repo, TOPIC)
@@ -601,7 +602,7 @@ def renaming_topic(repo_from: RepoFrom) -> Git:
         (directory / "old").write_bytes(b"b\na\n{\na\n}\n}\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nq\n")
         add(repo, ["old"])
         commit(repo, "add old", quiet=True)
-        switch(repo, "topic", quiet=True, create=True)
+        switch(repo, create="topic", quiet=True)
         mv(repo, ["old"], "new")
         (directory / "new").write_bytes(b"}\nb\na\n{\n}\n}\na\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nQ\n")
         commit(repo, "rename old", quiet=True, all=True)
@@ -680,7 +681,7 @@ def test_patch_ids_gives_a_file_the_same_id_whatever_the_config_says(
 
 def merging(repo: Git) -> None:
     """Changes for repo_from: on main, a commit, then a merge of topic, which adds a file."""
-    switch(repo, "topic", quiet=True, create=True)
+    switch(repo, create="topic", quiet=True)
     (Path(repo.directory) / "t").write_bytes(b"t\n")
     add(repo, ["t"])
     commit(repo, "t", quiet=True)
@@ -1104,7 +1105,7 @@ def test_nothing_to_do_starts_no_git(repo: Git, git_calls: list[list[str]]) -> N
 
 def test_update_refs_makes_every_change(repo: Git) -> None:
     head = rev(repo, "HEAD")
-    create_branch(repo, "old")
+    branch(repo, create="old")
 
     update_ref(
         repo,
@@ -1213,7 +1214,7 @@ def test_git_paths_and_head_asks_git_each_time_since_head_moves(
 ) -> None:
     git = Git(repo.directory, cache=GitCache())
     assert git_paths_and_head(git, "HEAD")[1].branch == "refs/heads/main"
-    switch(repo, "other", quiet=True, create=True)
+    switch(repo, create="other", quiet=True)
     del git_calls[:]
 
     assert git_paths_and_head(git, "HEAD")[1].branch == "refs/heads/other"
@@ -1232,7 +1233,7 @@ def test_git_paths_and_head_does_not_know_an_unborn_branch(tmp_path: Path) -> No
 
 def test_git_paths_and_head_gives_a_linked_worktrees_own_paths(repo: Git, tmp_path: Path) -> None:
     linked = Git(tmp_path / "linked")
-    create_branch(repo, "feature")
+    branch(repo, create="feature")
     worktree_add(repo, str(tmp_path / "linked"), "feature")
 
     paths, head = git_paths_and_head(linked, "HEAD", "refs")

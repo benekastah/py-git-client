@@ -330,7 +330,7 @@ def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) ->
 
 
 def test_write_tree_of_an_index_with_a_conflict_raises(repo: Git) -> None:
-    switch(repo, "other", create=True, quiet=True)
+    switch(repo, create="other", quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"other\n")
     commit(repo, "other", all=True, quiet=True)
     switch(repo, "main", quiet=True)

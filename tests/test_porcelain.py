@@ -14,6 +14,7 @@ from git_client import (
     CommandOutput,
     ConfigSet,
     ConflictError,
+    CreateBranch,
     EmptyCherryPickError,
     Git,
     GitError,
@@ -28,12 +29,12 @@ from git_client import (
     abort,
     add,
     am,
+    branch,
     cherry_pick,
     commit,
     config_get,
     continue_,
     count,
-    create_branch,
     decode,
     format_patch,
     git_paths,
@@ -63,15 +64,15 @@ def branches(git: Git) -> None:
     """From main (a: "a"): b changes a to "b", c adds c, ahead (on main) adds e; then main
     changes a to "m". So b conflicts with main, c doesn't, and ahead is main's fast-forward."""
     root = Path(git.directory)
-    for branch, path, text in (("b", "a", "b\n"), ("c", "c", "c\n")):
-        switch(git, branch, quiet=True, create=True, start_point="main")
+    for name, path, text in (("b", "a", "b\n"), ("c", "c", "c\n")):
+        switch(git, create=CreateBranch(name, "main"), quiet=True)
         (root / path).write_bytes(text.encode())
         add(git, [path])
-        commit(git, branch, quiet=True)
+        commit(git, name, quiet=True)
     switch(git, "main", quiet=True)
     (root / "a").write_bytes(b"m\n")
     commit(git, "m", quiet=True, all=True)
-    switch(git, "ahead", quiet=True, create=True)
+    switch(git, create="ahead", quiet=True)
     (root / "e").write_bytes(b"e\n")
     add(git, ["e"])
     commit(git, "e", quiet=True)
@@ -124,7 +125,7 @@ def test_switch_detach_checks_out_a_commit(repo: Git) -> None:
 
 
 def test_switch_creates_a_branch_at_a_start_point(repo: Git) -> None:
-    switch(repo, "new", create=True, start_point="c")
+    switch(repo, create=CreateBranch("new", "c"))
 
     assert head(repo) == "refs/heads/new"
     assert rev(repo, "new") == rev(repo, "c")
@@ -139,9 +140,36 @@ def test_switch_track_sets_the_new_branchs_upstream(
 ) -> None:
     repo.write_configs(ConfigSet("branch.autoSetupMerge", setting))
 
-    switch(repo, "new", create=True, start_point="c", track=track)
+    switch(repo, create=CreateBranch("new", "c", track=track))
 
     assert (config_get(repo, "branch.new.merge")["branch.new.merge"] or "") == upstream
+
+
+def test_switch_creates_a_branch_at_head(repo: Git) -> None:
+    switch(repo, create="new")
+
+    assert head(repo) == "refs/heads/new"
+    assert rev(repo, "new") == rev(repo, "main")
+
+
+def test_switch_force_create_moves_an_existing_branch(repo: Git) -> None:
+    with pytest.raises(GitError, match="already exists"):
+        switch(repo, create=CreateBranch("b", "c"))
+
+    switch(repo, create=CreateBranch("b", "c", force=True))
+
+    assert head(repo) == "refs/heads/b"
+    assert rev(repo, "b") == rev(repo, "c")
+
+
+def test_switch_create_inherits_the_start_points_upstream(repo: Git) -> None:
+    repo.write_configs(
+        ConfigSet("branch.c.remote", "."), ConfigSet("branch.c.merge", "refs/heads/b")
+    )
+
+    switch(repo, create=CreateBranch("new", "c", track="inherit"))
+
+    assert config_get(repo, "branch.new.merge")["branch.new.merge"] == "refs/heads/b"
 
 
 def test_switch_reads_a_name_like_an_option_as_a_name(repo: Git) -> None:
@@ -180,7 +208,7 @@ def test_switch_runs_the_post_checkout_hook(repo: Git) -> None:
 
 
 def test_switch_from_an_unborn_branch(repo: Git) -> None:
-    switch(repo, "unborn", orphan=True, quiet=True)
+    switch(repo, orphan="unborn", quiet=True)
 
     switch(repo, "c")
 
@@ -241,7 +269,7 @@ def test_reset_merge_keeps_an_unstaged_change(repo: Git) -> None:
 
 
 def test_reset_reads_a_commit_that_is_also_a_path_as_a_commit(repo: Git) -> None:
-    create_branch(repo, "a", "main~1")
+    branch(repo, create=CreateBranch("a", "main~1"))
 
     reset(repo, "a", mode="hard")
 
@@ -719,7 +747,7 @@ def test_commit_message_like_an_option_is_the_message(repo: Git) -> None:
 
 
 def test_commit_on_an_unborn_branch(repo: Git) -> None:
-    switch(repo, "unborn", orphan=True, quiet=True)
+    switch(repo, orphan="unborn", quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"root\n")
     add(repo, ["a"])
 
@@ -766,7 +794,7 @@ def test_inherited_conflict_raises_conflict_error(repo: Git) -> None:
 
 
 def test_inherited_skip_that_stops_at_the_next_conflict_raises_conflict_error(repo: Git) -> None:
-    switch(repo, "b2", quiet=True, create=True, start_point="b")
+    switch(repo, create=CreateBranch("b2", "b"), quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"b2\n")
     commit(repo, "b2", quiet=True, all=True)
     switch(repo, "main", quiet=True)
@@ -834,11 +862,11 @@ def test_fake_git_answers_an_inherited_stop_with_the_unmerged_paths() -> None:
 def chain(git: Git) -> None:
     """branches(), then x on main and y on x, each adding a file of its name."""
     branches(git)
-    for branch in ("x", "y"):
-        switch(git, branch, quiet=True, create=True)
-        (Path(git.directory) / branch).write_bytes(f"{branch}\n".encode())
-        add(git, [branch])
-        commit(git, branch, quiet=True)
+    for name in ("x", "y"):
+        switch(git, create=name, quiet=True)
+        (Path(git.directory) / name).write_bytes(f"{name}\n".encode())
+        add(git, [name])
+        commit(git, name, quiet=True)
     switch(git, "main", quiet=True)
 
 
@@ -1074,7 +1102,7 @@ def picking_several(git: Git) -> None:
 
 
 def reverting(git: Git, *commits: str) -> None:
-    switch(git, "b2", create=True, start_point="b")
+    switch(git, create=CreateBranch("b2", "b"))
     (Path(git.directory) / "a").write_bytes(b"b2\n")
     commit(git, "b2", quiet=True, all=True)
     with pytest.raises(ConflictError):

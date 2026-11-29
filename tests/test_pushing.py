@@ -13,10 +13,10 @@ from git_client import (
     PushStatus,
     PushUpdate,
     RefUpdate,
+    branch,
     clone,
     commit,
     commit_tree,
-    create_branch,
     fetch,
     for_each_ref,
     init,
@@ -81,7 +81,7 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
 
 def test_push_reports_noop_and_deletion(repo: Git, tmp_path: Path) -> None:
     destination = tmp_path / "remote"
-    create_branch(repo, "obsolete")
+    branch(repo, create="obsolete")
     clone(repo, ".", str(destination), bare=True)
 
     result = push(
@@ -185,7 +185,7 @@ def test_push_reports_full_ids_for_a_forced_update(
     repo = Git(local)
     commit(repo, "old", allow_empty=True, quiet=True)
     destination = tmp_path / "remote"
-    create_branch(repo, "work")
+    branch(repo, create="work")
     clone(repo, ".", str(destination), bare=True)
     remote_add(repo, "origin", str(destination))
     commit(repo, "advance", allow_empty=True, quiet=True)
@@ -258,7 +258,7 @@ def test_destination_with_an_unrecognized_row_is_left_out(row: str) -> None:
 def test_push_reports_a_rejected_deletion_with_an_empty_source(repo: Git, tmp_path: Path) -> None:
     # Git names the source of a deletion it rejects itself "(delete)".
     destination = tmp_path / "remote"
-    create_branch(repo, "obsolete")
+    branch(repo, create="obsolete")
     clone(repo, ".", str(destination), bare=True)
     stale = rev(repo, "HEAD")
     commit(repo, "moved", allow_empty=True, quiet=True)
@@ -294,23 +294,23 @@ def test_fake_git_answers_push_by_its_documented_command() -> None:
 
 def diverge(repo: Git, destination: Path, *branches: str) -> None:
     """Give each branch a commit locally, and the destination's branch another."""
-    for branch in branches:
-        create_branch(repo, branch)
+    for name in branches:
+        branch(repo, create=name)
     clone(repo, ".", str(destination), bare=True)
     other = Git(destination)
     tree = rev(other, "main^{tree}")
-    for branch in branches:
-        commit = commit_tree(other, tree, [branch], "theirs\n")
-        update_ref(other, [RefUpdate(f"refs/heads/{branch}", commit)])
-        ours = commit_tree(repo, tree, [branch], "ours\n")
-        update_ref(repo, [RefUpdate(f"refs/heads/{branch}", ours)])
+    for name in branches:
+        commit = commit_tree(other, tree, [name], "theirs\n")
+        update_ref(other, [RefUpdate(f"refs/heads/{name}", commit)])
+        ours = commit_tree(repo, tree, [name], "ours\n")
+        update_ref(repo, [RefUpdate(f"refs/heads/{name}", ours)])
 
 
 def test_push_updates_many_refs_in_one_process(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
     destination = tmp_path / "remote"
-    create_branch(repo, "obsolete")
+    branch(repo, create="obsolete")
     clone(repo, ".", str(destination), bare=True)
     head = rev(repo, "HEAD")
     git_calls.clear()

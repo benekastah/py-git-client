@@ -36,11 +36,11 @@ from git_client import (
     RefUpdate,
     Revisions,
     UnknownRevisionError,
+    branch,
     clone,
     commit,
     config_get,
     config_list,
-    create_branch,
     decode,
     find_git,
     git_paths,
@@ -408,7 +408,7 @@ def test_no_answer_from_git_isnt_a_git_error(waiting: Git, cause: str) -> None:
 def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
     stop = threading.Event()
     git = Git(repo.directory, stopping=stop.is_set)
-    create_branch(git, "before")
+    branch(git, create="before")
     stop.set()
 
     with pytest.raises(NotStartedError) as raised:
