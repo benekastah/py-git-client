@@ -36,7 +36,7 @@ from git_client import (
     symbolic_ref,
     tag,
     update_index,
-    update_refs,
+    update_ref,
     write_tree,
 )
 from git_client.testing import GitCall
@@ -188,14 +188,14 @@ def test_add_remote_and_set_its_head(repo: Git, tmp_path: Path) -> None:
 
 def test_remote_names_that_look_like_options(repo: Git) -> None:
     remote_add(repo, "-x", "https://example.invalid/repo.git")
-    update_refs(repo, [RefUpdate("refs/remotes/-x/main", "HEAD")])
+    update_ref(repo, [RefUpdate("refs/remotes/-x/main", "HEAD")])
 
     remote_set_head(repo, "-x", "main")
 
-    head = refs(repo, "refs/remotes/-x/HEAD")["refs/remotes/-x/HEAD"]
+    head = for_each_ref(repo, "refs/remotes/-x/HEAD")["refs/remotes/-x/HEAD"]
     assert head.symref == "refs/remotes/-x/main"
     remote_set_head(repo, "-x", None)
-    assert refs(repo, "refs/remotes/-x/HEAD") == {}
+    assert for_each_ref(repo, "refs/remotes/-x/HEAD") == {}
 
 
 def test_add_remote_that_exists_raises(repo: Git) -> None:
@@ -326,7 +326,7 @@ def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) ->
 
     update_index(made, [IndexEntry("0", "0" * 64, "a")])
 
-    assert [e.path for e in tree_entries(made, write_tree(made))] == ["b"]
+    assert [e.path for e in ls_tree(made, write_tree(made))] == ["b"]
 
 
 def test_write_tree_of_an_index_with_a_conflict_raises(repo: Git) -> None:

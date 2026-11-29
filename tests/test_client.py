@@ -790,7 +790,7 @@ def test_write_configs_to_the_local_or_worktree_scope(repo: Git) -> None:
     repo.write_configs(ConfigSet("x.worktree", "2"), scope="worktree")
 
     [top] = git_paths(repo, "config.worktree")
-    assert config_values(repo, "x.local", "x.worktree") == {"x.local": "1", "x.worktree": "2"}
+    assert config_get(repo, "x.local", "x.worktree") == {"x.local": "1", "x.worktree": "2"}
     assert "worktree = 2" in top.read_text(encoding="utf-8")
 
 

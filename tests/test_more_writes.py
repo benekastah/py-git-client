@@ -520,7 +520,7 @@ def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool) -> None
 
     pull(cloned, "origin", ["main"], rebase=rebase, quiet=True)
 
-    [last] = commits(cloned, Revisions("HEAD"), max_count=1)
+    [last] = rev_list(cloned, Revisions("HEAD"), max_count=1)
     if rebase:
         assert (last.subject, last.parents) == ("local", (rev(repo, "HEAD"),))
     else:
