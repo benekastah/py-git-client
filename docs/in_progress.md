@@ -52,10 +52,12 @@ stopping:
   not `update_refs` moved any; `reset`, `switch` and `restore` the new HEAD where useful,
   else None; `bisect_*` a `BisectStep` (maintainer, confirmed each). Text stays only where it is the answer (`stripspace`,
   `format_patch`, `hook_run`'s hook output). Failures keep git's message in the error.
-- **Scoped objects:** `rebase_in_progress(git) -> Rebase | None` (and one for each operation)
-  gives the object, whose `continue_()`, `abort()` and `skip()` call those functions, which
-  stay. `bisect_start` returns a `Bisect`. The porcelain functions still raise `ConflictError`
-  when git stops; their return types don't change.
+- **Scoped objects:** `rebase_in_progress(git) -> StoppedRebase | None` (and one for each
+  operation) gives the object, whose `continue_()`, `abort()` and `skip()` call those
+  functions, which stay, passing `inherit_output`, `stdout` and `timeout` (and `edit` to a
+  merge's and a revert's `continue_`), but not `env`. Named `Stopped*` as `Merge` is
+  `merge_tree`'s already. `bisect_start` returns a `Bisect`. The porcelain functions still
+  raise `ConflictError` when git stops; their return types don't change.
 - **Temporary index:** a `TemporaryIndex` (a path, with methods calling `read_tree`,
   `update_index`, `add` and `write_tree`) replaces `index_file=`; `snapshot_tree` uses it.
 - **Message:** one `Message(text, cleanup=...)` group for `commit`, `tag(annotate=...)` and
@@ -229,18 +231,16 @@ remains on `Git` and `ReadOnlyGit`, and on `commit`, `merge`, `cherry_pick`, `re
 **Why:** some work is a session, not one command: a ref transaction (prepare, then commit or
 abort), a stopped rebase, cherry-pick, revert, merge or am (continue, abort, skip), a bisect
 (good, bad, skip, reset), a temporary index. An object for each holds its state, and its
-methods call the general functions (`Rebase.continue_()` calls `rebase(action="continue")`),
+methods call the general functions (`StoppedRebase.continue_()` calls `continue_`),
 never building a command line themselves.
 
-**State:** `RefTransaction` (from `ref_transaction`) and `CatFile` exist; the rest are a
-design so far.
+**State:** `RefTransaction` (from `ref_transaction`) and `CatFile` exist, and the stopped
+operations' objects (`StoppedRebase(git)`, ...: a handle, which reads nothing as it's made).
 
 **To finish:**
-- A way to get the current one (from `in_progress` and the per-operation reads, step 1) and
-  to start one (`rebase(...)` returns its object when git stops; `ref_transaction(git)` or
-  `update_ref` with no updates opens a transaction).
-- `continue_` keeps its name (`continue` is Python's keyword).
-- Whether a temporary index object replaces `index_file=`.
+- Step 1's per-operation reads return them: `rebase_in_progress(git)` gives
+  `StoppedRebase(git)` or None (they need a `Git`, which a `ReadOnlyGit` read can't give).
+- `Bisect`, from `bisect_start`, and a `TemporaryIndex` replacing `index_file=`.
 
 ## 6. Private raw runners
 

@@ -778,6 +778,16 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (`integrations.py:897`, `operation_in_progress()` and `diff --cached --quiet HEAD` after a
   failed `cherry-pick -x --allow-empty`): catch `EmptyCherryPickError` and `skip(git,
   "cherry-pick")`.
+- A stopped operation as an object holding its client: `StoppedRebase(git)`,
+  `StoppedCherryPick`, `StoppedRevert`, `StoppedMerge` and `StoppedAm`, whose `continue_()`,
+  `abort()` and `skip()` (not a merge's) call those functions, passing `inherit_output`,
+  `stdout` and `timeout`, and `edit` to a merge's and a revert's `continue_`; they take no
+  `env`.
+  Making one reads nothing: `operations_in_progress` says which is in progress. No tool has
+  to change; git-stack's raw `cherry-pick --skip` (`integrations.py:898`) can become
+  `StoppedCherryPick(worktree).skip()`, and its `ok(command, "--abort")`
+  (`integrations.py:969`) `StoppedMerge(worktree).abort()` or
+  `StoppedCherryPick(worktree).abort()`, catching `GitError` where `ok` gave False.
 
 ### Changed
 

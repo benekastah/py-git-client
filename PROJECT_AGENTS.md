@@ -80,6 +80,9 @@ the shape of the code or a rule here changes.
   their output captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script
   `rebase(stop_at=)` gives git as its sequence editor, which marks those commits "edit" in the
   todo list.
+- `src/git_client/stopped.py`: a stopped operation as an object holding its `Git`
+  (`StoppedRebase`, `StoppedCherryPick`, `StoppedRevert`, `StoppedMerge`, `StoppedAm`), whose
+  methods call porcelain's `continue_`, `abort` and `skip`; making one reads nothing.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).

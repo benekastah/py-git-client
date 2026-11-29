@@ -165,6 +165,13 @@ from git_client.remotes import (
 )
 from git_client.repository import clone, init
 from git_client.stash import stash_create, stash_pop, stash_push
+from git_client.stopped import (
+    StoppedAm,
+    StoppedCherryPick,
+    StoppedMerge,
+    StoppedRebase,
+    StoppedRevert,
+)
 from git_client.submodule import submodule_add
 from git_client.tags import tag
 from git_client.transaction import RefTransaction, ref_transaction
@@ -280,6 +287,11 @@ __all__ = [
     "Status",
     "StatusBranch",
     "StatusEntry",
+    "StoppedAm",
+    "StoppedCherryPick",
+    "StoppedMerge",
+    "StoppedRebase",
+    "StoppedRevert",
     "SubmoduleState",
     "Timeout",
     "Track",
