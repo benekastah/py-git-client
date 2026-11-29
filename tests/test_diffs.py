@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -545,7 +546,13 @@ def test_tree_entries_from_libgit2_are_gits(diffs: Git, git_calls: list[GitCall]
         if tree == "p1":  # a submodule, and paths that aren't UTF-8 or have a newline
             assert {"sub", "gitl", "caf\udce9", "new\nline"} <= {entry.path for entry in expected}
         git_calls.clear()
-        assert ls_tree(strict, tree, recursive=True) == expected
+        if sys.platform == "win32" and tree != TreePath("p1", "dir"):
+            # pygit2 decodes the paths as file names, on Windows as UTF-8 alone, which
+            # caf\xe9 isn't: git's to list (test_tree_entries_recurses_if_asked, through git).
+            with pytest.raises(NeedsGitError, match="can't decode a path"):
+                ls_tree(strict, tree, recursive=True)
+        else:
+            assert ls_tree(strict, tree, recursive=True) == expected
         assert not git_calls
     with pytest.raises(NeedsGitError, match="pathspecs"):
         ls_tree(strict, "p1", ["a"])
