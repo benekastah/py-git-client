@@ -1244,6 +1244,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `Git.write_configs` gives git each change's key (or sections) after `--end-of-options`:
+  one starting with "-" was an option, so `ConfigSet("--unset", "a.b")` removed `a.b`; git
+  now refuses it as a key (GitError). `Git.var` raises ValueError for a name starting with
+  "-" (`var("-l")` listed every variable), starting no git.
 - `blame` runs no textconv (`--no-textconv`): git ran the one a repository's config names for
   a file its `.gitattributes` marks, a program a `ReadOnlyGit`'s read of an untrusted
   repository started. Its lines are now the file's own, not the textconv's output.

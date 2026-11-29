@@ -99,7 +99,8 @@ git.cdup()  # "../" there: the way up to the top, as git prints it, asked with p
 # remove), not an error. ConfigAdd(key, value) adds a value (--add), ConfigRenameSection(old,
 # new) renames a section; file=path writes that file (--file), scope="global" that scope's.
 # ConfigUnset(key, value) removes only that value, or a key with no value whatever value
-# says (as git from 2.46.1; older git crashes on it).
+# says (as git from 2.46.1; older git crashes on it). Keys and sections go after
+# --end-of-options: one starting with "-" is a key git refuses (GitError), not an option.
 git.write_configs(ConfigSet("branch.a.base", "main"), ConfigUnset("branch.a.old"))
 rebase(git, "main", inherit_output=True, timeout=None)  # a command's own timeout; past one,
 # git is stopped (see below) and GitTimeoutError raised; with inherit_output, git's input and
