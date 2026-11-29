@@ -16,6 +16,7 @@ from git_client import (
     WrongTypeError,
     commits,
     hash_blobs,
+    hash_object,
     resolve,
     tree_entries,
     write_commit,
@@ -349,3 +350,54 @@ def test_write_commit_refuses_a_nul_in_an_identity(repo: Git) -> None:
     # Python refuses it in a variable, which would end there.
     with pytest.raises(ValueError, match="null"):
         write_commit(repo, EMPTY_TREE, [], "m", author=replace(AUTHOR, name="A\0B"))
+
+
+# hash_object
+
+
+def test_hash_object_hashes_many_in_one_process_writing_only_on_request(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    ids = hash_object(repo, [b"one\n", b"two\n"])
+
+    assert len(git_calls) == 1
+    assert ids == hash_object(repo, [b"one\n", b"two\n"], write=True)  # the same ids
+    with CatFile(repo) as cat_file:
+        assert [cat_file.read(found, "blob")[1] for found in ids] == [b"one\n", b"two\n"]
+
+
+def test_hash_object_of_no_contents_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
+    assert hash_object(repo, []) == []
+    assert git_calls == []
+
+
+def test_hash_object_of_another_type(repo: Git) -> None:
+    [tree] = resolve(repo, "HEAD^{tree}")
+    assert tree is not None
+    content = f"tree {tree}\nauthor A <a@e> 0 +0000\ncommitter C <c@e> 0 +0000\n\nx\n".encode()
+
+    [made] = hash_object(repo, [content], type="commit", write=True)
+
+    with CatFile(repo) as cat_file:
+        assert cat_file.read(made) == ("commit", content)
+
+
+def test_hash_object_literally_writes_what_git_would_refuse(repo: Git) -> None:
+    with pytest.raises(GitError):
+        hash_object(repo, [b"not a commit"], type="commit", write=True)
+
+    [made] = hash_object(repo, [b"not a commit"], type="commit", literally=True, write=True)
+
+    with CatFile(repo) as cat_file:
+        info = cat_file.info(made)
+    assert info is not None and info.type == "commit"
+
+
+def test_hash_object_at_a_path_goes_through_its_filters(repo: Git) -> None:
+    (Path(repo.directory) / ".gitattributes").write_bytes(b"*.txt text eol=lf\n")
+
+    [as_is] = hash_object(repo, [b"a\r\n"])
+    [at_path] = hash_object(repo, [b"a\r\n"], path="x.txt")
+
+    assert as_is != at_path
+    assert at_path == hash_object(repo, [b"a\n"])[0]  # the line ending converted

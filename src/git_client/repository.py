@@ -14,6 +14,7 @@ def init(
     bare: bool = False,
     initial_branch: str | None = None,
     object_format: Literal["sha1", "sha256"] | None = None,
+    ref_format: Literal["files", "reftable"] | None = None,
     separate_git_dir: str | os.PathLike[str] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
@@ -21,7 +22,8 @@ def init(
     re-initialize the one there, with one `git init --quiet`. `bare` makes one with no worktree
     (`--bare`); `initial_branch` names its unborn branch (`--initial-branch`, else as
     init.defaultBranch says); `object_format` its ids (`--object-format`: "sha256"; else as
-    init.defaultObjectFormat says); `separate_git_dir` puts its git directory there, and a
+    init.defaultObjectFormat says); `ref_format` how it stores refs (`--ref-format`, git 2.45:
+    "reftable"); `separate_git_dir` puts its git directory there, and a
     `.git` file at `path` naming it (`--separate-git-dir`). Raises GitError if git fails."""
     args: list[str] = ["init", "--quiet"]
     if bare:
@@ -30,6 +32,8 @@ def init(
         args.append(f"--initial-branch={initial_branch}")
     if object_format is not None:
         args.append(f"--object-format={object_format}")
+    if ref_format is not None:
+        args.append(f"--ref-format={ref_format}")
     if separate_git_dir is not None:
         args.append(f"--separate-git-dir={os.fspath(separate_git_dir)}")
     args += ["--end-of-options", os.fspath(path)]

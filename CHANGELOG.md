@@ -8,6 +8,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
+  takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
+  None)`.
 - pygit2 (`>=1.21.0,<2`, bundling libgit2 1.9.7) is a dependency now, installed from its
   wheels (no compiler) for every system and Python the library supports. A tool no longer
   needs the `pygit2` extra: `py-git-client[pygit2]` (git-stack's `pyproject.toml:11`) still
@@ -186,6 +189,19 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `format.*` config) and `am`; `pack_refs`, `repack` and `verify_pack` (many packs in one,
   each object a `PackedObject`); and `worktree_lock`. Each is one git command or subcommand,
   named after it.
+- `write_configs` takes `ConfigAdd` (`--add`) and `ConfigRenameSection` (`--rename-section`)
+  beside `ConfigSet` and `ConfigUnset`, and `file=` (`--file`) or `scope=` (`--global`,
+  `--system`, `--local`, `--worktree`).
+- `merge`, `cherry_pick`, `revert`, `rebase` and `am` take `action="continue"`, `"abort"` or
+  `"skip"` (`--continue`, ...) for a stopped operation; `sequence(git, operation, action)`
+  calls the operation's function with it, and `continue_`, `abort` and `skip` call `sequence`
+  (`abort` and `skip` take `"rebase"` and `"am"` now too). Going on keeps git's prepared
+  message (no editor opens unless `edit`).
+- `hash_object(git, contents, type=, literally=, write=, path=)` is `git hash-object` for any
+  type of object, as it is or through a path's filters.
+- `restore` (`git restore`, many paths in one), `pull`, and `ls_files` (the index's paths);
+  `switch(orphan=)`, `merge(no_commit=)`, `rebase(apply=, root=)`, `push(dry_run=)`,
+  `init(ref_format=)`, and `commit(no_edit=, cleanup=)` with a bytes message (`--file=-`).
 - Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the
   README's "Operations in progress" has a table of what each says of each stopped state).
   `repository_state(git)` gives libgit2's state as a `RepositoryState` (NONE, MERGE,

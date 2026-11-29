@@ -16,7 +16,9 @@ from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
 from git_client import (
     Arg,
     CatFile,
+    ConfigAdd,
     ConfigLockedError,
+    ConfigRenameSection,
     ConfigResult,
     ConfigSet,
     ConfigUnset,
@@ -38,6 +40,8 @@ from git_client import (
     clone,
     commit,
     commits,
+    config,
+    config_values,
     create_branch,
     decode,
     find_git,
@@ -746,6 +750,41 @@ def test_write_configs_tries_an_unset_again_while_locked(repo: Git) -> None:
         timer.join()
 
 
+def test_write_configs_adds_values_and_renames_sections(repo: Git) -> None:
+    results = repo.write_configs(
+        ConfigAdd("branch.m.x", "1"),
+        ConfigAdd("branch.m.x", "2"),
+        ConfigRenameSection("branch.m", "branch.n"),
+    )
+
+    assert results == [ConfigResult.CHANGED] * 3
+    assert config(repo).get("branch.n.x") == ["1", "2"]
+    assert "branch.m.x" not in config(repo)
+
+
+def test_write_configs_rename_of_no_section_raises(repo: Git) -> None:
+    with pytest.raises(GitError):
+        repo.write_configs(ConfigRenameSection("no.such", "other"))
+
+
+def test_write_configs_to_a_file_or_a_scope(repo: Git, tmp_path: Path) -> None:
+    file, global_file = tmp_path / "file.config", tmp_path / "global.config"
+    client = Git(repo.directory, env={"GIT_CONFIG_GLOBAL": str(global_file)})
+
+    client.write_configs(ConfigSet("x.y", "in a file"), ConfigAdd("x.z", "1"), file=file)
+    client.write_configs(ConfigSet("user.name", "Only This Test"), scope="global")
+
+    assert "x.y" not in config(client)  # the file isn't read
+    assert file.read_text(encoding="utf-8") == "[x]\n\ty = in a file\n\tz = 1\n"
+    assert config_values(client, "user.name")["user.name"] == "Only This Test"
+    assert global_file.exists()
+
+
+def test_write_configs_takes_a_file_or_a_scope_not_both(repo: Git, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="file or a scope"):
+        repo.write_configs(ConfigSet("x.y", "z"), file=tmp_path / "x", scope="global")
+
+
 GOOD = (ConfigSet("branch.m.x", "1"), ConfigUnset("branch.m.y"))
 
 
@@ -762,7 +801,7 @@ GOOD = (ConfigSet("branch.m.x", "1"), ConfigUnset("branch.m.y"))
 def test_write_configs_refuses_what_isnt_a_change_before_making_any(
     repo: Git, git_calls: list[list[str]], changes: tuple[object, ...]
 ) -> None:
-    with pytest.raises(TypeError, match="ConfigSet or ConfigUnset"):
+    with pytest.raises(TypeError, match="ConfigSet, ConfigUnset"):
         repo.write_configs(*changes)  # pyright: ignore[reportArgumentType]
 
     assert git_calls == []

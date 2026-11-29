@@ -10,7 +10,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from git_client.batch import git_paths
-from git_client.client import CLIENT_TIMEOUT, EnvValue, Git, Timeout, decode, encode, stdout_of
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    EnvValue,
+    Git,
+    ReadOnlyGit,
+    Timeout,
+    decode,
+    encode,
+    read_output,
+    stdout_of,
+)
 
 
 def snapshot_tree(
@@ -192,6 +202,19 @@ def write_tree(
     env = _index_env(git, index_file)
     written = stdout_of(args, git.process(*args, capture_output=True, env=env, timeout=timeout))
     return decode(written).strip()
+
+
+def ls_files(
+    git: ReadOnlyGit, paths: Sequence[str] = (), *, timeout: Timeout = CLIENT_TIMEOUT
+) -> list[str]:
+    """The paths the index holds (from the top of the worktree, in git's order, an unmerged
+    one once), or of those under `paths` (each from the top, exactly, not a pattern), from one
+    `git ls-files -z`. A file added with intent_to_add is one. Raises ValueError for an empty
+    path or one with a NUL; GitError if git fails."""
+    specs = [":(top,literal)" + decode(_checked_path(path)) for path in paths]
+    args = ("ls-files", "-z", "--deduplicate", "--full-name", "--", *(specs or [":/"]))
+    output = decode(read_output(git, *args, timeout=timeout))
+    return output.split("\0")[:-1] if output else []
 
 
 def _index_env(git: Git, index_file: str | os.PathLike[str] | None) -> dict[str, EnvValue] | None:
