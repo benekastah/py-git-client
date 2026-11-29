@@ -1197,8 +1197,8 @@ the message). It reads nothing, so a `ReadOnlyGit` offers it.
 ### Porcelain writes
 
 `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull` and
-`am` each run one git of that name, taking a `Git`, with typed switches, and return what it printed (a
-`CommandOutput`):
+`am` each run one git of that name, taking a `Git`, with typed switches, and return what it did,
+read from the repository (see below), never from what git printed:
 
 ```python
 git = Git("path/to/repo")
@@ -1208,26 +1208,35 @@ git = Git("path/to/repo")
 switch(git, create=CreateBranch("topic", "main", track=False))
 # A Message gives its cleanup, as merge's message and tag's annotate take one: "verbatim"
 # keeps the comment line.
-commit(git, Message("Say why\n\n# kept\n", cleanup="verbatim"), allow_empty=True)
+new = commit(git, Message("Say why\n\n# kept\n", cleanup="verbatim"), allow_empty=True)
+assert rev_parse(git, "HEAD") == [new]  # commit returns the new commit's id
 commit(git, amend=Amend(no_edit=True), allow_empty=True)  # HEAD's message; True: a new one
 (Path("path/to/repo") / "README.md").write_text("# Changed\n", encoding="utf-8")
 commit(git, "Change the README", all=True)  # also allow_empty, no_verify; a bytes message
 # goes on stdin as it is
-switch(git, "main", quiet=True)  # quiet: git prints nothing (switch, reset, merge, commit)
+# The new HEAD (None on a branch with no commits yet, as for orphan=). quiet: git prints nothing (switch, reset, merge,
+# commit, pull), which shows only with inherit_output, as captured output is read only for errors.
+main = switch(git, "main", quiet=True)
 try:
-    cherry_pick(git, "topic", record_origin=True)  # -x; several commits; ff, allow_empty
+    # The commits it made, oldest first. -x; several commits; ff, allow_empty.
+    picked = cherry_pick(git, "topic", record_origin=True)
 except ConflictError:  # it stopped: resolved by the user, or given up with abort()
     abort(git, "cherry-pick")  # or skip(git, "cherry-pick"): on to the next commit
-reset(git, Ancestor("HEAD", 1), mode="hard")  # or "soft", "mixed" (the default), "keep", "merge"
-merge(git, "topic", ff="no", message="Merge topic")  # ff="only": fast-forward, or fail;
-# no_commit=True stops before committing; rebase(..., apply=True) uses the apply backend
+# The new HEAD. Or "soft", "mixed" (the default), "keep", "merge".
+assert reset(git, Ancestor("HEAD", 1), mode="hard") == main
+# HEAD afterwards, and how: MergeKind.UP_TO_DATE, FAST_FORWARD or MERGE (pull's can be REBASE).
+# ff="only": fast-forward, or fail; no_commit=True stops before committing (MERGE, HEAD as it
+# was); rebase(..., apply=True) uses the apply backend.
+result = merge(git, "topic", ff="no", message="Merge topic")
+assert result.kind is MergeKind.MERGE and rev_parse(git, "HEAD") == [result.head]
 revert(git, "topic")  # with git's message; edit=True (with inherit_output) opens the editor
 # git's input and output the tool's (its stdout to sys.stderr, here), for git to show its
 # progress and ask the user, as a shell would: then nothing is captured.
 merge(git, "topic", inherit_output=True, stdout=sys.stderr)
 # topic's commits that main lacks onto main~1, as `git rebase --onto main~1 main topic`.
 # update_refs=True moves the branches in between too (git 2.38), False never, None: the config.
-rebase(git, "main", "topic", onto=Ancestor("main", 1), update_refs=False)
+# A RebaseResult: HEAD, and the other branches it moved ({"refs/heads/b": "<id>", ...}).
+assert rebase(git, "main", "topic", onto=Ancestor("main", 1), update_refs=False).moved_refs == {}
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's
 # sequence editor marking it "edit". root=True: from the root (--root).
 root_commit = rev_list(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
@@ -1242,6 +1251,7 @@ except OperationInProgressError as error:
 # an object holding the client, whose methods call those functions, passing inherit_output,
 # stdout and timeout (and edit to a merge's and a revert's continue_), but no env:
 # StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and StoppedAm.
+# Going on returns what the operation returns (a RebaseResult here); aborting, None.
 if "rebase" in in_progress(git):
     StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
@@ -1267,6 +1277,19 @@ and `sequence`, `continue_` and `skip` both, for the commits going on makes (an 
 for a merge or a revert; an abort, which makes none, takes neither). They reach hooks as
 git's variables for them (`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann",
 "ann@example.com", datetime.now().astimezone()))`.
+
+What a write returns is read from the repository, with the library's own reads, in-process
+where libgit2 answers (see "Backends"), so it's the same whatever the backend, and whether or
+not git's output is captured: HEAD (`rev_parse`) after `commit`, `reset` and `switch`; before
+and after `merge` (and what it merges), to tell the `MergeKind`, with `no_commit` also whether
+HEAD has the commit where it didn't move (`merge_base`); before `cherry_pick`, `revert` and
+`am`, and after, walking back from HEAD (`HEAD~0`, `HEAD~1`, ...) to it; for `rebase`, the
+branches before (one `git for-each-ref`, unless `update_refs=False`), and HEAD, those branches
+and, if one moved, HEAD's branch after; and for `pull`, HEAD before, and HEAD, FETCH_HEAD (the
+commit it merged) and HEAD's parent after, in one `git cat-file --batch-check` whatever the
+backend, as only git reads FETCH_HEAD. `restore` returns nothing. A stopped operation's
+`continue_` and `skip` return what the operation does (a merge's continue, kind MERGE), read the
+same way, and `abort` None, reading nothing. A write that raises reads nothing after git.
 
 `switch` passes its arguments to git as they are, and git decides what they mean: a target
 that names no branch but a remote's (`origin/feat` for `"feat"`) makes git create that branch
@@ -1328,6 +1351,16 @@ A `FakeGit` test responds to the command's name (e.g. `["merge"]`; `["-c",
 "rebase.updateRefs=false", "rebase"]` for `update_refs=False`), and to an `inherit_output` stop
 of a merge, cherry-pick, revert, rebase or skip (exit status 1) also to `["ls-files",
 "--unmerged", "-z", "--", ":/"]`, whose stdout, empty or not, says whether it was a conflict.
+A `FakeGit` reads through git (`Backend.GIT`), so it responds to the reads above too: each
+`rev_parse` of names is `["cat-file", "--batch-check"]` (see `rev_parse`; `respond(...,
+once=True)` gives the answer before git runs, a later response the one after); `merge` asks
+`HEAD` and its commit before and `HEAD` after; `cherry_pick` and `revert` `HEAD` before and
+`HEAD~0` to `HEAD~<n>` after, for n commits (going on, and `am`, `HEAD~0` to `HEAD~7`, then
+`HEAD~8` to `HEAD~23`, and so on, until HEAD before is among them); `rebase` `["for-each-ref"]`
+(unless `update_refs=False`), then `HEAD` and each branch, and, where one moved,
+`["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD"]`; `merge(no_commit=True)`
+`["merge-base", "--is-ancestor"]` where HEAD didn't move; and `pull` `HEAD` before and `HEAD`,
+`FETCH_HEAD` and `HEAD^` after.
 Not supported: `commit`'s signing and paths, `reset`'s paths, `merge`'s
 `--squash` and several commits, `rebase`'s `--exec` and other interactive edits, and the
 operations' `--continue`.

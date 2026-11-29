@@ -103,7 +103,12 @@ the shape of the code or a rule here changes.
   git each; `Message`, a message and its cleanup, which `commit`, `merge` and `tags.tag` take,
   and `Amend`, `commit`'s `amend`; and `sequence`, which goes on with, aborts or skips a
   stopped operation through its function's `action=` (`continue_`, `abort` and `skip` call it),
-  their output captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script
+  their output captured (read only for errors) or the tool's (`inherit_output`). Each returns
+  what it did, read from the repository with the library's reads (in-process where libgit2
+  answers) before and after git runs, never from git's output: the new HEAD (`commit`,
+  `reset`, `switch`), the commits made (`cherry_pick`, `revert`, `am`), a `MergeResult`
+  (`merge`, `pull`: HEAD and a `MergeKind`) or a `RebaseResult` (HEAD and the branches
+  `update_refs` moved, from a `for_each_ref` before); `_sequence_editor.py`, the script
   `rebase(stop_at=)` gives git as its sequence editor, which marks those commits "edit" in the
   todo list.
 - `src/git_client/bisect.py`: `bisect_start`, which returns a `Bisect` (holding its `Git`,
@@ -112,7 +117,8 @@ the shape of the code or a rule here changes.
   prints for people (it has no machine-readable form).
 - `src/git_client/stopped.py`: a stopped operation as an object holding its `Git`
   (`StoppedRebase`, `StoppedCherryPick`, `StoppedRevert`, `StoppedMerge`, `StoppedAm`), whose
-  methods call porcelain's `continue_`, `abort` and `skip`; making one reads nothing.
+  methods call porcelain's `continue_`, `abort` and `skip`, returning what those do; making
+  one reads nothing.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).

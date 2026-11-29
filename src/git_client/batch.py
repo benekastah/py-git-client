@@ -694,7 +694,7 @@ def rev_parse(
             return [_symbolic_full_name(git, name, timeout) for name in names]
         return refs
     ids = libgit2_read(git, _CHECK, lambda: native.rev_parse_names(*where(), names))
-    return _resolve(git, names, timeout) if ids is GIT_NEEDED else ids
+    return resolve_with_git(git, names, timeout) if ids is GIT_NEEDED else ids
 
 
 # The commands rev_parse's modes run, for NotStartedError where libgit2 answers.
@@ -704,8 +704,10 @@ _SYMBOLIC = ("rev-parse", "--symbolic-full-name")
 _CHECK = ("cat-file", "--batch-check")
 
 
-def _resolve(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[str | None]:
-    """rev_parse's names alone."""
+def resolve_with_git(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[str | None]:
+    """rev_parse's names alone (each as git's syntax, `revision_arg`'s), asked of git whatever
+    the client's backend: for a write's read of what only git reads (`pull`'s FETCH_HEAD),
+    which is part of the write's own work."""
     found: list[str | None] = [None] * len(names)
     args = ("cat-file", "--batch-check")
     asked: list[tuple[int, bytes]] = []  # the names cat-file is to answer, by index

@@ -634,9 +634,41 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `stopping` check, and the `GitError`/`NoAnswerError` it raises), so move-forward runs
     git-stack's own entry point or calls its Python API, with a timeout and stopping of its
     own.
+- The porcelain writes return what they did, read from the repository (in-process where
+  libgit2 answers), not what git printed: `CommandOutput` is gone. `commit` returns the new
+  commit's id; `reset` and `switch` HEAD's commit afterwards (None on a branch with no
+  commits yet); `merge` and `pull` a `MergeResult(head, kind)`, `kind` a `MergeKind`
+  (`UP_TO_DATE`, `FAST_FORWARD`, `MERGE`, and for `pull` `REBASE`); `cherry_pick`, `revert` and `am` the
+  commits they made, oldest first; `rebase` a `RebaseResult(head, moved_refs)`, `moved_refs`
+  the other branches `update_refs` moved, by full name, to their new commits (empty if none);
+  `restore` and every abort None. `continue_`, `skip` and `sequence` (and the `Stopped*`
+  methods) return what the operation they go on with does, and their types say so for a
+  literal operation (`continue_(git, "rebase")` is a `RebaseResult`); an `action="abort"` is
+  typed to return None, taking only `inherit_output`, `stdout` and `timeout`. A tool that read
+  a write's `stdout` or `stderr` reads the result instead, or runs with `inherit_output` to
+  show git's output; captured output is still in an error's message. The reads add no process
+  but where libgit2 can't answer them as git would (then one `git cat-file --batch-check`
+  before and one after), and for `rebase` (one `git for-each-ref` before, unless
+  `update_refs=False`) and `pull` (one `git cat-file --batch-check` after, as only git reads
+  FETCH_HEAD). A `FakeGit` test of a write responds to those reads too (see the README's
+  "Porcelain writes"; `respond(..., once=True)` answers a read before git runs differently from
+  the one after). None of git-stack, git-recommit and move-forward calls these functions yet,
+  or reads what the commands they become printed (their raw calls discard it: `run("merge",
+  ...)`, `run("reset", ...)`, `passthrough(...)`'s exit status), so none must change for this;
+  when they move to them (see the raw runners' entry above), the results replace reads they make
+  now: git-stack's `apply` (`git_stack/integrations.py:860`, `build["head"] =
+  worktree.run("rev-parse", "HEAD")` after `merge_step` or `pick_step`) takes `merge(...).head`
+  or the last of `cherry_pick(...)` (none where `pick_step` skips an empty pick: HEAD as it was),
+  and its batch restack (`git_stack/core.py:848`, `rebase --update-refs`, then `git.tip(branch)`
+  for each branch of the chain to find the ones git left) takes `rebase(..., update_refs=True)`'s
+  `moved_refs`, which lacks each branch git didn't move (and the rebased branch itself, whose
+  commit is `head`).
 
 ### Added
 
+- `MergeKind`, `MergeResult` and `RebaseResult`, what `merge`, `pull` and `rebase` return (see
+  "What a tool may need to change"), and `GoingOn`, the actions that go on with a stopped
+  operation ("continue" and "skip"), which the writes' types use.
 - `FakeGit.respond(..., once=True)`: a response that answers the next matching command alone,
   after which a later response answers them, for a command run more than once with different
   answers (e.g. the reads of HEAD before and after a porcelain write).
