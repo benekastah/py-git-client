@@ -102,8 +102,9 @@ class Backend(enum.Enum):
     LIBGIT2 = "libgit2"
     """Each read libgit2 can answer is answered in-process; where libgit2 would answer
     differently from git (e.g. a repository with replace refs), the read raises NeedsGitError,
-    saying why, rather than run git. A read with no libgit2 path at all still runs git, and
-    says so."""
+    saying why, rather than run git. A read, or a mode of one, with no libgit2 path at all
+    (e.g. `status`, or `merge_base`'s `fork_point`) still runs git, and its docstring says
+    so."""
 
     SMART = "smart"
     """libgit2, as LIBGIT2, but where it would answer differently, git answers instead: one git
@@ -1075,11 +1076,13 @@ class ReadOnlyGit:
     `backend` says what answers its reads (see Backend): by default (Backend.SMART) libgit2,
     in-process, wherever it answers as git does, else one git process for the call; each read
     says what it costs. Backend.GIT runs git for every read, and Backend.LIBGIT2 raises
-    NeedsGitError where libgit2 can't answer as git would; a read whose docstring names no
-    in-process answer is a git process under every backend. Each in-process read opens the
-    repository afresh, so it sees what git wrote before it. libgit2 reads only the process's
-    environment, so a client whose `env` sets a variable that affects what git reads (e.g.
-    GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds git processes only.
+    NeedsGitError where libgit2 can't answer as git would; a read, or a mode of one, whose
+    docstring names no in-process answer is a git process under every backend. Each
+    in-process read opens the repository afresh, so it sees what git wrote before it. libgit2
+    reads only the process's environment, so a client whose settings (`git_dir`,
+    `global_config`, ...) or, for a Git subclass, `environment()` set a variable that affects
+    what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds
+    git processes only.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and
     subprocesses. A Git and its `read_only()` share the recorder.

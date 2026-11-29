@@ -390,6 +390,16 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   would, in-process where libgit2 can tell as git would, else from one `git status`. A tool
   that asked `"rebase" in operations_in_progress(git)` for one operation can ask
   `rebase_in_progress(git)`, usually without a process.
+- `merge_base` answers in-process (with `Backend.SMART` or `Backend.LIBGIT2`), for names in
+  the syntax `rev_parse` answers in-process: `is_ancestor` (libgit2's
+  `git_graph_descendant_of`), `independent`, and with no mode, two commits where one is the
+  other's ancestor or they share no history (libgit2's `git_merge_base`). Where their merge
+  base is neither of them (pygit2 can't list several, of which git picks one), the
+  repository has replace refs, or a name names nothing or no commit, it's one `git
+  merge-base` (`NeedsGitError` with `Backend.LIBGIT2`); `fork_point`, `octopus` and more
+  than two commits are git's whatever the backend. No tool calls `merge_base` yet (it
+  replaces `is_ancestor`, `merge_bases`, `independent` and `fork_point`, whose entries above
+  say what each changes), so none changes for this.
 - `CatFile` answers in-process (until its process starts) any name in the syntax `rev_parse`
   sends to libgit2 (see its entry), not only full ids,
   but a name git would warn of (one that expands to several refs) stays git's, so
