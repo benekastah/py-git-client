@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout
+from git_client.history import Signature
 from git_client.porcelain import (
     MergeResult,
     RebaseResult,
@@ -22,9 +23,10 @@ from git_client.porcelain import (
 class _Stopped:
     """An operation stopped in `git`'s worktree, which goes on with `continue_` or is put back
     with `abort`. Each method is one git, as the function of its name, passing it the method's
-    arguments (not `author` or `committer`, which only the functions take: git's own identity
-    makes the commits), and returns what that function does: it raises ConflictError if git
-    stops again, and a plain GitError if there's no such operation in progress."""
+    arguments (`committer`, and `author` for a merge's or a revert's commits, being who makes
+    those going on makes: git's own identity if None), and returns what that function does: it
+    raises ConflictError if git stops again, and a plain GitError if there's no such operation
+    in progress."""
 
     git: Git
     _operation: ClassVar[SequenceOperation]
@@ -38,9 +40,12 @@ class _Stopped:
     ) -> None:
         """Put back what the operation changed: `abort(git, <operation>, ...)`."""
         abort(
-            self.git, self._operation, inherit_output=inherit_output, stdout=stdout,
+            self.git,
+            self._operation,
+            inherit_output=inherit_output,
+            stdout=stdout,
             timeout=timeout,
-        )  # fmt: skip
+        )
 
 
 @dataclass(frozen=True)
@@ -54,11 +59,17 @@ class StoppedRebase(_Stopped):
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> RebaseResult:
         """Commit what the user resolved and go on: `continue_(git, "rebase", ...)`."""
         return continue_(
-            self.git, "rebase", inherit_output=inherit_output, stdout=stdout, timeout=timeout
+            self.git,
+            "rebase",
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
+            timeout=timeout,
         )
 
     def skip(
@@ -66,11 +77,17 @@ class StoppedRebase(_Stopped):
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> RebaseResult:
         """Drop the commit it stopped at and go on: `skip(git, "rebase", ...)`."""
         return skip(
-            self.git, "rebase", inherit_output=inherit_output, stdout=stdout, timeout=timeout
+            self.git,
+            "rebase",
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
+            timeout=timeout,
         )
 
 
@@ -85,26 +102,36 @@ class StoppedCherryPick(_Stopped):
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> list[str]:
         """Commit what the user resolved and go on: `continue_(git, "cherry-pick", ...)`."""
         return continue_(
-            self.git, "cherry-pick", inherit_output=inherit_output, stdout=stdout,
+            self.git,
+            "cherry-pick",
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
             timeout=timeout,
-        )  # fmt: skip
+        )
 
     def skip(
         self,
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> list[str]:
         """Drop the commit it stopped at and go on: `skip(git, "cherry-pick", ...)`."""
         return skip(
-            self.git, "cherry-pick", inherit_output=inherit_output, stdout=stdout,
+            self.git,
+            "cherry-pick",
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
             timeout=timeout,
-        )  # fmt: skip
+        )
 
 
 @dataclass(frozen=True)
@@ -119,25 +146,41 @@ class StoppedRevert(_Stopped):
         edit: bool = False,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        author: Signature | None = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> list[str]:
         """Commit what the user resolved and go on, `edit` opening the editor on the commit
         (with `inherit_output`): `continue_(git, "revert", edit=edit, ...)`."""
         return continue_(
-            self.git, "revert", edit=edit, inherit_output=inherit_output, stdout=stdout,
+            self.git,
+            "revert",
+            author=author,
+            committer=committer,
+            edit=edit,
+            inherit_output=inherit_output,
+            stdout=stdout,
             timeout=timeout,
-        )  # fmt: skip
+        )
 
     def skip(
         self,
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        author: Signature | None = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> list[str]:
         """Drop the commit it stopped at and go on: `skip(git, "revert", ...)`."""
         return skip(
-            self.git, "revert", inherit_output=inherit_output, stdout=stdout, timeout=timeout
+            self.git,
+            "revert",
+            author=author,
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
+            timeout=timeout,
         )
 
 
@@ -154,14 +197,22 @@ class StoppedMerge(_Stopped):
         edit: bool = False,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        author: Signature | None = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> MergeResult:
         """Commit what the user resolved, `edit` opening the editor on the commit (with
         `inherit_output`): `continue_(git, "merge", edit=edit, ...)`."""
         return continue_(
-            self.git, "merge", edit=edit, inherit_output=inherit_output, stdout=stdout,
+            self.git,
+            "merge",
+            author=author,
+            committer=committer,
+            edit=edit,
+            inherit_output=inherit_output,
+            stdout=stdout,
             timeout=timeout,
-        )  # fmt: skip
+        )
 
 
 @dataclass(frozen=True)
@@ -175,11 +226,17 @@ class StoppedAm(_Stopped):
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> list[str]:
         """Commit what the user resolved and go on: `continue_(git, "am", ...)`."""
         return continue_(
-            self.git, "am", inherit_output=inherit_output, stdout=stdout, timeout=timeout
+            self.git,
+            "am",
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
+            timeout=timeout,
         )
 
     def skip(
@@ -187,7 +244,15 @@ class StoppedAm(_Stopped):
         *,
         inherit_output: bool = False,
         stdout: Stdout = None,
+        committer: Signature | None = None,
         timeout: Timeout = CLIENT_TIMEOUT,
     ) -> list[str]:
         """Drop the commit it stopped at and go on: `skip(git, "am", ...)`."""
-        return skip(self.git, "am", inherit_output=inherit_output, stdout=stdout, timeout=timeout)
+        return skip(
+            self.git,
+            "am",
+            committer=committer,
+            inherit_output=inherit_output,
+            stdout=stdout,
+            timeout=timeout,
+        )
