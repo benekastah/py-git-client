@@ -50,7 +50,7 @@ from git_client.errors import (
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
 
-# What patch_ids gives each `log -p` and `diff-tree -p`, against the user's config, which would
+# What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
 # drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
 # textconv, diff.submodule, diff.renames, diff.interHunkContext, diff.algorithm), and so that
 # diff-tree, which reads none of that config, gives what `log -p` gives by default. Each spec's
@@ -90,7 +90,7 @@ _LOG_SETTINGS = (
 # it); above it, git failed.
 _MOST_CONFLICTS = 127
 
-# The patch that patch_ids puts after each command's output, to mark where it ends.
+# The patch that patch_id puts after each command's output, to mark where it ends.
 _END_MARKER_DIFF = "diff --git a/end b/end\n--- a/end\n+++ b/end\n@@ -0,0 +1 @@\n+end\n"
 
 
@@ -763,7 +763,7 @@ def _check_context(context: int) -> None:
 
 
 def _diff_settings(reverse: bool, context: int) -> tuple[str, ...]:
-    """What each patch_ids command gets for a spec's `reverse` and `context`. With -R, git
+    """What each patch_id command gets for a spec's `reverse` and `context`. With -R, git
     swaps the prefixes too: given swapped, a reversed patch names its files as a revert's
     does, so the two have the same id."""
     prefixes = ("b/", "a/") if reverse else ("a/", "b/")
@@ -840,7 +840,7 @@ def patch_id(
 def _diff_patches(
     git: ReadOnlyGit, specs: list[DiffPatch], length: int, timeout: Timeout
 ) -> list[bytes]:
-    """Each spec's patches, as patch_ids reads them: after a line naming the commit (a pair's
+    """Each spec's patches, as patch_id reads them: after a line naming the commit (a pair's
     all zeros), what diff-tree printed for it."""
     lines = diff_tree_lines(git, [spec.diff for spec in specs]) if specs else []
     groups: dict[tuple[bool, int], list[int]] = {}
@@ -951,7 +951,7 @@ def merge_file(
 
 @dataclass(frozen=True)
 class RefUpdate:
-    """A change to a ref, for `update_refs`: point `ref` at `new`, or delete it if `new` is
+    """A change to a ref, for `update_ref`: point `ref` at `new`, or delete it if `new` is
     None; and if `old` is given, only if the ref points there now (all zeros: only if it
     doesn't exist yet)."""
 

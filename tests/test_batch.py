@@ -494,7 +494,7 @@ def test_patch_ids_refuses_negative_context() -> None:
 # The repo_from fixture's type (see conftest.py).
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 
-# patch_ids' specs for topic_changing's topic: its log, and a diff.
+# patch_id's specs for topic_changing's topic: its log, and a diff.
 TOPIC = [CommitPatches(Revisions("topic", "main")), DiffPatch(("main", "topic"))]
 
 
@@ -557,7 +557,7 @@ def moving_a_submodule(repo: Git) -> None:
     commit(repo, "move mod", quiet=True)
 
 
-# patch_ids' specs for moving_a_submodule's main: every commit, the root's too, a diff, and the
+# patch_id's specs for moving_a_submodule's main: every commit, the root's too, a diff, and the
 # root commit's own patch.
 MAIN = [
     CommitPatches(Revisions("main")),

@@ -17,8 +17,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `write_trees` → `mktree`, `write_commit` → `commit_tree`, `merge_trees` → `merge_tree`,
   `update_refs` → `update_ref`, `patch_ids` → `patch_id`, `config` → `config_list`,
   `config_values` → `config_get`, `color_enabled` → `config_get_colorbool`, and `commits` →
-  `rev_list`. The module `git_client.remote` is `git_client.remotes`, as `remote` is now a
-  function's name.
+  `rev_list`. The old names are removed, with no aliases: a tool that imports one fails at
+  import, until it uses the new name. The module `git_client.remote` is `git_client.remotes`,
+  as `remote` is now a function's name.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

@@ -404,7 +404,7 @@ def test_without_write_tree_it_says_which_git_it_needs(
         monkeypatch.setattr(git_client.merging, "_STDIN", "--no-such-option")
         monkeypatch.setattr(git_client.merging, "_WRITE_TREE", "--no-such-option")
 
-    with pytest.raises(GitError, match=r"merge_trees needs git 2\.38 or newer"):
+    with pytest.raises(GitError, match=r"merge_tree needs git 2\.38 or newer"):
         merge_tree(git, [(ids["x"], ids["y"])])
 
 
@@ -571,7 +571,7 @@ def test_with_a_base_on_git_older_than_2_40_it_says_which_git_it_needs(
     with pytest.raises(GitError, match="malformed input line") as raised:
         merge_tree(git, [(ids["x"], ids["y"]), Merge(ids["y"], ids["stacked"], base=ids["x"])])
 
-    assert "merge_trees needs git 2.40 or newer for a merge base" in str(raised.value.__notes__)
+    assert "merge_tree needs git 2.40 or newer for a merge base" in str(raised.value.__notes__)
 
 
 @NEEDS_WRITE_TREE
@@ -586,7 +586,7 @@ def test_with_a_base_on_git_2_38_it_says_which_git_it_needs(
     if git_version >= (2, 40):
         monkeypatch.setattr(git_client.merging, "_MERGE_BASE", "--no-such-option")
 
-    with pytest.raises(GitError, match=r"merge_trees needs git 2\.40 or newer for a merge base"):
+    with pytest.raises(GitError, match=r"merge_tree needs git 2\.40 or newer for a merge base"):
         merge_tree(git, [Merge(ids["y"], ids["stacked"], base=ids["x"])])
 
 

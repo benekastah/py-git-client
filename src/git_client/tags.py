@@ -1,5 +1,5 @@
 """Tags, made with `git tag`: one git for each, as git has no form that makes many (to point
-many tags at objects in one process, see `update_refs`)."""
+many tags at objects in one process, see `update_ref`)."""
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, encode, stdout_of
 

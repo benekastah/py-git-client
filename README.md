@@ -16,7 +16,7 @@ what git-stack, git-recommit and move-forward share for that:
   walks and diffs (`patch_id`, one `git patch-id` for all), where git keeps many files in the
   git directory (`git_paths`), the git directory and the common one (`git_dir`,
   `git_common_dir`), blobs as they are (`hash_blobs`), and ref updates in one transaction
-  (`update_refs`; `ref_transaction` to prepare them, then commit or abort).
+  (`update_ref`; `ref_transaction` to prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
   (`ls_remote`), and the URLs git fetches each from and pushes it to (`remote`).
 - **Other writes and merges**, each one process: a blob as `git add` would store it at a path,
@@ -861,7 +861,7 @@ no.
 
 ### Ref transactions
 
-`update_refs` makes its changes, or none, at once. `ref_transaction` lets a tool decide
+`update_ref` makes its changes, or none, at once. `ref_transaction` lets a tool decide
 between git checking them and git making them, over one `git update-ref --stdin`:
 
 ```python

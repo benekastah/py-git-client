@@ -35,7 +35,7 @@ the shape of the code or a rule here changes.
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
   --stdin` for many diffs, after a CatFile resolves their names; and `ls_tree`, a `git
   ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
-  splitting at headers) are `patch_id`' too: a change to them changes patch ids.
+  splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
 - `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one
   process.
@@ -212,7 +212,7 @@ the shape of the code or a rule here changes.
   has shown how git answers them. Tests set up repositories and check results with the
   typed public API. Where git's own answer is what a typed function is checked against (an
   oracle: `rev-parse --show-prefix` against `prefix`), the test runs the real git with
-  `subprocess` through `tests/real_git.py`, not through the library, which would check the
+  `subprocess` through `tests/oracle.py`, not through the library, which would check the
   function against itself, and not a mock, which only pins the command line and can't catch
   a difference between git versions or systems. Tests of the runners themselves (timeouts,
   encodings, process groups) go through `start_process` and `read_process`.
