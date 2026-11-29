@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import ANY
 
 import pytest
-from conftest import ALLOW_FILE_PROTOCOL, pushed, rev
+from conftest import ALLOW_FILE_PROTOCOL, rev
 
 from git_client import (
     Arg,
@@ -29,6 +29,7 @@ from git_client import (
     init,
     ls_remote,
     pull,
+    push,
     remote,
     remote_add,
     rev_parse,
@@ -64,7 +65,7 @@ def make_remote(git: Git) -> None:
     branches = ("moved", "forced", "gone", "kept")
     updates = [PushUpdate(f"refs/ids/{name}", f"refs/ids/{name}") for name in ids]
     updates += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
-    pushed(git, "origin", updates)
+    push(git, "origin", updates)
     fetch(git, ["origin"], write_fetch_head=False)
     branch(git, create=CreateBranch("local", first))
     branch(git, create=CreateBranch("local-forced", first))

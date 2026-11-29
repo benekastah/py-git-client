@@ -1,7 +1,7 @@
 import functools
 import os
 import re
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import cast
 
@@ -11,7 +11,6 @@ from oracle import git_output
 from git_client import (
     CatFile,
     Git,
-    PushUpdate,
     ReadOnlyGit,
     add,
     commit,
@@ -20,7 +19,6 @@ from git_client import (
     find_git,
     init,
     parse_revision,
-    push,
     repack,
     rev_parse,
     verify_pack,
@@ -185,15 +183,6 @@ def read_blob(git: ReadOnlyGit, object_id: str) -> bytes:
 def blob_text(git: ReadOnlyGit, name: str) -> str:
     """The text of the blob `name` names (e.g. "HEAD:a"), decoded as `decode` does."""
     return decode(read_blob(git, rev(git, name)))
-
-
-def pushed(
-    git: Git, remote: str, updates: Iterable[PushUpdate], *, set_upstream: bool = False
-) -> None:
-    """`push`, for setting up a test: fails the test unless git made every update (`push`
-    raises for a rejection, but reports a failure such as a hook's refusal)."""
-    result = push(git, remote, updates, set_upstream=set_upstream)
-    assert result.returncode == 0, result.stderr
 
 
 def object_type(git: ReadOnlyGit, name: str) -> str:

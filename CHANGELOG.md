@@ -526,21 +526,27 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   which makes one command raise `GitTimeoutError`, patch `Git._process`. A `FakeGit` stands
   in for `_process` and `_popen` too: a faked subclass's own `process` no longer runs for the
   library's commands.
-- `push` raises `PushRejectedError` when git rejects one or more of its updates (a ref whose
-  status is `REJECTED`, in a dry run too), where it returned the report: the report is the
-  error's `result`. A push that fails otherwise (a pre-push hook's refusal, a destination it
-  can't reach) still returns its report, with a nonzero `returncode`. The raw runners no
-  longer raise `PushRejectedError` for a `git push` whose stderr says ` ! [rejected]`: it's a
-  plain `GitError` there. What the tools change: git-stack's `GitClient.push_report`
-  (`git_stack/git.py:339`) runs `push` inside `git_errors()`, which would turn the rejection
+- `push` raises when git fails, where it returned the report: `PushRejectedError` when git
+  rejects one or more of its updates (a ref whose status is `REJECTED`, in a dry run too),
+  with the report as the error's `result`; for any other failure, the `GitError` git's
+  message names (`RemoteError` for a destination it can't reach, a plain `GitError` where the
+  pre-push hook refused one), with no report. So a report it returns is of a push that
+  succeeded everywhere (`returncode` 0). The raw runners no longer raise
+  `PushRejectedError` for a `git push` whose stderr says ` ! [rejected]`: it's a plain
+  `GitError` there. What the tools change: git-stack's `GitClient.push_report`
+  (`git_stack/git.py:339`) runs `push` inside `git_errors()`, which would turn a rejection
   into a `StackError`, so `Stack`'s report of a partial push (`git_stack/stack.py:3181`,
   `describe_partial_push`) would no longer run for one: it catches `PushRejectedError` around
   `push` and goes on with `error.result` as before (printing its `stdout` and `stderr`, and
-  returning it). move-forward's `push_branch` (`plugins/git/actions.py:222` and `:230`) runs
-  `git.run("push", ...)`; with the typed `push(git, remote, [PushUpdate(ref,
-  f"refs/heads/{branch}")], set_upstream=...)` it gets `PushRejectedError` (a `GitError`, as
-  it catches now) for a rejection, and checks `result.returncode` for any other failure.
-  git-recommit doesn't push.
+  returning it). For a push that failed otherwise (a hook's refusal at one push URL, an
+  unreachable one) there's no report to describe now: `git_errors()` turns it into a
+  `StackError` with git's stderr, which names the destination, so the `if result.returncode
+  == 0: return` in `publish_to_multiple_destinations` becomes unconditional after the call.
+  move-forward's `push_branch` (`src/move_forward/plugins/git/actions.py:222` and `:230`) runs
+  `git.run("push", ...)`; the typed `push(git, remote, [PushUpdate(ref,
+  f"refs/heads/{branch}")], set_upstream=...)` raises a `GitError` for any failure, as `run`
+  did (`PushRejectedError` for a rejection), which it catches already. git-recommit doesn't
+  push.
 
 ### Added
 

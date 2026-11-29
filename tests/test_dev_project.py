@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import blob_text, object_type, pushed, rev
+from conftest import blob_text, object_type, rev
 
 import dev_project
 from dev_project import ReleaseError
@@ -21,6 +21,7 @@ from git_client import (
     commit,
     for_each_ref,
     init,
+    push,
     rev_list,
     rev_parse,
     switch,
@@ -164,7 +165,7 @@ def make_origin_and_clone(directory: Path) -> None:
     (directory / "clone" / "CHANGELOG.md").write_bytes(CHANGELOG.encode())
     add(clone, ["pyproject.toml", "uv.lock", "CHANGELOG.md"])
     commit(clone, "first", quiet=True)
-    pushed(clone, "origin", [PushUpdate("refs/heads/main", "main")])
+    push(clone, "origin", [PushUpdate("refs/heads/main", "main")])
 
 
 GITHUB_ORIGIN = "https://github.com/example/repo.git"
@@ -459,7 +460,7 @@ def test_release_refuses_an_undated_changelog_before_tagging(
     changelog = repos / "clone" / "CHANGELOG.md"
     changelog.write_bytes(CHANGELOG.replace("0.0.1 (2026-01-02)", "0.0.1 (unreleased)").encode())
     commit(clone, "undate", quiet=True, all=True)
-    pushed(clone, "origin", [PushUpdate("refs/heads/main", "undated")])
+    push(clone, "origin", [PushUpdate("refs/heads/main", "undated")])
     with pytest.raises(ReleaseError, match="unreleased"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert tag_names(Git(repos / "origin.git")) == ""

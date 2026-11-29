@@ -859,8 +859,9 @@ reference-transaction hook, for ref changes.
 ### Push results
 
 `push` makes many changes to a remote's refs with one `git push`, and reads what git says
-it did at each destination (each push URL), even when some failed. Where git rejected an
-update, it raises `PushRejectedError`, with that report as its `result` (see below):
+it did at each destination (each push URL). Where git rejected an update, it raises
+`PushRejectedError`, with that report as its `result`, and where the push failed otherwise,
+the `GitError` git's message names (see below):
 
 ```python
 git = Git("path/to/repo")
@@ -876,7 +877,7 @@ result = push(
     ],
     atomic=True,  # all or none, at each destination; also set_upstream, no_verify, dry_run
 )
-result.returncode  # git's exit status; result.stdout and result.stderr, what it printed
+result.stdout, result.stderr  # what git printed (its exit status, 0, is result.returncode)
 for destination in result.destinations:  # in order, as git printed them
     destination.url  # as git printed it
     destination.done  # False: the push there failed outright (e.g. an unpacker error)
@@ -901,16 +902,15 @@ except PushRejectedError as error:
     result = error.result  # the same report: which updates were made, which rejected
 ```
 
-A push that failed without rejecting an update (e.g. its pre-push hook refused it, or a
-destination couldn't be reached) returns its report, with a nonzero `returncode`.
+A push that failed without rejecting an update raises the `GitError` git's message names,
+as any function does: `RemoteError` for a destination git can't reach (e.g. not a
+repository), which stops the push there, the push URLs after it untried; a plain `GitError`
+where the pre-push hook refused one, after git went on to the others. So a report `push`
+returns is of a push that succeeded at every destination.
 
 Without `atomic`, git makes the changes it can and rejects the others. A ref git didn't hear
-back about has status UNKNOWN. A destination whose push failed outright has `done` False,
-and git goes on to the next push URL. One whose push failed before git reported any ref
-(e.g. the pre-push hook refused it) has no report, and git goes on too: a nonzero
-`returncode` while every destination listed is done and accepted means an unlisted one
-failed, as `stderr` says. One git can't reach (e.g. not a repository) stops the push, so it
-and the push URLs after it have no report. Git's push config still applies (e.g.
+back about has status UNKNOWN. A destination whose push failed outright (e.g. an unpacker
+error) has `done` False, and its refs rejected, and git goes on to the next push URL. Git's push config still applies (e.g.
 `push.followTags`, whose tags it reports too). Other switches (push options, `--mirror`,
 ...) aren't supported. `push` runs `git -c core.abbrev=no push --porcelain [options] --
 <remote> <refspecs>`, so a `FakeGit` test responds to `["-c", "core.abbrev=no", "push",

@@ -11,7 +11,6 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import pushed
 
 import git_client
 import git_client.testing
@@ -51,7 +50,7 @@ def make_readme_repository(directory: Path) -> None:
     (directory / "path" / "to" / "repo" / "README.md").write_bytes(b"# A repository\n")
     add(repo, ["README.md"])
     commit(repo, "first", quiet=True)
-    pushed(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
+    push(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
     remote_add(repo, "upstream", "../../../origin.git")
     for name in ("a", "b", "old"):
         branch(repo, create=name)
