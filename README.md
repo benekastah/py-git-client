@@ -323,6 +323,51 @@ It doesn't stop a git that's already running: a command runs on until it finishe
 out (or its thread is interrupted, as above), and a `CatFile`'s process keeps answering until
 it's closed, though one that has to start (again) raises. `FakeGit` takes it too.
 
+### Revisions
+
+A revision a function takes is a `Rev`: a `str` that is only a name (a ref's, in full or as
+git expands it, e.g. "main", "origin/main"; an object id, full or abbreviated; "HEAD"), or an
+object for each of git's operators (`gitrevisions(7)`), which nest where git's syntax does.
+The library writes each as the syntax git reads unambiguously:
+
+```python
+from git_client import (
+    AllParents,
+    Ancestor,
+    Parent,
+    Peel,
+    PreviousBranch,
+    Push,
+    Reflog,
+    Revisions,
+    SymmetricDifference,
+    TreePath,
+    Upstream,
+)
+
+Parent("main")  # main^1: the first parent; Parent("main", 2), a merge's second
+Ancestor("main", 3)  # main~3: three generations back, by first parents
+Peel("v1", "commit")  # v1^{commit}: "tree", "blob", "tag", "object"; Peel("v1"), v1^{}
+TreePath("main", "src/a.py")  # main:src/a.py, from the top of the tree
+Upstream("feat")  # feat@{upstream}, a bare branch name; Upstream(), the current branch's
+Push("feat")  # feat@{push}; Push(), the current branch's
+Reflog("main", 2)  # main@{2}; Reflog(None, 2), the current branch's (@{2}), not HEAD's
+PreviousBranch()  # @{-1}: the branch checked out before this one
+Ancestor(Upstream(), 2)  # @{upstream}~2
+# In a walk only: git's main..a, a...b and a^@.
+Revisions("a", exclude="main")
+Revisions(SymmetricDifference("a", "b"))
+Revisions(AllParents("a"), no_walk=True)
+```
+
+A `str` holding an operator (`~`, `^`, `:`, `..`, `@{`) raises ValueError, starting no git:
+git's ref-name rules (`git check-ref-format`) forbid each in a name, so no ref is refused, and a
+string never means more than it says. So do "" and "@" (HEAD's alias: give "HEAD"), a name
+starting with `-`, which git would read as an option (a ref named so is given in full,
+"refs/heads/-x"), and a control character. To use a revision a user typed, as git's syntax,
+resolve it to an id first (`resolve`). A `TreePath` names no commit, so it takes no operator
+after it, and its path is from the top: not "", "/a", or relative ("./a", "../a").
+
 ### Commits
 
 `rev_list` lists the commits git's revision walk finds, with what each says of itself, from one
@@ -355,16 +400,15 @@ rev_list(git, mine, count=True)  # how many
 rev_list(git, Revisions("a", exclude="main", merges=True), count=True, max_count=1) == 1  # any?
 # Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
 rev_list(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
-# Only the commits given, each once, and none of their ancestors (--no-walk; no name
-# holding "..", "^!" or "^-" or starting with "^": resolve a message search to an id),
-# each with its id as git abbreviates it (%h: core.abbrev, longer where needed to be unique).
+# Only the commits given, each once, and none of their ancestors (--no-walk; no exclude or
+# SymmetricDifference), each with its id as git abbreviates it (%h: core.abbrev, longer where
+# needed to be unique).
 for commit in rev_list(git, Revisions(["a", "main"], no_walk=True), short_ids=True):
     print(commit.short_id, commit.subject)
 ```
 
-The revisions reach git on its stdin, as many as it takes, so none is read as an option: a
-`Revisions` refuses one that is empty, starts with `-`, or holds a newline, a carriage return
-or a NUL (ValueError), which git would read as something else. Each message is read as UTF-8
+The revisions reach git on its stdin, as many as it takes, each a `Rev` (see "Revisions"),
+so none is read as an option or as more than one revision. Each message is read as UTF-8
 whatever `i18n.logOutputEncoding` says. A date is None where the commit records none, or one a
 datetime can't hold (a bad zone, a year past 9999), which git takes and fsck only warns of.
 `first_parent=True` follows only each merge's first parent.
@@ -1306,6 +1350,7 @@ A function for each of these git commands, named after it, one process each:
 
 ```python
 from git_client import (
+    Ancestor,
     Git,
     Revisions,
     bisect_start,
@@ -1318,7 +1363,8 @@ from git_client import (
 git = Git("path/to/repo")
 snapshot = stash_create(git)  # the worktree as a stash commit, changing nothing; None if clean
 # stash_push(git, include_untracked=False, message=None) and stash_pop(git, index=False) too
-mailbox = format_patch(git, Revisions("HEAD", "HEAD~1"))  # oldest first, as `am` takes them
+# Oldest first, as `am` takes them.
+mailbox = format_patch(git, Revisions("HEAD", Ancestor("HEAD", 1)))
 # am(git, mailbox) applies them; a patch that doesn't apply raises, leaving the am in progress
 pack_refs(git, all=True)
 repack(git, all=True, delete=True)

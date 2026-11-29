@@ -418,6 +418,21 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   none after that first `git var`. Of the tools, only git-recommit's `CatFile(weak=True)`
   reads any of these (git-stack reads its config file itself), and it answers names in-process
   now too; none needs to change.
+- Revisions are objects, not git's syntax (`git_client.revisions`, the README's
+  "Revisions"): a `str` revision is only a name (a ref's, an object id, "HEAD"), and one that
+  holds an operator (`~`, `^`, `:`, `..`, `@{`), is "" or "@", or starts with `-` raises
+  ValueError, starting no git. Each operator is an object: `"x~2"` → `Ancestor("x", 2)`,
+  `"x^"`/`"x^2"` → `Parent("x")`/`Parent("x", 2)`, `"x^{commit}"` → `Peel("x", "commit")`
+  (`"x^{}"` → `Peel("x")`), `"x:path"` → `TreePath("x", "path")`, `"x@{upstream}"` (or
+  `@{u}`) → `Upstream("x")` (a bare branch name), `"@{upstream}"` → `Upstream()`,
+  `"x@{push}"` → `Push("x")`, `"x@{2}"` → `Reflog("x", 2)`, `"@{-1}"` → `PreviousBranch()`,
+  `"@"` → `"HEAD"`, and a ref whose name starts with `-` is given in full (`refs/heads/-x`).
+  `Revisions` takes them, and for ranges: `Revisions("b", exclude="a")` is `a..b` as before;
+  `"a...b"` → `SymmetricDifference("a", "b")`; `"x^@"` → `AllParents("x")` (an include or an
+  exclude); `"^x"` → an exclude. A `Revisions` with `no_walk` no longer checks its includes
+  for ranges (a str can't hold one), but refuses a SymmetricDifference; `cherry_pick` takes a
+  `Rev` on each side. A revision a user typed as git's syntax is resolved to an id first
+  (`resolve`).
 
 ### Added
 

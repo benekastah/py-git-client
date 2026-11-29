@@ -1,0 +1,217 @@
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from conftest import rev
+
+from git_client import (
+    Ancestor,
+    Git,
+    Parent,
+    Peel,
+    PreviousBranch,
+    Push,
+    Reflog,
+    Rev,
+    Revisions,
+    SymmetricDifference,
+    TreePath,
+    Upstream,
+    add,
+    branch,
+    commit,
+    hash_object,
+    merge,
+    rev_list,
+    switch,
+    tag,
+)
+from git_client.branches import CreateBranch, SetUpstream
+from git_client.revisions import AllParents, revision_arg
+from git_client.testing import GitCall
+
+# The repo_from fixture's type (see conftest.py).
+RepoFrom = Callable[[str, Callable[[Git], None]], Git]
+
+
+def make_revisions(git: Git) -> None:
+    """On make_repo's first commit: main's `second` (adding src/b), then a merge of `side`
+    (its one commit, s1, from first); an annotated tag, `v1`, of the merge; `feat`, at
+    second, whose upstream is main and which pushes to origin/feat; HEAD switched from feat
+    back to main."""
+    switch(git, create="side", quiet=True)
+    commit(git, "s1", allow_empty=True, quiet=True)
+    switch(git, "main", quiet=True)
+    (Path(git.directory) / "src").mkdir()
+    (Path(git.directory) / "src" / "b").write_bytes(b"b\n")
+    add(git, ["src"])
+    commit(git, "second", quiet=True)
+    branch(git, create=CreateBranch("feat"))
+    merge(git, "side", quiet=True)
+    tag(git, "v1", annotate="v1")
+    git.run("remote", "add", "origin", "https://example.com/never-reached.git")
+    git.run("update-ref", "refs/remotes/origin/feat", "main~1")
+    git.run("config", "push.default", "current")
+    git.run("config", "branch.feat.pushRemote", "origin")
+    branch(git, set_upstream=SetUpstream("feat", "main"))
+    switch(git, "feat", quiet=True)
+    switch(git, "main", quiet=True)
+
+
+@pytest.fixture
+def revs(repo_from: RepoFrom) -> Git:
+    return repo_from("revisions", make_revisions)
+
+
+# Each object, and the syntax git reads as it.
+SYNTAX: list[tuple[Rev | AllParents | SymmetricDifference, str]] = [
+    ("main", "main"),
+    (Parent("main"), "main^1"),
+    (Parent("main", 2), "main^2"),
+    (Parent("main", 0), "main^0"),
+    (Ancestor("main", 2), "main~2"),
+    (Peel("v1", "commit"), "v1^{commit}"),
+    (Peel("v1"), "v1^{}"),
+    (Peel(Ancestor("main", 1), "tree"), "main~1^{tree}"),
+    (TreePath("main", "src/b"), "main:src/b"),
+    (TreePath(Parent(Upstream("feat")), "src"), "feat@{upstream}^1:src"),
+    (Upstream(), "@{upstream}"),
+    (Upstream("feat"), "feat@{upstream}"),
+    (Push("feat"), "feat@{push}"),
+    (Push(), "@{push}"),
+    (Reflog("main", 1), "main@{1}"),
+    (Reflog(None, 0), "@{0}"),
+    (Ancestor(PreviousBranch(), 1), "@{-1}~1"),
+    (AllParents("main"), "main^@"),
+    (SymmetricDifference("main", Ancestor("side", 0)), "main...side~0"),
+]
+
+
+@pytest.mark.parametrize(("rev", "syntax"), SYNTAX)
+def test_each_object_is_written_as_git_syntax(
+    rev: Rev | AllParents | SymmetricDifference, syntax: str
+) -> None:
+    assert revision_arg(rev) == syntax
+
+
+@pytest.mark.parametrize(
+    ("given", "syntax"),
+    [
+        (Parent("main", 2), "main^2"),
+        (Ancestor("main", 1), "main~1"),
+        (Peel("v1", "commit"), "v1^{commit}"),
+        (Upstream("feat"), "feat@{upstream}"),
+        (Push("feat"), "feat@{push}"),
+        (Reflog("main", 1), "main@{1}"),
+        (PreviousBranch(), "@{-1}"),
+        (Ancestor(Upstream("feat"), 1), "feat@{upstream}~1"),
+    ],
+)
+def test_rev_list_reads_each_object_as_git_reads_its_syntax(
+    revs: Git, given: Rev, syntax: str
+) -> None:
+    [found] = rev_list(revs, Revisions(given, no_walk=True))
+
+    assert found.id == rev(revs, syntax)
+
+
+def test_upstream_of_the_current_branch(revs: Git) -> None:
+    switch(revs, "feat", quiet=True)
+
+    [found] = rev_list(revs, Revisions(Upstream(), no_walk=True))
+
+    assert found.id == rev(revs, "main")
+
+
+def test_tree_path_and_peel_name_what_git_does(revs: Git) -> None:
+    [blob] = hash_object(revs, [b"b\n"])
+
+    assert rev(revs, revision_arg(TreePath("main", "src/b"))) == blob
+    # The tag object, then the commit it tags.
+    assert rev(revs, revision_arg(Peel("v1", "tag"))) == rev(revs, "refs/tags/v1")
+    assert rev(revs, revision_arg(Peel("v1"))) == rev(revs, "main")
+
+
+def test_a_walk_takes_all_parents_and_a_symmetric_difference(revs: Git) -> None:
+    def subjects(revisions: Revisions) -> list[str]:
+        return sorted(found.subject for found in rev_list(revs, revisions))
+
+    assert subjects(Revisions(AllParents("main"), no_walk=True)) == ["s1", "second"]
+    assert subjects(Revisions("main", exclude=AllParents("main"))) == ["Merge branch 'side'"]
+    assert subjects(Revisions(SymmetricDifference("side", "feat"))) == ["s1", "second"]
+
+
+@pytest.mark.parametrize(
+    "name", ["main~1", "main^", "main^{tree}", "main:a", "a..b", "a...b", "main@{1}", "@{-1}"]
+)
+def test_a_str_with_an_operator_raises_and_starts_no_git(
+    revs: Git, name: str, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(ValueError, match="isn't a name: give revision syntax as objects"):
+        rev_list(revs, Revisions(name))
+    with pytest.raises(ValueError, match="isn't a name"):
+        Revisions("main", exclude=name)
+    assert git_calls == []
+
+
+# None of which git takes as a name: "@" is HEAD's alias, "-x" an option (a ref named so is
+# given in full, "refs/heads/-x"), and a line break would end the line git reads it on.
+@pytest.mark.parametrize("name", ["", "@", "-x", "--not", "main\n--all", "main\0x", "main\r"])
+def test_a_str_that_isnt_a_name_raises(name: str) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
+        revision_arg(name)
+    with pytest.raises(ValueError, match="isn't a name"):
+        Parent(name)
+
+
+def test_a_ref_starting_with_a_dash_is_named_in_full(revs: Git) -> None:
+    revs.run("update-ref", "refs/heads/-x", "side")
+
+    [found] = rev_list(revs, Revisions("refs/heads/-x", no_walk=True))
+
+    assert found.subject == "s1"
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: Parent(TreePath("main", "a")),
+        lambda: Ancestor(TreePath("main", "a"), 1),
+        lambda: Peel(TreePath("main", "a"), "blob"),
+        lambda: TreePath(TreePath("main", "src"), "b"),
+        lambda: AllParents(TreePath("main", "a")),
+    ],
+)
+def test_a_tree_path_takes_no_operator_after_it(make: Callable[[], object]) -> None:
+    # git would read the rest as part of the path.
+    with pytest.raises(TypeError, match="TreePath names no commit"):
+        make()
+
+
+@pytest.mark.parametrize("path", ["", "/a", ".", "..", "./a", "../a", "a\nb"])
+def test_a_tree_path_is_from_the_top(path: str) -> None:
+    with pytest.raises(ValueError, match="from the top"):
+        TreePath("main", path)
+
+
+@pytest.mark.parametrize("name", ["refs/heads/feat", "HEAD", "feat~1", ""])
+def test_upstream_and_push_take_a_bare_branch_name(name: str) -> None:
+    with pytest.raises(ValueError, match="name"):
+        Upstream(name)
+    with pytest.raises(ValueError, match="name"):
+        Push(name)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: Parent("main", -1),
+        lambda: Ancestor("main", -1),
+        lambda: Reflog("main", -1),
+        lambda: PreviousBranch(0),
+        lambda: Peel("main", "commits"),  # pyright: ignore[reportArgumentType]
+    ],
+)
+def test_counts_and_types_git_doesnt_take_raise(make: Callable[[], object]) -> None:
+    with pytest.raises(ValueError):
+        make()

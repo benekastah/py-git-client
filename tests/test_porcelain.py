@@ -13,6 +13,7 @@ from conftest import read_blob, rev
 
 from git_client import (
     Amend,
+    Ancestor,
     CommandOutput,
     Commit,
     ConfigSet,
@@ -1132,7 +1133,7 @@ def applying(git: Git) -> None:
 
 def applying_mail(git: Git) -> None:
     """A `git am` of b's patch onto main, stopped on a conflict."""
-    patch = format_patch(git, Revisions("b", "b~"))
+    patch = format_patch(git, Revisions("b", Ancestor("b", 1)))
     with pytest.raises(GitError):
         am(git, patch)
 

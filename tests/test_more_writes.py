@@ -10,6 +10,7 @@ import pytest
 from conftest import ALLOW_FILE_PROTOCOL, rev
 
 from git_client import (
+    Ancestor,
     CatFile,
     Changed,
     ConfigSet,
@@ -175,7 +176,7 @@ def test_format_patch_and_am(repo: Git) -> None:
     switch(repo, "main", quiet=True)
 
     mailbox = format_patch(repo, Revisions("topic", "main"))
-    one = format_patch(repo, Revisions("topic~1", "main"))
+    one = format_patch(repo, Revisions(Ancestor("topic", 1), "main"))
 
     assert mailbox.count(b"\nSubject: ") == 2
     assert b"Subject: [PATCH] add b" in one
@@ -190,7 +191,7 @@ def test_format_patch_of_one_commit_is_that_commit_not_since_it(repo: Git) -> No
     commit(repo, "third", quiet=True)
 
     # git format-patch HEAD~1 would be HEAD~1..HEAD: here it's HEAD~1's history, from the root.
-    mailbox = format_patch(repo, Revisions("HEAD~1"))
+    mailbox = format_patch(repo, Revisions(Ancestor("HEAD", 1)))
 
     assert b"Subject: [PATCH 1/2] first" in mailbox
     assert b"third" not in mailbox

@@ -10,6 +10,7 @@ from conftest import read_blob, rev
 
 import git_client.diffs
 from git_client import (
+    Ancestor,
     Backend,
     CatFile,
     CommitPatches,
@@ -428,8 +429,8 @@ def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFr
         for [(patch_id, _)] in patch_id(
             repo,
             [
-                CommitPatches(Revisions(change, f"{change}~1"), reverse=True, context=0),
-                CommitPatches(Revisions("HEAD", "HEAD~1"), context=0),
+                CommitPatches(Revisions(change, Ancestor(change, 1)), reverse=True, context=0),
+                CommitPatches(Revisions("HEAD", Ancestor("HEAD", 1)), context=0),
                 DiffPatch((change, f"{change}~1"), context=0),
                 DiffPatch(change, reverse=True, context=0),
             ],
@@ -447,8 +448,8 @@ def test_patch_ids_takes_context_lines_into_the_id(repo_from: RepoFrom) -> None:
     [undone], [revert] = patch_id(
         repo,
         [
-            CommitPatches(Revisions("HEAD~2", "HEAD~3"), reverse=True),
-            CommitPatches(Revisions("HEAD", "HEAD~1")),
+            CommitPatches(Revisions(Ancestor("HEAD", 2), Ancestor("HEAD", 3)), reverse=True),
+            CommitPatches(Revisions("HEAD", Ancestor("HEAD", 1))),
         ],
     )
 
@@ -463,12 +464,12 @@ def test_patch_ids_gives_a_commits_whole_patch_with_full_diff(repo_from: RepoFro
         commit(repo, "two", quiet=True)
 
     repo = repo_from("changing-two", change_two)
-    walk = Revisions("HEAD", "HEAD~1", paths=["b"])
+    walk = Revisions("HEAD", Ancestor("HEAD", 1), paths=["b"])
 
     [whole], [full], [limited] = patch_id(
         repo,
         [
-            CommitPatches(Revisions("HEAD", "HEAD~1")),
+            CommitPatches(Revisions("HEAD", Ancestor("HEAD", 1))),
             CommitPatches(walk, full_diff=True),
             CommitPatches(walk),
         ],
@@ -711,7 +712,7 @@ def test_patch_ids_gives_the_same_ids_whatever_diff_suppress_blank_empty_says(
 ) -> None:
     # Which prints a blank line of context as an empty line, which patch-id doesn't count.
     repo = repo_from("changing-two-with-blank-lines", changing_two_with_blank_lines)
-    specs = [CommitPatches(Revisions("HEAD", "HEAD~1")), DiffPatch("HEAD")]
+    specs = [CommitPatches(Revisions("HEAD", Ancestor("HEAD", 1))), DiffPatch("HEAD")]
     expected = patch_id(repo, specs)
     repo.write_configs(ConfigSet("diff.suppressBlankEmpty", "true"))
 

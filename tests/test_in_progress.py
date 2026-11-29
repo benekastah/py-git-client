@@ -11,6 +11,7 @@ import pytest
 from conftest import make_repo, rev
 
 from git_client import (
+    Ancestor,
     Backend,
     CreateBranch,
     Git,
@@ -76,7 +77,7 @@ def make_stopped(directory: Path) -> None:
     _commit(git, "n", "n\n", "n")
     switch(git, "main", quiet=True)
     _commit(git, "a", "m\n", "m")
-    mailbox = format_patch(git, Revisions("b", "b~1"))
+    mailbox = format_patch(git, Revisions("b", Ancestor("b", 1)))
 
     def worktree(name: str, commit: str = "main") -> Git:
         worktree_add(git, f"../{name}", commit, detach=True)
