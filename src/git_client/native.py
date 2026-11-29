@@ -8,6 +8,7 @@ between calls."""
 
 import os
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from functools import wraps
 from pathlib import Path
@@ -434,14 +435,27 @@ def _candidates(repository: pygit2.Repository, name: str) -> list[str]:
     return found
 
 
+def _real(path: str | None) -> Path:
+    """`path`, a git directory or worktree libgit2 gives, which git gives as a real path (its
+    strbuf_realpath, which resolves symbolic links). Raises Unanswerable on Windows where
+    it isn't one: libgit2 resolves links on Linux and macOS (git_fs_path_prettify_dir, with
+    realpath(3)), but not on Windows (with GetFullPathNameW), where Git for Windows does.
+    A real path spelled otherwise there (e.g. with an 8.3 short name, such as RUNNER~1) goes
+    to git too, deliberately: git's spelling of it is git's to say, and asking costs a
+    process, never a wrong answer."""
+    assert path is not None
+    found = Path(path)
+    if sys.platform == "win32" and found != Path(os.path.realpath(found)):
+        raise Unanswerable(f"libgit2 doesn't resolve a symbolic link in {path} on Windows")
+    return found
+
+
 @_answers
 def git_dir(directory: str, env: Mapping[str, str | bytes]) -> Path:
     """The client's own git directory, as `git rev-parse --path-format=absolute --git-dir`
-    gives it: libgit2's, which both resolve to a real path (libgit2's git_fs_path_prettify_dir,
-    git's strbuf_realpath). Raises Unanswerable where open_repository does."""
-    path = open_repository(directory, env).path
-    assert path is not None
-    return Path(path)
+    gives it: libgit2's, which both resolve to a real path (see _real). Raises Unanswerable
+    where _real or open_repository does."""
+    return _real(open_repository(directory, env).path)
 
 
 @_answers
@@ -449,15 +463,14 @@ def git_common_dir(directory: str, env: Mapping[str, str | bytes]) -> Path:
     """The repository's common directory, as `git rev-parse --path-format=absolute
     --git-common-dir` gives it: the git directory, where the repository has no linked
     worktrees. Raises Unanswerable where it has some (pygit2 gives no common directory, so
-    libgit2 can't tell a linked worktree's from the main one's), and where open_repository
-    does."""
+    libgit2 can't tell a linked worktree's from the main one's), and where _real or
+    open_repository does."""
     repository = open_repository(directory, env)
     if repository.list_worktrees():
         raise Unanswerable(
             "the repository has linked worktrees, whose common directory pygit2 doesn't give"
         )
-    assert repository.path is not None
-    return Path(repository.path)
+    return _real(repository.path)
 
 
 @_answers
@@ -465,15 +478,16 @@ def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None
     """The top of the client's worktree, as `git rev-parse --show-toplevel` gives it: libgit2's
     working directory (from discovery, or core.worktree, which both read alike, as a real
     path), or None for a bare repository. Raises Unanswerable from in its git directory, where
-    git knows no worktree and libgit2 still gives one, and where open_repository does."""
+    git knows no worktree and libgit2 still gives one, and where _real or open_repository
+    does."""
     repository = open_repository(directory, env)
-    assert repository.path is not None
     if repository.is_bare:  # libgit2's: no working directory
         return None
+    git_dir = _real(repository.path)
     inside = Path(os.path.realpath(directory or "."))
-    if inside == Path(repository.path) or Path(repository.path) in inside.parents:
+    if inside == git_dir or git_dir in inside.parents:
         raise Unanswerable("the client's directory is in the git directory")
-    return Path(repository.workdir)
+    return _real(repository.workdir)
 
 
 @_answers
@@ -483,17 +497,13 @@ def operation_state(directory: str, env: Mapping[str, str | bytes]) -> tuple[str
     one (repository.c: the worktree's git directory), which git can be in the middle of a
     cherry-pick or revert by alone. Raises Unanswerable where open_repository does, and
     where git knows no worktree (a bare repository, or from in the git directory), where `git
-    status` fails."""
+    status` fails, and where _real does."""
     repository = open_repository(directory, env)
-    assert repository.path is not None
+    git_dir = _real(repository.path)
     inside = Path(os.path.realpath(directory or "."))
-    if (
-        repository.is_bare
-        or inside == Path(repository.path)
-        or Path(repository.path) in inside.parents
-    ):
+    if repository.is_bare or inside == git_dir or git_dir in inside.parents:
         raise Unanswerable("git knows no worktree there, which git status needs")
-    return repository.state().name, os.path.isdir(os.path.join(repository.path, "sequencer"))
+    return repository.state().name, (git_dir / "sequencer").is_dir()
 
 
 @_answers
@@ -561,7 +571,11 @@ def ls_tree(
     modes = pygit2.enums.FileMode
     canonical = {modes.BLOB, modes.BLOB_EXECUTABLE, modes.LINK, modes.COMMIT}
     for position in range(len(index)):
-        entry: pygit2.IndexEntry = index[position]
+        try:
+            entry: pygit2.IndexEntry = index[position]
+        except UnicodeDecodeError as error:
+            # pygit2 decodes the path as a file name: on Windows, UTF-8 alone.
+            raise Unanswerable(f"pygit2 can't decode a path in {tree!r}: {error}") from error
         mode = entry.mode
         if mode not in canonical:  # the tree entry's mode, which libgit2 reads as git does
             try:

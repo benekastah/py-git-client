@@ -2,6 +2,7 @@
 format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
 against real git."""
 
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -622,16 +623,25 @@ def test_init_with_reftable(tmp_path: Path) -> None:
 
 
 def test_ls_files_lists_the_index(repo: Git) -> None:
-    _write(repo, "new\nline", "x\n")
     _write(repo, "untracked", "u\n")
-    add(repo, ["new\nline"])
     (Path(repo.directory) / "sub").mkdir()
     _write(repo, "sub/b", "b\n")
     add(repo, ["sub/b"], intent_to_add=True)
 
-    assert ls_files(repo) == ["a", "new\nline", "sub/b"]
-    assert ls_files(Git(Path(repo.directory) / "sub")) == ["a", "new\nline", "sub/b"]
+    assert ls_files(repo) == ["a", "sub/b"]
+    assert ls_files(Git(Path(repo.directory) / "sub")) == ["a", "sub/b"]
     assert ls_files(repo, ["sub"]) == ["sub/b"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows takes no newline in a file's name, and Git for Windows none in its index",
+)
+def test_ls_files_lists_a_name_with_a_newline(repo: Git) -> None:
+    _write(repo, "new\nline", "x\n")
+    add(repo, ["new\nline"])
+
+    assert ls_files(repo) == ["a", "new\nline"]
 
 
 @pytest.mark.parametrize("path", ["", "a\0b"])

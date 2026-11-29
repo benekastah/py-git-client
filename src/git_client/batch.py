@@ -782,6 +782,22 @@ def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list
     return [Path(os.fsdecode(found[name])) for name in names]
 
 
+# What git before 2.41 says, exiting 128, where `@{upstream}` or `@{push}` names nothing
+# (remote.c's branch_get_upstream and branch_get_push), though asked with --verify --quiet:
+# since its "object-name: fix quiet @{u} parsing", it exits 1, as for any name that names
+# nothing.
+_NO_UPSTREAM_OR_PUSH = re.compile(
+    r"^fatal: (?:HEAD does not point to a branch|no such branch: '.*'"
+    r"|no upstream configured for branch '.*'"
+    r"|upstream branch '.*' not stored as a remote-tracking branch"
+    r"|push has no destination \(push\.default is 'nothing'\)"
+    r"|push destination '.*' on remote '.*' has no local tracking branch"
+    r"|push refspecs for '.*' do not include '.*'"
+    r"|cannot resolve 'simple' push to a single destination)$",
+    re.MULTILINE,
+)
+
+
 def _symbolic_full_name(git: ReadOnlyGit, name: str, timeout: Timeout) -> str | None:
     """rev_parse's symbolic_full_name for one name, from a `git rev-parse --verify` of its own
     (it takes one). A name with a line ending, or one git would take for an option (no ref's
@@ -791,6 +807,8 @@ def _symbolic_full_name(git: ReadOnlyGit, name: str, timeout: Timeout) -> str | 
     args = ("rev-parse", "--verify", "--quiet", "--symbolic-full-name", name)
     result = read_process(git, *args, capture_output=True, timeout=timeout)
     if result.returncode == 1:  # it names nothing, whatever git warned of
+        return None
+    if result.returncode == 128 and _NO_UPSTREAM_OR_PUSH.search(decode(result.stderr)):
         return None
     lines = rev_parse_lines(stdout_of(args, result))
     # No line where git can't say which ref it is (ambiguous), or it's no ref.

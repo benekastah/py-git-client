@@ -223,7 +223,10 @@ def test_system_config_git_reads_elsewhere_is_gits(
 
 
 def test_where_git_reads_the_system_config_is_asked_once_per_git(
-    repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+    repo: Git,
+    monkeypatch: pytest.MonkeyPatch,
+    git_calls: list[GitCall],
+    git_version: tuple[int, int, int],
 ) -> None:
     monkeypatch.setattr(batch, "_system_configs", {})
     monkeypatch.delenv("GIT_CONFIG_NOSYSTEM", raising=False)
@@ -240,7 +243,9 @@ def test_where_git_reads_the_system_config_is_asked_once_per_git(
     path = os.environ.get("PATH", "") + os.pathsep + os.fspath(Path(repo.directory))
     ask = batch._git_system_config  # pyright: ignore[reportPrivateUsage]
     assert ask(repo, {"PATH": path}) == found
-    assert [call[0] for call in git_calls] == ["var"]
+    # Before 2.42, git has no `git var GIT_CONFIG_SYSTEM`: `git config --system` says instead.
+    asked = ["var"] if git_version >= (2, 42) else ["var", "config"]
+    assert [call[0] for call in git_calls] == asked
 
 
 def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git) -> None:

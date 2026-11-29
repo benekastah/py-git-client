@@ -5,6 +5,7 @@ repository's for them."""
 
 import contextlib
 import os
+import re
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from git_client.client import (
     Timeout,
     decode,
     encode,
+    error_from,
     git_process,
     read_output,
     stdout_of,
@@ -227,6 +229,12 @@ class IndexEntry:
     path: str
 
 
+# What `git update-index --index-info` says of a path it refuses in an index (its verify_path:
+# e.g. one under .git, or on Windows one with a newline), which it skips, setting the rest, and
+# still exits 0.
+_IGNORED_PATH = re.compile(r"^Ignoring path ", re.MULTILINE)
+
+
 def update_index(
     git: Git,
     entries: Sequence[IndexEntry],
@@ -238,7 +246,9 @@ def update_index(
     with one `git update-index -z --index-info` for them all; none starts no process. git takes
     the ids as they are: a blob's needn't exist yet, nor a submodule's commit. `index` is the
     index to change in place of the repository's. Raises ValueError for an empty path or one
-    with a NUL, or a mode or id with a space, tab or NUL; GitError for what git refuses."""
+    with a NUL, or a mode or id with a space, tab or NUL; GitError for what git refuses,
+    including a path it can't have in an index (e.g. one under .git, or on Windows one with a
+    newline), which git skips, though it sets the other entries."""
     if not entries:
         return
     lines: list[bytes] = []
@@ -257,6 +267,8 @@ def update_index(
         timeout=timeout,
     )
     stdout_of(args, result)
+    if _IGNORED_PATH.search(decode(result.stderr)):
+        raise error_from(args, result)
 
 
 def read_tree(

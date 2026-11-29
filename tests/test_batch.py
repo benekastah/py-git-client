@@ -7,7 +7,7 @@ from typing import Literal
 
 import pytest
 from conftest import read_blob, rev
-from oracle import git_bytes
+from oracle import git_bytes, git_result
 
 import git_client.diffs
 from git_client import (
@@ -26,6 +26,7 @@ from git_client import (
     IndexPath,
     NotARepositoryError,
     Peel,
+    Push,
     ReadOnlyGit,
     Ref,
     RefUpdate,
@@ -36,6 +37,7 @@ from git_client import (
     Track,
     TreePath,
     UnknownRevisionError,
+    Upstream,
     add,
     branch,
     cherry_pick,
@@ -68,6 +70,7 @@ from git_client import (
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
 from git_client.client import added_environment
 from git_client.diffs import PATCH_CONFIG
+from git_client.revisions import revision_arg
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 ZEROS = "0" * 40
@@ -1253,6 +1256,67 @@ def test_symbolic_full_name_follows_head_as_it_moves(repo: Git) -> None:
     switch(repo, create="other", quiet=True)
 
     assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/other"]
+
+
+# An upstream or push destination that names nothing, each with the config that makes it so
+# and what git before 2.41 says of it, exiting 128 rather than 1 (see batch's
+# _NO_UPSTREAM_OR_PUSH).
+_NO_UPSTREAM = {
+    "remote.o.url": ".",
+    "branch.main.remote": "o",
+    "branch.main.merge": "refs/heads/main",
+}
+_PUSH_TO_O = {"remote.o.url": ".", "branch.main.pushremote": "o"}
+
+
+@pytest.mark.parametrize(
+    ("name", "config", "says"),
+    [
+        (Upstream("main"), {}, "no upstream configured for branch 'main'"),
+        (Upstream("nosuch"), {}, "no such branch: 'nosuch'"),
+        (Upstream(None), {}, "HEAD does not point to a branch"),
+        (Upstream("main"), _NO_UPSTREAM, "not stored as a remote-tracking branch"),
+        # No remote at all: git takes origin's name for its URL, so this is git's upstream's.
+        (Push("main"), {}, "no upstream configured for branch 'main'"),
+        (Push("main"), {**_PUSH_TO_O, "push.default": "nothing"}, "push has no destination"),
+        (Push("main"), {**_PUSH_TO_O, "push.default": "current"}, "has no local tracking branch"),
+        (Push("main"), {**_PUSH_TO_O, "remote.o.push": "refs/heads/x"}, "do not include 'main'"),
+        (
+            Push("main"),
+            {
+                **_NO_UPSTREAM,
+                "remote.o.fetch": "+refs/heads/*:refs/remotes/o/*",
+                "branch.main.merge": "refs/heads/other",
+                "push.default": "simple",
+            },
+            "cannot resolve 'simple' push",
+        ),
+    ],
+)
+def test_symbolic_full_name_of_an_upstream_or_push_that_names_nothing_is_none(
+    repo: Git,
+    git_version: tuple[int, int, int],
+    name: Rev,
+    config: dict[str, str],
+    says: str,
+) -> None:
+    switch(repo, "HEAD", detach=True, quiet=True)  # for Upstream(None); the rest name main
+    git = Git(repo.directory, backend=Backend.GIT, config=config)
+    options = [arg for key, value in config.items() for arg in ("-c", f"{key}={value}")]
+    asked = git_result(
+        repo.directory,
+        *options,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--symbolic-full-name",
+        revision_arg(name),
+    )
+    assert (asked.returncode, asked.stdout) == ((1, b"") if git_version >= (2, 41) else (128, b""))
+    if git_version < (2, 41):
+        assert says in asked.stderr.decode()
+
+    assert rev_parse(git, name, symbolic_full_name=True) == [None]
 
 
 def test_symbolic_full_name_raises_outside_a_repository(tmp_path: Path) -> None:

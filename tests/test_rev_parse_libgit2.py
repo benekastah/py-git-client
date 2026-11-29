@@ -314,6 +314,27 @@ def test_directories_are_answered_in_process_as_git_gives_them(
         assert not git_calls
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="libgit2 resolves a symbolic link elsewhere, as git does (see"
+    " test_directories_are_answered_in_process_as_git_gives_them)",
+)
+def test_directories_through_a_symbolic_link_are_gits_on_windows(repo: Git, tmp_path: Path) -> None:
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(repo.directory, target_is_directory=True)
+    except OSError:  # without the privilege
+        pytest.skip("this system can't make a symbolic link")
+    strict = Git(link, backend=Backend.LIBGIT2)
+    with pytest.raises(NeedsGitError, match="symbolic link"):
+        rev_parse(strict, git_dir=True)
+    with pytest.raises(NeedsGitError, match="symbolic link"):
+        rev_parse(strict, git_common_dir=True)
+    with pytest.raises(NeedsGitError, match="symbolic link"):
+        rev_parse(strict, show_toplevel=True)
+    assert rev_parse(Git(link), show_toplevel=True) == Path(os.path.realpath(repo.directory))
+
+
 def test_a_linked_worktrees_common_directory_is_gits(repo: Git, tmp_path: Path) -> None:
     worktree_add(repo, str(tmp_path / "linked"), "HEAD")
     with pytest.raises(NeedsGitError, match="linked worktrees"):
