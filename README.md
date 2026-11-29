@@ -544,7 +544,8 @@ from git_client import write_commit, write_trees
 git = Git("path/to/repo")
 [blob] = hash_blobs(git, [b"print('hello')\n"])
 # hash_object(git, contents, type="commit", literally=False, write=True, path=None): any
-# type of object, through a path's filters, or as it is (git hash-object)
+# type of object, through a path's filters (from the top with paths_from_top=True), or as it
+# is (git hash-object)
 # Each entry is one name, in any order (git sorts them). A tree that holds another needs its
 # id: one call for each depth, each writing that depth's trees for any number of commits.
 [src] = write_trees(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
@@ -1013,6 +1014,7 @@ except OperationInProgressError as error:
 # continue_(git, op), abort(git, op) and skip(git, op) are sequence with each action.
 abort(git, "rebase")
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
+restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
 ```
 
 Hooks run as they would from a shell (pre-commit, commit-msg, post-checkout, ...): only

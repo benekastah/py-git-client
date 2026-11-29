@@ -272,7 +272,9 @@ def merge(
     With `action`, go on with ("continue"), or abort, a stopped merge instead (`--continue`,
     `--abort`; see `sequence`), taking no commit; `edit` then opens the editor on the commit
     "continue" makes."""
-    _refuse_with_action(action, commit=commit, ff=ff, message=message, no_commit=no_commit)
+    _refuse_with_action(
+        action, commit=commit, ff=ff, message=message, no_commit=no_commit, quiet=quiet
+    )
     if action is not None:
         return _act(git, "merge", action, edit=edit, inherit_output=inherit_output,
                     stdout=stdout, env=env, timeout=timeout)  # fmt: skip
@@ -721,19 +723,22 @@ def restore(
     *,
     source: str | None = None,
     staged: bool = False,
-    worktree: bool = True,
+    worktree: bool | None = None,
     ours: bool = False,
     theirs: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Restore files with one `git restore` for all `paths` (each from the top of the worktree,
-    exactly, not a pattern; none starts no process): in the worktree (`worktree`, git's
-    default) and/or the index (`staged`), from `source` (a revision; else the index for the
-    worktree, HEAD for the index). For an unmerged path, `ours` or `theirs` takes that side
+    exactly, not a pattern; none starts no process): in the worktree (`worktree`) and/or the
+    index (`staged`), from `source` (a revision; else the index for the worktree, HEAD for the
+    index). `worktree` None, as git: the worktree unless `staged`, so `staged` alone leaves
+    the worktree as it is. For an unmerged path, `ours` or `theirs` takes that side
     (`--ours`, `--theirs`). Raises ValueError for both ours and theirs, or neither staged nor
     worktree; GitError for what git refuses (e.g. a path it doesn't know)."""
     if ours and theirs:
         raise ValueError("restore takes ours or theirs, not both")
+    if worktree is None:
+        worktree = not staged
     if not (staged or worktree):
         raise ValueError("restore restores the index (staged), the worktree, or both")
     if not paths:

@@ -223,7 +223,13 @@ def hash_object(
     attributes and the config give it (a clean filter, such as git-lfs's, or line-ending
     conversion), running the filter's program, if any. `path` is relative to the client's
     directory and takes no pathspec magic; with `paths_from_top`, it's from the top of the
-    worktree, as git reports paths, reached through `git.cdup()`."""
+    worktree, as git reports paths, reached through `git.cdup()`. Raises ValueError for
+    `literally` with a `path`, whose filters git can't run on a literal object, and for
+    `paths_from_top` without a `path`."""
+    if literally and path is not None:
+        raise ValueError("hash_object takes literally or a path, not both")
+    if paths_from_top and path is None:
+        raise ValueError("hash_object takes paths_from_top only with a path")
     if not contents:
         return []
     args: list[Arg] = ["hash-object", "-t", type, *(["-w"] if write else [])]

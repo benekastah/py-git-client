@@ -455,15 +455,45 @@ def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
     assert (Path(repo.directory) / "a").read_bytes() == b"main\n"
 
 
-def test_restore_staged_from_a_source(repo: Git) -> None:
+def test_restore_staged_alone_leaves_the_worktree(repo: Git) -> None:
     _write(repo, "a", "changed\n")
     add(repo, ["a"])
 
-    restore(repo, ["a"], staged=True, worktree=False)
+    restore(repo, ["a"], staged=True)
 
     assert _entries(repo) == {("a", ".", "M")}
+    assert (Path(repo.directory) / "a").read_bytes() == b"changed\n"
     restore(repo, ["a"])
     assert _entries(repo) == set()
+
+
+def test_restore_staged_and_worktree_restores_both(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    add(repo, ["a"])
+
+    restore(repo, ["a"], staged=True, worktree=True)
+
+    assert _entries(repo) == set()
+
+
+def test_restore_from_a_source(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    commit(repo, "changed", all=True, quiet=True)
+
+    restore(repo, ["a"], source="HEAD~1")
+
+    assert (Path(repo.directory) / "a").read_bytes() == b"a\n"
+    assert _entries(repo) == {("a", ".", "M")}  # the index still has HEAD's
+
+
+def test_restore_of_no_paths_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
+    restore(repo, [])
+    assert git_calls == []
+
+
+def test_restore_refuses_neither_the_index_nor_the_worktree(repo: Git) -> None:
+    with pytest.raises(ValueError, match="the index"):
+        restore(repo, ["a"], worktree=False)
 
 
 def test_restore_refuses_ours_and_theirs(repo: Git) -> None:
@@ -479,6 +509,27 @@ def test_pull_merges_the_remotes_branch(repo: Git, tmp_path: Path) -> None:
     pull(cloned, "origin", ["main"], ff="only", quiet=True)
 
     assert resolve(cloned, "HEAD") == resolve(repo, "HEAD")
+
+
+@pytest.mark.parametrize("rebase", [True, False])
+def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    commit(repo, "upstream", allow_empty=True, quiet=True)
+    commit(cloned, "local", allow_empty=True, quiet=True)
+
+    pull(cloned, "origin", ["main"], rebase=rebase, quiet=True)
+
+    [last] = commits(cloned, Revisions("HEAD"), max_count=1)
+    if rebase:
+        assert (last.subject, last.parents) == ("local", (rev(repo, "HEAD"),))
+    else:
+        assert len(last.parents) == 2
+
+
+def test_pull_takes_branches_only_from_a_remote(repo: Git) -> None:
+    with pytest.raises(ValueError, match="only from a remote"):
+        pull(repo, None, ["main"])
 
 
 def test_push_dry_run_changes_nothing(repo: Git, tmp_path: Path) -> None:
@@ -512,3 +563,9 @@ def test_ls_files_lists_the_index(repo: Git) -> None:
     assert ls_files(repo) == ["a", "new\nline", "sub/b"]
     assert ls_files(Git(Path(repo.directory) / "sub")) == ["a", "new\nline", "sub/b"]
     assert ls_files(repo, ["sub"]) == ["sub/b"]
+
+
+@pytest.mark.parametrize("path", ["", "a\0b"])
+def test_ls_files_refuses_a_path_git_cant_take(repo: Git, path: str) -> None:
+    with pytest.raises(ValueError, match="empty or holds a NUL"):
+        ls_files(repo, [path])

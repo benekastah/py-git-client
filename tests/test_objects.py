@@ -403,3 +403,22 @@ def test_hash_object_at_a_path_goes_through_its_filters(repo: Git) -> None:
 
     assert as_is != at_path
     assert at_path == hash_object(repo, [b"a\n"])[0]  # the line ending converted
+
+
+def test_hash_object_at_a_path_from_the_top(repo: Git) -> None:
+    (Path(repo.directory) / ".gitattributes").write_bytes(b"sub/*.txt text eol=lf\n")
+    (Path(repo.directory) / "sub").mkdir()
+    inside = Git(Path(repo.directory) / "sub")
+
+    [from_top] = hash_object(inside, [b"a\r\n"], path="sub/x.txt", paths_from_top=True)
+    [from_here] = hash_object(inside, [b"a\r\n"], path="sub/x.txt")  # sub/sub/x.txt
+
+    assert from_top == hash_object(repo, [b"a\n"])[0]
+    assert from_here == hash_object(repo, [b"a\r\n"])[0]
+
+
+def test_hash_object_refuses_literally_with_a_path(repo: Git) -> None:
+    with pytest.raises(ValueError, match="literally or a path"):
+        hash_object(repo, [b"x"], literally=True, path="x.txt")
+    with pytest.raises(ValueError, match="only with a path"):
+        hash_object(repo, [b"x"], paths_from_top=True)

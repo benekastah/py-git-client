@@ -781,9 +781,31 @@ def test_write_configs_to_a_file_or_a_scope(repo: Git, tmp_path: Path) -> None:
     assert global_file.exists()
 
 
+def test_write_configs_to_the_local_or_worktree_scope(repo: Git) -> None:
+    repo.write_configs(ConfigSet("extensions.worktreeConfig", "true"))
+
+    repo.write_configs(ConfigSet("x.local", "1"), scope="local")
+    repo.write_configs(ConfigSet("x.worktree", "2"), scope="worktree")
+
+    [top] = git_paths(repo, "config.worktree")
+    assert config_values(repo, "x.local", "x.worktree") == {"x.local": "1", "x.worktree": "2"}
+    assert "worktree = 2" in top.read_text(encoding="utf-8")
+
+
+def test_write_configs_to_a_relative_file_is_from_the_clients_directory(repo: Git) -> None:
+    repo.write_configs(ConfigSet("x.y", "z"), file="relative.config")
+
+    assert (Path(repo.directory) / "relative.config").is_file()
+
+
 def test_write_configs_takes_a_file_or_a_scope_not_both(repo: Git, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="file or a scope"):
         repo.write_configs(ConfigSet("x.y", "z"), file=tmp_path / "x", scope="global")
+
+
+def test_write_configs_refuses_a_scope_git_doesnt_have(repo: Git) -> None:
+    with pytest.raises(ValueError, match="no scope 'file'"):
+        repo.write_configs(ConfigSet("x.y", "z"), scope="file")  # pyright: ignore[reportArgumentType]
 
 
 GOOD = (ConfigSet("branch.m.x", "1"), ConfigUnset("branch.m.y"))

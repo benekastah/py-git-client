@@ -20,6 +20,7 @@ from git_client import (
     Operation,
     OperationInProgressError,
     Revisions,
+    SequenceOperation,
     UnknownRevisionError,
     Unmerged,
     UnmergedPathsError,
@@ -520,6 +521,92 @@ def test_skip_goes_on_past_the_commit_a_rebase_stopped_at(repo: Git) -> None:
 
     assert not rebasing(repo)
     assert resolve(repo, "b") == resolve(repo, "main")
+
+
+def test_continue_goes_on_with_a_revert_once_resolved(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        revert(repo, "b")
+    _resolve_a(repo)
+
+    continue_(repo, "revert")
+
+    assert _subjects(repo, 2) == ['Revert "b"', "m"]
+    assert operations_in_progress(repo) == frozenset()
+
+
+def _stopped_am(git: Git) -> None:
+    """An am of b's patch, stopped on main, whose a it doesn't apply to."""
+    mailbox = format_patch(git, Revisions("b", "main"))
+    with pytest.raises(GitError):
+        am(git, mailbox)
+    assert operations_in_progress(git) == {"am"}
+
+
+def test_continue_goes_on_with_an_am_once_resolved(repo: Git) -> None:
+    _stopped_am(repo)
+    _resolve_a(repo)
+
+    continue_(repo, "am")
+
+    assert _subjects(repo, 2) == ["b", "m"]
+    assert operations_in_progress(repo) == frozenset()
+
+
+@pytest.mark.parametrize("action", [abort, skip])
+def test_abort_and_skip_end_an_am_leaving_head(
+    repo: Git, action: Callable[[Git, SequenceOperation], CommandOutput]
+) -> None:
+    before = rev(repo, "HEAD")
+    _stopped_am(repo)
+
+    action(repo, "am")
+
+    assert operations_in_progress(repo) == frozenset()
+    assert rev(repo, "HEAD") == before
+
+
+@pytest.mark.parametrize("operation", ["merge", "cherry-pick", "revert", "rebase", "am"])
+def test_sequence_runs_the_operations_own_action(operation: SequenceOperation) -> None:
+    git = FakeGit()
+    git.respond([operation], stdout="")
+
+    sequence(git, operation, "abort")
+
+    assert git.commands == [[operation, "--abort"]]
+
+
+@pytest.mark.parametrize(
+    ("write", "args", "options"),
+    [
+        (merge, ("b",), {}),
+        (merge, (), {"quiet": True}),
+        (cherry_pick, ("b",), {}),
+        (revert, ("b",), {}),
+        (rebase, ("main",), {}),
+        (am, (b"x",), {}),
+    ],
+)  # fmt: skip
+def test_an_action_takes_none_of_the_operations_own_arguments(
+    repo: Git,
+    write: Callable[..., CommandOutput],
+    args: tuple[object, ...],
+    options: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="--abort takes none of"):
+        write(repo, *args, **options, action="abort")
+
+
+@pytest.mark.parametrize("write", [merge, am])
+def test_an_operation_needs_what_it_works_on_or_an_action(
+    repo: Git, write: Callable[..., CommandOutput]
+) -> None:
+    with pytest.raises(ValueError, match="or an action"):
+        write(repo)
+
+
+def test_rebase_from_the_root_takes_no_upstream(repo: Git) -> None:
+    with pytest.raises(ValueError, match="takes no upstream"):
+        rebase(repo, "main", root=True)
 
 
 def test_sequence_refuses_what_git_has_no_option_for(repo: Git) -> None:

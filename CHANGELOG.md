@@ -197,9 +197,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   calls the operation's function with it, and `continue_`, `abort` and `skip` call `sequence`
   (`abort` and `skip` take `"rebase"` and `"am"` now too). Going on keeps git's prepared
   message (no editor opens unless `edit`).
-- `hash_object(git, contents, type=, literally=, write=, path=)` is `git hash-object` for any
-  type of object, as it is or through a path's filters.
-- `restore` (`git restore`, many paths in one), `pull`, and `ls_files` (the index's paths);
+- `hash_object(git, contents, type=, literally=, write=, path=, paths_from_top=)` is `git
+  hash-object` for any type of object, as it is or through a path's filters.
+- `restore` (`git restore`, many paths in one; `staged` alone leaves the worktree, as git),
+  `pull`, and `ls_files` (the index's paths);
   `switch(orphan=)`, `merge(no_commit=)`, `rebase(apply=, root=)`, `push(dry_run=)`,
   `init(ref_format=)`, and `commit(no_edit=, cleanup=)` with a bytes message (`--file=-`).
 - Two ways to ask what a worktree is in the middle of, each taking a `ReadOnlyGit` (the

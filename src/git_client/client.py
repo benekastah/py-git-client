@@ -1257,14 +1257,16 @@ class Git(ReadOnlyGit):
     ) -> list[ConfigResult]:
         """Make each change (a ConfigSet, ConfigUnset, ConfigAdd or ConfigRenameSection) to the
         config file `git config` writes, in order, with one `git config` each, and say what
-        each did: the repository's, or `file` (`--file`), or the one of a `scope`
-        (`--global`, `--system`, `--local`, `--worktree`; give one or the other). An unset that
+        each did: the repository's, or `file` (`--file`; a relative one is from the client's
+        directory, as git reads it), or the one of a `scope` (`--global`, `--system`,
+        `--local`, `--worktree`; give one or the other). An unset that
         removes nothing doesn't fail: it's NOT_FOUND, or SEVERAL_VALUES for a key with several
         values unset without the one to remove (git config's exit status 5). Anything else git
         rejects (e.g. a set of a key with several values, or a key that isn't valid) raises
         GitError, the changes before it made: they're made one at a time, not all or nothing.
         Called with no changes, it starts no process. Raises TypeError, making no change, if
-        an argument isn't one of those changes, and ValueError for both a file and a scope.
+        an argument isn't one of those changes, and ValueError for both a file and a scope,
+        or a scope that isn't one of those.
 
         While another process has the config file locked, each change is tried again,
         starting no try after `wait` seconds, then raises ConfigLockedError (a write is made
@@ -1275,6 +1277,8 @@ class Git(ReadOnlyGit):
         this, any write racing another process's (e.g. an editor's git) would fail."""
         if file is not None and scope is not None:
             raise ValueError("write_configs takes a file or a scope, not both")
+        if scope not in (None, "local", "global", "system", "worktree"):
+            raise ValueError(f"write_configs takes no scope {scope!r}")
         kinds = (ConfigSet, ConfigUnset, ConfigAdd, ConfigRenameSection)
         for change in changes:
             # Before any is made: git config's own arguments come here too.
