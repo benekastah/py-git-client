@@ -17,10 +17,14 @@ from git_client import (
     Git,
     GitError,
     NeedsGitError,
+    Parent,
     ReadOnlyGit,
+    Reflog,
     RefUpdate,
+    Rev,
     SetUpstream,
     TreeEntry,
+    Upstream,
     batch,
     branch,
     commit,
@@ -28,6 +32,7 @@ from git_client import (
     init,
     mktree,
     pack_refs,
+    parse_revision,
     replace,
     rev_parse,
     switch,
@@ -39,57 +44,59 @@ from git_client.config_file import ConfigSet
 from git_client.testing import GitCall
 
 # The syntax libgit2 answers as git does (see native._REVISION), each naming something in the
-# `history` repository below, or nothing (the last few).
-IN_PROCESS = [
-    "HEAD",
-    "main",
-    "refs/heads/main",
-    "heads/main~1",
-    "@",
-    "@~1",
-    "HEAD^",
-    "HEAD^1~0",
-    "HEAD^0~",
-    "HEAD^{tree}",
-    "HEAD^{commit}",
-    "HEAD^{}",
-    "v1^{}",
-    "tags/v1^{}",
-    "refs/tags/v1^{tag}",
-    "HEAD:a",
-    "HEAD~1:a",
-    "HEAD:",
-    "topic@{u}",
-    "topic@{upstream}^{tree}",
-    "@{1}",
-    "HEAD@{1}",
-    "heads/no-such-branch",
-    "HEAD:no-such-file",
-    "HEAD^3",
-    "HEAD~9",
-    "no-such-branch",
-    "1" * 40,
+# `history` repository below, or nothing (the last few), as objects (written back as that
+# syntax, "@" as "HEAD").
+IN_PROCESS: list[Rev] = [
+    parse_revision(text)
+    for text in [
+        "HEAD",
+        "main",
+        "refs/heads/main",
+        "heads/main~1",
+        "@",
+        "@~1",
+        "HEAD^",
+        "HEAD^1~0",
+        "HEAD^0~",
+        "HEAD^{tree}",
+        "HEAD^{commit}",
+        "HEAD^{}",
+        "v1^{}",
+        "tags/v1^{}",
+        "refs/tags/v1^{tag}",
+        "HEAD:a",
+        "HEAD~1:a",
+        "HEAD:",
+        "topic@{u}",
+        "topic@{upstream}^{tree}",
+        "@{1}",
+        "HEAD@{1}",
+        "heads/no-such-branch",
+        "HEAD:no-such-file",
+        "HEAD^3",
+        "HEAD~9",
+        "no-such-branch",
+        "1" * 40,
+    ]
 ]
 
-# What only git answers as git does: per name, each Backend.LIBGIT2 refuses.
-GIT_ALONE = [
-    "@{push}",
-    "@{-1}",
-    "HEAD@{0}",
-    "main@{1}",
-    "HEAD@{yesterday}",
-    ":a",
-    ":0:a",
-    ":/first",
-    "HEAD^{/first}",
-    "HEAD:./a",
-    "HEAD^@",
-    "ORIG_HEAD",
-    "main..topic",
-    "v1-1-gabcdef0",
-    # @{u} of a name git doesn't take for a branch's, where libgit2 expands it.
-    "refs/heads/topic@{u}",
-    "heads/topic@{upstream}",
+# What only git answers as git does: per name, each Backend.LIBGIT2 refuses. (A message
+# search, a reflog date, a range and a relative path have no object, and Upstream refuses a
+# full ref name itself.)
+GIT_ALONE: list[Rev] = [
+    parse_revision(text)
+    for text in [
+        "@{push}",
+        "@{-1}",
+        "HEAD@{0}",
+        "main@{1}",
+        ":a",
+        ":2:a",
+        "ORIG_HEAD",
+        "v1-1-gabcdef0",
+        # @{u} of a name git doesn't take for a branch's, where libgit2 expands it.
+        "heads/topic@{upstream}",
+    ]
 ]
 
 
@@ -120,7 +127,7 @@ def test_libgit2_answers_its_syntax_as_git_does_without_a_process(
 
 
 @pytest.mark.parametrize("name", GIT_ALONE)
-def test_syntax_only_git_answers_is_gits(history: Git, git_calls: list[GitCall], name: str) -> None:
+def test_syntax_only_git_answers_is_gits(history: Git, git_calls: list[GitCall], name: Rev) -> None:
     [expected] = rev_parse(Git(history.directory, backend=Backend.GIT), name)
     with pytest.raises(NeedsGitError, match="doesn't read|for a branch's name"):
         rev_parse(Git(history.directory, backend=Backend.LIBGIT2), "HEAD", name)
@@ -132,8 +139,8 @@ def test_syntax_only_git_answers_is_gits(history: Git, git_calls: list[GitCall],
 
 def test_a_reflog_entry_libgit2_lacks_is_gits(history: Git) -> None:
     with pytest.raises(NeedsGitError, match="found nothing"):
-        rev_parse(Git(history.directory, backend=Backend.LIBGIT2), "HEAD@{99}")
-    assert rev_parse(history, "HEAD@{99}") == [None]
+        rev_parse(Git(history.directory, backend=Backend.LIBGIT2), Reflog("HEAD", 99))
+    assert rev_parse(history, Reflog("HEAD", 99)) == [None]
 
 
 def test_an_ambiguous_short_id_is_gits(repo: Git) -> None:
@@ -265,8 +272,8 @@ def test_symbolic_full_name_is_answered_in_process(history: Git, git_calls: list
     assert rev_parse(history, "HEAD", symbolic_full_name=True) == ["HEAD"]
 
 
-@pytest.mark.parametrize("name", ["main@{u}", "HEAD~1", "@"])
-def test_symbolic_full_name_of_more_than_a_ref_is_gits(history: Git, name: str) -> None:
+@pytest.mark.parametrize("name", [Upstream("main"), Ancestor("HEAD", 1)])
+def test_symbolic_full_name_of_more_than_a_ref_is_gits(history: Git, name: Rev) -> None:
     with pytest.raises(NeedsGitError):
         rev_parse(Git(history.directory, backend=Backend.LIBGIT2), name, symbolic_full_name=True)
     git = Git(history.directory, backend=Backend.GIT)
@@ -335,10 +342,10 @@ def test_git_path_is_always_gits(repo: Git, git_calls: list[GitCall]) -> None:
 def test_a_repository_with_replace_refs_is_gits(history: Git, git_calls: list[GitCall]) -> None:
     replace(history, "HEAD", Ancestor("HEAD", 1))  # HEAD^ is now the first commit's parent: none
     with pytest.raises(NeedsGitError, match="replace refs"):
-        rev_parse(Git(history.directory, backend=Backend.LIBGIT2), "HEAD^")
+        rev_parse(Git(history.directory, backend=Backend.LIBGIT2), Parent("HEAD"))
     head = rev(history, "HEAD")
     git_calls.clear()
-    assert rev_parse(history, "HEAD", "HEAD^") == [head, None]
+    assert rev_parse(history, "HEAD", Parent("HEAD")) == [head, None]
     assert len(git_calls) == 1
 
 

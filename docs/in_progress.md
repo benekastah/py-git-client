@@ -45,9 +45,12 @@ stopping:
   A string with an operator (`~ ^ : @{ ..`, which git's ref-name rules forbid in a name)
   raises ValueError. Each object writes the syntax git accepts (`Upstream("feat")` as
   `feat@{upstream}`, a bare branch name), and libgit2 answers it through its own API rather
-  than its revision parser, where it can. A revision a user typed as git's syntax (a tool's
-  argument, e.g. "HEAD~2") is resolved with `rev_parse`, the one function that keeps taking
-  git's syntax in a plain str.
+  than its revision parser, where it can. `Name(name)` is a name with the operators as
+  methods (`Name("HEAD") - 2`, `.parent(n)`, `.peel(type)`, `/ "path"`, `.upstream`, `.push`,
+  `a ^ b`), and so are the objects. No function takes git's syntax in a str: a revision a
+  user typed (a tool's argument, e.g. "HEAD~2") is read with `parse_revision` (a walk's with
+  `parse_revisions`), which maps git's documented operators to the objects and leaves names
+  to git. `rev_parse` takes objects too, refusing operators in a str.
 - **Typed results, not output.** A write returns what it did, read from the repository
   afterwards (in-process, from libgit2), never git's printed text, so its type is the same
   under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,
@@ -79,7 +82,7 @@ stopping:
 | 1 | [Reads through libgit2](#1-reads-through-libgit2) | nothing | 5, 7 |
 | 2 | [Typed tests](#2-typed-tests) | nothing | 6 |
 | 3 | [Argument modes and the API audit](#3-argument-modes-and-the-api-audit) | 2 (stacked on it) | 4, 5, 6 |
-| 3b | Revision objects (see "Revisions are objects" above): built, every function but `rev_parse` (step 1's) takes them | 1, 3 | 4, 6 |
+| 3b | Revision objects (see "Revisions are objects" above): built, every function takes them, and `parse_revision` reads git's syntax | 1, 3 | 4, 6 |
 | 3c | Typed results (see "Typed results" above) | 1, 4, 5 | 6 |
 | 4 | [Removing `env=`](#4-removing-env) | 3 (author and committer use its `Signature` modes) | 6 |
 | 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | 6 |
@@ -133,7 +136,8 @@ in-process.
   `@{push}`, `@{-1}`, `^{tree}`, `:path`, `:/text`, reflog dates, ambiguous names and short
   ids), and how to detect or work around the rest (replace refs, reftable, SHA-256, a
   partial clone). It replaces `resolve` and the `rev-parse` reads: `git_paths`, `git_dir`,
-  `git_common_dir`, `toplevel` and `git_paths_and_head`.
+  `git_common_dir`, `toplevel` and `git_paths_and_head`. With the revision objects (3b), it
+  takes `Rev`s, refusing a str with an operator: user input comes through `parse_revision`.
 - The other reads, one by one, the same way: `for_each_ref`, `rev_list`, `config_get` and
   `config_list`, `ls_tree`, `cat_file`'s reads, `merge_base`, `reflog`, ...
 - `in_progress` (one `git status`, every operation, as `operations_in_progress` now), and a

@@ -432,18 +432,21 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   exclude); `"^x"` → an exclude. A `Revisions` with `no_walk` no longer checks its includes
   for ranges (a str can't hold one), but refuses a SymmetricDifference;
   `Revisions(cherry_pick=True)` takes one `Rev` as its include and one as its exclude, not a
-  range object. A revision a user typed as git's syntax (e.g. a tool's argument, "HEAD~2"), or
-  a message search (`:/text`, `x^{/text}`), is resolved to an id first with `rev_parse`, the
-  one function that takes git's syntax in a str. The index's `":path"` (`":2:path"`) →
-  `IndexPath("path")` (`IndexPath("path", 2)`).
+  range object. The index's `":path"` (`":2:path"`) → `IndexPath("path")` (`IndexPath("path",
+  2)`). No function takes git's syntax in a str (`rev_parse` neither, below): a revision a user
+  typed (e.g. a tool's argument, "HEAD~2") is read with `parse_revision`, or a walk's with
+  `parse_revisions`, into the objects (see "Added"); a message search (`:/text`,
+  `x^{/text}`) or a reflog date has none, and raises ValueError there.
 - `merge_base` (its commits, `IsAncestor`, `ForkPoint`), `diff_tree`'s `Diff` (and
   `DiffPatch`'s), `ls_tree`, `BlameRequest` and `CatFile.info`, `resolve` and `verify` take
-  a `Rev`, so a str with an operator raises there too (`rev_parse` still reads git's
-  syntax). `CatFile` raises ValueError for a str that isn't a name ("", or with a line
-  break or a NUL), where it gave None, or `UnknownRevisionError` from `verify`; and a name
-  starting with `-` (e.g. `merge_base(git, "-x", ...)`) is given in full (`refs/heads/-x`).
-  A `Diff` can be a `MergeBase(a, b)`, git diff's `a...b`: one `git rev-parse` more for all
-  of them.
+  a `Rev`, and so does `rev_parse` (its names, `symbolic_full_name`'s too), so a str with an
+  operator raises there too: `rev_parse(git, "main~1")` → `rev_parse(git, Ancestor("main",
+  1))`, or for what a user typed, `rev_parse(git, parse_revision(text))`. `CatFile` and
+  `rev_parse` raise ValueError for a str that isn't a name ("", or with a line break or a
+  NUL), where they gave None, or `UnknownRevisionError` from `verify`; and a name starting
+  with `-` (e.g. `merge_base(git, "-x", ...)`) is given in full (`refs/heads/-x`).
+  A `Diff` can be a `MergeBase(a, b)`, git diff's `a...b`: its merge base libgit2's, or for
+  those libgit2 can't be sure of, one `git rev-parse` more for all of them.
 - The writes take a `Rev` too: `switch`'s target, `CreateBranch`'s start point, `reset`,
   `merge`, `cherry_pick`, `revert`, `rebase` (its upstream, branch and `onto`),
   `bisect_start`, `bisect_good`, `bisect_bad`, `bisect_skip` and `bisect_reset` (and
@@ -468,14 +471,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `plugins/git/actions.py:167` (`f"{sha}^{{commit}}"`) → `Peel(sha, "commit")`.
   - What a user typed (git-recommit's `GitClient.resolve_commit`, `git.py:120`, for the
     command line's revisions, e.g. `HEAD~6`, verifying `f"{rev}^{{commit}}"` to report git's
-    reason) goes to `rev_parse(git, rev)` first, the one function that takes git's syntax,
-    then `CatFile.verify(Peel(id, "commit"))`, which raises WrongTypeError, with git's
-    message, for an id that isn't a commit. `rev_parse` gives None for text that names
-    nothing, without git's reason (e.g.
-    "no upstream configured for branch 'main'"): through it, that reason is lost, and the
-    tool can only say the text names nothing. While the raw runners are public,
-    `Git.run("rev-parse", "--verify", "--end-of-options", rev)` raises UnknownRevisionError
-    with it.
+    reason) is read with `parse_revision(rev)` first, then verified as before:
+    `CatFile.verify(Peel(parse_revision(rev), "commit"))` still raises UnknownRevisionError
+    with git's reason (e.g. "no upstream configured for branch 'main'"), or WrongTypeError.
+    `parse_revision` raises ValueError, naming the form, for what it doesn't read (a message
+    search, a reflog date, `x^!`), which the tool reports as it does git's reason.
 
   git-stack doesn't break: it gives git its syntax only through `Git.process` and `Git.run`
   (e.g. `GitClient._resolve`, `git_stack/git.py:834`), which take any argument.
@@ -505,11 +505,21 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   - `f"{m}^"` (git-stack's `adapters/git.py:196`; git-recommit's `edit_commit.py:21`, above)
     → `Parent(m)`.
   - A range or revision a user types (git-recommit's `revisions.py` and its `HEAD~6`
-    argument) stays git's syntax only as far as `rev_parse`, as above; its ids then go to
-    the typed functions. git-stack's own `is_branch_name` (`git.py:123`) need not change.
+    argument) is read with `parse_revision` or `parse_revisions`, as above, and its objects
+    (or the ids they resolve to) go to the typed functions. git-stack's own `is_branch_name`
+    (`git.py:123`) need not change.
 
 ### Added
 
+- `parse_revision(text)` reads one revision in git's syntax (e.g. a tool's argument) into its
+  object (`"HEAD~2"` → `Ancestor("HEAD", 2)`), and `parse_revisions(texts)` a walk's, as `git
+  rev-list` takes them, into a `Revisions` (`"main..feat"` → `Revisions("feat",
+  exclude="main")`). Only git's documented operators are read; each name is left as it is, a
+  `Name`. A message search, a reflog date, `x^!` and `x^-` raise ValueError naming the form.
+- `Name(name)`: a name, as a str is (and equal to it), with git's operators as methods, each
+  making its object: `Name("HEAD") - 2` (`Ancestor`), `.parent(n)`, `.peel(type)`, `/ "path"`
+  (`TreePath`), `.upstream` and `.push`, and `a ^ b` (`SymmetricDifference`); the objects have
+  them too, but `TreePath`.
 - `snapshot_tree(git, include_untracked=False)` writes a tree of the working tree as `git
   stash` records it (in a temporary index copied from the real one) and returns its id, and
   `add(git, paths, update=False, all=False, intent_to_add=False)` is `git add` for many paths
@@ -573,7 +583,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `commits`, `count`, `any_commit` and `CommitPatches`. It raises ValueError with an
   `exclude`, or an include holding `..`, `^!` or `^-` anywhere or starting with `^`, which
   without a walk would drop only the commits named (a message search holding them, e.g.
-  `HEAD^{/fix..bar}`, is refused too: resolve it to an id first). git-stack's
+  `HEAD^{/fix..bar}`, is refused too). git-stack's
   `identity_counts("--no-walk", *commits)`
   (`git_stack/core.py:1042`, run as `log --format=%an <%ae> %ad %s` at `git_stack/git.py:1332`)
   becomes `commits(git, Revisions(commits, no_walk=True))`, each identity from its `author`

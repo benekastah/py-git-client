@@ -198,12 +198,12 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
     blob = rev(repo, ":a")
     fsmonitor.unlink()
 
-    assert rev_parse(reader, ":a")[0] == blob
+    assert rev_parse(reader, IndexPath("a"))[0] == blob
     with CatFile(reader) as cat_file:
         assert cat_file.resolve(IndexPath("a")) == blob
     assert not fsmonitor.exists()
 
-    rev_parse(Git(repo.directory), ":a")
+    rev_parse(Git(repo.directory), IndexPath("a"))
     assert fsmonitor.exists()
 
 

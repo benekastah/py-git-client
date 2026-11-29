@@ -130,7 +130,7 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
         kind, content = cat_file.read(annotated)
     assert kind == "tag"
     assert content.endswith(b"\n\nRelease\n")
-    assert rev_parse(repo, "annotated^{commit}") == [head]
+    assert rev_parse(repo, Peel("annotated", "commit")) == [head]
 
 
 def test_tag_takes_a_message_with_its_cleanup(repo: Git) -> None:
@@ -158,7 +158,7 @@ def test_create_tag_of_a_tree(repo: Git) -> None:
 
     assert (
         for_each_ref(repo, "refs/tags/tree")["refs/tags/tree"].object
-        == rev_parse(repo, "main^{tree}")[0]
+        == rev_parse(repo, Peel("main", "tree"))[0]
     )
 
 
@@ -321,7 +321,7 @@ def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path
     assert sorted(e.path for e in ls_tree(repo, tree)) == ["a", "b"]
     assert write_tree(repo, index=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     # The real index is as it was.
-    assert write_tree(repo) == rev_parse(repo, "HEAD^{tree}")[0]
+    assert write_tree(repo) == rev_parse(repo, Peel("HEAD", "tree"))[0]
     assert status(repo).entries == ()
 
 

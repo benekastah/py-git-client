@@ -4,7 +4,7 @@ every function that gives git a revision goes through."""
 
 import re
 from dataclasses import dataclass
-from typing import Literal, assert_never
+from typing import Literal, Self, assert_never, cast
 
 # What git's revision syntax gives a meaning to, which git's ref-name rules
 # (`git check-ref-format`) forbid in a ref's name: "~", "^" and ":" (rule 4), ".." (rule 3) and
@@ -15,8 +15,75 @@ _OPERATORS = ("~", "^", ":", "..", "@{")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
+class _Operators:
+    """git's operators after a revision, as methods that make its objects: `rev - n` an
+    `Ancestor` (git's `<rev>~<n>`), `rev.parent(n)` a `Parent`, `rev.peel(type)` a `Peel`,
+    `rev / "path"` a `TreePath`, and `a ^ b` a `SymmetricDifference` (a walk's `a...b`). Each
+    object it makes has them too, but a TreePath, after which git takes no operator. As in
+    Python `/` binds tighter than `-`, and `^` looser than both, `(Name("main") - 1) / "src"`
+    needs its parentheses."""
+
+    __slots__ = ()
+
+    def parent(self, n: int = 1) -> Parent:
+        """`Parent(self, n)`: git's `<rev>^<n>`."""
+        return Parent(_this(self), n)
+
+    def peel(self, type: PeelType | None = None) -> Peel:
+        """`Peel(self, type)`: git's `<rev>^{<type>}`."""
+        return Peel(_this(self), type)
+
+    def __sub__(self, n: int) -> Ancestor:
+        """`Ancestor(self, n)`: git's `<rev>~<n>`."""
+        return Ancestor(_this(self), n)
+
+    def __truediv__(self, path: str) -> TreePath:
+        """`TreePath(self, path)`: git's `<rev>:<path>`."""
+        return TreePath(_this(self), path)
+
+    def __xor__(self, other: Rev) -> SymmetricDifference:
+        """`SymmetricDifference(self, other)`: a walk's `<self>...<other>`."""
+        return SymmetricDifference(_this(self), other)
+
+    def __rxor__(self, other: Rev) -> SymmetricDifference:
+        """`SymmetricDifference(other, self)`, for a str on the left: `"main" ^ Name("a")`."""
+        return SymmetricDifference(other, _this(self))
+
+
+def _this(rev: _Operators) -> Rev:
+    """`rev`, an object or a Name, as the Rev it is."""
+    return cast("Rev", rev)
+
+
+class Name(str, _Operators):
+    """A name, as a str is (see `Rev`), and checked as one (ValueError otherwise), with git's
+    operators (see `_Operators`) and `upstream` and `push`: `Name("HEAD") - 2` is
+    `Ancestor("HEAD", 2)`, `Name("feat").upstream` is `Upstream("feat")`. It equals the str it
+    holds, and goes wherever a str name does."""
+
+    __slots__ = ()
+
+    def __new__(cls, name: str) -> Self:
+        check_name(name)
+        return super().__new__(cls, name)
+
+    def __repr__(self) -> str:
+        return f"Name({str(self)!r})"
+
+    @property
+    def upstream(self) -> Upstream:
+        """`Upstream(self)`, git's `<branch>@{upstream}`, a branch's bare name; for "HEAD",
+        `Upstream()`, the current branch's, as git reads `HEAD@{upstream}`."""
+        return Upstream(None if self == "HEAD" else str(self))
+
+    @property
+    def push(self) -> Push:
+        """`Push(self)`, git's `<branch>@{push}`; for "HEAD", `Push()`, as `upstream`."""
+        return Push(None if self == "HEAD" else str(self))
+
+
 @dataclass(frozen=True)
-class Upstream:
+class Upstream(_Operators):
     """The branch `branch` builds on (its upstream), or the current branch's if None: git's
     `<branch>@{upstream}`, `@{upstream}`. `branch` is a branch's bare name ("feat", not
     "refs/heads/feat", which git doesn't take there; nor "HEAD": give None)."""
@@ -28,7 +95,7 @@ class Upstream:
 
 
 @dataclass(frozen=True)
-class Push:
+class Push(_Operators):
     """Where `branch` (the current branch if None) pushes to, as a remote-tracking branch:
     git's `<branch>@{push}`, `@{push}`. `branch` is as `Upstream`'s."""
 
@@ -39,7 +106,7 @@ class Push:
 
 
 @dataclass(frozen=True)
-class Parent:
+class Parent(_Operators):
     """The `n`th parent of the commit `rev` names (git's `<rev>^<n>`): 1, the first, the one a
     merge was made on; 0, the commit itself."""
 
@@ -52,7 +119,7 @@ class Parent:
 
 
 @dataclass(frozen=True)
-class Ancestor:
+class Ancestor(_Operators):
     """The commit `n` generations before the one `rev` names, by first parents (git's
     `<rev>~<n>`): 0, the commit itself."""
 
@@ -69,7 +136,7 @@ type PeelType = Literal["blob", "commit", "object", "tag", "tree"]
 
 
 @dataclass(frozen=True)
-class Peel:
+class Peel(_Operators):
     """The object of type `type` that what `rev` names peels to, dereferencing tags (and a
     commit to its tree), as git's `<rev>^{<type>}` does; None, whatever isn't a tag
     (`<rev>^{}`). "object" is `rev`'s object, which must exist."""
@@ -117,7 +184,7 @@ class IndexPath:
 
 
 @dataclass(frozen=True)
-class Reflog:
+class Reflog(_Operators):
     """Where the ref `ref` was `n` changes ago, by its reflog (git's `<ref>@{<n>}`): 0, now.
     `ref` None is the current branch's reflog (`@{<n>}`; HEAD's when detached), not HEAD's
     ("HEAD")."""
@@ -132,7 +199,7 @@ class Reflog:
 
 
 @dataclass(frozen=True)
-class PreviousBranch:
+class PreviousBranch(_Operators):
     """The branch (or detached commit) checked out `n` switches ago (git's `@{-<n>}`): 1, the
     one before the current one."""
 
@@ -156,13 +223,15 @@ type Rev = (
 )
 """A revision: one object (see gitrevisions(7)). A str is a name, and only a name: a ref's (full,
 e.g. "refs/heads/main", or as git expands it, e.g. "main", "origin/main", "origin" for its
-HEAD), an object id (full or abbreviated), or "HEAD". Every other form is an object:
+HEAD), an object id (full or abbreviated), or "HEAD", e.g. a `Name`, a str with git's operators
+as methods. Every other form is an object:
 `Parent`, `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog` and
 `PreviousBranch`, which nest where git's syntax does (e.g. `Ancestor(Upstream(), 2)` is
 `@{upstream}~2`). A str holding an operator ("~", "^", ":", "..", "@{"), which no ref's name
 can hold, raises ValueError, as do "", "@" (HEAD's alias: give "HEAD"), one starting with "-"
-(an option; a ref named so is "refs/heads/-x", in full), and a control character. A message
-search (`:/text`, `rev^{/text}`) has no object: resolve it to an id first (`rev_parse`)."""
+(an option; a ref named so is "refs/heads/-x", in full), and a control character. To read
+git's syntax (e.g. what a user typed), `parse_revision`. A message search (`:/text`,
+`rev^{/text}`) has no object."""
 
 
 @dataclass(frozen=True)

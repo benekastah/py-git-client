@@ -4,6 +4,7 @@ that git must answer instead, and what each backend does then."""
 import os
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Literal
 
 import pygit2
 import pytest
@@ -19,6 +20,7 @@ from git_client import (
     NotARepositoryError,
     Peel,
     PerformanceRecorder,
+    Push,
     ReadOnlyGit,
     RefUpdate,
     UnknownRevisionError,
@@ -349,9 +351,9 @@ def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
 
 
 @pytest.mark.parametrize("kind", ["commit", "tag"])
-def test_type_suffix_requires_a_parseable_object(repo: Git, kind: str) -> None:
+def test_type_suffix_requires_a_parseable_object(repo: Git, kind: Literal["commit", "tag"]) -> None:
     [invalid] = hash_object(repo, [b"bad"], type=kind, literally=True, write=True)
-    name = f"{invalid}^{{{kind}}}"
+    name = Peel(invalid, kind)
     assert rev_parse(Git(repo.directory, backend=Backend.GIT), name)[0] is None
     assert rev_parse(repo, name)[0] is None
 
@@ -363,5 +365,5 @@ def test_in_process_reads_count_as_reads_and_fallback_also_counts_as_a_process(
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder)
     assert rev_parse(reader, commit)[0] == commit
-    assert rev_parse(reader, "@{push}")[0] is None  # git's alone
+    assert rev_parse(reader, Push())[0] is None  # git's alone
     assert [event.kind for event in recorder.events] == ["read", "read", "process"]

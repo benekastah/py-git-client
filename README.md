@@ -51,12 +51,14 @@ from git_client import (
     Git,
     ObjectType,
     RefUpdate,
+    Upstream,
     config_get,
     config_get_colorbool,
     config_list,
     for_each_ref,
     hash_object,
     merge_file,
+    parse_revision,
     rev_parse,
     update_ref,
 )
@@ -83,9 +85,11 @@ git.run("status", "--porcelain", strip=False)  # " M file\n": as git wrote it, n
 git.ok("merge-base", "--is-ancestor", "a", "b")  # True for exit 0, False for 1 (git's no)
 git.succeeds("merge-base", "--is-ancestor", "a", "b")  # the same, but False also if a or b
 # names nothing: True for exit 0, False for any other
-# An object id for each name, in order, or None for one that names nothing, from one git
+# An object id for each revision, in order, or None for one that names nothing, from one git
 # (one more after each name git exits on, e.g. a branch's @{upstream} when it has none).
-head, upstream = rev_parse(git, "HEAD", "main@{upstream}")
+head, upstream = rev_parse(git, "HEAD", Upstream("main"))
+# What a user typed, in git's syntax, read into its object first (see "Revisions").
+[typed] = rev_parse(git, parse_revision("HEAD~2"))
 git.var("GIT_AUTHOR_IDENT")  # git's value, or None if no identity is set
 git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at the top;
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
@@ -366,15 +370,48 @@ Revisions(AllParents("a"), no_walk=True)
 MergeBase("main", "a")  # in a diff only: git diff's main...a, from their merge base to a
 ```
 
+A `Name` is a name as a `str` is (and equal to it), with git's operators as methods, each
+making the object above; each object has them too, but a `TreePath`, after which git takes
+none (`/` binds tighter than `-` in Python, and `^` looser than both):
+
+```python
+from git_client import Name
+
+head = Name("HEAD")
+head - 2  # Ancestor("HEAD", 2): HEAD~2
+head.parent(2)  # Parent("HEAD", 2): HEAD^2
+(head - 1).peel("tree")  # Peel(Ancestor("HEAD", 1), "tree"): HEAD~1^{tree}
+head / "src/a.py"  # TreePath("HEAD", "src/a.py"): HEAD:src/a.py
+Name("feat").upstream - 1  # Ancestor(Upstream("feat"), 1); .push, Push("feat")
+Name("a") ^ "b"  # SymmetricDifference("a", "b"), for a walk: a...b
+```
+
+To read git's syntax, e.g. what a user typed, `parse_revision` gives the object for one
+revision and `parse_revisions` the `Revisions` for a walk's, as `git rev-list` takes them. Each
+reads only git's documented operators, leaving every name (as a `Name`) to git: no rule for
+which ref a short name means is ported. What isn't supported raises ValueError naming it: a
+message search (`:/text`, `rev^{/text}`, which has no object), a reflog date
+(`main@{yesterday}`), `rev^!` and `rev^-`, `@{...}` after anything but a name
+(`@{-1}@{upstream}`), and, in `parse_revision`, a range or an exclude:
+
+```python
+from git_client import Name, parse_revision, parse_revisions
+
+assert parse_revision("HEAD~2") == Name("HEAD") - 2  # and == Ancestor("HEAD", 2)
+assert parse_revision("@{u}:src") == Upstream() / "src"
+assert parse_revision(":2:a.py") == IndexPath("a.py", 2)
+walk = parse_revisions(["main..feat", "^old"])  # Revisions("feat", exclude=["main", "old"])
+assert parse_revisions("a...b") == Revisions(SymmetricDifference("a", "b"))
+```
+
 A `str` holding an operator (`~`, `^`, `:`, `..`, `@{`) raises ValueError, starting no git:
 git's ref-name rules (`git check-ref-format`) forbid each in a name, so no ref is refused, and a
 string never means more than it says. So do "" and "@" (HEAD's alias: give "HEAD"), a name
 starting with `-`, which git would read as an option (a ref named so is given in full,
-"refs/heads/-x"), and a control character. A message search (`:/text`, `rev^{/text}`) has no
-object: to use it, or a revision a user typed as git's syntax (e.g. a tool's argument,
-"HEAD~2"), resolve it to an id first with `rev_parse`, the one function that takes git's
-syntax in a str. A `TreePath` or `IndexPath` names no commit, so it takes no operator after
-it (TypeError), and its path is from the top: not "", "/a", or relative ("./a", "../a").
+"refs/heads/-x"), and a control character: no function takes git's syntax in a str, so a
+revision a user typed (e.g. a tool's argument, "HEAD~2") goes through `parse_revision`
+first. A `TreePath` or `IndexPath` names no commit, so it takes no operator after it
+(TypeError), and its path is from the top: not "", "/a", or relative ("./a", "../a").
 
 ### Commits
 
@@ -507,7 +544,7 @@ reader = ReadOnlyGit("path/to/repo")
 # does by default: give (merge.parents[0], merge.id) for its first parent's), or a pair,
 # (old, new), of commits or trees: any revision, e.g. commit.id from rev_list(), "main",
 # Peel("a", "tree"), TreePath("main", "src"); or MergeBase("main", "a"), git diff's main...a,
-# from their merge base to a (one more process for all of them, a git rev-parse).
+# from their merge base to a (libgit2's, or one git rev-parse for all it can't be sure of).
 for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]):
     for change in changes:  # in git's order, recursing into directories; [] if none
         change.status, change.path  # "A", "D", "M", "R", "T", ...; from the top
@@ -1495,14 +1532,14 @@ a mode of one, with no libgit2 path yet (e.g. `merge_base`'s `fork_point`) runs 
 backend. Writes are git processes whatever it says.
 
 ```python
-from git_client import Backend, NeedsGitError
+from git_client import Backend, NeedsGitError, Push, Upstream
 
 git = Git("path/to/repo")  # Backend.SMART
-rev_parse(git, "HEAD", "main@{u}")  # in-process
-rev_parse(git, "@{push}")  # one git process: libgit2 doesn't read @{push} as git does
+rev_parse(git, "HEAD", Upstream("main"))  # in-process
+rev_parse(git, Push())  # one git process: libgit2 doesn't read @{push} as git does
 strict = Git("path/to/repo", backend=Backend.LIBGIT2)
 try:
-    rev_parse(strict, "@{push}")
+    rev_parse(strict, Push())
 except NeedsGitError as error:
     print(error.reason)  # "libgit2 doesn't read '@{push}' as git does"
 ```

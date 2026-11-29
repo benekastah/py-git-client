@@ -42,8 +42,10 @@ the shape of the code or a rule here changes.
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
   `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
-  diffs), and `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item,
-  ranges too).
+  diffs), `Name`, a str name with the operators as methods (on the objects too), and
+  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too).
+- `src/git_client/revision_syntax.py`: `parse_revision` and `parse_revisions`, which read
+  git's revision syntax (e.g. a user's) into those objects, and a `Revisions`.
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
@@ -165,9 +167,14 @@ the shape of the code or a rule here changes.
   decides: no walking objects, refs or worktrees, no reading or editing files in a git
   directory, no parsing git config, no ported algorithms or rules (merge-base, config
   syntax, ref names, ...). Using libgit2 where it's equivalent isn't reimplementing; code of
-  ours that does any of those still is. The one exception, by the maintainer's choice:
+  ours that does any of those still is. The exceptions, by the maintainer's choice:
   `snapshot_tree` copies the index file, unread, as a temporary index (`GIT_INDEX_FILE`),
-  which only git reads and writes, so git keeps its stat cache. Before adding a function, ask
+  which only git reads and writes, so git keeps its stat cache; and the revision parser
+  (`revision_syntax.py`) maps git's documented revision operators (`gitrevisions(7)`) to the
+  objects, leaving every name, opaque, to git or libgit2 to resolve (no ref-precedence or
+  short-id rules), and refusing what it doesn't map. It follows two small rules of git's that
+  it relies on: `HEAD@{upstream}` is the current branch's upstream (`Upstream()`), and
+  `u`, `upstream` and `push` in `@{...}` match in any case. Before adding a function, ask
   which git command answers it.
 - **No raw subprocess access for library users: typed functions for every operation.**
   Functions take typed arguments and keyword switches; callers never pass command-line syntax
@@ -205,8 +212,9 @@ the shape of the code or a rule here changes.
   one). A str holding what git's syntax gives a meaning to and its ref-name rules forbid
   (`~ ^ : .. @{`), or "", "@", a leading "-" or a control character, raises ValueError: that
   isn't porting git's ref-name rules (git still judges whether a name is valid), only
-  refusing what it would read as more than a name. `rev_parse` is the one function that reads
-  a user's revision syntax as git does.
+  refusing what it would read as more than a name. No function takes git's syntax in a str
+  (`rev_parse` neither): a user's revision syntax is read with `parse_revision` or
+  `parse_revisions` into the objects first.
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
   than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for

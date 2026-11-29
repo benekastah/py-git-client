@@ -555,12 +555,12 @@ _PROBE_LINE = b"0" * 40 + b"\n"
 
 @overload
 def rev_parse(
-    git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT
+    git: ReadOnlyGit, *names: Rev, timeout: Timeout = CLIENT_TIMEOUT
 ) -> list[str | None]: ...
 @overload
 def rev_parse(
     git: ReadOnlyGit,
-    *names: str,
+    *names: Rev,
     symbolic_full_name: Literal[True],
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[str | None]: ...
@@ -577,7 +577,7 @@ def rev_parse(git: ReadOnlyGit, *, show_toplevel: Literal[True]) -> Path | None:
 @record_read("git")
 def rev_parse(
     git: ReadOnlyGit,
-    *names: str,
+    *names: Rev,
     symbolic_full_name: bool = False,
     git_path: Sequence[str] | None = None,
     git_dir: bool = False,
@@ -586,7 +586,9 @@ def rev_parse(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[str | None] | list[Path] | Path | None:
     """`git rev-parse`, in one mode per call (ValueError for none or several, or for names
-    with a mode that takes none):
+    with a mode that takes none). Each name is a `Rev`: a str that isn't only a name raises
+    ValueError, starting no git, so git's syntax (e.g. what a user typed) is read with
+    `parse_revision` first:
 
     - names alone: the id of the object each names, in order, or None for one that names
       nothing: as `git rev-parse --verify` finds it, but only if the repository has that
@@ -647,6 +649,8 @@ def rev_parse(
       knows no worktree, which would fail the other questions asked with it (see `cdup()`);
       with a cache, kept for the client's location.
     """
+    # Each as git's syntax, which raises for a str that isn't a name, before any git starts.
+    names = tuple(revision_arg(name) for name in names)
     modes = [
         name
         for name, given in (
@@ -705,7 +709,7 @@ def _resolve(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[s
     args = ("cat-file", "--batch-check")
     asked: list[tuple[int, bytes]] = []  # the names cat-file is to answer, by index
     for index, name in enumerate(names):
-        if (line := batch_line(name)) is None:
+        if (line := batch_line(name)) is None:  # revision_arg refuses what isn't a line
             continue
         asked.append((index, line))
     while asked:

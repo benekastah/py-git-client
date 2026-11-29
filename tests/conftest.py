@@ -18,6 +18,7 @@ from git_client import (
     decode,
     find_git,
     init,
+    parse_revision,
     push,
     repack,
     rev_parse,
@@ -159,8 +160,9 @@ def damaged_repo(request: pytest.FixtureRequest, repo_from: Callable[[str, Chang
 
 
 def rev(git: ReadOnlyGit, name: str) -> str:
-    """The id of the object `name` names, as `resolve` finds it: fails the test if none."""
-    [found] = rev_parse(git, name)
+    """The id of the object `name` (git's syntax, e.g. "main~1") names, as `rev_parse` finds
+    `parse_revision`'s object: fails the test if none."""
+    [found] = rev_parse(git, parse_revision(name))
     assert found is not None, f"{name} names nothing"
     return found
 

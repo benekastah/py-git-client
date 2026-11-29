@@ -375,7 +375,7 @@ def test_hash_object_of_no_contents_starts_no_process(repo: Git, git_calls: list
 
 
 def test_hash_object_of_another_type(repo: Git) -> None:
-    [tree] = rev_parse(repo, "HEAD^{tree}")
+    [tree] = rev_parse(repo, Peel("HEAD", "tree"))
     assert tree is not None
     content = f"tree {tree}\nauthor A <a@e> 0 +0000\ncommitter C <c@e> 0 +0000\n\nx\n".encode()
 
