@@ -39,12 +39,15 @@ stopping:
 - **Revisions are objects, not syntax.** A revision a function takes is a `str` that is only
   a name (a ref name, a full or short id, `HEAD`), or an object: `Upstream(branch)`,
   `Push(branch)`, `Parent(rev, n)`, `Ancestor(rev, n)`, `Peel(rev, type)`, `TreePath(rev,
-  path)`, `ReflogEntry(ref, n)`, `PreviousBranch(n)`, `AllParents(rev)`, and for ranges
-  `Revisions(b, exclude=a)` (`a..b`), `SymmetricDifference(a, b)` (`a...b` in a walk) and
-  `MergeBase(a, b)` (`a...b` in a diff). A string with an operator (`~ ^ : @{ ..`, which
-  git's ref-name rules forbid in a name) raises ValueError. Each object writes the syntax
-  git accepts (`Upstream("feat")` as `feat@{upstream}`, a bare branch name), and libgit2
-  answers it through its own API rather than its revision parser, where it can.
+  path)`, `Reflog(ref, n)`, `PreviousBranch(n)`, `IndexPath(path, stage)` (`:<stage>:<path>`,
+  a staged blob), `AllParents(rev)`, and for ranges `Revisions(b, exclude=a)` (`a..b`),
+  `SymmetricDifference(a, b)` (`a...b` in a walk) and `MergeBase(a, b)` (`a...b` in a diff).
+  A string with an operator (`~ ^ : @{ ..`, which git's ref-name rules forbid in a name)
+  raises ValueError. Each object writes the syntax git accepts (`Upstream("feat")` as
+  `feat@{upstream}`, a bare branch name), and libgit2 answers it through its own API rather
+  than its revision parser, where it can. A revision a user typed as git's syntax (a tool's
+  argument, e.g. "HEAD~2") is resolved with `rev_parse`, the one function that keeps taking
+  git's syntax in a plain str.
 - **Typed results, not output.** A write returns what it did, read from the repository
   afterwards (in-process, from libgit2), never git's printed text, so its type is the same
   under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,
@@ -76,7 +79,7 @@ stopping:
 | 1 | [Reads through libgit2](#1-reads-through-libgit2) | nothing | 5, 7 |
 | 2 | [Typed tests](#2-typed-tests) | nothing | 6 |
 | 3 | [Argument modes and the API audit](#3-argument-modes-and-the-api-audit) | 2 (stacked on it) | 4, 5, 6 |
-| 3b | Revision objects (see "Revisions are objects" above) | 1, 3 | 4, 6 |
+| 3b | Revision objects (see "Revisions are objects" above): `Revisions` takes them; the other functions next | 1, 3 | 4, 6 |
 | 3c | Typed results (see "Typed results" above) | 1, 4, 5 | 6 |
 | 4 | [Removing `env=`](#4-removing-env) | 3 (author and committer use its `Signature` modes) | 6 |
 | 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | 6 |

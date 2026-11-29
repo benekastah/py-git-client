@@ -1,0 +1,264 @@
+"""Revisions as objects, not git's syntax: a `str` is only a name, and each of git's operators
+(`gitrevisions(7)`) is an object, written as the syntax git accepts by `revision_arg`, which
+every function that gives git a revision goes through."""
+
+import re
+from dataclasses import dataclass
+from typing import Literal, assert_never
+
+# What git's revision syntax gives a meaning to, which git's ref-name rules
+# (`git check-ref-format`) forbid in a ref's name: "~", "^" and ":" (rule 4), ".." (rule 3) and
+# "@{" (rule 8). So no ref's name holds one, and a str that does is syntax, not a name.
+_OPERATORS = ("~", "^", ":", "..", "@{")
+# Control characters, which rule 4 forbids too: a line break or NUL would end the line a name
+# is given to git on (rev-list's and cat-file's stdin).
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@dataclass(frozen=True)
+class Upstream:
+    """The branch `branch` builds on (its upstream), or the current branch's if None: git's
+    `<branch>@{upstream}`, `@{upstream}`. `branch` is a branch's bare name ("feat", not
+    "refs/heads/feat", which git doesn't take there; nor "HEAD": give None)."""
+
+    branch: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_branch(self.branch)
+
+
+@dataclass(frozen=True)
+class Push:
+    """Where `branch` (the current branch if None) pushes to, as a remote-tracking branch:
+    git's `<branch>@{push}`, `@{push}`. `branch` is as `Upstream`'s."""
+
+    branch: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_branch(self.branch)
+
+
+@dataclass(frozen=True)
+class Parent:
+    """The `n`th parent of the commit `rev` names (git's `<rev>^<n>`): 1, the first, the one a
+    merge was made on; 0, the commit itself."""
+
+    rev: Rev
+    n: int = 1
+
+    def __post_init__(self) -> None:
+        _check_base(self.rev, self)
+        _check_count(self.n, 0, self)
+
+
+@dataclass(frozen=True)
+class Ancestor:
+    """The commit `n` generations before the one `rev` names, by first parents (git's
+    `<rev>~<n>`): 0, the commit itself."""
+
+    rev: Rev
+    n: int
+
+    def __post_init__(self) -> None:
+        _check_base(self.rev, self)
+        _check_count(self.n, 0, self)
+
+
+type PeelType = Literal["blob", "commit", "object", "tag", "tree"]
+"""What `Peel` peels to: an object type, or "object", any object that exists."""
+
+
+@dataclass(frozen=True)
+class Peel:
+    """The object of type `type` that what `rev` names peels to, dereferencing tags (and a
+    commit to its tree), as git's `<rev>^{<type>}` does; None, whatever isn't a tag
+    (`<rev>^{}`). "object" is `rev`'s object, which must exist."""
+
+    rev: Rev
+    type: PeelType | None = None
+
+    def __post_init__(self) -> None:
+        _check_base(self.rev, self)
+        if self.type not in (None, "blob", "commit", "object", "tag", "tree"):
+            raise ValueError(f"not a type to peel to: {self!r}")
+
+
+@dataclass(frozen=True)
+class TreePath:
+    """The blob or tree at `path` in the tree of what `rev` names (git's `<rev>:<path>`).
+    `path` is from the top of the tree ("src/a.py", "src", "src/"): not "" (the whole tree is
+    `Peel(rev, "tree")`), nor one starting with "/", nor "." or ".." or one starting with
+    "./" or "../", which git would read from the client's directory. A TreePath names no
+    commit, so it's no other object's `rev` (TypeError): git would read the rest as the
+    path."""
+
+    rev: Rev
+    path: str
+
+    def __post_init__(self) -> None:
+        _check_base(self.rev, self)
+        path = self.path
+        relative = path in (".", "..") or path.startswith(("./", "../", "/"))
+        if not path or relative or any(c in path for c in "\0\n\r"):
+            raise ValueError(f"not a path from the top of a tree: {self!r}")
+
+
+@dataclass(frozen=True)
+class Reflog:
+    """Where the ref `ref` was `n` changes ago, by its reflog (git's `<ref>@{<n>}`): 0, now.
+    `ref` None is the current branch's reflog (`@{<n>}`; HEAD's when detached), not HEAD's
+    ("HEAD")."""
+
+    ref: str | None
+    n: int
+
+    def __post_init__(self) -> None:
+        if self.ref is not None:
+            check_name(self.ref)
+        _check_count(self.n, 0, self)
+
+
+@dataclass(frozen=True)
+class PreviousBranch:
+    """The branch (or detached commit) checked out `n` switches ago (git's `@{-<n>}`): 1, the
+    one before the current one."""
+
+    n: int = 1
+
+    def __post_init__(self) -> None:
+        _check_count(self.n, 1, self)
+
+
+type Rev = str | Upstream | Push | Parent | Ancestor | Peel | TreePath | Reflog | PreviousBranch
+"""A revision: one object (see gitrevisions(7)). A str is a name, and only a name: a ref's (full,
+e.g. "refs/heads/main", or as git expands it, e.g. "main", "origin/main", "origin" for its
+HEAD), an object id (full or abbreviated), or "HEAD". Every other form is an object:
+`Parent`, `Ancestor`, `Peel`, `TreePath`, `Upstream`, `Push`, `Reflog` and `PreviousBranch`,
+which nest where git's syntax does (e.g. `Ancestor(Upstream(), 2)` is `@{upstream}~2`). A str
+holding an operator ("~", "^", ":", "..", "@{"), which no ref's name can hold, raises
+ValueError, as do "", "@" (HEAD's alias: give "HEAD"), one starting with "-" (an option; a
+ref named so is "refs/heads/-x", in full), and a control character."""
+
+
+@dataclass(frozen=True)
+class AllParents:
+    """Every parent of the commit `rev` names, and not it (git's `<rev>^@`): only in a walk
+    (`Revisions`), as its include or exclude."""
+
+    rev: Rev
+
+    def __post_init__(self) -> None:
+        _check_base(self.rev, self)
+
+
+@dataclass(frozen=True)
+class SymmetricDifference:
+    """The commits reachable from either `a` or `b` but not both (git's `<a>...<b>` in a walk):
+    only as a `Revisions` include."""
+
+    a: Rev
+    b: Rev
+
+    def __post_init__(self) -> None:
+        _check_base(self.a, self)
+        _check_base(self.b, self)
+
+
+@dataclass(frozen=True)
+class MergeBase:
+    """In a diff (`Diff`), from the merge base of `a` and `b` (one, as `git merge-base`
+    picks it) to `b`: git's `git diff <a>...<b>`."""
+
+    a: Rev
+    b: Rev
+
+    def __post_init__(self) -> None:
+        _check_base(self.a, self)
+        _check_base(self.b, self)
+
+
+def check_name(name: str) -> None:
+    """Raises ValueError unless `name` is only a name (see `Rev`)."""
+    if (
+        not name
+        or name == "@"
+        or name.startswith("-")
+        or any(operator in name for operator in _OPERATORS)
+        or _CONTROL.search(name)
+    ):
+        raise ValueError(
+            f"{name!r} isn't a name: give revision syntax as objects (Parent, Ancestor, Peel,"
+            " TreePath, Upstream, Push, Reflog, PreviousBranch, and for ranges Revisions,"
+            ' SymmetricDifference, MergeBase), "HEAD" for "@", and a ref starting with "-" in'
+            " full"
+        )
+
+
+# The objects that are ranges, not one revision, which `revision_arg` refuses.
+_RANGES: tuple[type, ...] = (AllParents, SymmetricDifference, MergeBase)
+
+
+def revision_arg(rev: Rev) -> str:
+    """`rev` as git's syntax, which git reads as that revision alone, whatever the context:
+    never an option (it can't start with "-"), and with no line break. Raises ValueError for a
+    str that isn't only a name (see `Rev`), and TypeError for a range (`AllParents`,
+    `SymmetricDifference`, `MergeBase`), which only a walk or a diff takes, each writing its
+    own: given here, git would read it as a range where one revision was meant."""
+    if isinstance(rev, _RANGES):  # not one of `rev`'s types, but a caller can give one anyway
+        raise TypeError(f"a range where one revision was meant: {rev!r}")
+    match rev:
+        case str():
+            check_name(rev)
+            return rev
+        case Upstream(branch) | Push(branch):
+            which = "upstream" if isinstance(rev, Upstream) else "push"
+            return f"{branch or ''}@{{{which}}}"
+        case Parent(base, n):
+            return f"{revision_arg(base)}^{n}"
+        case Ancestor(base, n):
+            return f"{revision_arg(base)}~{n}"
+        case Peel(base, type):
+            return f"{revision_arg(base)}^{{{type or ''}}}"
+        case TreePath(base, path):
+            return f"{revision_arg(base)}:{path}"
+        case Reflog(ref, n):
+            return f"{ref or ''}@{{{n}}}"
+        case PreviousBranch(n):
+            return f"@{{-{n}}}"
+        case _:
+            assert_never(rev)
+
+
+def walk_arg(rev: Rev | AllParents | SymmetricDifference) -> str:
+    """`rev`, one item of a walk (`Revisions`' include or exclude), as git's syntax: as
+    `revision_arg` writes it, or a walk's own range (`<rev>^@`, `<a>...<b>`)."""
+    match rev:
+        case AllParents(base):
+            return f"{revision_arg(base)}^@"
+        case SymmetricDifference(a, b):
+            return f"{revision_arg(a)}...{revision_arg(b)}"
+        case _:
+            return revision_arg(rev)
+
+
+def _check_branch(branch: str | None) -> None:
+    """Raises ValueError unless `branch` is None or a branch's bare name."""
+    if branch is not None:
+        check_name(branch)
+        if branch == "HEAD" or branch.startswith("refs/"):
+            raise ValueError(f"not a branch's bare name: {branch!r} (None for the current one)")
+
+
+def _check_base(rev: Rev, of: object) -> None:
+    """Raises unless `rev` can have an operator after it in git's syntax: a name, or an object
+    but a TreePath (TypeError), whose path would take the rest in."""
+    if isinstance(rev, TreePath):
+        raise TypeError(f"a TreePath names no commit, so it takes no operator: {of!r}")
+    if isinstance(rev, str):
+        check_name(rev)
+
+
+def _check_count(n: int, least: int, of: object) -> None:
+    """Raises ValueError unless `n` is at least `least`."""
+    if n < least:
+        raise ValueError(f"a count of at least {least}, not {n!r}: {of!r}")

@@ -7,17 +7,21 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    AllParents,
+    Ancestor,
     Commit,
     ConfigSet,
     CreateBranch,
     Git,
     GitError,
     Message,
+    Parent,
     ReadOnlyGit,
     ReflogEntry,
     RefUpdate,
     Revisions,
     Signature,
+    SymmetricDifference,
     UnknownRevisionError,
     add,
     cherry_pick,
@@ -144,14 +148,14 @@ def test_a_date_a_datetime_cant_hold_is_none(history: Git, date: str) -> None:
 def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) -> None:
     history.write_configs(ConfigSet("i18n.logOutputEncoding", "ISO-8859-1"))
 
-    [second] = rev_list(history, Revisions("main^", exclude="first"), messages=True)
+    [second] = rev_list(history, Revisions(Parent("main"), exclude="first"), messages=True)
 
     assert (second.subject, second.message) == ("second", "second\n\nbody ü\n")
 
 
 def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) -> None:
     history.write_configs(ConfigSet("core.abbrev", "9"))
-    tips = Revisions(["main", "main~"], no_walk=True)
+    tips = Revisions(["main", Ancestor("main", 1)], no_walk=True)
 
     merge, second = rev_list(history, tips, short_ids=True, messages=True)
 
@@ -258,24 +262,27 @@ def test_a_path_with_a_dot_part_matches_nothing(history: Git, path: str) -> None
 
 
 def test_many_revisions_take_one_process(history: Git, git_calls: list[GitCall]) -> None:
-    tips = ["main", "side", "copy", *(f"main~{n}" for n in range(1, 3))]
+    tips = ["main", "side", "copy", *(Ancestor("main", n) for n in range(1, 3))]
 
-    found = rev_list(history, Revisions(tips, exclude=["first", "copy~"]))
+    found = rev_list(history, Revisions(tips, exclude=["first", Ancestor("copy", 1)]))
 
     assert sorted(subjects(found)) == ["Merge branch 'side'", "s1", "s1", "s3", "second"]
     assert [call[0] for call in git_calls] == ["rev-list"]
 
 
 # On git's stdin, an empty line ends the revisions, a NUL ends the line, a "\r" ending it is
-# dropped, and a line starting with "-" is an option ("--not" flips the rest).
-@pytest.mark.parametrize("name", ["", "--not", "-x", "main\n--all", "main\0x", "main\r"])
+# dropped, a line starting with "-" is an option ("--not" flips the rest), and one starting
+# with "^" an exclude.
+@pytest.mark.parametrize("name", ["", "--not", "-x", "main\n--all", "main\0x", "main\r", "^x"])
 def test_a_revision_is_never_read_as_something_else(name: str) -> None:
-    with pytest.raises(ValueError, match="not a revision"):
+    with pytest.raises(ValueError, match="isn't a name"):
         Revisions("main", exclude=name)
-    with pytest.raises(ValueError, match="not a revision"):
+    with pytest.raises(ValueError, match="isn't a name"):
         Revisions(["main", name], exclude="other")
-    with pytest.raises(ValueError, match="not a revision"):
+    with pytest.raises(ValueError, match="isn't a name"):
         Revisions([name, "main"])
+    with pytest.raises(ValueError, match="isn't a name"):
+        Revisions([Parent(name)])
 
 
 def test_an_unknown_revision_raises(history: Git) -> None:
@@ -307,7 +314,7 @@ def test_count_takes_no_format_or_order(
 def test_no_walk_lists_only_the_commits_given_in_one_process(
     history: Git, git_calls: list[GitCall]
 ) -> None:
-    given = Revisions(["side~", "main~", "main~"], no_walk=True)
+    given = Revisions([Ancestor("side", 1), Ancestor("main", 1), Ancestor("main", 1)], no_walk=True)
 
     # Newest first, each once, and none of their parents.
     assert subjects(rev_list(history, given)) == ["second", "s1"]
@@ -318,7 +325,7 @@ def test_no_walk_lists_only_the_commits_given_in_one_process(
 
 def test_no_walk_still_filters_the_commits_given(history: Git) -> None:
     def found(**filters: Any) -> list[str]:
-        tips = ["main", "main~", "side", "side~"]
+        tips = ["main", Ancestor("main", 1), "side", Ancestor("side", 1)]
         return subjects(rev_list(history, Revisions(tips, no_walk=True, **filters)))
 
     assert found(merges=True) == ["Merge branch 'side'"]
@@ -340,19 +347,24 @@ def test_no_walk_refuses_an_exclude(walk: dict[str, Any]) -> None:
         Revisions("side", no_walk=True, **walk)
 
 
-@pytest.mark.parametrize("name", ["first..side", "copy...side", "^first", "side^!", "side^-"])
-def test_no_walk_refuses_a_range_or_an_excluded_revision(name: str) -> None:
+def test_no_walk_refuses_a_symmetric_difference() -> None:
+    difference = SymmetricDifference("copy", "side")
     with pytest.raises(ValueError, match="no_walk"):
-        Revisions(["main", name], no_walk=True)
-    Revisions(name)  # a walk takes it
+        Revisions(["main", difference], no_walk=True)
+    Revisions(difference)  # a walk takes it
 
 
-# Matched anywhere in a name, as documented: a message search holding them is refused too,
-# and is resolved to an id first.
-@pytest.mark.parametrize("name", ["HEAD^{/fix..bar}", ":/a..b"])
-def test_no_walk_refuses_a_search_that_looks_like_a_range(name: str) -> None:
-    with pytest.raises(ValueError, match="no_walk"):
-        Revisions(name, no_walk=True)
+@pytest.mark.parametrize(
+    "walk",
+    [
+        {"include": AllParents("side"), "exclude": "copy"},
+        {"include": "side", "exclude": AllParents("copy")},
+        {"include": SymmetricDifference("side", "main"), "exclude": "copy"},
+    ],
+)
+def test_cherry_pick_refuses_a_range(walk: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="not a range"):
+        Revisions(**walk, cherry_pick=True)
 
 
 def test_no_walk_follows_the_revisions_git_reads_from_stdin() -> None:

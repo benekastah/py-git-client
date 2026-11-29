@@ -5,7 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Literal, overload
+from typing import Literal, cast, overload
 
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -18,6 +18,12 @@ from git_client.client import (
 )
 from git_client.errors import GitError
 from git_client.performance import record_read
+from git_client.revisions import (
+    AllParents,
+    Rev,
+    SymmetricDifference,
+    walk_arg,
+)
 
 # Each commit's fields, each ended by a NUL, which none of them can hold (git stops a message at
 # one); rev-list ends each commit's with a newline.
@@ -74,24 +80,27 @@ class Commit:
     short_id: str | None = field(default=None, compare=False)
 
 
+type WalkRev = Rev | AllParents | SymmetricDifference
+"""What a walk (`Revisions`) includes: a revision (`Rev`), every parent of one (`AllParents`)
+or the commits on either side of two but not both (`SymmetricDifference`)."""
+
+
 @dataclass(frozen=True, init=False)
 class Revisions:
     """Which commits a revision walk lists, as `git rev-list` reads its arguments: those
-    reachable from any of `include` and from none of `exclude` (each a revision git resolves,
-    e.g. a ref, an object id, "main~2"; one string or several). So `Revisions("topic",
-    exclude="main")` is git's `main..topic`. With `no_walk`, only the commits `include` names,
-    each once, and none of their ancestors (`--no-walk`). Without a walk, an exclude or a
-    range would drop only the commits it names, not their history (git would list a range's
-    tip alone), so it takes no `exclude` (nor `cherry_pick`, which needs one), and no include
-    that holds "..", "^!" or "^-" anywhere, or starts with "^" (ValueError): ranges and
-    excludes, but also a revision that searches messages for them (e.g. "HEAD^{/fix..bar}",
-    ":/a..b"), which a caller resolves to an id first. Then, of those:
+    reachable from any of `include` and from none of `exclude` (each a revision, `Rev`, e.g.
+    "main", `Ancestor("main", 2)`, or `AllParents(rev)`, its parents; an include can also be a
+    `SymmetricDifference`; one or several). So `Revisions("topic", exclude="main")` is git's
+    `main..topic`. With `no_walk`, only the commits `include` names, each once, and none of
+    their ancestors (`--no-walk`). Without a walk, an exclude would drop only the commits it
+    names, not their history, so it takes no `exclude` (nor `cherry_pick`, which needs one),
+    nor a SymmetricDifference, which excludes (ValueError). Then, of those:
 
     - `merges`: True, only merges (`--merges`); False, none (`--no-merges`).
     - `first_parent`: follow only each merge's first parent (`--first-parent`).
     - `cherry_pick`: leave out each commit whose patch (as `git patch-id` sees it) a commit
       reachable from the exclude and not the include has: git's `--cherry-pick --right-only
-      <exclude>...<include>`, which takes one of each (ValueError otherwise).
+      <exclude>...<include>`, which takes one `Rev` on each side (ValueError otherwise).
     - `since`: only commits committed at or after it (`--max-age`, which `--since` gives
       git: by the committer's date, not the author's). An aware datetime: a naive one raises
       ValueError, rather than be taken for local time. One before 1970 keeps every commit,
@@ -105,12 +114,11 @@ class Revisions:
       with a `.` or `..` part matches nothing, as git reports none, so for top-level files
       pass `""`, not `"."` (as `PurePosixPath("b").parent` gives).
 
-    Raises ValueError for a revision that is empty, starts with "-", or holds a newline, a
-    carriage return or a NUL, which git would read as something else.
+    Raises ValueError for a str that isn't only a name (see `Rev`).
     """
 
-    include: tuple[str, ...]
-    exclude: tuple[str, ...]
+    include: tuple[WalkRev, ...]
+    exclude: tuple[Rev | AllParents, ...]
     merges: bool | None
     first_parent: bool
     cherry_pick: bool
@@ -121,8 +129,8 @@ class Revisions:
 
     def __init__(
         self,
-        include: str | Sequence[str],
-        exclude: str | Sequence[str] = (),
+        include: WalkRev | Sequence[WalkRev],
+        exclude: Rev | AllParents | Sequence[Rev | AllParents] = (),
         *,
         merges: bool | None = None,
         first_parent: bool = False,
@@ -132,23 +140,21 @@ class Revisions:
         paths: Sequence[str] = (),
         no_walk: bool = False,
     ) -> None:
-        include = (include,) if isinstance(include, str) else tuple(include)
-        exclude = (exclude,) if isinstance(exclude, str) else tuple(exclude)
+        include = _many(include)
+        exclude = _many(exclude)
+        for given in (*include, *exclude):
+            walk_arg(given)  # raises for a str that isn't a name
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
             raise ValueError("cherry_pick takes one include and one exclude")
+        ranges = AllParents | SymmetricDifference
+        if cherry_pick and (isinstance(include[0], ranges) or isinstance(exclude[0], ranges)):
+            raise ValueError("cherry_pick takes a revision on each side, not a range")
         if no_walk and exclude:
             raise ValueError("no_walk lists the commits given, so it takes no exclude")
-        for name in include if no_walk else ():
-            if name.startswith("^") or any(part in name for part in ("..", "^!", "^-")):
-                raise ValueError(f"no_walk lists the commits given, not a range: {name!r}")
+        if no_walk and any(isinstance(given, SymmetricDifference) for given in include):
+            raise ValueError("no_walk lists the commits given, not a SymmetricDifference")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
-        # Given to git a line each, where an empty one ends the revisions (dropping the rest),
-        # a NUL ends the line, a "\r" ending it is dropped, and one starting with "-" is an
-        # option ("--not" would flip the rest): none of which is a revision.
-        for name in (*include, *exclude):
-            if not name or name.startswith("-") or any(c in name for c in "\n\r\0"):
-                raise ValueError(f"not a revision: {name!r}")
         values = {
             "include": include,
             "exclude": exclude,
@@ -162,6 +168,13 @@ class Revisions:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
+
+
+def _many[T](given: T | Sequence[T]) -> tuple[T, ...]:
+    """`given`, one revision or a sequence of them, as a tuple."""
+    if isinstance(given, str) or not isinstance(given, Sequence):
+        return (cast(T, given),)
+    return tuple(cast(Sequence[T], given))
 
 
 @overload
@@ -291,18 +304,21 @@ def walk_arguments(
     """The options, ending with `--` and the paths, the stdin and the environment with which
     a command that walks revisions as `git rev-list` does (rev-list, log) walks `revisions`."""
     options: tuple[str, ...] = ("--stdin",)
+    include = [walk_arg(given) for given in revisions.include]
+    exclude = [walk_arg(given) for given in revisions.exclude]
     if revisions.cherry_pick:
-        lines = [f"{revisions.exclude[0]}...{revisions.include[0]}"]
+        lines = [f"{exclude[0]}...{include[0]}"]
         options += ("--cherry-pick", "--right-only")
     else:
-        lines = [*revisions.include, *(f"^{name}" for name in revisions.exclude)]
+        # Each a line of git's stdin: none starts with "-" or holds a line break.
+        lines = [*include, *(f"^{name}" for name in exclude)]
     switches = {
         "--merges": revisions.merges is True,
         "--no-merges": revisions.merges is False,
         "--first-parent": revisions.first_parent,
         # After --stdin: git turns --no-walk off for an excluded revision read after it, so
-        # before it, a range the check above missed would walk every include's history; after
-        # it, git cuts only that range to its tip.
+        # before it, one would walk every include's history; after it, git cuts only that one
+        # to its tip.
         "--no-walk": revisions.no_walk,
     }
     options += tuple(switch for switch, on in switches.items() if on)
