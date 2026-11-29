@@ -230,8 +230,8 @@ would keep the client and its process until the garbage collector ran). Don't pa
 
 Paths a tool got from the filesystem (rather than from git) can be given as bytes, in the
 filesystem's encoding; text, as str, which reaches git as UTF-8 whatever the locale's
-encoding. Both go for arguments, and paths for a client's settings. Output is decoded as UTF-8 with
-surrogateescape, so bytes that aren't UTF-8 survive a round trip through `encode`. Those
+encoding. Both go for arguments, and paths for a client's settings. Output is decoded as
+UTF-8 with surrogateescape, so bytes that aren't UTF-8 survive a round trip through `encode`. Those
 surrogates can't be written as UTF-8 (to a file, a web page, JSON), so for a tool that stores
 or shows text, `printable(text)`, for what `run`, `config_list` or `for_each_ref` gave, replaces each with
 U+FFFD. Commands whose output the library reads run with `GIT_TEXTDOMAINDIR` naming no
