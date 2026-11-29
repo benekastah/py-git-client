@@ -171,8 +171,6 @@ def rev_list(
     *,
     count: Literal[True],
     max_count: int | None = None,
-    reverse: bool = False,
-    topo_order: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> int: ...
 @overload
@@ -207,8 +205,9 @@ def rev_list(
     (`max_count=1` asks whether there are any, stopping at the first); `reverse` then gives
     them oldest first, as git does (so with both, the newest `max_count`, oldest first).
     `messages` reads each commit's whole message too, and `short_ids` its abbreviated id
-    (`Commit.short_id`). With `count`, how many there are, without listing them (`--count`),
-    which takes neither `messages` nor `short_ids` (ValueError).
+    (`Commit.short_id`). With `count`, how many there are (at most `max_count`), without
+    listing them (`--count`), which takes none of the listing's options, `messages`,
+    `short_ids`, `reverse` and `topo_order` (ValueError).
 
     One `git rev-list`, given the revisions on its stdin, so there can be as many as git
     takes. Raises UnknownRevisionError for a revision git can't resolve."""
@@ -217,8 +216,14 @@ def rev_list(
         switch for switch, on in (("--reverse", reverse), ("--topo-order", topo_order)) if on
     ]
     if count:
-        if messages or short_ids:
-            raise ValueError("rev_list's count takes neither messages nor short_ids")
+        listing = {
+            "messages": messages,
+            "short_ids": short_ids,
+            "reverse": reverse,
+            "topo_order": topo_order,
+        }
+        if given := [name for name, on in listing.items() if on]:
+            raise ValueError(f"rev_list's count lists nothing, so takes no {', '.join(given)}")
         return int(_rev_list(git, revisions, "--count", *options, timeout=timeout))
     # In the order they're read below.
     format = _FORMAT + ("%B%x00" if messages else "") + ("%h%x00" if short_ids else "")

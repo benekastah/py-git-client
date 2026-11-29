@@ -282,11 +282,13 @@ def test_count_counts_without_listing(history: Git, git_calls: list[GitCall]) ->
     assert [call[:2] for call in git_calls] == [["rev-list", "--count"]] * 3
 
 
-def test_count_takes_no_format(history: Git) -> None:
-    with pytest.raises(ValueError, match="count"):
-        rev_list(history, Revisions("main"), count=True, messages=True)  # pyright: ignore[reportCallIssue, reportArgumentType]
-    with pytest.raises(ValueError, match="count"):
-        rev_list(history, Revisions("main"), count=True, short_ids=True)  # pyright: ignore[reportCallIssue, reportArgumentType]
+@pytest.mark.parametrize("option", ["messages", "short_ids", "reverse", "topo_order"])
+def test_count_takes_no_format_or_order(
+    history: Git, option: str, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(ValueError, match=option):
+        rev_list(history, Revisions("main"), count=True, **{option: True})  # pyright: ignore[reportCallIssue, reportArgumentType]
+    assert git_calls == []
 
 
 def test_no_walk_lists_only_the_commits_given_in_one_process(

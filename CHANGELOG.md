@@ -49,9 +49,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   becomes `merge_base(git, fork_point=ForkPoint(upstream, commit))`, whose `commit` may be
   left out for HEAD's. Each returns what it did.
 - `count(git, revisions)` becomes `rev_list(git, revisions, count=True)`, which takes
-  `max_count`, `reverse` and `topo_order` too. `any_commit` is gone: `any_commit(git,
-  revisions)` becomes `bool(rev_list(git, revisions, max_count=1))`, the same one `git
-  rev-list --max-count=1`.
+  `max_count` too. `any_commit` is gone: `any_commit(git, revisions)` becomes
+  `rev_list(git, revisions, count=True, max_count=1) == 1`.
 - `changed_paths`, `line_changes` and `patches` were each one `git diff-tree --stdin` in
   another output format, so they are one function, `diff_tree(git, diffs, *, output=...)`,
   with the same other options and results: `changed_paths(git, diffs, ...)` becomes

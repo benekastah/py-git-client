@@ -317,7 +317,7 @@ mine = Revisions(
     paths=["src"],  # changing these paths, from the top of the worktree ("": all of it), literally
 )
 rev_list(git, mine, count=True)  # how many
-bool(rev_list(git, Revisions("a", exclude="main", merges=True), max_count=1))  # whether any
+rev_list(git, Revisions("a", exclude="main", merges=True), count=True, max_count=1) == 1  # any?
 # Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
 rev_list(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
 # Only the commits given, each once, and none of their ancestors (--no-walk; no name
