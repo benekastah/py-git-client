@@ -404,15 +404,15 @@ without `all` or `octopus`) with exit status 0 and the ids, one a line, or 1 for
 
 ### Diffs and trees
 
-`changed_paths` lists the paths each of many diffs changes, and `line_changes` how many lines
-each adds and removes there, with a `CatFile` to resolve the names and one `git diff-tree --stdin`
-for all the diffs:
+`diff_tree` lists the paths each of many diffs changes, with a `CatFile` to resolve the names
+and one `git diff-tree --stdin` for all the diffs: as git's raw output (the default), how many
+lines each adds and removes there (`output="numstat"`), or each diff's patch
+(`output=Patch(...)`):
 
 ```python
 from git_client import (
     ReadOnlyGit,
-    changed_paths,
-    line_changes,
+    diff_tree,
 )
 
 reader = ReadOnlyGit("path/to/repo")
@@ -420,37 +420,39 @@ reader = ReadOnlyGit("path/to/repo")
 # does by default: give (merge.parents[0], merge.id) for its first parent's), or a pair,
 # (old, new), of commits or trees: any revision, e.g. commit.id from rev_list(), "main",
 # "a^{tree}", "main:src", ":/fix the bug".
-for changes in changed_paths(reader, ["main", ("main", "a")]):  # one list each
+for changes in diff_tree(reader, ["main", ("main", "a")]):  # one list each
     for change in changes:  # in git's order, recursing into directories; [] if none
         change.status, change.path  # "A", "D", "M", "R", "T", ...; from the top
         change.old_mode, change.new_mode, change.old_id, change.new_id  # "000000", zeros: none
         change.old_path, change.similarity  # a rename's; None otherwise
-[counts] = line_changes(reader, [("a", "main")], paths=["src", "README.md"])  # literally
-for count in counts:
+[counts] = diff_tree(reader, [("a", "main")], output="numstat", paths=["src", "README.md"])
+for count in counts:  # only those paths, literally
     count.path, count.added, count.removed  # both None for a binary file
 ```
 
-`patches` gives each diff's patch, file by file, with the same processes and arguments, from
-the same `diff-tree` that gives its raw and numstat output, with full object ids:
+A patch comes file by file, with the same processes and arguments, from the same `diff-tree`
+that gives its raw and numstat output, with full object ids:
 
 ```python
 from git_client import (
+    Patch,
     ReadOnlyGit,
-    patches,
+    diff_tree,
 )
 
 reader = ReadOnlyGit("path/to/repo")
-[files] = patches(reader, [("a", "main")], context=3, binary=False)  # git's -U3; --binary
-for file in files:  # one for each change changed_paths lists
+# git's -U3; binary=True: --binary, a patch git apply takes.
+[files] = diff_tree(reader, [("a", "main")], output=Patch(context=3, binary=False))
+for file in files:  # one for each change the raw output lists
     file.change.path, file.change.status  # its TreeChange
-    file.added, file.removed  # as line_changes counts them
+    file.added, file.removed  # as numstat counts them
     file.patch  # bytes, from its "diff --git" line; a type change's has two such parts
 ```
 
-All three find renames, as `git diff` and `git log` do by default (so a rename is one path, its
+Each output finds renames, as `git diff` and `git log` do by default (so a rename is one path, its
 new one); `renames=False` gives a deletion and an addition, as diff-tree, git's plumbing, does
 by default. Past `diff.renameLimit`, git finds only exact renames, warning only on its stderr,
-which is dropped. All three also take `ignore_submodules=True`, to leave out submodules'
+which is dropped. `diff_tree` also takes `ignore_submodules=True`, to leave out submodules'
 changes, and `pathspecs`, git's pathspecs as a user types them (from the client's directory,
 with wildcards and magic). A file that becomes a symlink or a submodule, or the reverse, has
 status `T`; one that becomes a directory, or the reverse, is deleted and its new form added. No
@@ -460,8 +462,8 @@ worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not th
 e.g. `binary` or `-diff`, apply to a file's patch. A name that is empty or holds a
 newline, a carriage return or a NUL raises ValueError; one that names nothing,
 `UnknownRevisionError`; one that names what isn't a commit (in a pair, a tree),
-`WrongTypeError`. As they use a `CatFile`, a `FakeGit` can't answer them (it raises
-`UnexpectedCommand`): a project tests the code that calls them on a real repository (e.g. one of
+`WrongTypeError`. As it uses a `CatFile`, a `FakeGit` can't answer it (it raises
+`UnexpectedCommand`): a project tests the code that calls it on a real repository (e.g. one of
 the plugin's repository templates), and checks the processes it starts with `git_calls`. Merges'
 combined diffs (`-c`, `--cc`, `-m`) and copies (`-C`) aren't supported.
 
@@ -532,7 +534,7 @@ worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', `in
 and `core.attributesFile`): a file marked `binary` or `-diff` there is hashed by its blobs' ids.
 A `FakeGit` test of `CommitPatches` responds to `["-c", "diff.suppressBlankEmpty=false", "-c",
 "core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
-real repository, as `changed_paths` does.
+real repository, as `diff_tree` does.
 
 ### Blame
 
@@ -1289,8 +1291,8 @@ A tool that only reads can show that it does with a `ReadOnlyGit`, which takes t
 arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
 and `object_id_length()`, and the functions that take one: `resolve`, `for_each_ref`, `config_list`,
 `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
-`git_common_dir`, `toplevel`, `rev_list`, `reflog`, `changed_paths`,
-`line_changes`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
+`git_common_dir`, `toplevel`, `rev_list`, `reflog`, `diff_tree`,
+`patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
 `operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
 `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
