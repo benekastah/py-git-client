@@ -5,6 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
+from typing import Literal, overload
 
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -163,24 +164,51 @@ class Revisions:
             object.__setattr__(self, name, value)
 
 
-@record_read("git")
+@overload
 def rev_list(
     git: ReadOnlyGit,
     revisions: Revisions,
     *,
+    count: Literal[True],
+    max_count: int | None = None,
+    reverse: bool = False,
+    topo_order: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> int: ...
+@overload
+def rev_list(
+    git: ReadOnlyGit,
+    revisions: Revisions,
+    *,
+    count: Literal[False] = False,
     max_count: int | None = None,
     reverse: bool = False,
     topo_order: bool = False,
     messages: bool = False,
     short_ids: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
-) -> list[Commit]:
+) -> list[Commit]: ...
+@record_read("git")
+def rev_list(
+    git: ReadOnlyGit,
+    revisions: Revisions,
+    *,
+    count: bool = False,
+    max_count: int | None = None,
+    reverse: bool = False,
+    topo_order: bool = False,
+    messages: bool = False,
+    short_ids: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[Commit] | int:
     """The commits `revisions` describes, newest first (by committer date, as git walks them),
     or, with `topo_order`, with no line of history's commits shown between another's, and
-    never a parent before its children (`--topo-order`). `max_count` keeps the first so many;
-    `reverse` then gives them oldest first, as git does (so with both, the newest
-    `max_count`, oldest first). `messages` reads each commit's whole message too, and
-    `short_ids` its abbreviated id (`Commit.short_id`).
+    never a parent before its children (`--topo-order`). `max_count` keeps the first so many
+    (`max_count=1` asks whether there are any, stopping at the first); `reverse` then gives
+    them oldest first, as git does (so with both, the newest `max_count`, oldest first).
+    `messages` reads each commit's whole message too, and `short_ids` its abbreviated id
+    (`Commit.short_id`). With `count`, how many there are, without listing them (`--count`),
+    which takes neither `messages` nor `short_ids` (ValueError).
 
     One `git rev-list`, given the revisions on its stdin, so there can be as many as git
     takes. Raises UnknownRevisionError for a revision git can't resolve."""
@@ -188,6 +216,10 @@ def rev_list(
     options += [
         switch for switch, on in (("--reverse", reverse), ("--topo-order", topo_order)) if on
     ]
+    if count:
+        if messages or short_ids:
+            raise ValueError("rev_list's count takes neither messages nor short_ids")
+        return int(_rev_list(git, revisions, "--count", *options, timeout=timeout))
     # In the order they're read below.
     format = _FORMAT + ("%B%x00" if messages else "") + ("%h%x00" if short_ids else "")
     output = _rev_list(
@@ -285,22 +317,6 @@ def walk_arguments(
     )
     input = b"".join(encode(line) + b"\n" for line in lines)
     return (*options, "--", *paths), input, env
-
-
-@record_read("git")
-def count(git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT) -> int:
-    """How many commits `revisions` describes, from one `git rev-list --count` (see
-    `rev_list`)."""
-    return int(_rev_list(git, revisions, "--count", timeout=timeout))
-
-
-@record_read("git")
-def any_commit(
-    git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> bool:
-    """Whether `revisions` describes any commit, from one `git rev-list --max-count=1`, which
-    stops at the first (see `rev_list`)."""
-    return bool(_rev_list(git, revisions, "--max-count=1", timeout=timeout).strip())
 
 
 @dataclass(frozen=True)

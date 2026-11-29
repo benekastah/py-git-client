@@ -48,6 +48,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `merge_base(git, *commits, independent=True)`; and `fork_point(git, upstream, commit)`
   becomes `merge_base(git, fork_point=ForkPoint(upstream, commit))`, whose `commit` may be
   left out for HEAD's. Each returns what it did.
+- `count(git, revisions)` becomes `rev_list(git, revisions, count=True)`, which takes
+  `max_count`, `reverse` and `topo_order` too. `any_commit` is gone: `any_commit(git,
+  revisions)` becomes `bool(rev_list(git, revisions, max_count=1))`, the same one `git
+  rev-list --max-count=1`.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

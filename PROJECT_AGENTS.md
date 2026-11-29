@@ -26,8 +26,8 @@ the shape of the code or a rule here changes.
   which takes one more after each name cat-file exits on, and `patch_id`, which takes one `git
   patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
-- `src/git_client/history.py`: `rev_list`, `count` and `any_commit`, a `git rev-list` each for
-  the commits a `Revisions` describes, parsed into `Commit`s; and `reflog`, one `git log
+- `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
+  describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
 - `src/git_client/ancestry.py`: `merge_base`, one `git merge-base`, in its modes too

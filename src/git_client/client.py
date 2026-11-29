@@ -815,7 +815,7 @@ class ReadOnlyGit:
     library's reads alone, each a command the library fixes: `var`, `prefix`, `cdup` and
     `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `for_each_ref`, `config_list`,
     `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`,
-    `git_common_dir`, `toplevel`, `rev_list`, `count`, `any_commit`, `reflog`, `merge_base`,
+    `git_common_dir`, `toplevel`, `rev_list`, `reflog`, `merge_base`,
     `changed_paths`, `line_changes`, `patch_id`,
     `ls_tree`, `status`, `worktree_list`, `repository_state`, `operations_in_progress`,
     `no_operation_in_progress`, `stripspace` and `CatFile`).

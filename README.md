@@ -291,7 +291,7 @@ it's closed, though one that has to start (again) raises. `FakeGit` takes it too
 ### Commits
 
 `rev_list` lists the commits git's revision walk finds, with what each says of itself, from one
-`git rev-list`; `count` and `any_commit` ask the same of git without listing them:
+`git rev-list`, or with `count=True`, how many it finds, without listing them:
 
 ```python
 from datetime import UTC, datetime
@@ -299,8 +299,6 @@ from datetime import UTC, datetime
 from git_client import (
     Git,
     Revisions,
-    any_commit,
-    count,
     rev_list,
 )
 
@@ -318,8 +316,8 @@ mine = Revisions(
     author="<me@example.com>",  # a fixed string in "Name <email>", with no mailmap
     paths=["src"],  # changing these paths, from the top of the worktree ("": all of it), literally
 )
-count(git, mine)  # how many
-any_commit(git, Revisions("a", exclude="main", merges=True))  # whether any: stops at the first
+rev_list(git, mine, count=True)  # how many
+bool(rev_list(git, Revisions("a", exclude="main", merges=True), max_count=1))  # whether any
 # Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
 rev_list(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
 # Only the commits given, each once, and none of their ancestors (--no-walk; no name
@@ -1291,7 +1289,7 @@ A tool that only reads can show that it does with a `ReadOnlyGit`, which takes t
 arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
 and `object_id_length()`, and the functions that take one: `resolve`, `for_each_ref`, `config_list`,
 `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
-`git_common_dir`, `toplevel`, `rev_list`, `count`, `any_commit`, `reflog`, `changed_paths`,
+`git_common_dir`, `toplevel`, `rev_list`, `reflog`, `changed_paths`,
 `line_changes`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
 `operations_in_progress`, `no_operation_in_progress` and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
