@@ -764,7 +764,7 @@ def am(
     """Apply each patch in `mailbox` (as `git format-patch` writes them, e.g. `format_patch`'s)
     as a commit on HEAD, with one `git am`, which reads it from stdin. The applypatch-msg,
     pre-applypatch and post-applypatch hooks run. A patch that doesn't apply stops it, raising
-    GitError, with the am in progress (see `operations_in_progress`). With `action`, go on with
+    GitError, with the am in progress (see `in_progress`). With `action`, go on with
     ("continue"), abort or skip a stopped am instead (see `sequence`), taking no mailbox. See
     `merge` for `inherit_output` and `stdout`, and `committer`, each commit's; each takes its
     author from its patch."""

@@ -18,7 +18,7 @@ from git_client import (
     bisect_skip,
     bisect_start,
     commit,
-    operations_in_progress,
+    in_progress,
     switch,
 )
 from git_client.testing import FakeGit, GitCall
@@ -46,7 +46,7 @@ def test_bisect_start_with_nothing_known_waits(repo: Git) -> None:
     started = bisect_start(repo)
 
     assert started == Bisect(repo, BisectStep())
-    assert operations_in_progress(repo) == {"bisect"}
+    assert in_progress(repo) == {"bisect"}
 
 
 def test_bisect_start_with_bad_and_good_checks_out_a_commit_between(repo: Git) -> None:
@@ -71,7 +71,7 @@ def test_bisecting_through_to_the_first_bad_commit(repo: Git) -> None:
 
     assert step == BisectStep(first_bad=first_bad)
     assert len(tested) <= 3  # halving 6 candidates
-    assert operations_in_progress(repo) == {"bisect"}
+    assert in_progress(repo) == {"bisect"}
 
 
 def test_adjacent_bad_and_good_give_the_first_bad_commit_at_once(repo: Git) -> None:
@@ -146,7 +146,7 @@ def test_a_bad_merge_base_says_the_bug_was_fixed_after_it(repo_from: RepoFrom) -
     step = bisect.bad()
 
     assert step == BisectStep(bad_merge_base=merge_base)
-    assert operations_in_progress(fork) == {"bisect"}
+    assert in_progress(fork) == {"bisect"}
 
 
 def test_reset_ends_the_bisect_back_where_it_started(repo: Git) -> None:
@@ -154,7 +154,7 @@ def test_reset_ends_the_bisect_back_where_it_started(repo: Git) -> None:
 
     bisect.reset()
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == rev(repo, "main")
 
 
@@ -171,7 +171,7 @@ def test_reset_to_a_commit(repo: Git) -> None:
 
     bisect_reset(repo, "main~3")
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == rev(repo, "main~3")
 
 

@@ -32,7 +32,7 @@ from git_client import (
     commit,
     format_patch,
     merge,
-    operations_in_progress,
+    in_progress,
     rebase,
     rev_list,
     revert,
@@ -79,7 +79,7 @@ def test_a_stopped_rebase_goes_on_once_resolved(repo: Git) -> None:
 
     StoppedRebase(repo).continue_()
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert _subjects(repo) == ["b", "m", "first"]
 
 
@@ -90,7 +90,7 @@ def test_a_stopped_rebase_is_aborted(repo: Git) -> None:
 
     StoppedRebase(repo).abort()
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert rev(repo, "b") == before
 
 
@@ -100,7 +100,7 @@ def test_a_stopped_rebase_skips_the_commit_it_stopped_at(repo: Git) -> None:
 
     StoppedRebase(repo).skip()
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert rev(repo, "b") == rev(repo, "main")
 
 
@@ -141,7 +141,7 @@ def test_a_stopped_am_is_aborted(repo: Git) -> None:
 
     StoppedAm(repo).abort()
 
-    assert operations_in_progress(repo) == frozenset()
+    assert in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == before
 
 

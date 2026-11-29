@@ -462,6 +462,16 @@ def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None
     return Path(repository.workdir)
 
 
+def operation_state(directory: str, env: Mapping[str, str | bytes]) -> tuple[str, bool]:
+    """libgit2's `git_repository_state` of the client's worktree (pygit2's RepositoryState's
+    name, e.g. "MERGE"), and whether a `sequencer` directory is where libgit2 itself looks for
+    one (repository.c: the worktree's git directory), which git can be in the middle of a
+    cherry-pick or revert by alone. Raises Unanswerable where open_repository does."""
+    repository = open_repository(directory, env)
+    assert repository.path is not None
+    return repository.state().name, os.path.isdir(os.path.join(repository.path, "sequencer"))
+
+
 # What makes git -C <directory> find another worktree's state than libgit2 would discover from
 # the directory (GIT_DIR, which names the repository, is read instead): repository_state
 # refuses them rather than answer for another.
