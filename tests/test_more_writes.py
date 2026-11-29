@@ -2,6 +2,7 @@
 format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
 against real git."""
 
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -18,7 +19,6 @@ from git_client import (
     ConflictError,
     Git,
     GitError,
-    IndexEntry,
     MergeKind,
     MergeResult,
     Message,
@@ -59,7 +59,6 @@ from git_client import (
     submodule_add,
     switch,
     tag,
-    update_index,
     verify_pack,
     worktree_add,
     worktree_list,
@@ -624,16 +623,25 @@ def test_init_with_reftable(tmp_path: Path) -> None:
 
 
 def test_ls_files_lists_the_index(repo: Git) -> None:
-    # A name with a newline, in the index alone: Windows' file names can't hold one.
-    update_index(repo, [IndexEntry("100644", rev(repo, "HEAD:a"), "new\nline")])
     _write(repo, "untracked", "u\n")
     (Path(repo.directory) / "sub").mkdir()
     _write(repo, "sub/b", "b\n")
     add(repo, ["sub/b"], intent_to_add=True)
 
-    assert ls_files(repo) == ["a", "new\nline", "sub/b"]
-    assert ls_files(Git(Path(repo.directory) / "sub")) == ["a", "new\nline", "sub/b"]
+    assert ls_files(repo) == ["a", "sub/b"]
+    assert ls_files(Git(Path(repo.directory) / "sub")) == ["a", "sub/b"]
     assert ls_files(repo, ["sub"]) == ["sub/b"]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows takes no newline in a file's name, and Git for Windows none in its index",
+)
+def test_ls_files_lists_a_name_with_a_newline(repo: Git) -> None:
+    _write(repo, "new\nline", "x\n")
+    add(repo, ["new\nline"])
+
+    assert ls_files(repo) == ["a", "new\nline"]
 
 
 @pytest.mark.parametrize("path", ["", "a\0b"])
