@@ -8,6 +8,7 @@ from dataclasses import KW_ONLY, dataclass
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode
 from git_client.revisions import Rev, revision_arg
+from git_client.errors import PushRejectedError
 
 
 @dataclass(frozen=True)
@@ -176,7 +177,11 @@ def push(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> PushResult:
     """Make every update at `remote` (a remote's name or a URL) with one git push, and return
-    each destination's report, even if the push failed.
+    each destination's report. If git rejected any update (a `REJECTED` ref: e.g. not a
+    fast-forward, a lease that didn't hold, or one the remote refused), it raises
+    PushRejectedError, whose `result` is that report, the updates git made included; a push
+    that failed otherwise (e.g. the pre-push hook refused it, or a destination couldn't be
+    reached) returns its report, with a nonzero `returncode`.
 
     With `dry_run`, git reports what it would do and changes nothing (`--dry-run`).
     Without `atomic`, git makes the updates it can and rejects the others; with it, each
@@ -239,4 +244,7 @@ def push(
         result = git.process(*args, capture_output=True, timeout=timeout)
         stderr = decode(result.stderr)
     stdout = decode(result.stdout)
-    return PushResult(result.returncode, stdout, stderr, _destinations(stdout))
+    reported = PushResult(result.returncode, stdout, stderr, _destinations(stdout))
+    if any(ref.status is PushStatus.REJECTED for d in reported.destinations for ref in d.refs):
+        raise PushRejectedError(args, result.returncode, stderr or "", stdout, result=reported)
+    return reported

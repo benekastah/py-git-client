@@ -859,7 +859,8 @@ reference-transaction hook, for ref changes.
 ### Push results
 
 `push` makes many changes to a remote's refs with one `git push`, and reads what git says
-it did at each destination (each push URL), even when some failed:
+it did at each destination (each push URL), even when some failed. Where git rejected an
+update, it raises `PushRejectedError`, with that report as its `result` (see below):
 
 ```python
 git = Git("path/to/repo")
@@ -887,6 +888,22 @@ for destination in result.destinations:  # in order, as git printed them
 A `PushUpdate` whose source starts with `+` or is `""` raises ValueError: only `force`
 forces, and only None deletes.
 
+If git rejected one or more updates (a ref whose status is REJECTED: not a fast-forward, a
+lease that didn't hold, one the remote refused, or with `dry_run`, one git would reject),
+`push` raises `PushRejectedError`, a `GitError` whose `result` is the report it would have
+returned, so a tool still sees what git did at each destination:
+
+```python
+git = Git("path/to/repo")
+try:
+    result = push(git, "origin", [PushUpdate("refs/heads/a", "a")])
+except PushRejectedError as error:
+    result = error.result  # the same report: which updates were made, which rejected
+```
+
+A push that failed without rejecting an update (e.g. its pre-push hook refused it, or a
+destination couldn't be reached) returns its report, with a nonzero `returncode`.
+
 Without `atomic`, git makes the changes it can and rejects the others. A ref git didn't hear
 back about has status UNKNOWN. A destination whose push failed outright has `done` False,
 and git goes on to the next push URL. One whose push failed before git reported any ref
@@ -894,7 +911,7 @@ and git goes on to the next push URL. One whose push failed before git reported 
 `returncode` while every destination listed is done and accepted means an unlisted one
 failed, as `stderr` says. One git can't reach (e.g. not a repository) stops the push, so it
 and the push URLs after it have no report. Git's push config still applies (e.g.
-`push.followTags`, whose tags it reports too). Other switches (`--dry-run`, push options,
+`push.followTags`, whose tags it reports too). Other switches (push options, `--mirror`,
 ...) aren't supported. `push` runs `git -c core.abbrev=no push --porcelain [options] --
 <remote> <refspecs>`, so a `FakeGit` test responds to `["-c", "core.abbrev=no", "push",
 "--porcelain"]` with porcelain output.
@@ -1625,7 +1642,7 @@ said and raises a subclass:
 | `ConfigLockedError` | Another process has the config file locked. `Git.write_configs` retries when Git gives `File exists` as the reason. |
 | `MissingObjectError` | A partial clone lacks an object git needs, and couldn't fetch it. The promisor remote couldn't be reached or lacks it (its `stderr` says why): where that raised `RemoteError` before, so catch both. From git 2.39: older git doesn't say which object it couldn't fetch, so its failure raises what it says instead (e.g. `RemoteError`). |
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
-| `PushRejectedError` | A push was (or, with `--dry-run`, would be) rejected, e.g. not a fast-forward. |
+| `PushRejectedError` | `push` had one or more updates rejected (or, with `dry_run`, would have), e.g. not a fast-forward: its `result` is the `PushResult`, the updates git made included. |
 | `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |

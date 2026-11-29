@@ -1,3 +1,4 @@
+import pickle
 from pathlib import Path
 from typing import Literal
 from unittest.mock import ANY
@@ -10,6 +11,7 @@ from git_client import (
     ConfigSet,
     FetchRefspec,
     Git,
+    PushRejectedError,
     PushStatus,
     PushUpdate,
     RefUpdate,
@@ -43,16 +45,18 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
     commit(repo, "publish", allow_empty=True, quiet=True)
     published = rev(repo, "HEAD")
 
-    result = push(
-        repo,
-        "mirrors",
-        [
-            PushUpdate("refs/heads/main", published, lease=old),
-            PushUpdate("refs/heads/new", published),
-        ],
-        atomic=True,
-    )
+    with pytest.raises(PushRejectedError) as raised:
+        push(
+            repo,
+            "mirrors",
+            [
+                PushUpdate("refs/heads/main", published, lease=old),
+                PushUpdate("refs/heads/new", published),
+            ],
+            atomic=True,
+        )
 
+    result = raised.value.result
     assert result.returncode != 0
     assert [
         (destination.url, [(ref.source, ref.target, ref.status) for ref in destination.refs])
@@ -110,8 +114,10 @@ def test_push_reports_a_destination_that_failed_outright(repo: Git, tmp_path: Pa
     Git(small).write_configs(ConfigSet("receive.maxInputSize", "1"))
     commit(repo, "publish", allow_empty=True, quiet=True)
 
-    result = push(repo, "mirrors", [PushUpdate("refs/heads/main", "refs/heads/main")])
+    with pytest.raises(PushRejectedError) as raised:
+        push(repo, "mirrors", [PushUpdate("refs/heads/main", "refs/heads/main")])
 
+    result = raised.value.result
     assert result.returncode == 1
     assert [
         (destination.url, destination.done, [(r.status, r.summary) for r in destination.refs])
@@ -269,8 +275,10 @@ def test_push_reports_a_rejected_deletion_with_an_empty_source(repo: Git, tmp_pa
         [FetchRefspec("main", "refs/heads/obsolete", force=True)],
     )
 
-    result = push(repo, str(destination), [PushUpdate("refs/heads/obsolete", None, lease=stale)])
+    with pytest.raises(PushRejectedError) as raised:
+        push(repo, str(destination), [PushUpdate("refs/heads/obsolete", None, lease=stale)])
 
+    result = raised.value.result
     assert result.returncode != 0
     (reported,) = result.destinations
     (ref,) = reported.refs
@@ -354,15 +362,17 @@ def test_push_keeps_the_updates_git_accepts_unless_atomic(repo: Git, tmp_path: P
     diverge(repo, destination, "forced", "kept")
     theirs = rev(Git(destination), "kept")
 
-    result = push(
-        repo,
-        str(destination),
-        [
-            PushUpdate("refs/heads/forced", "refs/heads/forced", force=True),
-            PushUpdate("refs/heads/kept", "refs/heads/kept"),
-        ],
-    )
+    with pytest.raises(PushRejectedError) as raised:
+        push(
+            repo,
+            str(destination),
+            [
+                PushUpdate("refs/heads/forced", "refs/heads/forced", force=True),
+                PushUpdate("refs/heads/kept", "refs/heads/kept"),
+            ],
+        )
 
+    result = raised.value.result
     assert result.returncode == 1
     (reported,) = result.destinations
     assert [(ref.target, ref.status) for ref in reported.refs] == [
@@ -381,16 +391,18 @@ def test_atomic_push_updates_nothing_when_git_rejects_one(
     before = for_each_ref(Git(destination))
     git_calls.clear()
 
-    result = push(
-        repo,
-        str(destination),
-        [
-            PushUpdate("refs/heads/forced", "refs/heads/forced", force=True),
-            PushUpdate("refs/heads/kept", "refs/heads/kept"),
-        ],
-        atomic=True,
-    )
+    with pytest.raises(PushRejectedError) as raised:
+        push(
+            repo,
+            str(destination),
+            [
+                PushUpdate("refs/heads/forced", "refs/heads/forced", force=True),
+                PushUpdate("refs/heads/kept", "refs/heads/kept"),
+            ],
+            atomic=True,
+        )
 
+    result = raised.value.result
     assert "--atomic" in git_calls[0]
     assert result.returncode == 1
     (reported,) = result.destinations
@@ -459,3 +471,49 @@ def test_push_refuses_a_source_its_refspec_would_misread(
     with pytest.raises(ValueError, match=reason):
         push(repo, "origin", [PushUpdate("refs/heads/main", source)])
     assert git_calls == []
+
+
+def test_a_rejection_raises_with_what_git_said(repo: Git, tmp_path: Path) -> None:
+    destination = tmp_path / "remote"
+    diverge(repo, destination, "kept")
+
+    with pytest.raises(PushRejectedError) as raised:
+        push(repo, str(destination), [PushUpdate("refs/heads/kept", "refs/heads/kept")])
+
+    error = raised.value
+    assert error.returncode == error.result.returncode == 1
+    assert error.stdout == error.result.stdout
+    assert error.stderr == error.result.stderr
+    assert error.command[:4] == ["-c", "core.abbrev=no", "push", "--porcelain"]
+
+
+def test_an_inherited_push_that_git_rejects_raises_without_stderr(
+    repo: Git, tmp_path: Path
+) -> None:
+    destination = tmp_path / "remote"
+    diverge(repo, destination, "kept")
+
+    with pytest.raises(PushRejectedError) as raised:
+        push(
+            repo,
+            str(destination),
+            [PushUpdate("refs/heads/kept", "refs/heads/kept")],
+            inherit_output=True,
+        )
+
+    assert raised.value.result.stderr is None
+    assert raised.value.stderr == ""
+
+
+def test_a_push_rejected_error_survives_pickling(repo: Git, tmp_path: Path) -> None:
+    # As a GitError does, so it can cross from a worker process.
+    destination = tmp_path / "remote"
+    diverge(repo, destination, "kept")
+    with pytest.raises(PushRejectedError) as raised:
+        push(repo, str(destination), [PushUpdate("refs/heads/kept", "refs/heads/kept")])
+
+    copy = pickle.loads(pickle.dumps(raised.value))
+
+    assert type(copy) is PushRejectedError
+    assert copy.result == raised.value.result
+    assert str(copy) == str(raised.value)

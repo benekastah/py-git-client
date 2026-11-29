@@ -190,7 +190,7 @@ def pushed(
     git: Git, remote: str, updates: Iterable[PushUpdate], *, set_upstream: bool = False
 ) -> None:
     """`push`, for setting up a test: fails the test unless git made every update (`push`
-    itself reports a rejection rather than raising)."""
+    raises for a rejection, but reports a failure such as a hook's refusal)."""
     result = push(git, remote, updates, set_upstream=set_upstream)
     assert result.returncode == 0, result.stderr
 
