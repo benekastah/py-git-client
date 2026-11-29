@@ -19,30 +19,39 @@ _CANDIDATES = re.compile(
     re.MULTILINE,
 )
 _ONLY_SKIPPED = 2
+# What git says on stderr, exiting with status 3, when a merge base of the bad and good
+# commits, which it had checked out to test, is marked bad.
+_BAD_MERGE_BASE = re.compile(r"^The merge base ([0-9a-f]{40,64}) is '?bad'?\.$", re.MULTILINE)
+_MERGE_BASE_BAD = 3
 
 
 @dataclass(frozen=True)
 class BisectStep:
     """What git said after a step of a bisect: `next`, the commit it checked out for the
-    caller to test; `first_bad`, the first bad commit, once it's found; or `candidates`, the
-    commits the first bad one could be, when only skipped ones are left to test. None of them
-    while git waits to be told a good or a bad commit."""
+    caller to test; `first_bad`, the first bad commit, once it's found; `candidates`, the
+    commits the first bad one could be, when only skipped ones are left to test; or
+    `bad_merge_base`, a merge base of the bad and good commits, just marked bad: the bug was
+    fixed, not introduced, between it and the good commits, so there's no first bad commit to
+    find (the bisect stays in progress, for `bisect_reset`). None of them while git waits to
+    be told a good or a bad commit."""
 
     next: str | None = None
     first_bad: str | None = None
     candidates: tuple[str, ...] = ()
+    bad_merge_base: str | None = None
 
 
 @dataclass(frozen=True)
 class Bisect:
     """A bisect in `git`'s worktree, whose methods each call the function of their name
-    (`good` calls `bisect_good`, ...). `step` is what git said as `bisect_start` started it:
-    the commit to test, or the first bad commit if what it was told already says. Making one
-    reads nothing, so `Bisect(git)` is the bisect in progress (see `operations_in_progress`),
-    its `step` empty."""
+    (`good` calls `bisect_good`, ...). `first_step` is what git said as `bisect_start` started
+    it: the commit to test, or the first bad commit if what it was told already says; it
+    stays as it was, and each method returns its own step. Making one reads nothing, so
+    `Bisect(git)` is the bisect in progress (see `operations_in_progress`), its `first_step`
+    empty."""
 
     git: Git
-    step: BisectStep = BisectStep()
+    first_step: BisectStep = BisectStep()
 
     def good(self, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
         """`bisect_good(git, *commits)`: these commits (HEAD if none) don't have the bug."""
@@ -57,7 +66,7 @@ class Bisect:
         return bisect_skip(self.git, *commits, timeout=timeout)
 
     def reset(self, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
-        """`bisect_reset(git, commit)`: end the bisect."""
+        """`bisect_reset(git, commit)`: end the bisect (if there is one)."""
         bisect_reset(self.git, commit, timeout=timeout)
 
 
@@ -76,11 +85,11 @@ def bisect_start(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> Bisect:
     """Start a bisect, with one `git bisect start`, and return it: given `bad` (a commit with
-    the bug) and any `good` ones (without), git checks out the commit halfway, its `step`'s
-    `next` (or gives the first bad commit, if they're adjacent); given no good commit, it
-    waits to be told. Raises ValueError for good commits without a bad one, and for a commit
-    starting with `-`; GitError if git fails (e.g. a bisect already in progress, or a revision
-    that names nothing)."""
+    the bug) and any `good` ones (without), git checks out the commit halfway, its
+    `first_step`'s `next` (or gives the first bad commit, if they're adjacent); given no good
+    commit, it waits to be told. Raises ValueError for good commits without a bad one, and for
+    a commit starting with `-`; GitError if git fails (e.g. a bisect already in progress, or a
+    revision that names nothing)."""
     if good and bad is None:
         raise ValueError("bisect_start takes good commits only after a bad one")
     _refuse_options([bad, *good])
@@ -100,7 +109,8 @@ def bisect_bad(
     git: Git, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> BisectStep:
     """Mark `commit` (HEAD if None) bad, with one `git bisect bad`, and return what git said,
-    as `bisect_good` does."""
+    as `bisect_good` does; or, for a merge base git checked out to test, that the bug was
+    fixed after it (`bad_merge_base`)."""
     return _mark(git, "bad", () if commit is None else (commit,), timeout)
 
 
@@ -113,6 +123,7 @@ def bisect_skip(git: Git, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> B
 
 def bisect_reset(git: Git, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """End the bisect, with one `git bisect reset`, checking out where it started, or `commit`.
+    Without a bisect in progress, it does nothing (git says so and exits with status 0).
     Raises ValueError for a commit starting with `-`; GitError if git fails."""
     _refuse_options([commit])
     args = ("bisect", "reset", *([] if commit is None else [commit]))
@@ -130,6 +141,10 @@ def _step(args: tuple[str, ...], result: subprocess.CompletedProcess[bytes]) -> 
     stdout = decode(result.stdout)
     if result.returncode == _ONLY_SKIPPED and (candidates := _CANDIDATES.search(stdout)):
         return BisectStep(candidates=tuple(candidates[1].split()))
+    if result.returncode == _MERGE_BASE_BAD and (
+        merge_base := _BAD_MERGE_BASE.search(decode(result.stderr))
+    ):
+        return BisectStep(bad_merge_base=merge_base[1])
     if result.returncode:
         raise error_from(args, result)
     if first_bad := _FIRST_BAD.search(stdout):

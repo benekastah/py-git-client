@@ -19,6 +19,7 @@ from git_client import (
     bisect_start,
     commit,
     operations_in_progress,
+    switch,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -53,15 +54,15 @@ def test_bisect_start_with_bad_and_good_checks_out_a_commit_between(repo: Git) -
 
     started = bisect_start(repo, "main", ["main~7"])
 
-    assert started.step == BisectStep(next=rev(repo, "HEAD"))
-    assert started.step.next in ids[1:-1]
+    assert started.first_step == BisectStep(next=rev(repo, "HEAD"))
+    assert started.first_step.next in ids[1:-1]
 
 
 def test_bisecting_through_to_the_first_bad_commit(repo: Git) -> None:
     ids = _ids(repo)
     first_bad = ids[5]  # c6: the bug's commit
     bisect = bisect_start(repo, "main", [ids[0]])
-    step = bisect.step
+    step = bisect.first_step
     tested: list[str] = []
 
     while step.next is not None:
@@ -74,7 +75,9 @@ def test_bisecting_through_to_the_first_bad_commit(repo: Git) -> None:
 
 
 def test_adjacent_bad_and_good_give_the_first_bad_commit_at_once(repo: Git) -> None:
-    assert bisect_start(repo, "main", ["main~1"]).step == BisectStep(first_bad=rev(repo, "main"))
+    started = bisect_start(repo, "main", ["main~1"])
+
+    assert started.first_step == BisectStep(first_bad=rev(repo, "main"))
 
 
 def test_bad_then_good_each_report(repo: Git) -> None:
@@ -107,6 +110,45 @@ def test_with_only_skipped_commits_left_it_gives_the_candidates(repo: Git) -> No
     assert step == BisectStep(candidates=(rev(repo, "main~1"), rev(repo, "main")))
 
 
+def test_good_with_only_skipped_commits_left_gives_the_candidates(repo: Git) -> None:
+    bisect = bisect_start(repo, "main")
+    bisect.skip("main~1")
+
+    step = bisect.good("main~2")
+
+    assert step == BisectStep(candidates=(rev(repo, "main~1"), rev(repo, "main")))
+
+
+def test_bad_with_only_skipped_commits_left_gives_the_candidates(repo: Git) -> None:
+    bisect = bisect_start(repo)
+    bisect.skip("main~1")
+    bisect.good("main~2")
+
+    step = bisect.bad("main")
+
+    assert step == BisectStep(candidates=(rev(repo, "main~1"), rev(repo, "main")))
+
+
+def _fork(git: Git) -> None:
+    """A branch, "side", with a commit "s1" on "first", and main one on, "c2"."""
+    switch(git, create="side", quiet=True)
+    commit(git, "s1", allow_empty=True, quiet=True)
+    switch(git, "main", quiet=True)
+    commit(git, "c2", allow_empty=True, quiet=True)
+
+
+def test_a_bad_merge_base_says_the_bug_was_fixed_after_it(repo_from: RepoFrom) -> None:
+    fork = repo_from("bisect-fork", _fork)
+    bisect = bisect_start(fork, "main", ["side"])
+    merge_base = rev(fork, "main~1")
+    assert bisect.first_step == BisectStep(next=merge_base)  # git tests the merge base first
+
+    step = bisect.bad()
+
+    assert step == BisectStep(bad_merge_base=merge_base)
+    assert operations_in_progress(fork) == {"bisect"}
+
+
 def test_reset_ends_the_bisect_back_where_it_started(repo: Git) -> None:
     bisect = bisect_start(repo, "main", ["main~7"])
 
@@ -114,6 +156,14 @@ def test_reset_ends_the_bisect_back_where_it_started(repo: Git) -> None:
 
     assert operations_in_progress(repo) == frozenset()
     assert rev(repo, "HEAD") == rev(repo, "main")
+
+
+def test_reset_without_a_bisect_does_nothing(repo: Git) -> None:
+    head = rev(repo, "HEAD")
+
+    bisect_reset(repo)
+
+    assert rev(repo, "HEAD") == head
 
 
 def test_reset_to_a_commit(repo: Git) -> None:
