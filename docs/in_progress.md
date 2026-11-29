@@ -47,9 +47,10 @@ stopping:
 - **Typed results, not output.** A write returns what it did, read from the repository
   afterwards (in-process, from libgit2), never git's printed text, so its type is the same
   under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,
-  kind)` ("up-to-date", "fast-forward", "merge"); `cherry_pick`, `revert` and `am` the new
-  commits' ids; `rebase` the new HEAD (and the refs `update_refs` moved); `reset` and
-  `switch` the new HEAD. Text stays only where it is the answer (`stripspace`,
+  kind)`, `kind` an enum (up to date, fast-forward, merge); `cherry_pick`, `revert` and `am`
+  the new commits' ids; `rebase` always a `RebaseResult(head, moved_refs=...)`, whether or
+  not `update_refs` moved any; `reset`, `switch` and `restore` the new HEAD where useful,
+  else None; `bisect_*` a `BisectStep` (maintainer, confirmed each). Text stays only where it is the answer (`stripspace`,
   `format_patch`, `hook_run`'s hook output). Failures keep git's message in the error.
 - **Scoped objects:** `rebase_in_progress(git) -> Rebase | None` (and one for each operation)
   gives the object, whose `continue_()`, `abort()` and `skip()` call those functions, which
