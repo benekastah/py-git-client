@@ -22,15 +22,18 @@ from git_client import (
     GitCache,
     GitError,
     IndexEntry,
+    IndexPath,
     NotARepositoryError,
     Peel,
     ReadOnlyGit,
     Ref,
     RefUpdate,
+    Rev,
     Revisions,
     SetUpstream,
     Signature,
     Track,
+    TreePath,
     UnknownRevisionError,
     add,
     branch,
@@ -312,6 +315,25 @@ def test_refs_says_an_ahead_behind_base_names_nothing_on_every_git(tracking: Git
     # git 2.41 says "failed to find 'nothing'"; before, the fallback's rev-parse says why.
     with pytest.raises(UnknownRevisionError):
         for_each_ref(tracking, ahead_behind="nothing")
+
+
+# A path names a blob or tree, never a commit: as a base (and so in the fallback's
+# <base>^{commit}, where git would read the rest as the path's), it's refused before git starts.
+@pytest.mark.parametrize("base", [TreePath("main", "a"), IndexPath("a")])
+def test_refs_refuses_a_path_as_an_ahead_behind_base(
+    tracking: Git, base: Rev, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(TypeError, match="names no commit"):
+        for_each_ref(tracking, ahead_behind=base)
+    with pytest.raises(TypeError, match="names no commit"):
+        _ahead_behind_alone(tracking, base, [])
+    assert git_calls == []
+
+
+def test_refs_counts_ahead_behind_an_object_base_alone_too(tracking: Git) -> None:
+    counted = _ahead_behind_alone(tracking, Ancestor("main", 0), for_each_ref(tracking).values())
+
+    assert counted["refs/heads/topic"] == (1, 1)
 
 
 def test_refs_refuses_an_ahead_behind_base_a_format_cant_hold(repo: Git) -> None:

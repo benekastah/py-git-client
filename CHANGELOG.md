@@ -451,9 +451,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   target, `worktree_add`'s commit, `read_tree` (and `TemporaryIndex.read_tree`),
   `commit_tree`'s tree and parents, `replace` and `replace_delete`, `RefUpdate`'s and
   `RefTransaction`'s values, `PushUpdate`'s source, and `for_each_ref`'s `contains`,
-  `no_contains`, `merged`, `no_merged`, `points_at` and `ahead_behind`. A name starting with
-  `-` raises ValueError in each, where `switch`, `merge`, `rebase`, `tag` and `read_tree`
-  gave it to git as a name: give the ref in full (`refs/heads/-x`).
+  `no_contains`, `merged`, `no_merged`, `points_at` and `ahead_behind` (where a `TreePath`
+  or `IndexPath`, which names no commit, raises TypeError). A name starting with `-` raises
+  ValueError in each, where `switch`, `merge`, `rebase`, `tag` and `read_tree` gave it to git
+  as a name: give the ref in full (`refs/heads/-x`).
 - What git-stack, git-recommit and move-forward pass as git's syntax, and its objects, once
   they call the typed function (most go through `Git.run` now, which takes any argument):
   - `f"{a}..{b}"` (git-stack's `core.py`, `git.py`, `stack.py`, `integrations.py`,

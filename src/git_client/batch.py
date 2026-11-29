@@ -52,7 +52,7 @@ from git_client.errors import (
 )
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Peel, Rev, revision_arg
 
 # What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
 # drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
@@ -409,13 +409,16 @@ def for_each_ref(
     commit, or a name for one) fill in the `Ref` attributes they name (see Ref). With git
     before 2.41, which can't count against a base, `ahead_behind` runs one `git rev-list` per
     ref (and one `git rev-parse` for the base), so that every count is against the same commit.
-    Raises ValueError for a base with ")", which a format can't hold, UnknownRevisionError
-    for a base that names nothing, and GitError if git fails otherwise.
+    Raises ValueError for a base with ")", which a format can't hold, TypeError for a
+    `TreePath` or `IndexPath` base, which names no commit, UnknownRevisionError for a base
+    that names nothing, and GitError if git fails otherwise.
 
     Give git full ref names or object ids rather than short names, which can be ambiguous
     (e.g. a tag named like a branch)."""
     if count is not None and count < 1:
         raise ValueError(f"refs can't keep fewer than 1 ref: count={count}")
+    if ahead_behind is not None:
+        Peel(ahead_behind, "commit")  # raises TypeError for a path, which names no commit
     base = None if ahead_behind is None else revision_arg(ahead_behind)
     if base is not None and ")" in base:
         raise ValueError(f"refs can't count against a base with ')': {base!r}")
@@ -493,8 +496,8 @@ def for_each_ref(
             short_name=said.get("short_name"),
             upstream_short_name=said.get("upstream_short_name"),
         )
-    if counted_alone and base is not None:
-        alone = _ahead_behind_alone(git, base, found.values())
+    if counted_alone and ahead_behind is not None:
+        alone = _ahead_behind_alone(git, ahead_behind, found.values())
         found = {name: replace(ref, ahead_behind=alone[name]) for name, ref in found.items()}
     return found
 
@@ -526,21 +529,20 @@ def _counts(said: str) -> tuple[int, int] | None:
 
 
 def _ahead_behind_alone(
-    git: ReadOnlyGit, base: str, found: Iterable[Ref]
+    git: ReadOnlyGit, base: Rev, found: Iterable[Ref]
 ) -> dict[str, tuple[int, int] | None]:
     """What %(ahead-behind:<base>) says of each ref, for a git before 2.41, which can't say
     it: one `git rev-list --left-right --count` per ref against the commit base names (from
-    one `git rev-parse`), and None for a ref to no commit."""
-    commit = decode(
-        read_output(git, "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}")
-    ).strip()
+    one `git rev-parse`), and None for a ref to no commit. Raises TypeError for a path
+    (`TreePath`, `IndexPath`), which names no commit."""
+    peeled = revision_arg(Peel(base, "commit"))
+    commit = decode(read_output(git, "rev-parse", "--verify", "--end-of-options", peeled)).strip()
     counts: dict[str, tuple[int, int] | None] = {}
     for ref in found:
         args = ("rev-list", "--left-right", "--count", "--end-of-options")
+        theirs = revision_arg(Peel(ref.object, "commit"))
         try:
-            counts[ref.name] = _counts(
-                decode(read_output(git, *args, f"{ref.object}^{{commit}}...{commit}"))
-            )
+            counts[ref.name] = _counts(decode(read_output(git, *args, f"{theirs}...{commit}")))
         except WrongTypeError:  # e.g. a tag of a tree
             counts[ref.name] = None
     return counts
