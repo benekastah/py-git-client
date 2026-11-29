@@ -648,11 +648,11 @@ tree = write_tree(git, index_file=index)
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
-the others for many. Each takes names, paths and revisions after `--end-of-options` or `--`,
-so one that starts with `-` isn't read as an option. `remote_add` stores a relative path as
-given, which git reads from the top of the worktree. An annotated
-tag's message is stored as it is, ending with a newline. `clone` runs the post-checkout hook,
-as git does; the others run none but the reference-transaction hook, for ref changes.
+the others for many. Each takes names, paths and revisions after `--end-of-options` or `--`, so
+one that starts with `-` isn't read as an option. `remote_add` stores a relative path as given,
+which git reads from the top of the worktree. An annotated tag's message is stored as it is,
+ending with a newline. `clone` runs the post-checkout hook, as git does; the others run none
+but the reference-transaction hook, for ref changes.
 
 ### Push results
 
