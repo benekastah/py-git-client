@@ -1,11 +1,13 @@
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 from conftest import rev
 
 from git_client import (
     Ancestor,
+    BlameRequest,
     CreateBranch,
     Git,
     IndexPath,
@@ -25,6 +27,7 @@ from git_client import (
     Upstream,
     add,
     bisect_start,
+    blame,
     branch,
     cherry_pick,
     commit,
@@ -337,4 +340,21 @@ def test_writes_refuse_a_str_with_an_operator_starting_no_git(
 ) -> None:
     with pytest.raises(ValueError, match="isn't a name"):
         write(revs)
+    assert git_calls == []
+
+
+# A range where one revision is meant: git would act on it (reset to a...b, blame up to x^@).
+ONE_REVISION: list[Callable[[Git], object]] = [
+    # Cast, as a range isn't a Rev: a caller can give one all the same.
+    lambda git: reset(git, cast(Rev, SymmetricDifference("main", "feat"))),
+    lambda git: blame(git, [BlameRequest("src/b", cast(Rev, AllParents("main")))]),
+]
+
+
+@pytest.mark.parametrize("call", ONE_REVISION)
+def test_one_revision_refuses_a_range_starting_no_git(
+    revs: Git, call: Callable[[Git], object], git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(TypeError, match="a range where one revision was meant"):
+        call(revs)
     assert git_calls == []
