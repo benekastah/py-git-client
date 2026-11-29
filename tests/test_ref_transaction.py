@@ -68,6 +68,19 @@ def test_commit_makes_every_change_with_one_process(refs: Git, git_calls: list[G
     assert reflog(refs, "refs/heads/a")["refs/heads/a"][0].message == "moved by a test"
 
 
+def test_an_empty_message_is_none_which_git_would_refuse(refs: Git) -> None:
+    b = tip(refs, "b")
+    assert b is not None
+
+    with ref_transaction(refs, message="") as transaction:
+        transaction.update("refs/heads/a", b)
+        transaction.commit()
+    update_ref(refs, [RefUpdate("refs/heads/new", b)], message="")
+
+    assert tip(refs, "a") == tip(refs, "new") == b
+    assert reflog(refs, "refs/heads/a")["refs/heads/a"][0].message == ""
+
+
 def test_a_transaction_not_committed_changes_nothing(refs: Git) -> None:
     a, b = tip(refs, "a"), tip(refs, "b")
     assert a is not None and b is not None

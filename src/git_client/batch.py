@@ -1077,6 +1077,7 @@ def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = Non
         git_run_bytes(
             git,
             "update-ref",
+            # No -m for "": git refuses an empty message, and the reflog's is empty without one.
             *(["-m", message] if message else []),
             "--stdin",
             "-z",
