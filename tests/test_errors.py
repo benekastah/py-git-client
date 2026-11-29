@@ -34,7 +34,7 @@ from git_client import (
     ls_remote,
     ls_tree,
     remote_add,
-    resolve,
+    rev_parse,
     status,
     switch,
 )
@@ -467,7 +467,7 @@ def test_an_object_a_partial_clone_cant_fetch(unfetchable: Git) -> None:
     with pytest.raises(MissingObjectError):
         unfetchable.run("log", "-p", "-1")
     with pytest.raises(MissingObjectError):
-        resolve(unfetchable, blob)
+        rev_parse(unfetchable, blob)
     with CatFile(unfetchable) as cat_file:
         with pytest.raises(MissingObjectError):
             cat_file.info(blob)
@@ -485,7 +485,7 @@ def test_a_read_only_client_takes_a_blob_a_partial_clone_lacks_as_naming_nothing
     [entry] = ls_tree(partial_clone, "HEAD", ["a"])  # which reads only the tree
     blob = entry.id
 
-    assert resolve(reader, blob)[0] is None
+    assert rev_parse(reader, blob)[0] is None
     with CatFile(reader) as cat_file:
         assert cat_file.info("HEAD:a") is None
         with pytest.raises(UnknownRevisionError):

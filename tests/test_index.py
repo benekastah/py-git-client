@@ -25,11 +25,11 @@ from git_client import (
     add,
     clone,
     commit,
-    git_paths,
     hash_object,
     init,
     ls_tree,
     read_tree,
+    rev_parse,
     snapshot_tree,
     stash_create,
     status,
@@ -143,7 +143,7 @@ def test_a_file_changed_in_the_index_files_last_tick_is_read_again(repo: Git) ->
     then = a.stat().st_mtime_ns - 10**9
     os.utime(a, ns=(then, then))
     add(repo, ["a"])  # its entry has `then`
-    [index] = git_paths(repo, "index")
+    [index] = rev_parse(repo, git_path=["index"])
     os.utime(index, ns=(then, then))  # as if the index were written in that same tick
     a.write_bytes(b"b\n")  # the same size
     os.utime(a, ns=(then, then))

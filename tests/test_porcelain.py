@@ -41,16 +41,14 @@ from git_client import (
     continue_,
     decode,
     format_patch,
-    git_paths,
-    git_paths_and_head,
     merge,
     operations_in_progress,
     porcelain,
     rebase,
     reset,
-    resolve,
     restore,
     rev_list,
+    rev_parse,
     revert,
     sequence,
     skip,
@@ -90,10 +88,8 @@ def repo(repo_from: RepoFrom) -> Git:
 
 def head(git: Git) -> str:
     """HEAD's branch, or its commit when detached."""
-    _, found = git_paths_and_head(git)
-    if found.branch is not None:
-        return found.branch
-    return rev(git, "HEAD")
+    [found] = rev_parse(git, "HEAD", symbolic_full_name=True)
+    return rev(git, "HEAD") if found in (None, "HEAD") else found
 
 
 def text(git: Git, path: str) -> str:
@@ -531,14 +527,14 @@ def test_continue_is_sequence_with_continue(repo: Git, git_calls: list[GitCall])
 
 
 def test_abort_puts_back_what_a_rebase_changed(repo: Git) -> None:
-    before = resolve(repo, "b")
+    before = rev_parse(repo, "b")
     with pytest.raises(ConflictError):
         rebase(repo, "main", "b")
 
     abort(repo, "rebase")
 
     assert not rebasing(repo)
-    assert resolve(repo, "b") == before
+    assert rev_parse(repo, "b") == before
 
 
 def test_skip_goes_on_past_the_commit_a_rebase_stopped_at(repo: Git) -> None:
@@ -548,7 +544,7 @@ def test_skip_goes_on_past_the_commit_a_rebase_stopped_at(repo: Git) -> None:
     skip(repo, "rebase")
 
     assert not rebasing(repo)
-    assert resolve(repo, "b") == resolve(repo, "main")
+    assert rev_parse(repo, "b") == rev_parse(repo, "main")
 
 
 def test_continue_goes_on_with_a_revert_once_resolved(repo: Git) -> None:
@@ -908,7 +904,7 @@ def subjects(git: Git, revision: str) -> str:
 
 
 def rebasing(git: Git) -> bool:
-    return git_paths(git, "rebase-merge")[0].exists()
+    return rev_parse(git, git_path=["rebase-merge"])[0].exists()
 
 
 def test_rebase_onto_moves_the_branch(chained: Git) -> None:

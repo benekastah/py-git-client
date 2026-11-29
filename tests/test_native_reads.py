@@ -31,7 +31,7 @@ from git_client import (
     repack,
     replace,
     replace_delete,
-    resolve,
+    rev_parse,
     tag,
     update_ref,
 )
@@ -54,7 +54,7 @@ def test_smart_reads_full_object_ids_without_processes(repo: Git, git_calls: lis
     git_calls.clear()
 
     for client in (repo, repo.read_only()):
-        assert resolve(client, commit, _MISSING) == [commit, None]
+        assert rev_parse(client, commit, _MISSING) == [commit, None]
         with CatFile(client) as objects:
             assert objects.info(commit) == expected_info
             assert objects.info(_MISSING) is None
@@ -71,8 +71,8 @@ def test_git_backend_runs_git_for_every_read(repo: Git, git_calls: list[GitCall]
     commit = rev(repo, "HEAD")
     git_calls.clear()
     client = Git(repo.directory, backend=Backend.GIT)
-    assert resolve(client, commit)[0] == commit
-    assert resolve(client.read_only(), commit)[0] == commit
+    assert rev_parse(client, commit)[0] == commit
+    assert rev_parse(client.read_only(), commit)[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]] * 2
 
 
@@ -93,7 +93,7 @@ def test_names_other_than_full_ids_run_git_with_any_backend(
 ) -> None:
     commit = rev(repo, "HEAD")
     git_calls.clear()
-    assert resolve(Git(repo.directory, backend=backend), "HEAD")[0] == commit
+    assert rev_parse(Git(repo.directory, backend=backend), "HEAD")[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
@@ -103,11 +103,11 @@ def test_client_environment_override_falls_back_or_raises(
     commit = rev(repo, "HEAD")
     git_dir = Path(repo.directory) / ".git"
     git_calls.clear()
-    assert resolve(ReadOnlyGit(tmp_path, git_dir=git_dir), commit)[0] == commit
+    assert rev_parse(ReadOnlyGit(tmp_path, git_dir=git_dir), commit)[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
     strict = ReadOnlyGit(tmp_path, git_dir=git_dir, backend=Backend.LIBGIT2)
     with pytest.raises(NeedsGitError, match="client's environment sets GIT_DIR"):
-        resolve(strict, commit)
+        rev_parse(strict, commit)
 
 
 def test_process_environment_override_falls_back(
@@ -116,20 +116,20 @@ def test_process_environment_override_falls_back(
     commit = rev(repo, "HEAD")
     monkeypatch.setenv("GIT_DIR", os.fspath(Path(repo.directory) / ".git"))
     git_calls.clear()
-    assert resolve(ReadOnlyGit(tmp_path), commit)[0] == commit
+    assert rev_parse(ReadOnlyGit(tmp_path), commit)[0] == commit
     assert len(git_calls) == 1
     with pytest.raises(NeedsGitError, match="environment sets GIT_DIR"):
-        resolve(ReadOnlyGit(tmp_path, backend=Backend.LIBGIT2), commit)
+        rev_parse(ReadOnlyGit(tmp_path, backend=Backend.LIBGIT2), commit)
 
 
 def test_home_changed_since_libgit2_started_falls_back(
     repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     commit = rev(repo, "HEAD")
-    resolve(repo, commit)  # libgit2 has started
+    rev_parse(repo, commit)  # libgit2 has started
     monkeypatch.setenv("HOME", os.fspath(tmp_path))
     with pytest.raises(NeedsGitError, match="HOME"):
-        resolve(Git(repo.directory, backend=Backend.LIBGIT2), commit)
+        rev_parse(Git(repo.directory, backend=Backend.LIBGIT2), commit)
 
 
 @pytest.fixture
@@ -150,7 +150,7 @@ def xdg_config(tmp_path: Path) -> Iterator[None]:
 @pytest.mark.usefixtures("xdg_config")
 def test_xdg_config_under_global_config_falls_back(repo: Git) -> None:
     with pytest.raises(NeedsGitError, match="XDG"):
-        resolve(Git(repo.directory, backend=Backend.LIBGIT2), _MISSING)
+        rev_parse(Git(repo.directory, backend=Backend.LIBGIT2), _MISSING)
 
 
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.LIBGIT2])
@@ -190,20 +190,20 @@ def test_an_in_process_read_sees_what_git_wrote_before_it(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     new = blob(repo, "new")
-    assert resolve(repo, new) == [new]  # a loose object
+    assert rev_parse(repo, new) == [new]  # a loose object
     with CatFile(repo) as objects:
         assert objects.read(new) == ("blob", b"new")
         repack(repo, all=True, delete=True)  # packed, and the loose one deleted
         pack_refs(repo, all=True)
         newer = blob(repo, "newer")
         git_calls.clear()
-        assert resolve(repo, new, newer) == [new, newer]
+        assert rev_parse(repo, new, newer) == [new, newer]
         assert objects.read(new) == ("blob", b"new")
         assert objects.read(newer) == ("blob", b"newer")
     assert not git_calls
 
 
-def test_resolve_opens_the_repository_once_for_all_its_full_ids(
+def test_rev_parse_opens_the_repository_once_for_all_its_full_ids(
     repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
 ) -> None:
     ids = [rev(repo, "HEAD"), rev(repo, "HEAD^{tree}"), _MISSING]
@@ -216,7 +216,7 @@ def test_resolve_opens_the_repository_once_for_all_its_full_ids(
 
     monkeypatch.setattr(native, "open_repository", counted)
     git_calls.clear()
-    assert resolve(repo, *ids) == [*ids[:2], None]
+    assert rev_parse(repo, *ids) == [*ids[:2], None]
     assert len(opened) == 1
     assert not git_calls
 
@@ -230,10 +230,10 @@ def test_what_libgit2_fails_at_is_gits_to_answer(repo: Git, backend: Backend) ->
     client = Git(repo.directory, backend=backend)
     if backend is Backend.LIBGIT2:
         with pytest.raises(NeedsGitError, match="corrupted packed references"):
-            resolve(client, commit)
+            rev_parse(client, commit)
     else:
         with pytest.raises(GitError, match="unexpected line in .*packed-refs"):
-            resolve(client, commit)
+            rev_parse(client, commit)
 
 
 @pytest.mark.parametrize("variable", ["GIT_DIR", "GIT_CONFIG_GLOBAL", "HOME"])
@@ -258,9 +258,9 @@ def test_what_a_git_subclass_adds_to_the_environment_is_seen(
 
     directory = tmp_path if variable == "GIT_DIR" else repo.directory
     with pytest.raises(NeedsGitError, match=f"client's environment sets {variable}"):
-        resolve(Adding(directory, backend=Backend.LIBGIT2), commit)
+        rev_parse(Adding(directory, backend=Backend.LIBGIT2), commit)
     git_calls.clear()
-    assert resolve(Adding(directory), commit) == [commit]
+    assert rev_parse(Adding(directory), commit) == [commit]
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
@@ -269,14 +269,14 @@ def test_a_read_libgit2_refuses_is_not_recorded_as_its(repo: Git) -> None:
     replace(repo, original, replacement)
     recorder = PerformanceRecorder()
     with pytest.raises(NeedsGitError):
-        resolve(Git(repo.directory, backend=Backend.LIBGIT2, performance=recorder), original)
+        rev_parse(Git(repo.directory, backend=Backend.LIBGIT2, performance=recorder), original)
     assert recorder.events == ()
 
 
 def test_a_timeout_bounds_git_alone(repo: Git, git_calls: list[GitCall]) -> None:
     commit = rev(repo, "HEAD")
     git_calls.clear()
-    assert resolve(Git(repo.directory, timeout=10), commit, timeout=10)[0] == commit
+    assert rev_parse(Git(repo.directory, timeout=10), commit, timeout=10)[0] == commit
     assert not git_calls
 
 
@@ -295,9 +295,9 @@ def test_hex_named_ref_is_left_to_git(repo: Git, git_calls: list[GitCall]) -> No
 def test_a_directory_that_is_not_one_is_left_to_git(repo: Git) -> None:
     commit = rev(repo, "HEAD")
     with pytest.raises(NotARepositoryError):
-        resolve(ReadOnlyGit(Path(repo.directory) / "a"), commit)
+        rev_parse(ReadOnlyGit(Path(repo.directory) / "a"), commit)
     with pytest.raises(NeedsGitError, match="isn't a directory"):
-        resolve(ReadOnlyGit(Path(repo.directory) / "a", backend=Backend.LIBGIT2), commit)
+        rev_parse(ReadOnlyGit(Path(repo.directory) / "a", backend=Backend.LIBGIT2), commit)
 
 
 def test_broken_config_is_left_to_git(
@@ -308,9 +308,9 @@ def test_broken_config_is_left_to_git(
     config_path.write_text("[section\n", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.fspath(config_path))
     with pytest.raises(GitError, match="bad config"):
-        resolve(ReadOnlyGit(repo.directory), commit)
+        rev_parse(ReadOnlyGit(repo.directory), commit)
     with pytest.raises(NeedsGitError, match="can't open the repository"):
-        resolve(ReadOnlyGit(repo.directory, backend=Backend.LIBGIT2), commit)
+        rev_parse(ReadOnlyGit(repo.directory, backend=Backend.LIBGIT2), commit)
 
 
 def test_partial_clone_is_left_to_git(repo: Git, tmp_path: Path) -> None:
@@ -319,7 +319,7 @@ def test_partial_clone_is_left_to_git(repo: Git, tmp_path: Path) -> None:
         repo, f"file://{Path(repo.directory).as_posix()}", tmp_path / "partial", filter="blob:none"
     )
     with pytest.raises(NeedsGitError, match="partial"):
-        resolve(Git(tmp_path / "partial", backend=Backend.LIBGIT2), _MISSING)
+        rev_parse(Git(tmp_path / "partial", backend=Backend.LIBGIT2), _MISSING)
 
 
 @pytest.mark.parametrize(
@@ -334,8 +334,8 @@ def test_repositories_libgit2_reads_unlike_git_are_left_to_git(
 ) -> None:
     init(repo, tmp_path / "other", **options)  # pyright: ignore[reportArgumentType]
     with pytest.raises(NeedsGitError, match=reason):
-        resolve(Git(tmp_path / "other", backend=Backend.LIBGIT2), _MISSING)
-    assert resolve(Git(tmp_path / "other"), _MISSING) == [None]
+        rev_parse(Git(tmp_path / "other", backend=Backend.LIBGIT2), _MISSING)
+    assert rev_parse(Git(tmp_path / "other"), _MISSING) == [None]
 
 
 def test_peeled_tree_with_packed_replacement_uses_git(repo: Git, git_calls: list[GitCall]) -> None:
@@ -361,8 +361,8 @@ def test_packed_uppercase_replacement_is_left_to_git(repo: Git) -> None:
 def test_type_suffix_requires_a_parseable_object(repo: Git, kind: str) -> None:
     [invalid] = hash_object(repo, [b"bad"], type=kind, literally=True, write=True)
     name = f"{invalid}^{{{kind}}}"
-    assert resolve(Git(repo.directory, backend=Backend.GIT), name)[0] is None
-    assert resolve(repo, name)[0] is None
+    assert rev_parse(Git(repo.directory, backend=Backend.GIT), name)[0] is None
+    assert rev_parse(repo, name)[0] is None
 
 
 def test_in_process_reads_count_as_reads_and_fallback_also_counts_as_a_process(
@@ -371,6 +371,6 @@ def test_in_process_reads_count_as_reads_and_fallback_also_counts_as_a_process(
     commit = rev(repo, "HEAD")
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder)
-    assert resolve(reader, commit)[0] == commit
-    assert resolve(reader, "HEAD")[0] == commit
+    assert rev_parse(reader, commit)[0] == commit
+    assert rev_parse(reader, "HEAD")[0] == commit
     assert [event.kind for event in recorder.events] == ["read", "read", "process"]

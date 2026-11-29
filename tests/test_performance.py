@@ -16,8 +16,7 @@ from git_client import (
     PerformanceRecorder,
     ReadOnlyGit,
     config_list,
-    git_paths,
-    resolve,
+    rev_parse,
 )
 from git_client.testing import FakeGit
 
@@ -99,7 +98,7 @@ def test_shared_recorder_records_each_thread(repo: Git) -> None:
     recorder = PerformanceRecorder()
 
     def head(_: int) -> str | None:
-        return resolve(Git(repo.directory, performance=recorder), "HEAD")[0]
+        return rev_parse(Git(repo.directory, performance=recorder), "HEAD")[0]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         answers = list(pool.map(head, range(8)))
@@ -120,7 +119,7 @@ def test_read_stopped_before_launch_records_no_events(repo: Git) -> None:
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, stopping=lambda: True, performance=recorder)
     with pytest.raises(NotStartedError):
-        resolve(reader, "HEAD")
+        rev_parse(reader, "HEAD")
     with CatFile(reader) as objects, pytest.raises(NotStartedError):
         objects.resolve("HEAD")
     assert recorder.events == ()
@@ -129,7 +128,7 @@ def test_read_stopped_before_launch_records_no_events(repo: Git) -> None:
 def test_copy_keeps_recorder_but_unpickling_starts_a_new_one(repo: Git) -> None:
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder)
-    resolve(copy.deepcopy(reader), "HEAD")
+    rev_parse(copy.deepcopy(reader), "HEAD")
     assert [event.kind for event in recorder.events] == ["read", "process"]
     restored = pickle.loads(pickle.dumps(reader))
     assert isinstance(restored, ReadOnlyGit)
@@ -140,13 +139,13 @@ def test_fully_cached_paths_do_not_count_but_partial_cache_misses_do(repo: Git) 
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder, cache=GitCache())
 
-    assert git_paths(reader) == []
-    (head,) = git_paths(reader, "HEAD")
-    assert git_paths(reader, "HEAD") == [head]
+    assert rev_parse(reader, git_path=[]) == []
+    (head,) = rev_parse(reader, git_path=["HEAD"])
+    assert rev_parse(reader, git_path=["HEAD"]) == [head]
     assert reader.object_id_length() == len(rev(repo, "HEAD"))
-    assert len(git_paths(reader, "HEAD", "index")) == 2
+    assert len(rev_parse(reader, git_path=["HEAD", "index"])) == 2
     reader.forget()
-    assert git_paths(reader, "HEAD") == [head]
+    assert rev_parse(reader, git_path=["HEAD"]) == [head]
 
-    assert [event.name for event in recorder.events if event.kind == "read"] == ["git_paths"] * 3
+    assert [event.name for event in recorder.events if event.kind == "read"] == ["rev_parse"] * 3
     assert sum(event.kind == "process" for event in recorder.events) == 3

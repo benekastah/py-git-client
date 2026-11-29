@@ -20,7 +20,7 @@ from git_client import (
     init,
     push,
     repack,
-    resolve,
+    rev_parse,
     verify_pack,
 )
 from git_client.testing import RepoTemplates, real_git
@@ -160,7 +160,7 @@ def damaged_repo(request: pytest.FixtureRequest, repo_from: Callable[[str, Chang
 
 def rev(git: ReadOnlyGit, name: str) -> str:
     """The id of the object `name` names, as `resolve` finds it: fails the test if none."""
-    [found] = resolve(git, name)
+    [found] = rev_parse(git, name)
     assert found is not None, f"{name} names nothing"
     return found
 

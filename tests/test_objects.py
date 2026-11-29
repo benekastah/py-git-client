@@ -19,8 +19,8 @@ from git_client import (
     hash_object,
     ls_tree,
     mktree,
-    resolve,
     rev_list,
+    rev_parse,
 )
 from git_client.testing import FakeGit, GitCall
 
@@ -141,7 +141,7 @@ def test_write_commit_writes_a_root_commit_with_identities_and_message_as_given(
 
 
 def test_write_commit_gives_parents_in_order(repo: Git) -> None:
-    first = resolve(repo, "HEAD")[0]
+    first = rev_parse(repo, "HEAD")[0]
     assert first is not None
     second = commit_tree(repo, EMPTY_TREE, [first], "second")
     merge = commit_tree(repo, "HEAD^{tree}", [second, first], "merge\n")
@@ -372,7 +372,7 @@ def test_hash_object_of_no_contents_starts_no_process(repo: Git, git_calls: list
 
 
 def test_hash_object_of_another_type(repo: Git) -> None:
-    [tree] = resolve(repo, "HEAD^{tree}")
+    [tree] = rev_parse(repo, "HEAD^{tree}")
     assert tree is not None
     content = f"tree {tree}\nauthor A <a@e> 0 +0000\ncommitter C <c@e> 0 +0000\n\nx\n".encode()
 

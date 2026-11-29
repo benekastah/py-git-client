@@ -28,7 +28,6 @@ from git_client import (
     commit,
     for_each_ref,
     format_patch,
-    git_paths,
     hash_object,
     init,
     ls_files,
@@ -42,9 +41,9 @@ from git_client import (
     replace,
     replace_delete,
     repository_state,
-    resolve,
     restore,
     rev_list,
+    rev_parse,
     stash_create,
     stash_pop,
     stash_push,
@@ -110,7 +109,7 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
     assert made is not None
     assert _entries(repo) == {("a", ".", "M")}
     assert for_each_ref(repo, "refs/stash") == {}
-    assert resolve(repo, f"{made}^1") == resolve(repo, "HEAD")
+    assert rev_parse(repo, f"{made}^1") == rev_parse(repo, "HEAD")
 
 
 # replace
@@ -245,7 +244,7 @@ def test_am_that_doesnt_apply_raises_and_stops(repo: Git) -> None:
 
 
 def test_pack_refs_packs_every_ref(repo: Git) -> None:
-    [loose] = git_paths(repo, "refs/heads/main")
+    [loose] = rev_parse(repo, git_path=["refs/heads/main"])
     assert loose.exists()
 
     pack_refs(repo, all=True)
@@ -255,15 +254,15 @@ def test_pack_refs_packs_every_ref(repo: Git) -> None:
 
 
 def test_verify_pack_of_two_packs_gives_each_its_objects(repo: Git) -> None:
-    first = frozenset(resolve(repo, "HEAD", "HEAD^{tree}", "HEAD:a"))
+    first = frozenset(rev_parse(repo, "HEAD", "HEAD^{tree}", "HEAD:a"))
     repack(repo)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "b", quiet=True)
-    second = frozenset(resolve(repo, "HEAD", "HEAD^{tree}", "HEAD:b"))
+    second = frozenset(rev_parse(repo, "HEAD", "HEAD^{tree}", "HEAD:b"))
     repack(repo)  # its loose objects, in a pack of their own
 
-    [pack_dir] = git_paths(repo, "objects/pack")
+    [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
     indexes = sorted(pack_dir.glob("*.idx"))
     found = [frozenset(packed.id for packed in objects) for objects in verify_pack(repo, indexes)]
 
@@ -278,10 +277,10 @@ def test_verify_pack_gives_a_deltas_depth_and_base(repo: Git) -> None:
     _write(repo, "new", text + "one more\n")
     add(repo, ["old", "new"])
     commit(repo, "similar", quiet=True)
-    old, new = resolve(repo, "HEAD:old", "HEAD:new")
+    old, new = rev_parse(repo, "HEAD:old", "HEAD:new")
     repack(repo, all=True, delete=True)  # -a packs what's reachable
 
-    [pack_dir] = git_paths(repo, "objects/pack")
+    [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
     [objects] = verify_pack(repo, list(pack_dir.glob("*.idx")))
 
     by_id = {packed.id: packed for packed in objects}
@@ -308,12 +307,12 @@ def test_verify_pack_raises_for_fewer_packs_than_it_was_given() -> None:
 
 
 def test_repack_and_verify_pack(repo: Git) -> None:
-    head, tree, blob = resolve(repo, "HEAD", "HEAD^{tree}", "HEAD:a")
+    head, tree, blob = rev_parse(repo, "HEAD", "HEAD^{tree}", "HEAD:a")
     assert head is not None and tree is not None and blob is not None
 
     repack(repo, all=True, delete=True)
 
-    [pack_dir] = git_paths(repo, "objects/pack")
+    [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
     indexes = sorted(pack_dir.glob("*.idx"))
     [found] = verify_pack(repo, indexes)
     by_id = {packed.id: packed for packed in found}
@@ -404,7 +403,7 @@ def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
     commit(repo, message, allow_empty=True, quiet=True)
 
     with CatFile(repo) as cat_file:
-        [head] = resolve(repo, "HEAD")
+        [head] = rev_parse(repo, "HEAD")
         assert head is not None
         # The comment line kept, as default cleanup would strip it.
         assert cat_file.read(head, "commit")[1].endswith("\n\ncafé\n\n# kept\n".encode())
@@ -497,7 +496,7 @@ def test_pull_merges_the_remotes_branch(repo: Git, tmp_path: Path) -> None:
 
     pull(cloned, "origin", ["main"], ff="only", quiet=True)
 
-    assert resolve(cloned, "HEAD") == resolve(repo, "HEAD")
+    assert rev_parse(cloned, "HEAD") == rev_parse(repo, "HEAD")
 
 
 @pytest.mark.parametrize("rebase", [True, False])
@@ -553,13 +552,13 @@ def test_pull_takes_branches_only_from_a_remote(repo: Git) -> None:
 def test_push_dry_run_changes_nothing(repo: Git, tmp_path: Path) -> None:
     clone(repo, repo.directory, tmp_path / "remote.git", bare=True)
     commit(repo, "local", allow_empty=True, quiet=True)
-    before = resolve(Git(tmp_path / "remote.git"), "main")
+    before = rev_parse(Git(tmp_path / "remote.git"), "main")
 
     result = push(repo, str(tmp_path / "remote.git"), [PushUpdate("refs/heads/main", "main")],
                   dry_run=True)  # fmt: skip
 
     assert result.returncode == 0
-    assert resolve(Git(tmp_path / "remote.git"), "main") == before
+    assert rev_parse(Git(tmp_path / "remote.git"), "main") == before
 
 
 @pytest.mark.needs_git(2, 45, reason="for --ref-format")

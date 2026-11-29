@@ -459,22 +459,119 @@ def _ahead_behind_alone(
 _PROBE_LINE = b"0" * 40 + b"\n"
 
 
+@overload
+def rev_parse(
+    git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT
+) -> list[str | None]: ...
+@overload
+def rev_parse(
+    git: ReadOnlyGit,
+    *names: str,
+    symbolic_full_name: Literal[True],
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[str | None]: ...
+@overload
+def rev_parse(
+    git: ReadOnlyGit, *, git_path: Sequence[str], timeout: Timeout = CLIENT_TIMEOUT
+) -> list[Path]: ...
+@overload
+def rev_parse(git: ReadOnlyGit, *, git_dir: Literal[True]) -> Path: ...
+@overload
+def rev_parse(git: ReadOnlyGit, *, git_common_dir: Literal[True]) -> Path: ...
+@overload
+def rev_parse(git: ReadOnlyGit, *, show_toplevel: Literal[True]) -> Path | None: ...
 @record_read("git")
-def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) -> list[str | None]:
-    """The id of the object each of `names` names, in order, as `CatFile.resolve` finds it, or
-    None for one that names nothing: as `git rev-parse --verify` finds it, but only if the
-    repository has that object (not for a full id it lacks, nor for a submodule's commit).
-    Raises CorruptObjectError if an object git reads for one is damaged, MissingObjectError if
-    it's in a partial clone that couldn't fetch it (from a Git: a ReadOnlyGit's gives None),
-    and GitError for another failure (e.g. NotARepositoryError).
+def rev_parse(
+    git: ReadOnlyGit,
+    *names: str,
+    symbolic_full_name: bool = False,
+    git_path: Sequence[str] | None = None,
+    git_dir: bool = False,
+    git_common_dir: bool = False,
+    show_toplevel: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[str | None] | list[Path] | Path | None:
+    """`git rev-parse`, in one mode per call (ValueError for none or several, or for names
+    with a mode that takes none):
 
-    Full SHA-1 ids (maybe with `^{<type>}`) are answered in-process (see the client's
-    `backend`), but in a repository libgit2 reads differently from git (e.g. with replace
-    refs, a partial clone, SHA-256): then, and for every other name, one `git cat-file
-    --batch-check` for all the names libgit2 didn't answer (none for none), and one more for the names after each that git exits on rather than say it
-    names nothing (e.g. `@{u}` of a branch with no upstream). A FakeGit test responds to
-    `["cat-file", "--batch-check"]` with an answer for a name of all zeros (`<zeros> missing`),
-    which resolve sends first, then a line for each name."""
+    - names alone: the id of the object each names, in order, or None for one that names
+      nothing: as `git rev-parse --verify` finds it, but only if the repository has that
+      object (not for a full id it lacks, nor for a submodule's commit), as `CatFile.resolve`
+      finds it. Raises CorruptObjectError if an object git reads for one is damaged,
+      MissingObjectError if it's in a partial clone that couldn't fetch it (from a Git: a
+      ReadOnlyGit's gives None), and GitError for another failure (e.g.
+      NotARepositoryError). Full SHA-1 ids (maybe with `^{<type>}`) are answered in-process
+      (see the client's `backend`), but in a repository libgit2 reads differently from git
+      (e.g. with replace refs, a partial clone, SHA-256): then, and for every other name,
+      one `git cat-file --batch-check` for all the names libgit2 didn't answer (none for
+      none), and one more for the names after each that git exits on rather than say it
+      names nothing (e.g. `@{u}` of a branch with no upstream). A FakeGit test responds to
+      `["cat-file", "--batch-check"]` with an answer for a name of all zeros (`<zeros>
+      missing`), which it sends first, then a line for each name.
+    - `symbolic_full_name`: each name's full ref name, as `git rev-parse --symbolic-full-name`
+      gives it ("refs/heads/main" for "main", or for HEAD on main; "HEAD" for a detached
+      HEAD), or None where git gives none: a name that isn't a ref (e.g. an id, `HEAD~1`),
+      names nothing (e.g. HEAD on a branch with no commits yet), or is ambiguous (e.g. HEAD
+      where there's a branch named HEAD). One `git rev-parse --verify` per name, as it takes
+      one.
+    - `git_path`: where git keeps each of those names (paths in a git directory, e.g. "HEAD",
+      "refs/heads", "hooks", "rebase-merge"), as absolute paths, in order, from one `git
+      rev-parse --git-path`. Each is where git itself would look: in a linked worktree, its
+      own git directory for what's the worktree's (HEAD, index, rebase-merge) and the common
+      one for the rest (refs, objects, config); and where config or the environment move it
+      (e.g. core.hooksPath, GIT_OBJECT_DIRECTORY). Raises ValueError for a name with a line
+      ending, whose path couldn't be told from the next one's, and GitError if git fails (e.g.
+      NotARepositoryError). With a cache, names are kept for the current location, but for
+      "hooks" and paths below it, which core.hooksPath can move. A path with a newline in it
+      is asked of git in a process of its own. `timeout` is each git process's.
+    - `git_dir`: the client's own git directory, as `git rev-parse --path-format=absolute
+      --git-dir` prints it: a checkout's (from any directory in it), a git directory itself,
+      or, for a linked worktree, its own (its HEAD, index and rebase state), not the main
+      repository's (see `git_common_dir`). Raises GitError if git fails (e.g.
+      NotARepositoryError for a directory in no repository). Asked of git with
+      `git_common_dir`, and with a cache, with other uncached metadata, in one process.
+    - `git_common_dir`: the directory with the repository's refs, objects and config, as `git
+      rev-parse --path-format=absolute --git-common-dir` prints it: `git_dir`'s, but for a
+      linked worktree, whose common directory is the main repository's. As `git_dir` for the
+      rest.
+    - `show_toplevel`: the top of the client's worktree, as `git rev-parse --show-toplevel`
+      prints it: an absolute path, with symlinks resolved, also where the directory is outside
+      the worktree git knows (e.g. GIT_WORK_TREE names it); None where git knows none (a bare
+      repository, or a git directory). Raises GitError if git fails otherwise (e.g.
+      NotARepositoryError). One process of its own, as git fails `--show-toplevel` where it
+      knows no worktree, which would fail the other questions asked with it (see `cdup()`);
+      with a cache, kept for the client's location.
+    """
+    modes = [
+        name
+        for name, given in (
+            ("symbolic_full_name", symbolic_full_name),
+            ("git_path", git_path is not None),
+            ("git_dir", git_dir),
+            ("git_common_dir", git_common_dir),
+            ("show_toplevel", show_toplevel),
+        )
+        if given
+    ]
+    if len(modes) > 1:
+        raise ValueError(f"rev_parse takes one mode at a time, not {' and '.join(modes)}")
+    if names and modes and modes[0] != "symbolic_full_name":
+        raise ValueError(f"rev_parse takes no names with {modes[0]}")
+    if git_path is not None:
+        return _git_paths(git, git_path, timeout)
+    if git_dir:
+        return _git_dirs(git)[0]
+    if git_common_dir:
+        return _git_dirs(git)[1]
+    if show_toplevel:
+        return _toplevel(git)
+    if symbolic_full_name:
+        return [_symbolic_full_name(git, name, timeout) for name in names]
+    return _resolve(git, names, timeout)
+
+
+def _resolve(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[str | None]:
+    """rev_parse's names alone."""
     found: list[str | None] = [None] * len(names)
     args = ("cat-file", "--batch-check")
     asked: list[tuple[int, bytes]] = []  # the names cat-file is to answer, by index
@@ -526,24 +623,12 @@ def resolve(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) ->
     return found
 
 
-@record_read("git")
-def git_paths(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) -> list[Path]:
-    """Where git keeps each of names (paths in a git directory, e.g. "HEAD", "refs/heads",
-    "hooks", "rebase-merge"), as absolute paths, in order, from one `git rev-parse
-    --git-path`. Each is where git itself would look: in a linked worktree, its own git
-    directory for what's the worktree's (HEAD, index, rebase-merge) and the common one for the
-    rest (refs, objects, config); and where config or the environment move it (e.g.
-    core.hooksPath, GIT_OBJECT_DIRECTORY). Raises ValueError for a name with a line ending,
-    whose path couldn't be told from the next one's, and GitError if git fails (e.g.
-    NotARepositoryError). `timeout` is each git process's.
-
-    With a cache, names are kept for the current location. Git always answers for "hooks"
-    and paths below it because core.hooksPath can move them. A path containing a newline
-    can make batched output ambiguous; in that case Git answers each question separately."""
+def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[Path]:
+    """rev_parse's git_path."""
     if not names:
         return []
     if any(c in name for name in names for c in "\n\r"):
-        raise ValueError(f"git_paths can't take a name with a line ending: {names}")
+        raise ValueError(f"rev_parse can't take a git_path with a line ending: {names}")
     where = location(git)
     found: dict[str, bytes] = {}
     for name in dict.fromkeys(names):
@@ -568,93 +653,19 @@ def git_paths(git: ReadOnlyGit, *names: str, timeout: Timeout = CLIENT_TIMEOUT) 
     return [Path(os.fsdecode(found[name])) for name in names]
 
 
-@dataclass(frozen=True)
-class Head:
-    """What HEAD points at. `branch` is the full name of the ref it names (`refs/heads/main`,
-    or another ref if HEAD was pointed there), or None when that isn't known; `detached` is
-    True when it names no ref at all. Neither: git couldn't say, as with an unborn branch (a
-    repository with no commits yet) or a branch named `HEAD`, which makes "HEAD" ambiguous."""
-
-    branch: str | None = None
-    detached: bool = False
-
-
-@record_read("git")
-def git_paths_and_head(git: ReadOnlyGit, *names: str) -> tuple[list[Path], Head]:
-    """`git_paths(git, *names)`, and what HEAD points at, from the same one `git rev-parse` (so
-    a tool that wants both pays for one process). The paths are as `git_paths` gives them, and
-    cached for `git_paths` when the client has a cache. HEAD is read afresh each time,
-    since it moves. Raises what `git_paths` does: ValueError for a
-    name with a line ending, and GitError if git fails before it has printed the paths (e.g.
-    NotARepositoryError).
-
-    A branch with no commits yet (unborn) has no commit for git to resolve: git prints the
-    paths and exits 1 (it's asked to `--verify` HEAD, `--quiet`ly, so it says nothing of it,
-    though it may warn of other things, e.g. its config), and the Head is the empty
-    one, `Head()`, which isn't `detached`."""
-    if any(c in name for name in names for c in "\n\r"):
-        raise ValueError(f"git_paths_and_head can't take a name with a line ending: {names}")
-    unique = list(dict.fromkeys(names))
-    where = location(git)
-    asked = asking(git)
-    questions = where_questions(git, where)
-    args = [arg for name in unique for arg in ("--git-path", name)]
-    # --verify, so that an unborn HEAD fails (exit 1, quietly) after the paths, rather than being
-    # taken for a path and printed as "HEAD", which a detached HEAD prints too.
-    command = [*where_command(questions), *args]
-    command += ["--verify", "--quiet", "--symbolic-full-name", "HEAD"]
-    result = read_process(git, *command, capture_output=True)
-    stderr = decode(result.stderr)
-    if result.returncode == 0:
-        # No HEAD line where git can't say which ref "HEAD" is (a branch named HEAD).
-        head_lines = 0 if _AMBIGUOUS_HEAD.search(stderr) else 1
-    elif result.returncode == 1:
-        head_lines = 0  # unborn, whatever git warned of (e.g. its config)
-    else:
-        raise error_from(command, result)  # git said why
-    try:
-        answers, lines = read_where(
-            questions, rev_parse_lines(result.stdout), len(unique) + head_lines
-        )
-    except LinesUnfit:  # a path with a newline: each in a process of its own
-        answers = ask_where_alone(git, questions)
-        lines = [_git_path_alone(git, name) for name in unique]
-        lines += _head_alone(git)
-    except ValueError:
-        if result.returncode == 0:
-            raise
-        raise error_from(command, result) from None  # it didn't print what was asked
-    found = dict(zip(unique, lines[: len(unique)], strict=True))
-    # git_paths asks again for hooks, whatever is kept.
-    answers.update((git_path_question(name), line) for name, line in found.items())
-    remember_where(git, where, answers, asked)
-    head = Head()
-    if len(lines) > len(unique):
-        named = os.fsdecode(lines[len(unique)])
-        head = Head(detached=True) if named == "HEAD" else Head(branch=named)
-    return [Path(os.fsdecode(found[name])) for name in names], head
-
-
-@record_read("git")
-def git_dir(git: ReadOnlyGit) -> Path:
-    """The client's own git directory, as `git rev-parse --path-format=absolute --git-dir`
-    prints it: a checkout's (from any directory in it), a git directory itself, or, for a
-    linked worktree, its own (its HEAD, index and rebase state), not the main repository's
-    (see `git_common_dir`). Raises GitError if git fails (e.g. NotARepositoryError for a
-    directory in no repository).
-
-    Asked of Git with `git_common_dir`. With a cache, other metadata queries can
-    fill in both directories in the same process."""
-    return _git_dirs(git)[0]
-
-
-@record_read("git")
-def git_common_dir(git: ReadOnlyGit) -> Path:
-    """The directory with the client's repository's refs, objects and config, as `git
-    rev-parse --path-format=absolute --git-common-dir` prints it: `git_dir`'s, but for a
-    linked worktree, whose common directory is the main repository's. Raises what `git_dir`
-    does, and is asked of git with it, in the same one process."""
-    return _git_dirs(git)[1]
+def _symbolic_full_name(git: ReadOnlyGit, name: str, timeout: Timeout) -> str | None:
+    """rev_parse's symbolic_full_name for one name, from a `git rev-parse --verify` of its own
+    (it takes one). A name with a line ending, or one git would take for an option (no ref's
+    name starts with "-"), names nothing."""
+    if batch_line(name) is None or name.startswith("-"):
+        return None
+    args = ("rev-parse", "--verify", "--quiet", "--symbolic-full-name", name)
+    result = read_process(git, *args, capture_output=True, timeout=timeout)
+    if result.returncode == 1:  # it names nothing, whatever git warned of
+        return None
+    lines = rev_parse_lines(stdout_of(args, result))
+    # No line where git can't say which ref it is (ambiguous), or it's no ref.
+    return os.fsdecode(lines[0]) if lines else None
 
 
 # What `rev-parse --show-toplevel` says where git knows no worktree (a bare repository, or a
@@ -662,16 +673,8 @@ def git_common_dir(git: ReadOnlyGit) -> Path:
 _NO_WORK_TREE = re.compile(r"^fatal: this operation must be run in a work tree$", re.MULTILINE)
 
 
-@record_read("git")
-def toplevel(git: ReadOnlyGit) -> Path | None:
-    """The top of the client's worktree, as `git rev-parse --show-toplevel` prints it: an
-    absolute path, with symlinks resolved, also where the directory is outside the worktree
-    git knows (e.g. GIT_WORK_TREE names it); None where git knows none (a bare repository, or
-    a git directory). Raises GitError if git fails otherwise (e.g. NotARepositoryError).
-
-    One process of its own, as git fails `--show-toplevel` where it knows no worktree, which
-    would fail the other questions asked with it (see `cdup()`); with a cache, kept for the
-    client's location."""
+def _toplevel(git: ReadOnlyGit) -> Path | None:
+    """rev_parse's show_toplevel."""
     where = location(git)
     if (known := recall_where(git, where, "--show-toplevel")) is not None:
         found = known["--show-toplevel"]
@@ -688,35 +691,19 @@ def toplevel(git: ReadOnlyGit) -> Path | None:
 
 
 def _git_dirs(git: ReadOnlyGit) -> tuple[Path, Path]:
-    """The client's own and common git directories (see git_dir)."""
+    """The client's own and common git directories (see rev_parse's git_dir)."""
     found = ask_where(git, location(git), DIR_QUESTIONS, CLIENT_TIMEOUT)
     own, common = (Path(os.fsdecode(found[question])) for question in DIR_QUESTIONS)
     return own, common
 
 
-# What git says (on stderr, with exit 0) where it prints no HEAD line: a ref named HEAD (e.g.
-# refs/heads/HEAD) makes the name ambiguous.
-_AMBIGUOUS_HEAD = re.compile(r"refname 'HEAD' is ambiguous")
-
-
-def _git_path_alone(git: ReadOnlyGit, name: str, timeout: Timeout = CLIENT_TIMEOUT) -> bytes:
+def _git_path_alone(git: ReadOnlyGit, name: str, timeout: Timeout) -> bytes:
     """Where git keeps `name`, from a `rev-parse` of its own: its whole output but the newline
     that ends it, for a path with a newline in it."""
     output = read_output(
         git, "rev-parse", "--path-format=absolute", "--git-path", name, timeout=timeout
     )
     return output.removesuffix(b"\n")
-
-
-def _head_alone(git: ReadOnlyGit) -> list[bytes]:
-    """The full name of what HEAD points at, from a `rev-parse` of its own, as one line; none
-    where git can't say (an unborn branch, a branch named HEAD). A ref's name holds no
-    newline."""
-    args = ("rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD")
-    result = read_process(git, *args, capture_output=True)
-    if result.returncode not in (0, 1):  # 1: unborn, whatever git warned of
-        raise error_from(args, result)
-    return rev_parse_lines(result.stdout)
 
 
 def _moved_by_config(name: str) -> bool:

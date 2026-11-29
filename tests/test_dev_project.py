@@ -21,8 +21,8 @@ from git_client import (
     commit,
     for_each_ref,
     init,
-    resolve,
     rev_list,
+    rev_parse,
     switch,
     tag,
     worktree_list,
@@ -405,7 +405,7 @@ def test_release_tags_origins_main_publishes_it_and_opens_the_next_versions_pr(
     clone = Git(repos / "clone")
     assert not github.locked[0].exists()
     assert len(worktree_list(clone)) == 1
-    assert resolve(clone, "refs/heads/start-0.0.2") == [None]
+    assert rev_parse(clone, "refs/heads/start-0.0.2") == [None]
 
 
 def tag_names(git: Git) -> str:
@@ -448,7 +448,7 @@ def test_release_refuses_until_ci_passed(
     with pytest.raises(ReleaseError, match=message):
         dev_project.publish(repos / "clone", "0.0.1")
     assert tag_names(Git(repos / "origin.git")) == ""
-    assert resolve(Git(repos / "clone"), "refs/tags/v0.0.1") == [None]
+    assert rev_parse(Git(repos / "clone"), "refs/tags/v0.0.1") == [None]
 
 
 def test_release_refuses_an_undated_changelog_before_tagging(
@@ -650,7 +650,7 @@ def test_release_keeps_a_next_version_branch_it_didnt_create(
     monkeypatch.setattr(dev_project, "_git", git)
     with pytest.raises(ReleaseError, match="already exists"):
         dev_project.publish(repos / "clone", "0.0.1")
-    assert resolve(Git(repos / "clone"), "refs/heads/start-0.0.2") != [None]
+    assert rev_parse(Git(repos / "clone"), "refs/heads/start-0.0.2") != [None]
 
 
 @pytest.mark.parametrize("key", ["remote.origin.url", "remote.origin.pushurl"])

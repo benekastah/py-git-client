@@ -29,7 +29,6 @@ from git_client import (
     GitCache,
     GitError,
     GitTimeoutError,
-    Head,
     IndexEntry,
     NoAnswerError,
     NotARepositoryError,
@@ -48,16 +47,13 @@ from git_client import (
     config_list,
     decode,
     find_git,
-    git_paths,
-    git_paths_and_head,
     hash_object,
     init,
     printable,
     replace,
-    resolve,
     rev_list,
+    rev_parse,
     submodule_add,
-    toplevel,
     update_index,
     update_ref,
     worktree_add,
@@ -248,29 +244,33 @@ NO_NEWLINES_ON_WINDOWS = pytest.mark.skipif(
 )
 
 
+def head_path(git: Git) -> list[Path]:
+    """Where git keeps HEAD (rev_parse's git_path), as a parametrized test's first question."""
+    return rev_parse(git, git_path=["HEAD"])
+
+
 @NO_NEWLINES_ON_WINDOWS
-@pytest.mark.parametrize("ask", [Git.prefix, git_paths, git_paths_and_head])
-def test_where_answers_take_a_path_with_a_newline(
-    ask: Callable[[Git, str], object], repo: Git
-) -> None:
+@pytest.mark.parametrize("ask", [Git.prefix, head_path])
+def test_where_answers_take_a_path_with_a_newline(ask: Callable[[Git], object], repo: Git) -> None:
     # With a leading space too, which stripping git's answer would lose.
     below = Path(repo.directory) / " a\nb"
     below.mkdir()
     git = Git(below)
-    ask(git, "HEAD") if ask is not Git.prefix else git.prefix()
+    ask(git)
 
     assert (git.prefix(), git.cdup()) == (" a\nb/", "../")
-    assert git_paths(git, "HEAD") == [Path(repo.directory) / ".git" / "HEAD"]
+    assert rev_parse(git, git_path=["HEAD"]) == [Path(repo.directory) / ".git" / "HEAD"]
 
 
 @NO_NEWLINES_ON_WINDOWS
-def test_git_paths_and_head_takes_a_path_with_a_newline_on_an_unborn_branch(
+def test_rev_parse_takes_a_path_with_a_newline_on_an_unborn_branch(
     tmp_path: Path,
 ) -> None:
     init(Git(tmp_path), " a\nb")
     git = Git(tmp_path / " a\nb")
 
-    assert git_paths_and_head(git, "HEAD") == ([tmp_path / " a\nb" / ".git" / "HEAD"], Head())
+    assert rev_parse(git, git_path=["HEAD"]) == [tmp_path / " a\nb" / ".git" / "HEAD"]
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == [None]
     assert (git.prefix(), git.cdup()) == ("", "")
 
 
@@ -283,10 +283,10 @@ def test_a_top_whose_path_ends_in_a_line_of_true_isnt_taken_for_the_marker(
     top.mkdir()
     git = Git(tmp_path, git_dir=Path(repo.directory) / ".git", work_tree=top, object_id_length=40)
 
-    paths, head = git_paths_and_head(git, "HEAD", "config")
+    paths = rev_parse(git, git_path=["HEAD", "config"])
 
     assert paths == [Path(repo.directory) / ".git" / name for name in ("HEAD", "config")]
-    assert head == Head()
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == [None]
     assert (git.prefix(), Path(git.cdup())) == ("", top)
 
 
@@ -420,8 +420,8 @@ def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
 
     assert str(raised.value) == "git branch after failed (not started):\nthe tool is stopping"
     assert raised.value.returncode is None
-    assert resolve(repo, "before")[0] is not None
-    assert resolve(repo, "after")[0] is None
+    assert rev_parse(repo, "before")[0] is not None
+    assert rev_parse(repo, "after")[0] is None
 
 
 def test_stopping_starts_no_cat_file_but_leaves_a_running_one(repo: Git) -> None:
@@ -441,14 +441,14 @@ def test_resolve_gives_what_each_name_names_or_none_in_order_from_one_process(
 ) -> None:
     head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
 
-    found = resolve(repo.read_only(), "no-such-branch", "main", "HEAD:a", "main")
+    found = rev_parse(repo.read_only(), "no-such-branch", "main", "HEAD:a", "main")
 
     assert found == [None, head, blob, head]
     assert [call for call in git_calls if call[0] == "cat-file"] == [["cat-file", "--batch-check"]]
 
 
 def test_resolve_of_no_names_starts_no_git(git_calls: list[GitCall]) -> None:
-    assert resolve(FakeGit()) == []
+    assert rev_parse(FakeGit()) == []
     assert git_calls == []
 
 
@@ -458,7 +458,7 @@ def test_resolve_gives_none_for_an_object_the_repository_lacks(repo: Git) -> Non
     commit(repo, "add mod", quiet=True)
 
     blob = rev(repo, "HEAD:a")
-    assert resolve(repo, "0123" * 10, "HEAD:mod", "HEAD:a") == [None, None, blob]
+    assert rev_parse(repo, "0123" * 10, "HEAD:mod", "HEAD:a") == [None, None, blob]
 
 
 def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
@@ -467,7 +467,7 @@ def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
     head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
 
-    found = resolve(repo, "main", "main@{u}", "HEAD:a", "main@{u}", "nothing")
+    found = rev_parse(repo, "main", "main@{u}", "HEAD:a", "main@{u}", "nothing")
 
     assert found == [head, None, blob, None, None]
     # One, and one more after each exit.
@@ -481,7 +481,7 @@ def test_resolve_reads_a_fakes_answers_after_its_answer_for_the_name_sent_first(
     answers = f"{'0' * 40} missing\n{'a' * 40} commit 100\nmain missing\n"
     git.respond(["cat-file", "--batch-check"], answers)
 
-    assert resolve(git, "HEAD", "main") == ["a" * 40, None]
+    assert rev_parse(git, "HEAD", "main") == ["a" * 40, None]
     assert git.calls[0].input == b"0" * 40 + b"\nHEAD\nmain\n"
 
 
@@ -490,7 +490,7 @@ def test_resolve_raises_for_a_fakes_answer_to_more_names_than_it_sent() -> None:
     git.respond(["cat-file", "--batch-check"], f"{'0' * 40} missing\nHEAD missing\nx missing\n")
 
     with pytest.raises(GitError, match="2 answers for 1 name"):
-        resolve(git, "HEAD")
+        rev_parse(git, "HEAD")
 
 
 def test_resolve_gives_the_id_git_found_even_if_it_found_a_damaged_copy_first() -> None:
@@ -504,7 +504,7 @@ def test_resolve_gives_the_id_git_found_even_if_it_found_a_damaged_copy_first() 
         f"error: unable to unpack {'a' * 40} header\n",
     )
 
-    assert resolve(git, "HEAD") == ["a" * 40]
+    assert rev_parse(git, "HEAD") == ["a" * 40]
 
 
 @pytest.mark.parametrize("stdout", [f"{'a' * 40} commit 100\n", ""])
@@ -517,7 +517,7 @@ def test_resolve_raises_for_a_fake_answer_without_one_for_the_name_sent_first(
     git.respond(["cat-file", "--batch-check"], stdout)
 
     with pytest.raises(GitError, match="all zeros"):
-        resolve(git, "HEAD")
+        rev_parse(git, "HEAD")
 
 
 def test_resolve_raises_for_a_corrupt_object_rather_than_say_it_names_nothing(
@@ -525,16 +525,16 @@ def test_resolve_raises_for_a_corrupt_object_rather_than_say_it_names_nothing(
 ) -> None:
     # Loose, cat-file says the name is missing; packed, it exits.
     with pytest.raises(CorruptObjectError):
-        resolve(damaged_repo, "main", "HEAD~1")
+        rev_parse(damaged_repo, "main", "HEAD~1")
     with pytest.raises(CorruptObjectError):
-        resolve(damaged_repo, "main^{tree}", "main")
-    assert resolve(damaged_repo, "main@{u}") == [None]
+        rev_parse(damaged_repo, "main^{tree}", "main")
+    assert rev_parse(damaged_repo, "main@{u}") == [None]
 
 
 def test_resolve_gives_none_for_a_name_that_isnt_one_line(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    found = resolve(repo, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
+    found = rev_parse(repo, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
 
     assert len(git_calls) == 1
     assert found == [None, None, None, None, rev(repo, "HEAD")]
@@ -543,7 +543,7 @@ def test_resolve_gives_none_for_a_name_that_isnt_one_line(
 def test_resolve_takes_a_name_that_looks_like_an_option_as_a_name(repo: Git) -> None:
     update_ref(repo, [RefUpdate("refs/tags/-x", "HEAD")])
 
-    assert resolve(repo, "-x") == [rev(repo, "HEAD")]
+    assert rev_parse(repo, "-x") == [rev(repo, "HEAD")]
 
 
 def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
@@ -553,7 +553,7 @@ def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
     git = Git(tmp_path / "plain", ceiling_directories=[tmp_path])
 
     with pytest.raises(NotARepositoryError):
-        resolve(git, "HEAD")
+        rev_parse(git, "HEAD")
     assert len(git_calls) == 1
 
 
@@ -791,7 +791,7 @@ def test_write_configs_to_the_local_or_worktree_scope(repo: Git) -> None:
     repo.write_configs(ConfigSet("x.local", "1"), scope="local")
     repo.write_configs(ConfigSet("x.worktree", "2"), scope="worktree")
 
-    [top] = git_paths(repo, "config.worktree")
+    [top] = rev_parse(repo, git_path=["config.worktree"])
     assert config_get(repo, "x.local", "x.worktree") == {"x.local": "1", "x.worktree": "2"}
     assert "worktree = 2" in top.read_text(encoding="utf-8")
 
@@ -869,7 +869,7 @@ def test_git_dir_and_work_tree_reach_a_repository_from_outside_it(
 
     add(git, ["new.txt"])
 
-    assert resolve(repo, ":new.txt") == hash_object(repo, [b"new\n"])
+    assert rev_parse(repo, ":new.txt") == hash_object(repo, [b"new\n"])
     assert Path(git.read_only().cdup()) == Path(repo.directory)
 
 
@@ -879,7 +879,7 @@ def test_git_dir_alone_is_the_repository_with_the_directory_as_its_worktree(
     # As git takes GIT_DIR without GIT_WORK_TREE: the current directory is the top.
     git = ReadOnlyGit(tmp_path, git_dir=Path(repo.directory) / ".git")
 
-    assert resolve(git, "HEAD") == [rev(repo, "HEAD")]
+    assert rev_parse(git, "HEAD") == [rev(repo, "HEAD")]
     assert git.prefix() == ""
 
 
@@ -887,7 +887,7 @@ def test_a_relative_git_dir_is_from_the_clients_directory(repo: Git) -> None:
     top = Path(repo.directory)
     git = Git(top.parent, git_dir=Path(top.name) / ".git")
 
-    assert resolve(git, "HEAD") == [rev(repo, "HEAD")]
+    assert rev_parse(git, "HEAD") == [rev(repo, "HEAD")]
 
 
 def test_config_is_seen_by_every_command_after_whats_inherited(
@@ -987,7 +987,7 @@ def test_object_directory_is_where_git_reads_and_writes_objects(repo: Git, tmp_p
 
     assert read_blob(git, blob) == b"elsewhere\n"
     assert (objects / blob[:2] / blob[2:]).is_file()
-    assert resolve(repo, blob) == [None]
+    assert rev_parse(repo, blob) == [None]
 
 
 def test_literal_history_reads_commits_without_replacements(repo: Git) -> None:
@@ -1009,7 +1009,7 @@ def test_literal_history_reads_commits_without_grafts_or_a_shallow_boundary(
     second = rev(repo, "HEAD")
     commit(repo, "third", allow_empty=True, quiet=True)
     third = rev(repo, "HEAD")
-    shallow, grafts = git_paths(repo, "shallow", "info/grafts")
+    shallow, grafts = rev_parse(repo, git_path=["shallow", "info/grafts"])
     shallow.write_text(second + "\n", encoding="utf-8")  # second's parents hidden
     grafts.parent.mkdir(exist_ok=True)
     grafts.write_text(third + "\n", encoding="utf-8")  # third grafted with no parents
@@ -1221,7 +1221,7 @@ def test_runs_in_its_directory_wherever_we_are(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    top = toplevel(repo)
+    top = rev_parse(repo, show_toplevel=True)
     assert top is not None
     assert top.resolve() == Path(repo.directory).resolve()
 
@@ -1390,7 +1390,7 @@ def make_sha256_repo_with_sha1_ids(directory: Path) -> None:
 
 
 def resolve_one(git: Git, name: str) -> str | None:
-    return resolve(git, name)[0]
+    return rev_parse(git, name)[0]
 
 
 def resolve_with_cat_file(git: Git, name: str) -> str | None:

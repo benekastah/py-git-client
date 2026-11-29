@@ -97,7 +97,7 @@ class CatFile:
     It sees refs and objects as they are when asked, even when other processes have changed them
     since it started, but for replace refs (`git replace`), which its process reads once, as it
     starts: after changing them, `close` it, and the next request starts a process that sees
-    them. Requests libgit2 answers (full SHA-1 ids, see `resolve` and the client's `backend`)
+    them. Requests libgit2 answers (full SHA-1 ids, see `rev_parse` and the client's `backend`)
     are answered in-process until a request starts cat-file, which answers all after it.
     Threads can share it. For some names (e.g. `@{u}` on a branch with no
     upstream), git cat-file exits rather than saying they name nothing; then that name resolves to
@@ -195,7 +195,7 @@ class CatFile:
 
     @record_read()
     def verify(self, name: str) -> str:
-        """The id of the object `name` names, as `resolve` finds it. If it names nothing,
+        """The id of the object `name` names, as `rev_parse` finds it. If it names nothing,
         raises UnknownRevisionError, whose `reason` is git's (e.g. "fatal: no upstream
         configured for branch 'main'"), without its warnings and hints, or "" if it gave none
         (cat-file says only "<name> missing" of most names): its `stderr` then ends with
