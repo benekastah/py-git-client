@@ -106,7 +106,8 @@ class TreePath:
 @dataclass(frozen=True)
 class Reflog:
     """Where the ref `ref` was `n` changes ago, by its reflog (git's `<ref>@{<n>}`): 0, now.
-    `ref` None is the current branch's reflog (`@{<n>}`), not HEAD's ("HEAD")."""
+    `ref` None is the current branch's reflog (`@{<n>}`; HEAD's when detached), not HEAD's
+    ("HEAD")."""
 
     ref: str | None
     n: int

@@ -430,9 +430,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `Revisions` takes them, and for ranges: `Revisions("b", exclude="a")` is `a..b` as before;
   `"a...b"` → `SymmetricDifference("a", "b")`; `"x^@"` → `AllParents("x")` (an include or an
   exclude); `"^x"` → an exclude. A `Revisions` with `no_walk` no longer checks its includes
-  for ranges (a str can't hold one), but refuses a SymmetricDifference; `cherry_pick` takes a
-  `Rev` on each side. A revision a user typed as git's syntax is resolved to an id first
-  (`resolve`).
+  for ranges (a str can't hold one), but refuses a SymmetricDifference;
+  `Revisions(cherry_pick=True)` takes one `Rev` as its include and one as its exclude, not a
+  range object. A revision a user typed as git's syntax (e.g. a tool's argument, "HEAD~2") is
+  resolved to an id first with `resolve`, the one function that takes git's syntax in a str
+  (`rev_parse`, which replaces it, with step 1 of `docs/in_progress.md`).
 
 ### Added
 

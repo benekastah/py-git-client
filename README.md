@@ -351,7 +351,8 @@ Peel("v1", "commit")  # v1^{commit}: "tree", "blob", "tag", "object"; Peel("v1")
 TreePath("main", "src/a.py")  # main:src/a.py, from the top of the tree
 Upstream("feat")  # feat@{upstream}, a bare branch name; Upstream(), the current branch's
 Push("feat")  # feat@{push}; Push(), the current branch's
-Reflog("main", 2)  # main@{2}; Reflog(None, 2), the current branch's (@{2}), not HEAD's
+Reflog("main", 2)  # main@{2}
+Reflog(None, 2)  # @{2}: the current branch's, not HEAD's (HEAD's when detached)
 PreviousBranch()  # @{-1}: the branch checked out before this one
 Ancestor(Upstream(), 2)  # @{upstream}~2
 # In a walk only: git's main..a, a...b and a^@.
@@ -364,8 +365,9 @@ A `str` holding an operator (`~`, `^`, `:`, `..`, `@{`) raises ValueError, start
 git's ref-name rules (`git check-ref-format`) forbid each in a name, so no ref is refused, and a
 string never means more than it says. So do "" and "@" (HEAD's alias: give "HEAD"), a name
 starting with `-`, which git would read as an option (a ref named so is given in full,
-"refs/heads/-x"), and a control character. To use a revision a user typed, as git's syntax,
-resolve it to an id first (`resolve`). A `TreePath` names no commit, so it takes no operator
+"refs/heads/-x"), and a control character. To use a revision a user typed as git's syntax
+(e.g. a tool's argument, "HEAD~2"), resolve it to an id first with `resolve`, the one function
+that takes git's syntax in a str. A `TreePath` names no commit, so it takes no operator
 after it, and its path is from the top: not "", "/a", or relative ("./a", "../a").
 
 ### Commits
