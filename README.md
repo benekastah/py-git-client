@@ -1137,7 +1137,7 @@ except OperationInProgressError as error:
 # an object holding the client, whose methods call those functions, passing inherit_output,
 # stdout and timeout (and edit to a merge's and a revert's continue_), but no env:
 # StoppedRebase, StoppedCherryPick, StoppedRevert, StoppedMerge (no skip) and StoppedAm.
-if "rebase" in operations_in_progress(git):
+if "rebase" in in_progress(git):
     StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
 restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
@@ -1170,7 +1170,7 @@ branch named, and `start_point` without `create`, or `detach` with it, are usage
 
 A stopped operation's object (`StoppedRebase(git)`, ...) is a handle, not a check: making one
 reads nothing, and its methods raise as their functions do, a plain `GitError` if no such
-operation is in progress. `operations_in_progress` says which is.
+operation is in progress. `in_progress` says which is.
 
 A failure raises `GitError`, as `run` does, a hook's refusal too, and a conflict that stops a
 merge, cherry-pick, revert or rebase (git's exit status 1) raises `ConflictError`, the stopped
@@ -1346,7 +1346,7 @@ to be told; given a bad one and good ones, it checks out a commit to test, the `
 `first_step` (or names the first bad commit, if they're adjacent). `bisect_good`,
 `bisect_bad`, `bisect_skip` and `bisect_reset` are its steps, each one `git bisect` (`good`
 and `skip` take many commits in it), which the `Bisect`'s methods call. Making a `Bisect`
-reads nothing: `Bisect(git)` is the one in progress (`operations_in_progress` says whether
+reads nothing: `Bisect(git)` is the one in progress (`in_progress` says whether
 one is), with an empty `first_step`. Without one in progress, `bisect_reset` does nothing, as
 git does. Each step is read from what git prints for people, in English (as git 2.36 to 2.56
 print it); a commit starting with `-` raises ValueError, as `git bisect` would read it as an
