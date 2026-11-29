@@ -7,7 +7,7 @@ holding a `Git` writes (its methods take a `self` holding a `Git`, so a type che
 them on the other, and they raise TypeError there at runtime)."""
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Generic, TypeVar
 
 from git_client.client import CLIENT_TIMEOUT, Git, ReadOnlyGit, Timeout, writer
 from git_client.history import Signature
@@ -21,9 +21,14 @@ from git_client.porcelain import (
     skip,
 )
 
+# The client an object holds: covariant, so one holding a Git subclass (a tool's own, a
+# FakeGit) is one holding a Git, whose methods write. PEP 695's syntax infers variance, and
+# infers C_co invariant here, where the methods' `self` names it.
+C_co = TypeVar("C_co", bound=ReadOnlyGit, covariant=True)
+
 
 @dataclass(frozen=True)
-class _Stopped[C: ReadOnlyGit]:
+class _Stopped(Generic[C_co]):  # noqa: UP046 (see C_co)
     """An operation stopped in `git`'s worktree, which goes on with `continue_` or is put back
     with `abort`. Each method is one git, as the function of its name, passing it the method's
     arguments (`committer`, and `author` for a merge's or a revert's commits, being who makes
@@ -31,7 +36,7 @@ class _Stopped[C: ReadOnlyGit]:
     raises ConflictError if git stops again, and a plain GitError if there's no such operation
     in progress. Each method needs `git` to be a `Git` (TypeError otherwise)."""
 
-    git: C
+    git: C_co
     _operation: ClassVar[SequenceOperation]
 
     def abort(
@@ -52,7 +57,7 @@ class _Stopped[C: ReadOnlyGit]:
 
 
 @dataclass(frozen=True)
-class StoppedRebase[C: ReadOnlyGit](_Stopped[C]):
+class StoppedRebase(_Stopped[C_co]):
     """A rebase stopped in `git`'s worktree (`git rebase --continue`, `--abort`, `--skip`)."""
 
     _operation = "rebase"
@@ -95,7 +100,7 @@ class StoppedRebase[C: ReadOnlyGit](_Stopped[C]):
 
 
 @dataclass(frozen=True)
-class StoppedCherryPick[C: ReadOnlyGit](_Stopped[C]):
+class StoppedCherryPick(_Stopped[C_co]):
     """A cherry-pick stopped in `git`'s worktree (`git cherry-pick --continue`, ...)."""
 
     _operation = "cherry-pick"
@@ -138,7 +143,7 @@ class StoppedCherryPick[C: ReadOnlyGit](_Stopped[C]):
 
 
 @dataclass(frozen=True)
-class StoppedRevert[C: ReadOnlyGit](_Stopped[C]):
+class StoppedRevert(_Stopped[C_co]):
     """A revert stopped in `git`'s worktree (`git revert --continue`, ...)."""
 
     _operation = "revert"
@@ -188,7 +193,7 @@ class StoppedRevert[C: ReadOnlyGit](_Stopped[C]):
 
 
 @dataclass(frozen=True)
-class StoppedMerge[C: ReadOnlyGit](_Stopped[C]):
+class StoppedMerge(_Stopped[C_co]):
     """A merge stopped in `git`'s worktree (`git merge --continue`, `--abort`; it has no
     `--skip`)."""
 
@@ -219,7 +224,7 @@ class StoppedMerge[C: ReadOnlyGit](_Stopped[C]):
 
 
 @dataclass(frozen=True)
-class StoppedAm[C: ReadOnlyGit](_Stopped[C]):
+class StoppedAm(_Stopped[C_co]):
     """A `git am` stopped in `git`'s worktree (`git am --continue`, ...)."""
 
     _operation = "am"

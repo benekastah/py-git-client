@@ -5,6 +5,7 @@ import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Generic, TypeVar
 
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -53,8 +54,12 @@ class BisectStep:
     bad_merge_base: str | None = None
 
 
+# The client a Bisect holds: covariant, as stopped.py's is (see there).
+C_co = TypeVar("C_co", bound=ReadOnlyGit, covariant=True)
+
+
 @dataclass(frozen=True)
-class Bisect[C: ReadOnlyGit]:
+class Bisect(Generic[C_co]):  # noqa: UP046 (see C_co)
     """A bisect in `git`'s worktree, whose methods each call the function of their name
     (`good` calls `bisect_good`, ...). `first_step` is what git said as `bisect_start` started
     it: the commit to test, or the first bad commit if what it was told already says; it
@@ -64,7 +69,7 @@ class Bisect[C: ReadOnlyGit]:
     are: the methods write, so they take a `self` holding a `Git`, and raise TypeError for a
     `ReadOnlyGit`'s."""
 
-    git: C
+    git: C_co
     first_step: BisectStep = BisectStep()
 
     def good(self: Bisect[Git], *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:

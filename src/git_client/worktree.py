@@ -531,10 +531,11 @@ def bisect_in_progress[C: ReadOnlyGit](
     git: C, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> Bisect[C] | None:
     """The bisect under way in the client's worktree, as a `Bisect` holding `git` (its
-    `first_step` empty), to mark commits or reset (a `Git`'s: see `rebase_in_progress`); None if there's none, as `in_progress`
-    would say. In-process, where nothing else is in progress; one `git status` (see
-    `in_progress`) during another operation (libgit2 looks for a bisect last), or in a
-    repository libgit2 reads unlike git (see the client's `backend`)."""
+    `first_step` empty), to mark commits or reset (a `Git`'s: see `rebase_in_progress`); None
+    if there's none, as `in_progress` would say. In-process, where nothing else is in
+    progress; one `git status` (see `in_progress`) during another operation (libgit2 looks
+    for a bisect last), or in a repository libgit2 reads unlike git (see the client's
+    `backend`)."""
     return Bisect(git) if _one_in_progress(git, "bisect", timeout) else None
 
 

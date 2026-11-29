@@ -457,26 +457,35 @@ def test_each_operation_as_git_status_says_it_from_libgit2_where_it_can(
             assert read(strict) == (made(strict) if operation in operations else None)
 
 
-def test_a_readers_stopped_operation_says_what_it_is_but_cant_write(
-    stopped: Callable[[str], ReadOnlyGit], git_calls: list[GitCall]
+def test_a_readers_stopped_operation_says_what_it_is(
+    stopped: Callable[[str], ReadOnlyGit],
 ) -> None:
     reader = stopped("rebasing")
-    found = rebase_in_progress(reader)
-    assert found == StoppedRebase(reader)
-    bisecting = bisect_in_progress(stopped("bisecting"))
-    assert found is not None and bisecting is not None
+    assert rebase_in_progress(reader) == StoppedRebase(reader)
+    bisecting = stopped("bisecting")
+    assert bisect_in_progress(bisecting) == Bisect(bisecting)
 
-    # A type checker refuses each of these: the methods take a self holding a Git.
-    writes: list[Callable[[], object]] = [  # pyright: ignore[reportUnknownVariableType]
-        found.continue_,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        found.abort,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        found.skip,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        bisecting.good,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        bisecting.reset,  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-    ]
-    for write in writes:
-        with pytest.raises(TypeError, match="needs a Git, not a ReadOnlyGit"):
-            write()
+
+WRITES = [
+    *((StoppedRebase, name) for name in ("continue_", "abort", "skip")),
+    *((StoppedCherryPick, name) for name in ("continue_", "abort", "skip")),
+    *((StoppedRevert, name) for name in ("continue_", "abort", "skip")),
+    *((StoppedMerge, name) for name in ("continue_", "abort")),
+    *((StoppedAm, name) for name in ("continue_", "abort", "skip")),
+    *((Bisect, name) for name in ("good", "bad", "skip", "reset")),
+]
+
+
+@pytest.mark.parametrize(("held", "method"), WRITES)
+def test_an_object_holding_a_reader_cant_write(
+    tmp_path: Path, git_calls: list[GitCall], held: Callable[[ReadOnlyGit], object], method: str
+) -> None:
+    # A type checker refuses these too: each method takes a self holding a Git
+    # (e.g. StoppedRebase[Git]), which StoppedRebase[ReadOnlyGit] isn't.
+    write: Callable[[], object] = getattr(held(ReadOnlyGit(tmp_path)), method)
+
+    with pytest.raises(TypeError, match="needs a Git, not a ReadOnlyGit"):
+        write()
     assert git_calls == []
 
 

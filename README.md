@@ -1386,9 +1386,9 @@ progress: it sees every state git records, at the cost of a `git status`. `repos
 gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
 takes a `ReadOnlyGit` (or a `Git`). The objects the `*_in_progress` give hold the client
 given, and are generic over it (`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit`
-says what's stopped, but only one holding a `Git` goes on with it or aborts it. Its methods
-take a `self` holding a `Git`, so a type checker refuses them on the other, and they raise
-`TypeError` there at runtime:
+says what's stopped, but only one holding a `Git` (or a subclass: a tool's own, a `FakeGit`)
+goes on with it or aborts it. Its methods take a `self` holding a `Git`, so a type checker
+refuses them on the other, and they raise `TypeError` there at runtime:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")

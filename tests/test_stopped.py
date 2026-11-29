@@ -15,6 +15,7 @@ from conftest import rev
 from git_client import (
     CLIENT_TIMEOUT,
     Arg,
+    Bisect,
     ConflictError,
     CreateBranch,
     EnvValue,
@@ -40,6 +41,7 @@ from git_client import (
     merge,
     merge_in_progress,
     rebase,
+    rebase_in_progress,
     rev_list,
     revert,
     switch,
@@ -286,3 +288,29 @@ def test_each_method_that_commits_passes_who_on(
     [env] = [call.env for call in git.calls if call.args[0] == operation]
     assert env["GIT_COMMITTER_NAME"] == COMMITTER.name
     assert env.get("GIT_AUTHOR_NAME") == (AUTHOR.name if author else None)
+
+
+class _MyGit(Git):
+    """A tool's own Git subclass."""
+
+
+def test_an_object_holding_a_git_subclass_writes(repo: Git) -> None:
+    mine = _MyGit(repo.directory)
+    before = rev(repo, "b")
+    with pytest.raises(ConflictError):
+        rebase(mine, "main", "b")
+
+    stopped = rebase_in_progress(mine)  # a StoppedRebase[_MyGit], which writes: no ignore
+    assert stopped is not None
+    stopped.abort()
+
+    assert rev(repo, "b") == before
+
+
+def test_a_fake_gits_bisect_writes() -> None:
+    git = FakeGit()
+    git.respond(["bisect", "good"])
+
+    Bisect(git).good("a")  # a Bisect[FakeGit], which writes: no ignore
+
+    assert git.commands == [["bisect", "good", "a"]]
