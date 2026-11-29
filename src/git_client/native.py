@@ -482,6 +482,102 @@ def operation_state(directory: str, env: Mapping[str, str | bytes]) -> tuple[str
     return repository.state().name, os.path.isdir(os.path.join(repository.path, "sequencer"))
 
 
+def read_object_info(
+    directory: str, env: Mapping[str, str | bytes], name: str
+) -> NativeObject | None:
+    """The object `name` names (its header: no content), as `git cat-file --batch-command`'s
+    `info` finds it, or None if it names nothing. A full SHA-1 id is read_local_objects';
+    another name is libgit2's revparse's, in the syntax it reads as git does (see _REVISION),
+    for a name git would warn nothing of: a ref's name that's no hex (a short id may be read
+    as one), and expands to one ref at most (else git warns that it's ambiguous). Raises
+    Unanswerable for the rest, and where rev_parse_names does."""
+    if is_full_sha1_name(name):
+        return read_local_objects(directory, env, [name], contents=False)[0]
+    revision = _revision(name)
+    match = _REVISION.fullmatch(revision)
+    assert match is not None
+    base = match["base"]
+    if base is not None and re.fullmatch(r"[0-9a-fA-F]{4,}", base):
+        raise Unanswerable(f"git warns of {base!r} where a ref has that name")
+    repository = open_repository(directory, env)
+    _refuse_replace_refs(repository)
+    pygit2 = _pygit2()
+    if base is not None and len(_candidates(repository, base)) > 1:
+        raise Unanswerable(f"git warns that {base!r} is ambiguous")
+    try:
+        found = repository.revparse_single(revision)
+        kind, size = repository.odb.read_header(found.id)
+    except KeyError:
+        if "@{" in revision:
+            raise Unanswerable(f"libgit2 found nothing for {revision!r}") from None
+        return None
+    except (pygit2.GitError, ValueError, UnicodeError) as error:
+        raise Unanswerable(f"libgit2 can't read {revision!r}: {error}") from error
+    return NativeObject(str(found.id), kind.name.lower(), size, b"")
+
+
+def _candidates(repository: pygit2.Repository, name: str) -> list[str]:
+    """The refs `name` expands to (see _DWIM)."""
+    pygit2 = _pygit2()
+    found: list[str] = []
+    for rule in _DWIM:
+        try:
+            if repository.references.get(rule.format(name)) is not None:
+                found.append(rule.format(name))
+        except pygit2.GitError, ValueError:
+            pass  # no ref's name
+    return found
+
+
+def ls_tree(
+    directory: str, env: Mapping[str, str | bytes], tree: str, *, recursive: bool
+) -> list[tuple[str, str, str, bytes]]:
+    """Each entry (mode, type, id, path) of the tree `tree` names (or a commit's), as `git
+    ls-tree --full-tree` lists them: at its top, or with `recursive`, every file below it
+    (`-r`, no directories). Tree order is the order of the paths' bytes, as in an index, which
+    a tree read into an empty in-memory index lists recursively (libgit2's own walk, not
+    ours). Raises Unanswerable where rev_parse_names does, and where `tree` names nothing or
+    a blob (git says so)."""
+    revision = _revision(tree)
+    repository = open_repository(directory, env)
+    _refuse_replace_refs(repository)
+    pygit2 = _pygit2()
+    try:
+        found = repository.revparse_single(revision).peel(pygit2.Tree)
+    except (KeyError, pygit2.GitError, ValueError, UnicodeError) as error:
+        raise Unanswerable(f"libgit2 found no tree for {tree!r}: {error}") from error
+    if not recursive:
+        return [
+            (f"{entry.filemode:06o}", entry.type_str, str(entry.id), entry.raw_name or b"")
+            for entry in found
+        ]
+    index = pygit2.Index()
+    index.read_tree(found)
+    files: list[tuple[str, str, str, bytes]] = []
+    for position in range(len(index)):
+        entry: pygit2.IndexEntry = index[position]
+        kind = "commit" if entry.mode == pygit2.enums.FileMode.COMMIT else "blob"
+        # libgit2's bytes, as pygit2 decoded them.
+        files.append((f"{entry.mode:06o}", kind, str(entry.id), os.fsencode(entry.path)))
+    return files
+
+
+def config_list(directory: str, env: Mapping[str, str | bytes]) -> list[tuple[bytes, bytes | None]]:
+    """Every config entry (key, value; None for a key with no value) git reads for the
+    repository, in the order it reads them: libgit2 reads the same files, lowest level first
+    (config.c's all_iter_next: system, XDG, global, local), each in its order, and keys as git
+    prints them (section and name lower case). Raises Unanswerable where open_repository
+    does, and where an include (include.path, includeIf.*: libgit2 doesn't take every
+    condition git does, e.g. hasconfig:) or worktree config (extensions.worktreeConfig) is
+    set."""
+    repository = open_repository(directory, env)
+    entries = [(entry.raw_name, entry.raw_value) for entry in repository.config]
+    for key, _ in entries:
+        if key.startswith((b"include.", b"includeif.")) or key == b"extensions.worktreeconfig":
+            raise Unanswerable(f"the config sets {key.decode(errors='replace')}")
+    return entries
+
+
 # What makes git -C <directory> find another worktree's state than libgit2 would discover from
 # the directory (GIT_DIR, which names the repository, is read instead): repository_state
 # refuses them rather than answer for another.

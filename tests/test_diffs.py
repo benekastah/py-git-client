@@ -7,11 +7,13 @@ from conftest import rev
 
 import git_client.diffs
 from git_client import (
+    Backend,
     ConfigSet,
     FilePatch,
     Git,
     GitError,
     LineChange,
+    NeedsGitError,
     Patch,
     ReadOnlyGit,
     TreeChange,
@@ -163,7 +165,7 @@ def test_diff_tree_raw_answers_each_diff_in_order(diffs: Git, git_calls: list[Gi
     assert (a.old_id, a.new_id) == (rev(diffs, "p1:a"), rev(diffs, "p0:a"))
     assert same == []
     assert merge == []  # as git diffs a merge by default: not at all
-    assert commands(git_calls[:2]) == ["cat-file", "diff-tree"]
+    assert commands(git_calls[:1]) == ["diff-tree"]  # libgit2 resolves the names
 
 
 def test_diff_tree_raw_takes_only_the_paths_asked_for(
@@ -269,7 +271,7 @@ def test_diff_tree_numstat_counts_each_files_lines(diffs: Git, git_calls: list[G
     assert by_path["new\nline"] == LineChange("new\nline", 1, 0)
     assert by_path["link"] == LineChange("link", 1, 1)  # a type change: one entry
     assert [change.path for change in changes].count("gitl") == 1
-    assert commands(git_calls) == ["cat-file", "diff-tree"]
+    assert commands(git_calls) == ["diff-tree"]  # libgit2 resolves the names
 
 
 @pytest.mark.parametrize(
@@ -291,7 +293,7 @@ def test_diff_tree_patch_gives_each_files_patch_with_its_change_and_counts(
     diffs: Git, git_calls: list[GitCall]
 ) -> None:
     [found] = diff_tree(diffs.read_only(), [("p0", "p1")], output=Patch())
-    assert commands(git_calls) == ["cat-file", "diff-tree"]
+    assert commands(git_calls) == ["diff-tree"]  # libgit2 resolves the names
 
     [changes] = diff_tree(diffs, [("p0", "p1")])
     [counts] = diff_tree(diffs, [("p0", "p1")], output="numstat")
@@ -425,7 +427,24 @@ def test_tree_entries_lists_a_trees_entries(diffs: Git, git_calls: list[GitCall]
     assert (by_path["run"].mode, by_path["run"].type) == ("100755", "blob")
     assert (by_path["dir"].mode, by_path["dir"].type) == ("040000", "tree")
     assert (by_path["sub"].mode, by_path["sub"].type) == ("160000", "commit")
-    assert [call[0] for call in git_calls[:1]] == ["ls-tree"]
+    assert not git_calls  # libgit2's
+    assert entries == ls_tree(Git(diffs.directory, backend=Backend.GIT), "p1")
+
+
+def test_tree_entries_from_libgit2_are_gits(diffs: Git, git_calls: list[GitCall]) -> None:
+    by_git = Git(diffs.directory, backend=Backend.GIT)
+    strict = Git(diffs.directory, backend=Backend.LIBGIT2)
+    for tree in ("p1", "p1^{tree}", "p1:dir"):
+        expected = ls_tree(by_git, tree, recursive=True)
+        git_calls.clear()
+        assert ls_tree(strict, tree, recursive=True) == expected
+        assert not git_calls
+    with pytest.raises(NeedsGitError, match="pathspecs"):
+        ls_tree(strict, "p1", ["a"])
+    with pytest.raises(NeedsGitError, match="no tree"):
+        ls_tree(strict, "p1:a")  # a blob: git says so
+    with pytest.raises(NeedsGitError, match="doesn't read"):
+        ls_tree(strict, "p1@{push}")
 
 
 def test_tree_entries_recurses_if_asked(diffs: Git) -> None:

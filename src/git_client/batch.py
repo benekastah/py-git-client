@@ -108,8 +108,20 @@ def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     written. So a lookup uses that form: `config_list(git).get("init.defaultbranch")`, not
     `"init.defaultBranch"`, which finds nothing, with no error; `branch.Topic.pushremote`
     keeps `Topic`. For a key a user typed, a tool runs `git config --get <key>` (one process),
-    so git reads it and says what's wrong with it."""
+    so git reads it and says what's wrong with it.
+
+    In-process (see the client's `backend`): libgit2 reads the same files in the same order;
+    one process where the config includes others (include.path, includeIf: libgit2 doesn't
+    take every condition git does), sets extensions.worktreeConfig, or can't be read (git
+    says what's wrong), or in a repository libgit2 reads unlike git."""
     entries: dict[str, list[str | None]] = {}
+    found = libgit2_read(
+        git, ("config", "--list"), lambda: native.config_list(git.directory, git.env)
+    )
+    if found is not GIT_NEEDED:
+        for key, value in found:
+            entries.setdefault(decode(key), []).append(None if value is None else decode(value))
+        return entries
     for entry in decode(read_output(git, "config", "--list", "-z")).split("\0"):
         if entry:
             # A key, then its value after a newline; a key with no value has no newline.
@@ -170,9 +182,25 @@ def config_get(
 
     The keys are as `config_list` gives them: section and name in lower case, the subsection as
     written. "commit.gpgSign" finds nothing, with no error, and neither does a key that isn't
-    one (e.g. "nosection")."""
+    one (e.g. "nosection").
+
+    With no type, in-process where `config_list` is; with one (git's own reading of values),
+    the one process: Backend.LIBGIT2 raises NeedsGitError for it."""
     if not keys:
         return {}
+
+    def libgit2() -> dict[str, ConfigValue | None]:
+        if type is not None:
+            raise native.Unanswerable(f"git reads values as {type} its own way")
+        values: dict[str, ConfigValue | None] = dict.fromkeys(keys)
+        for key, value in native.config_list(git.directory, git.env):
+            if (name := decode(key)) in values:
+                values[name] = "" if value is None else decode(value)
+        return values
+
+    known = libgit2_read(git, ("config", "--get-regexp"), libgit2)
+    if known is not GIT_NEEDED:
+        return known
     # git lowercases the pattern up to its first "." and after its last, to find a key given
     # in any case: `.{0}`, matching nothing, takes those, so every key is matched as it is.
     escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)

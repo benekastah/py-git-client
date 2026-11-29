@@ -27,7 +27,8 @@ the shape of the code or a rule here changes.
   `Unanswerable` for each case it detects libgit2 would read unlike git (documented there);
   `read_local_objects`, objects named by full SHA-1 ids; `rev_parse_names`,
   `symbolic_full_names`, `git_dir`, `git_common_dir` and `show_toplevel` (`rev_parse`'s, the
-  syntax libgit2 reads as git does documented at `_REVISION`); and `read_repository_state`
+  syntax libgit2 reads as git does documented at `_REVISION`); `read_object_info` (CatFile's
+  names), `ls_tree` and `config_list`; `operation_state`; and `read_repository_state`
   (`repository_state`'s). There are no libgit2 writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
@@ -44,8 +45,8 @@ the shape of the code or a rule here changes.
 - `src/git_client/ancestry.py`: `merge_base`, one `git merge-base`, in its modes too
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
-  numstat or a `Patch`), after a CatFile resolves their names; and `ls_tree`, a `git
-  ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
+  numstat or a `Patch`), after a CatFile resolves their names; and `ls_tree`, libgit2's
+  (`native.ls_tree`) or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s
   splitting at headers) are `patch_id`'s too: a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
 - `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one

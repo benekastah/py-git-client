@@ -319,7 +319,7 @@ def test_git_calls_records_each_git_process_and_lets_it_run(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     repo.run("commit", "--quiet", "--allow-empty", "-m", "second")
-    with CatFile(repo) as cat_file:
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         cat_file.resolve("HEAD")
 
     assert repo.run("log", "-1", "--format=%s") == "second"
@@ -364,7 +364,7 @@ def test_git_calls_records_the_git_each_process_ran(
     monkeypatch.setenv("MY_TOOL_GIT", named)
 
     Git(repo.directory, env_var="MY_TOOL_GIT").run("log", "-1")
-    with CatFile(Git(repo.directory, program=real_git())) as cat_file:
+    with CatFile(Git(repo.directory, program=real_git(), backend=Backend.GIT)) as cat_file:
         cat_file.resolve("HEAD")
 
     assert [(call.program, call) for call in git_calls] == [

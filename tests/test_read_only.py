@@ -10,6 +10,7 @@ from oracle import git_output
 
 from git_client import (
     Arg,
+    Backend,
     CatFile,
     ConfigSet,
     Git,
@@ -81,7 +82,7 @@ class CountingGit(Git):
     them would."""
 
     def __init__(self, directory: str) -> None:
-        super().__init__(directory)
+        super().__init__(directory, backend=Backend.GIT)
         self.started: list[list[str]] = []
 
     def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
@@ -96,7 +97,7 @@ class CountingGit(Git):
 def test_a_git_subclass_sees_every_process_its_typed_reads_start(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    git = CountingGit(repo.directory)
+    git = CountingGit(repo.directory)  # Backend.GIT: every read a process
 
     rev_parse(git, "HEAD")
     git.var("GIT_AUTHOR_IDENT")

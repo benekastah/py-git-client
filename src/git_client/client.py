@@ -35,6 +35,7 @@ from git_client.native import (
     Unanswerable,
     is_full_sha1_name,
     read_local_objects,
+    read_object_info,
 )
 from git_client.performance import (
     PerformanceRecorder,
@@ -953,26 +954,22 @@ def libgit2_env(git: ReadOnlyGit) -> dict[str, EnvValue]:
 def local_object(
     git: ReadOnlyGit, name: str, args: Sequence[Arg], *, contents: bool = False
 ) -> NativeObject | None | Literal[_UseGit.NEEDED]:
-    """The object `name` names, from libgit2 (see libgit2_read), or None if there's no such
-    object; or GIT_NEEDED where git is to answer: for a name other than a full SHA-1 id (maybe
-    with `^{<type>}`), which only git answers yet, whatever the backend."""
+    """The object `name` names, from libgit2 (see libgit2_read), or None if it names nothing;
+    or GIT_NEEDED where git is to answer. With `contents` (its content too), only a full SHA-1
+    id, maybe with `^{<type>}`, is libgit2's (read_local_objects'), and any other name is
+    git's whatever the backend; without, any name (read_object_info's)."""
+    if not contents:
+        return libgit2_read(
+            git, args, lambda: read_object_info(git.directory, libgit2_env(git), name)
+        )
     if not is_full_sha1_name(name):
         return GIT_NEEDED
-    found = local_objects(git, [name], args, contents=contents)
-    return found if found is GIT_NEEDED else found[0]
-
-
-def local_objects(
-    git: ReadOnlyGit, names: Sequence[str], args: Sequence[Arg], *, contents: bool = False
-) -> list[NativeObject | None] | Literal[_UseGit.NEEDED]:
-    """The object each of `names` (full SHA-1 ids, maybe with `^{<type>}`) names, from libgit2
-    in one read (see libgit2_read), or None for one there's no such object for; or GIT_NEEDED
-    where git is to answer for them all."""
-    return libgit2_read(
+    found = libgit2_read(
         git,
         args,
-        lambda: read_local_objects(git.directory, libgit2_env(git), names, contents=contents),
+        lambda: read_local_objects(git.directory, libgit2_env(git), [name], contents=True),
     )
+    return found if found is GIT_NEEDED else found[0]
 
 
 class ReadOnlyGit:

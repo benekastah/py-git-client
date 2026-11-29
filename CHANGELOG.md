@@ -390,6 +390,12 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   would, in-process where libgit2 can tell as git would, else from one `git status`. A tool
   that asked `"rebase" in operations_in_progress(git)` for one operation can ask
   `rebase_in_progress(git)`, usually without a process.
+- `CatFile` answers any name in the syntax libgit2 reads as git does in-process (until its
+  process starts), not only full ids; `ls_tree` without paths, `config_list` and untyped
+  `config_get` are in-process too. With `Backend.LIBGIT2`, `CatFile` raises `NeedsGitError`
+  for other syntax, a name git would warn of (an ambiguous one), `ls_tree` for paths, and
+  `config_get` for a type. A tool whose `diff_tree`-style reads were counted by process (a
+  CatFile resolved their names) sees one process fewer.
 
 ### Added
 
