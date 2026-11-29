@@ -4,6 +4,18 @@ What's left to build in py-git-client. Only what's still to do lives here: when 
 is done, remove it in the same change. What's wrong with what's built is in
 [issues.md](issues.md).
 
+- **Declared costs, checked by tests (after the Plan).** Each typed function declares what it
+  costs, as a model rather than a number, since cost depends on the backend, the number of
+  items and whether a repository needs a fallback: e.g. `@cost(git=Processes(1))` for a git
+  command, `@cost(libgit2=Processes(0), fallback=Processes(1))` for an in-process read, and
+  whether it batches (one process however many items). The Plan's cost model reads these to
+  predict a plan's cost before running it. Two contract tests keep them true: every public
+  function that runs git declares a cost; and representative calls under `Backend.GIT`,
+  `SMART` and a forced fallback, with one item and many, measure processes (`git_calls`) and
+  in-process reads (`PerformanceRecorder`) and must match the declaration. Composites declare
+  their own total rather than derive it from the functions they call (their calls are often
+  conditional), and the test checks it. Start with processes and in-process reads; I/O only
+  if the Plan ever needs to tell two zero-process options apart.
 - **A template that stands in for an existing repository.** `RepoTemplates.copy` copies only
   what `build` made, so a test module that wants its own template on top of a `repo` already
   made (e.g. a per-module fixture) needs extra plumbing; git-recommit's tests hit this.
