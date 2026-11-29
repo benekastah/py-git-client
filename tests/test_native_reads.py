@@ -86,9 +86,7 @@ def test_repository_environment_override_uses_git(
 ) -> None:
     commit = resolve(repo, "HEAD")[0]
     assert commit is not None
-    reader = ReadOnlyGit(
-        tmp_path, native=True, env={"GIT_DIR": os.fspath(Path(repo.directory) / ".git")}
-    )
+    reader = ReadOnlyGit(tmp_path, native=True, git_dir=Path(repo.directory) / ".git")
     git_calls.clear()
     assert resolve(reader, commit)[0] == commit
     assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
@@ -148,11 +146,11 @@ def test_native_read_respects_alternate_global_config(
     assert commit is not None
     config_path = tmp_path / "broken.gitconfig"
     config_path.write_text("[section\n", encoding="utf-8")
-    env = {"GIT_CONFIG_GLOBAL": os.fspath(config_path)}
+    global_config = config_path
     if not config_in_client:
         monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.fspath(config_path))
-        env = {}
-    reader = ReadOnlyGit(repo.directory, env=env, native=True)
+        global_config = None
+    reader = ReadOnlyGit(repo.directory, global_config=global_config, native=True)
     with pytest.raises(GitError, match="bad config"):
         resolve(reader, commit)
 

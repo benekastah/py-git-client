@@ -724,11 +724,14 @@ def test_patch_ids_gives_the_same_ids_whatever_diff_suppress_blank_empty_says(
     assert all(expected)
 
 
-def test_patch_ids_takes_paths_from_the_top_as_they_are(repo_from: RepoFrom) -> None:
+def test_patch_ids_takes_paths_from_the_top_as_they_are(
+    repo_from: RepoFrom, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = topic_changing(repo_from, "top")
     (Path(repo.directory) / "sub").mkdir()
     # Which would have git take ":(top,literal)top" as a name, were it not overridden.
-    sub = Git(Path(repo.directory) / "sub", env={"GIT_LITERAL_PATHSPECS": "1"})
+    monkeypatch.setenv("GIT_LITERAL_PATHSPECS", "1")
+    sub = Git(Path(repo.directory) / "sub")
 
     from_top, as_pattern = patch_id(
         sub,
@@ -743,10 +746,13 @@ def test_patch_ids_takes_paths_from_the_top_as_they_are(repo_from: RepoFrom) -> 
     assert as_pattern == []
 
 
-def test_patch_ids_takes_paths_from_the_top_case_sensitively(repo_from: RepoFrom) -> None:
+def test_patch_ids_takes_paths_from_the_top_case_sensitively(
+    repo_from: RepoFrom, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = topic_changing(repo_from, "Ab")
     # Which would have "ab" name "Ab" too, were it not overridden.
-    git = Git(repo.directory, env={"GIT_ICASE_PATHSPECS": "1"})
+    monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
+    git = Git(repo.directory)
 
     [lower] = patch_id(git, [CommitPatches(Revisions("topic", "main", paths=["ab"]))])
 
@@ -764,7 +770,9 @@ def test_patch_ids_runs_no_textconv(repo_from: RepoFrom) -> None:
     assert patch_id(repo, TOPIC) == expected
 
 
-def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
+def test_patch_ids_checks_no_signature(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # A commit with a signature (not a real one: git runs gpg on it all the same).
     with CatFile(repo) as cat_file:
         unsigned = cat_file.read(rev(repo, "HEAD"), "commit")[1]
@@ -778,7 +786,8 @@ def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
         ConfigSet("gpg.program", "no-such-gpg"),
     )
     trace = tmp_path / "trace"
-    traced = Git(repo.directory, env={"GIT_TRACE": str(trace)})
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    traced = Git(repo.directory)
 
     [[(_, commit)]] = patch_id(traced, [CommitPatches(Revisions(signed))])
 
@@ -900,8 +909,9 @@ def test_git_paths_follows_a_change_of_directory_or_environment(repo: Git, tmp_p
 
     git.directory = str(linked)
     [own] = git_paths(git, "HEAD")
-    git.env["GIT_DIR"] = str(Path(repo.directory) / ".git")
-    [forced] = git_paths(git, "HEAD")
+    [forced] = git_paths(
+        Git(linked, git_dir=Path(repo.directory) / ".git", cache=git.cache), "HEAD"
+    )
 
     assert own != main
     assert forced == main
@@ -1002,8 +1012,7 @@ def test_hash_object_at_a_path_takes_a_path_from_the_top_outside_the_worktree(
     # A client outside the worktree, which GIT_WORK_TREE names.
     outside = tmp_path / "outside"
     outside.mkdir()
-    env = {"GIT_DIR": str(top / ".git"), "GIT_WORK_TREE": str(top)}
-    client = Git(outside, env=env)
+    client = Git(outside, git_dir=top / ".git", work_tree=top)
 
     found = hash_object(client, [b"one\r\n"], path="sub/notes.txt", paths_from_top=True)[0]
     assert found == blob_id(repo, b"one\n")
@@ -1389,7 +1398,8 @@ def test_git_paths_and_head_tells_lines_apart_as_git_asked_alone_does(
     # One name a case, each name in every layout and HEAD state, to keep the processes few.
     i = (HEAD_STATES.index(state) + LAYOUTS.index(layout)) % len(ADVERSARIAL_NAMES)
     name = ADVERSARIAL_NAMES[i]
-    env: dict[str, str] = {}
+    repository: Path | None = None
+    worktree: Path | None = None
     directory = {
         "top": root / name,
         "below": root / name / name,
@@ -1400,9 +1410,9 @@ def test_git_paths_and_head_tells_lines_apart_as_git_asked_alone_does(
     if layout == "outside":
         top = tmp_path / f"top{name}"
         top.mkdir()
-        env = {"GIT_DIR": str(root / name / ".git"), "GIT_WORK_TREE": str(top)}
-    expected = asked_alone(Git(directory, env=env))
-    git = Git(directory, env=env)
+        repository, worktree = root / name / ".git", top
+    expected = asked_alone(Git(directory, git_dir=repository, work_tree=worktree))
+    git = Git(directory, git_dir=repository, work_tree=worktree)
     # Each case's first question differs, so each function's fallback is run.
     if LAYOUTS.index(layout) % 2:
         git_dir(git)
@@ -1421,7 +1431,7 @@ def test_a_bare_repositorys_marker_after_no_cdup_isnt_taken_for_one_line_each(
     init(Git(tmp_path), "bare", bare=True)
     objects = tmp_path / "o\nz"
     objects.mkdir()
-    git = Git(tmp_path / "bare", env={"GIT_OBJECT_DIRECTORY": str(objects)})
+    git = Git(tmp_path / "bare", object_directory=objects)
 
     ask(git, "objects")
     assert git_paths(git, "objects") == [objects]
@@ -1486,11 +1496,11 @@ def test_toplevel_is_the_worktrees_top_wherever_git_knows_one(tmp_path: Path) ->
     init(git, "checkout")
     top = (tmp_path / "checkout").resolve()
     (top / "sub").mkdir()
-    outside = {"GIT_DIR": str(top / ".git"), "GIT_WORK_TREE": str(top)}
 
     assert resolved_toplevel(Git(top)) == top
     assert resolved_toplevel(Git(top / "sub").read_only()) == top
-    assert resolved_toplevel(Git(tmp_path / "bare", env=outside)) == top  # outside it
+    outside = Git(tmp_path / "bare", git_dir=top / ".git", work_tree=top)
+    assert resolved_toplevel(outside) == top  # outside it
     # None where git knows no worktree: a bare repository, or a git directory.
     assert toplevel(Git(tmp_path / "bare")) is None
     assert toplevel(Git(top / ".git")) is None
@@ -1499,7 +1509,7 @@ def test_toplevel_is_the_worktrees_top_wherever_git_knows_one(tmp_path: Path) ->
 def test_toplevel_raises_where_git_fails(tmp_path: Path) -> None:
     (tmp_path / "plain").mkdir()
     with pytest.raises(NotARepositoryError):
-        toplevel(Git(tmp_path / "plain", env={"GIT_CEILING_DIRECTORIES": str(tmp_path)}))
+        toplevel(Git(tmp_path / "plain", ceiling_directories=[tmp_path]))
     git = FakeGit()
     git.respond(["rev-parse"], stderr="fatal: bad config line 1\n", returncode=128)
     with pytest.raises(GitError, match="bad config"):

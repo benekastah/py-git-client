@@ -35,6 +35,7 @@ from git_client.client import (
     GitCache,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     decode,
     encode,
     error_from,
@@ -443,7 +444,9 @@ class UnexpectedCommand(AssertionError):
 @dataclass(frozen=True)
 class Call:
     """A command FakeGit was asked to run: git's arguments, what was sent on its stdin, and
-    the environment it added to ours."""
+    the environment it added to ours: the client's settings' (e.g. GIT_DIR for `git_dir`,
+    GIT_CONFIG_COUNT and the like for `config`) and the command's own (e.g. a hook_run's
+    `env`)."""
 
     args: list[str]
     input: bytes | None
@@ -487,7 +490,13 @@ class FakeGit(Git):
         *,
         program: str | None = None,
         env_var: str | None = None,
-        env: Mapping[str, EnvValue] | None = None,
+        git_dir: str | os.PathLike[str] | None = None,
+        work_tree: str | os.PathLike[str] | None = None,
+        object_directory: str | os.PathLike[str] | None = None,
+        ceiling_directories: Sequence[str | os.PathLike[str]] = (),
+        config: Mapping[str, str] | None = None,
+        global_config: str | os.PathLike[str] | None = None,
+        literal_history: bool = False,
         timeout: float | None = None,
         stopping: Callable[[], bool] | None = None,
         object_id_length: int | None = None,
@@ -499,7 +508,13 @@ class FakeGit(Git):
             directory,
             program=program or "git",
             env_var=env_var,
-            env=env,
+            git_dir=git_dir,
+            work_tree=work_tree,
+            object_directory=object_directory,
+            ceiling_directories=ceiling_directories,
+            config=config,
+            global_config=global_config,
+            literal_history=literal_history,
             timeout=timeout,
             stopping=stopping,
             object_id_length=object_id_length,
@@ -543,7 +558,8 @@ class FakeGit(Git):
     ) -> subprocess.CompletedProcess[bytes]:
         refuse_if_stopping(self, args)  # as a git process would
         command = [os.fsdecode(arg) for arg in args]
-        self.calls.append(Call(command, input, {**self.env, **(env or {})}))
+        added = {**added_environment(self), **(env or {})}
+        self.calls.append(Call(command, input, added))
         for prefix, completed in self._responses:
             if command[: len(prefix)] == prefix:
                 return completed
@@ -576,7 +592,6 @@ class _FakeReadOnlyGit(ReadOnlyGit):
         super().__init__(
             fake.directory,
             program=fake.program,
-            env=fake.env,
             timeout=fake.timeout,
             stopping=fake.stopping,
             object_id_length=fake._object_id_length,
@@ -584,6 +599,7 @@ class _FakeReadOnlyGit(ReadOnlyGit):
             cache=fake.cache,
             performance=fake.performance,
         )
+        self._share_settings(fake)
         self._fake = fake
 
     def _process(

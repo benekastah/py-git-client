@@ -659,13 +659,7 @@ def remotes_elsewhere(repo: Git, tmp_path: Path) -> Git:
     config = tmp_path / "global"
     config.write_text('[remote "g"]\n    url = https://host/g\n', encoding="utf-8")
     git = configured(repo, REWRITES + '[remote "n o"]\n    fetch = +refs/*:refs/*\n')
-    env = {
-        "GIT_CONFIG_GLOBAL": str(config),
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "remote.cmd.url",
-        "GIT_CONFIG_VALUE_0": "https://host/cmd",
-    }
-    return Git(git.directory, env=env)
+    return Git(git.directory, global_config=config, config={"remote.cmd.url": "https://host/cmd"})
 
 
 def test_remotes_of_none_named_are_every_remote_get_url_takes(

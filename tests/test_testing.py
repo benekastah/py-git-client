@@ -46,8 +46,11 @@ def test_git_sees_the_tests_config_not_the_users(repo: Git, git_config: Path) ->
     assert git_config.is_file()
 
 
-def test_git_starts_no_background_maintenance(repo: Git, tmp_path: Path) -> None:
-    traced = Git(repo.directory, env={"GIT_TRACE": str(tmp_path / "trace")})
+def test_git_starts_no_background_maintenance(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_TRACE", str(tmp_path / "trace"))
+    traced = Git(repo.directory)
 
     commit(traced, "second", quiet=True, allow_empty=True)
 
@@ -755,14 +758,13 @@ def test_fake_git_records_what_was_sent_on_stdin() -> None:
 
 
 def test_fake_git_records_what_each_command_added_to_the_environment() -> None:
-    git = FakeGit()
-    git.env["GIT_AUTHOR_NAME"] = "Client"
+    git = FakeGit(git_dir="elsewhere")
     git.respond(["commit"])
 
     commit(git, "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
 
     assert git.calls[-1].env == {
-        "GIT_AUTHOR_NAME": "Client",
+        "GIT_DIR": "elsewhere" if sys.platform == "win32" else b"elsewhere",
         "GIT_AUTHOR_DATE": "2000-01-01T00:00:00",
     }
 

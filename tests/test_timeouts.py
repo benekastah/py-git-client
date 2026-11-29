@@ -354,12 +354,13 @@ def test_a_timeout_returns_soon_though_something_git_started_holds_its_output(
 def test_a_timeout_stops_git_when_taskkill_cant_run(
     repo: Git, hook: Hook, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    git = Git(repo.directory, env={"SYSTEMROOT": os.environ["SYSTEMROOT"]})
+    # git gets the real SYSTEMROOT, and the library, looking for taskkill, a wrong one.
+    systemroot = {"SYSTEMROOT": os.environ["SYSTEMROOT"]}
     monkeypatch.setenv("SYSTEMROOT", str(Path(repo.directory) / "no-such-windows"))
     started = time.monotonic()
 
     with pytest.raises(GitTimeoutError):
-        git.run(*COMMIT, timeout=1)
+        repo.run(*COMMIT, env=systemroot, timeout=1)
 
     # Not the hook's 10 seconds, which git, if it weren't killed, would wait out.
     assert time.monotonic() - started < 3.5

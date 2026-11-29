@@ -113,6 +113,42 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `write-tree` a `TemporaryIndex`'s, inside its block, but its `git apply --cached --3way`
     in that index has no typed function yet (see `docs/roadmap.md`), so it keeps
     `GIT_INDEX_FILE` there, set to `index.path`.
+- `Git`, `ReadOnlyGit` and `FakeGit` take no `env`, and have no `env` attribute: an
+  environment variable git reads is the library's business, so each one a tool set for every
+  command is a setting named for what it does: `git_dir` (GIT_DIR), `work_tree`
+  (GIT_WORK_TREE), `object_directory` (GIT_OBJECT_DIRECTORY), `ceiling_directories` (a list
+  of paths: GIT_CEILING_DIRECTORIES), `config` (`{key: value}`, for GIT_CONFIG_COUNT,
+  GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>: the client appends them after any the
+  environment gives, so a tool no longer counts them), `global_config` (GIT_CONFIG_GLOBAL)
+  and `literal_history=True` (GIT_NO_REPLACE_OBJECTS=1 with an empty GIT_GRAFT_FILE and
+  GIT_SHALLOW_FILE). They're fixed when the client is made (a tool that changed
+  `git.env[...]` makes another client, sharing its `GitCache`), and `read_only()` keeps them.
+  Any other variable a tool set for git (e.g. GIT_TRACE, TERM) it sets in `os.environ`, which
+  git gets as it is. The raw runners (`run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
+  `process`, `popen`) still take a command's `env`, and `Git.environment` is still public and
+  overridable, until they become private with the raw runners. What each tool changes:
+  - move-forward passes no `env` (its `env_var=MOVE_FORWARD_GIT` stays): nothing.
+  - git-stack makes no client with `env`, and passes it only to raw runners, which keep it
+    for now. Before they go private: its `LITERAL_HISTORY_ENV` (core.py, `stale_trunk_fork`
+    and `check_ancestry`: GIT_NO_REPLACE_OBJECTS, GIT_GRAFT_FILE, GIT_SHALLOW_FILE) becomes a
+    client made with `literal_history=True`, given to `merge_base` and `rev_list`; the
+    `url.<url>.insteadOf` probe it counts into GIT_CONFIG_COUNT (git.py,
+    `_default_at_resolved_url`) becomes a client made with `config={f"url.{url}.insteadOf":
+    probe}`, given to `ls_remote`; its GIT_INDEX_FILE for the upstream-rebase check (git.py:
+    `read-tree`, `apply --cached`, `write-tree`) moves to a `TemporaryIndex` (above); and its
+    `StackGit.environment` override, which gives every git (and so the hooks a nested
+    git-stack runs) GIT_STACK_LOCK_HELD from `ProcessEnv`, goes once `environment` is private:
+    git-stack keeps the lock holder in the lock file's contents instead, which a nested
+    git-stack reads (agreed; `ProcessEnv.environ()` for `gh` is git-stack's own and stays).
+  - git-recommit makes no client with `env`, and passes it only to raw runners: its
+    GIT_INDEX_FILE (revisions.py's `add` and `write-tree`; session.py's `read-tree`,
+    `update-index` and `write-tree`) moves to a `TemporaryIndex` (above); its GIT_AUTHOR_NAME,
+    GIT_AUTHOR_EMAIL and GIT_AUTHOR_DATE for `commit-tree` (session.py's `_author_env`, and
+    its replay of later commits) become `commit_tree(git, tree, parents, message,
+    author=Signature(name, email, date, raw_date=...))`, whose `raw_date` takes a date as
+    `--date=raw` printed it; and its GIT_SEQUENCE_EDITOR for `rebase -i` (edit_commit.py)
+    becomes `rebase(git, f"{sha}^", stop_at=[sha], inherit_output=True)` (or `root=True`),
+    whose own sequence editor marks those commits "edit".
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

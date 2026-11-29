@@ -152,7 +152,7 @@ def test_replace_delete_of_none_starts_no_process(repo: Git, git_calls: list[Git
 
 
 def test_submodule_add(repo: Git, tmp_path: Path) -> None:
-    super_repo = Git(repo.directory, env=ALLOW_FILE_PROTOCOL)
+    super_repo = Git(repo.directory, config=ALLOW_FILE_PROTOCOL)
 
     submodule_add(super_repo, "./", "mod")
 

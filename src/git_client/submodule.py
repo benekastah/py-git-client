@@ -12,6 +12,6 @@ def submodule_add(
     e.g. "./", or an absolute one) as a submodule at `path`, cloning it there and staging it
     and `.gitmodules`, with one `git submodule add --quiet`. A local (file://) URL needs
     protocol.file.allow, which git doesn't allow submodules by default: give it in the
-    client's config (e.g. its env's GIT_CONFIG_COUNT). Raises GitError if git fails."""
+    client's `config` (`{"protocol.file.allow": "always"}`). Raises GitError if git fails."""
     args = ("submodule", "add", "--quiet", "--", url, os.fspath(path))
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))

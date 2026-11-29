@@ -96,7 +96,7 @@ def test_clone_with_a_filter_is_a_partial_clone(repo: Git, tmp_path: Path) -> No
 
     clone(repo, Path(repo.directory).as_uri(), tmp_path / "partial", filter="blob:none")
 
-    partial = Git(tmp_path / "partial", env={"GIT_NO_LAZY_FETCH": "1"})
+    partial = Git(tmp_path / "partial").read_only()  # which fetches no missing object
     assert resolve(partial, "HEAD") == resolve(repo, "HEAD")
 
 
