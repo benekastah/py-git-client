@@ -1,0 +1,117 @@
+from dataclasses import dataclass, field
+
+
+class PlanException(Exception):
+    pass
+
+
+class ExecutionException(PlanException):
+    pass
+
+
+class MergeException(PlanException):
+    pass
+
+
+class Node[T]:
+    def merge(self, other: Node) -> Node:
+        if isinstance(other, type(self)):
+            return self.merge_same(other)
+        raise MergeException()
+
+    def merge_same(self, other: Self) -> Node:
+        raise NotImplementedError()
+
+    def execute(self, client: Git):
+        raise NotImplementedError()
+
+
+@dataclass
+class Value[T](Node):
+    value: T
+
+
+@dataclass
+class ConfigValue(Node):
+    key: Node[str]
+    result: Node[str] | None = None
+
+    def merge(self, other: Node) -> Node:
+        if isinstance(other, ConfigValue):
+            return BatchConfigRead(values=[self, other])
+        elif isinstance(other, BatchConfigRead):
+            return other.merge(self)
+        raise MergeException()
+
+    def execute(self, client: Git):
+        pass
+
+
+@dataclass
+class BatchConfigRead(Node):
+    values: list[ConfigValue]
+    executed: bool = False
+
+    def merge(self, other: Node) -> Node:
+        if isinstance(other, ConfigValue):
+            return BatchConfigRead(values=self.values + [other])
+        elif isinstance(other, BatchConfigRead):
+            return BatchConfigRead(values=self.values + other.values)
+        raise MergeException()
+
+    def execute(self, client: Git) -> None:
+        if not self.executed:
+            keys = set(v.key for v in self.values if v.result is None)
+            result = client.read_configs(keys)
+            for value in self.values:
+                if value.result is None:
+                    value.result = result[value.key]
+            self.executed = True
+
+
+@dataclass
+class Push(Node):
+    branch: Node[str]
+
+    def merge(self, other: Node) -> Node:
+        if isinstance(other, Push):
+            return BatchPush([self.branch, other.branch])
+        elif isinstance(other, BatchPush):
+            return other.merge(self)
+
+    def execute(self, client: Git):
+        client.push({self.branch})
+
+
+@dataclass
+class BatchPush(Node):
+    branches: list[Node[str]]
+
+    def merge(self, other: Node) -> Node:
+        if isinstance(other, Push):
+            return BatchPush(self.branches + [other.branch])
+        elif isinstance(other, BatchPush):
+            return BatchPush(self.branches + other.branches)
+
+    def execute(self, client: Git):
+        client.push(set(self.branches))
+
+
+@dataclass
+class Plan:
+    client: Git
+    ops: list[Node] = field(default_factory=list)
+
+    def add(self, op: Node):
+        self.ops.append(op)
+
+    def optimize(self):
+        raise NotImplementedError()
+
+    def execute(self):
+        self.optimize()
+        for op in self.ops:
+            # parallelize these if multiple? after optimizing, these steps 
+            # should be free of dependencies on one another
+            op.execute(self.client)
+
