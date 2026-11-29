@@ -194,10 +194,18 @@ def check_name(name: str) -> None:
         )
 
 
-def revision_arg(rev: Rev | AllParents | SymmetricDifference) -> str:
+# The objects that are ranges, not one revision, which `revision_arg` refuses.
+_RANGES: tuple[type, ...] = (AllParents, SymmetricDifference, MergeBase)
+
+
+def revision_arg(rev: Rev) -> str:
     """`rev` as git's syntax, which git reads as that revision alone, whatever the context:
     never an option (it can't start with "-"), and with no line break. Raises ValueError for a
-    str that isn't only a name (see `Rev`)."""
+    str that isn't only a name (see `Rev`), and TypeError for a range (`AllParents`,
+    `SymmetricDifference`, `MergeBase`), which only a walk or a diff takes, each writing its
+    own: given here, git would read it as a range where one revision was meant."""
+    if isinstance(rev, _RANGES):  # not one of `rev`'s types, but a caller can give one anyway
+        raise TypeError(f"a range where one revision was meant: {rev!r}")
     match rev:
         case str():
             check_name(rev)
@@ -217,12 +225,20 @@ def revision_arg(rev: Rev | AllParents | SymmetricDifference) -> str:
             return f"{ref or ''}@{{{n}}}"
         case PreviousBranch(n):
             return f"@{{-{n}}}"
+        case _:
+            assert_never(rev)
+
+
+def walk_arg(rev: Rev | AllParents | SymmetricDifference) -> str:
+    """`rev`, one item of a walk (`Revisions`' include or exclude), as git's syntax: as
+    `revision_arg` writes it, or a walk's own range (`<rev>^@`, `<a>...<b>`)."""
+    match rev:
         case AllParents(base):
             return f"{revision_arg(base)}^@"
         case SymmetricDifference(a, b):
             return f"{revision_arg(a)}...{revision_arg(b)}"
         case _:
-            assert_never(rev)
+            return revision_arg(rev)
 
 
 def _check_branch(branch: str | None) -> None:

@@ -22,7 +22,7 @@ from git_client.revisions import (
     AllParents,
     Rev,
     SymmetricDifference,
-    revision_arg,
+    walk_arg,
 )
 
 # Each commit's fields, each ended by a NUL, which none of them can hold (git stops a message at
@@ -143,7 +143,7 @@ class Revisions:
         include = _many(include)
         exclude = _many(exclude)
         for given in (*include, *exclude):
-            revision_arg(given)  # raises for a str that isn't a name
+            walk_arg(given)  # raises for a str that isn't a name
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
             raise ValueError("cherry_pick takes one include and one exclude")
         ranges = AllParents | SymmetricDifference
@@ -304,8 +304,8 @@ def walk_arguments(
     """The options, ending with `--` and the paths, the stdin and the environment with which
     a command that walks revisions as `git rev-list` does (rev-list, log) walks `revisions`."""
     options: tuple[str, ...] = ("--stdin",)
-    include = [revision_arg(given) for given in revisions.include]
-    exclude = [revision_arg(given) for given in revisions.exclude]
+    include = [walk_arg(given) for given in revisions.include]
+    exclude = [walk_arg(given) for given in revisions.exclude]
     if revisions.cherry_pick:
         lines = [f"{exclude[0]}...{include[0]}"]
         options += ("--cherry-pick", "--right-only")

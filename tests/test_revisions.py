@@ -7,6 +7,7 @@ from conftest import rev
 from git_client import (
     Ancestor,
     Git,
+    MergeBase,
     Parent,
     Peel,
     PreviousBranch,
@@ -27,7 +28,7 @@ from git_client import (
     tag,
 )
 from git_client.branches import CreateBranch, SetUpstream
-from git_client.revisions import AllParents, revision_arg
+from git_client.revisions import AllParents, revision_arg, walk_arg
 from git_client.testing import GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -64,7 +65,7 @@ def revs(repo_from: RepoFrom) -> Git:
 
 
 # Each object, and the syntax git reads as it.
-SYNTAX: list[tuple[Rev | AllParents | SymmetricDifference, str]] = [
+SYNTAX: list[tuple[Rev, str]] = [
     ("main", "main"),
     (Parent("main"), "main^1"),
     (Parent("main", 2), "main^2"),
@@ -82,16 +83,35 @@ SYNTAX: list[tuple[Rev | AllParents | SymmetricDifference, str]] = [
     (Reflog("main", 1), "main@{1}"),
     (Reflog(None, 0), "@{0}"),
     (Ancestor(PreviousBranch(), 1), "@{-1}~1"),
-    (AllParents("main"), "main^@"),
-    (SymmetricDifference("main", Ancestor("side", 0)), "main...side~0"),
 ]
 
 
 @pytest.mark.parametrize(("rev", "syntax"), SYNTAX)
-def test_each_object_is_written_as_git_syntax(
-    rev: Rev | AllParents | SymmetricDifference, syntax: str
-) -> None:
+def test_each_object_is_written_as_git_syntax(rev: Rev, syntax: str) -> None:
     assert revision_arg(rev) == syntax
+    assert walk_arg(rev) == syntax
+
+
+@pytest.mark.parametrize(
+    ("rev", "syntax"),
+    [
+        (AllParents("main"), "main^@"),
+        (SymmetricDifference("main", Ancestor("side", 0)), "main...side~0"),
+    ],
+)
+def test_a_walk_writes_its_own_ranges(rev: AllParents | SymmetricDifference, syntax: str) -> None:
+    assert walk_arg(rev) == syntax
+
+
+# Only a walk or a diff takes a range: anywhere else git would read one where a single
+# revision was meant (reset to a...b, blame up to x^@), so every other function refuses it.
+@pytest.mark.parametrize(
+    "rng",
+    [AllParents("main"), SymmetricDifference("main", "side"), MergeBase("main", "side")],
+)
+def test_one_revision_is_not_a_range(rng: object) -> None:
+    with pytest.raises(TypeError, match="a range where one revision was meant"):
+        revision_arg(rng)  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize(

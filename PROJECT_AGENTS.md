@@ -42,7 +42,7 @@ the shape of the code or a rule here changes.
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
   `Ancestor`, `Peel`, `TreePath`, `Upstream`, `Push`, `Reflog`, `PreviousBranch`; and
   `AllParents`, `SymmetricDifference` and `MergeBase` for walks and diffs), and
-  `revision_arg`, which writes one as git's syntax.
+  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too).
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
@@ -199,7 +199,8 @@ the shape of the code or a rule here changes.
 - **Revisions are objects, not syntax.** A function that takes a revision takes a `Rev`
   (`revisions.py`): a str is only a name, and each of git's operators an object, written as
   git's syntax by `revision_arg`, which every revision given to git goes through (it checks a
-  str's too). A str holding what git's syntax gives a meaning to and its ref-name rules forbid
+  str's too, and refuses a range object: only a walk, through `walk_arg`, or a diff writes
+  one). A str holding what git's syntax gives a meaning to and its ref-name rules forbid
   (`~ ^ : .. @{`), or "", "@", a leading "-" or a control character, raises ValueError: that
   isn't porting git's ref-name rules (git still judges whether a name is valid), only
   refusing what it would read as more than a name. `resolve` is the one function that reads a
