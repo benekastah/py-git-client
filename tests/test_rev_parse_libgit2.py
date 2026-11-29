@@ -4,6 +4,7 @@ and its detection of the rest, which Backend.SMART asks git and Backend.LIBGIT2 
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from conftest import rev
@@ -19,6 +20,7 @@ from git_client import (
     RefUpdate,
     SetUpstream,
     TreeEntry,
+    batch,
     branch,
     commit,
     hash_object,
@@ -337,3 +339,17 @@ def test_a_repository_with_replace_refs_is_gits(history: Git, git_calls: list[Gi
     git_calls.clear()
     assert rev_parse(history, "HEAD", "HEAD^") == [head, None]
     assert len(git_calls) == 1
+
+
+def test_the_git_backend_asks_nothing_of_libgit2(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(git: object) -> NoReturn:
+        raise AssertionError("libgit2_env called")
+
+    head = rev(repo, "HEAD")
+    monkeypatch.setattr(batch, "libgit2_env", refused)
+    git = Git(repo.directory, backend=Backend.GIT)
+    assert rev_parse(git, "HEAD") == [head]
+    assert rev_parse(git, git_dir=True) == real(Path(repo.directory) / ".git")
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/main"]

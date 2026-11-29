@@ -13,6 +13,7 @@ from git_client.client import (
     CLIENT_TIMEOUT,
     DIR_QUESTIONS,
     GIT_NEEDED,
+    EnvValue,
     Git,
     LinesUnfit,
     ReadOnlyGit,
@@ -571,27 +572,31 @@ def rev_parse(
         raise ValueError(f"rev_parse takes no names with {modes[0]}")
     if git_path is not None:
         return _git_paths(git, git_path, timeout)
-    where = (git.directory, libgit2_env(git))
+
+    def where() -> tuple[str, dict[str, EnvValue]]:
+        # Asked only as libgit2 reads: libgit2_env calls a Git's environment().
+        return git.directory, libgit2_env(git)
+
     # What a cache holds wins, as the cache promises (see GitCache).
     if (git_dir or git_common_dir) and recall_where(git, location(git), *DIR_QUESTIONS):
         return _git_dirs(git)[0 if git_dir else 1]
     if show_toplevel and recall_where(git, location(git), "--show-toplevel"):
         return _toplevel(git)
     if git_dir:
-        found = libgit2_read(git, _DIRS, lambda: native.git_dir(*where))
+        found = libgit2_read(git, _DIRS, lambda: native.git_dir(*where()))
         return _git_dirs(git)[0] if found is GIT_NEEDED else found
     if git_common_dir:
-        found = libgit2_read(git, _DIRS, lambda: native.git_common_dir(*where))
+        found = libgit2_read(git, _DIRS, lambda: native.git_common_dir(*where()))
         return _git_dirs(git)[1] if found is GIT_NEEDED else found
     if show_toplevel:
-        top = libgit2_read(git, _TOPLEVEL, lambda: native.show_toplevel(*where))
+        top = libgit2_read(git, _TOPLEVEL, lambda: native.show_toplevel(*where()))
         return _toplevel(git) if top is GIT_NEEDED else top
     if symbolic_full_name:
-        refs = libgit2_read(git, _SYMBOLIC, lambda: native.symbolic_full_names(*where, names))
+        refs = libgit2_read(git, _SYMBOLIC, lambda: native.symbolic_full_names(*where(), names))
         if refs is GIT_NEEDED:
             return [_symbolic_full_name(git, name, timeout) for name in names]
         return refs
-    ids = libgit2_read(git, _CHECK, lambda: native.rev_parse_names(*where, names))
+    ids = libgit2_read(git, _CHECK, lambda: native.rev_parse_names(*where(), names))
     return _resolve(git, names, timeout) if ids is GIT_NEEDED else ids
 
 
