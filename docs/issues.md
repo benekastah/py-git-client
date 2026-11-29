@@ -17,8 +17,17 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   repository git refuses (e.g. with a broken `HEAD`) as NONE, where `git status` raises
   NotARepositoryError; a repository libgit2 can't open (reftable, SHA-256) raises a plain
   `GitError`, where git reads it. It reads the repository `GIT_DIR` names, but refuses
-  GIT_COMMON_DIR and GIT_WORK_TREE (ValueError). The README says to use `in_progress` where that matters. Fix, if a tool needs it:
-  ask libgit2 for the sequencer state too, once pygit2 offers it.
+  GIT_COMMON_DIR and GIT_WORK_TREE (ValueError). The README says to use `in_progress` where that
+  matters. Fix, if a tool needs it: ask libgit2 for the sequencer state too, once pygit2 offers it.
+- **Each in-process CatFile request lists every ref.** The check for replace refs (which can
+  be named in any hex case, and met beyond the requested object) lists all refs, as pygit2
+  has no glob: about 8ms a request with 20,000 packed refs, against 0.1ms from `git cat-file`.
+  `rev_parse` and the other reads do it once per call. Fix: a CatFile could check once until
+  its process starts or it's closed, as its process reads replace refs once.
+- **`*_in_progress` reads the git directory itself.** `native.operation_state` checks whether
+  a `sequencer` directory exists, against the rule that the library never reads files in a
+  git directory. Fix: ask libgit2 for the sequencer state, once pygit2 offers it, or leave
+  those cases to git.
 - **`RepoTemplates.build` reuses a template of the same name silently.** Two test modules
   that each build a template `name` with a different `make` share whichever ran first in that
   worker, so a test fails only under some orders (it happened with two "submodule"s). Fix:

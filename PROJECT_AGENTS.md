@@ -28,7 +28,8 @@ the shape of the code or a rule here changes.
   `read_local_objects`, objects named by full SHA-1 ids; `rev_parse_names`,
   `symbolic_full_names`, `git_dir`, `git_common_dir` and `show_toplevel` (`rev_parse`'s, the
   syntax libgit2 reads as git does documented at `_REVISION`); `read_object_info` (CatFile's
-  names), `ls_tree` and `config_list`; `operation_state`; and `read_repository_state`
+  names), `ls_tree` and `config_list`; `merge_base`, `is_ancestor` and `independent`
+  (`merge_base`'s); `operation_state`; and `read_repository_state`
   (`repository_state`'s). There are no libgit2 writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
@@ -42,7 +43,8 @@ the shape of the code or a rule here changes.
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
-- `src/git_client/ancestry.py`: `merge_base`, one `git merge-base`, in its modes too
+- `src/git_client/ancestry.py`: `merge_base`, libgit2's where it answers as git does (see
+  `native.merge_base`) or one `git merge-base`, in its modes too
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
   numstat or a `Patch`), after a CatFile resolves their names; and `ls_tree`, libgit2's

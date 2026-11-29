@@ -1455,8 +1455,10 @@ except NeedsGitError as error:
 So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD,
 `^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one
 where there are no linked worktrees, and the worktree's top; but not `git_path`), `CatFile`
-(names in that syntax that git warns nothing of), `ls_tree` without paths, `config_list`,
-and `config_get` without a type (a config that includes others, or sets
+(names in that syntax that git warns nothing of), `merge_base` (`is_ancestor`,
+`independent`, and two commits where one is the other's ancestor or they share no history;
+not `fork_point`, `octopus` or more commits), `ls_tree` without paths, `config_list`, and
+`config_get` without a type (a config that includes others, or sets
 `extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
 `reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file
 `.git/foo` exists, which git would read first: a difference accepted as insignificant. With

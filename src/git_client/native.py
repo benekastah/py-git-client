@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from git_client.errors import GitError
 from git_client.performance import note_backend_read
@@ -572,6 +572,78 @@ def ls_tree(
         # libgit2's bytes, as pygit2 decoded them.
         files.append((f"{mode:06o}", kind, str(entry.id), os.fsencode(entry.path)))
     return files
+
+
+def _commits(repository: pygit2.Repository, names: Sequence[str]) -> list[pygit2.Oid]:
+    """The commit each of `names` names (peeling a tag), in the syntax libgit2 reads as git
+    does (see _REVISION). Raises Unanswerable for other syntax, and for a name that names
+    nothing or no commit (git says which)."""
+    pygit2 = _pygit2()
+    found: list[pygit2.Oid] = []
+    for name in names:
+        revision = _revision(name)
+        _refuse_unlike_upstream(repository, revision)
+        try:
+            found.append(repository.revparse_single(revision).peel(pygit2.Commit).id)
+        except (KeyError, pygit2.GitError, ValueError, UnicodeError) as error:
+            raise Unanswerable(f"libgit2 finds no commit for {name!r}: {error}") from error
+    return found
+
+
+def _ancestry(
+    directory: str, env: Mapping[str, str | bytes], names: Sequence[str]
+) -> tuple[pygit2.Repository, list[pygit2.Oid]]:
+    """The repository, opened for an ancestry read, and the commits `names` name. Raises
+    Unanswerable where open_repository does, and for replace refs, which git applies to the
+    commits it walks and libgit2 doesn't. (libgit2 reads grafts, info/grafts, as git does, and
+    a shallow clone is git's: see open_repository.)"""
+    repository = open_repository(directory, env)
+    _refuse_replace_refs(repository)
+    return repository, _commits(repository, names)
+
+
+@_answers
+def merge_base(
+    directory: str, env: Mapping[str, str | bytes], first: str, second: str
+) -> list[str]:
+    """`git merge-base <first> <second>`'s answer, from libgit2's git_merge_base: [] where they
+    have no common ancestor, and [the base] where it's one of them (one is the other's
+    ancestor: then it's their only merge base). Raises Unanswerable where the base is neither,
+    as there may be several (after criss-cross merges), of which git and libgit2 may pick
+    different ones and pygit2 can't list them all, and where _ancestry does."""
+    repository, (one, two) = _ancestry(directory, env, [first, second])
+    # None for no merge base, which pygit2's types leave out.
+    base = cast("pygit2.Oid | None", repository.merge_base(one, two))
+    if base is None:
+        return []
+    if base not in (one, two):
+        raise Unanswerable("libgit2 can't tell whether there are several merge bases")
+    return [str(base)]
+
+
+@_answers
+def is_ancestor(
+    directory: str, env: Mapping[str, str | bytes], ancestor: str, descendant: str
+) -> bool:
+    """`git merge-base --is-ancestor <ancestor> <descendant>`'s answer: whether they're the same
+    commit or libgit2's git_graph_descendant_of says so. Raises Unanswerable where _ancestry
+    does."""
+    repository, (older, newer) = _ancestry(directory, env, [ancestor, descendant])
+    return older == newer or repository.descendant_of(newer, older)
+
+
+@_answers
+def independent(directory: str, env: Mapping[str, str | bytes], names: Sequence[str]) -> list[str]:
+    """`git merge-base --independent`'s answer: each commit of `names` that none of the others
+    descends from (libgit2's git_graph_descendant_of), each once, in the order given, as git
+    gives them. Raises Unanswerable where _ancestry does."""
+    repository, found = _ancestry(directory, env, names)
+    commits = list(dict.fromkeys(found))
+    return [
+        str(commit)
+        for commit in commits
+        if not any(other != commit and repository.descendant_of(other, commit) for other in commits)
+    ]
 
 
 def system_config_files() -> list[str]:
