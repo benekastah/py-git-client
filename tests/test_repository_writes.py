@@ -2,6 +2,7 @@
 clone, tag, remote_add, remote_set_head, symbolic_ref, mv, update_index,
 read_tree, write_tree), against real git."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -317,6 +318,18 @@ def test_update_index_raises_for_a_path_git_ignores(repo: Git) -> None:
     with pytest.raises(GitError, match=r"Ignoring path \.git/x"):
         update_index(repo, [IndexEntry("100644", blob, ".git/x"), IndexEntry("100644", blob, "b")])
     assert ls_files(repo) == ["a", "b"]
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="only Git for Windows refuses a newline in an index's path (see"
+    " test_ls_files_lists_a_name_with_a_newline)",
+)
+def test_update_index_raises_for_a_newline_on_windows(repo: Git) -> None:
+    [blob] = hash_object(repo, [b"new\n"], write=True)
+    with pytest.raises(GitError, match="Ignoring path new"):
+        update_index(repo, [IndexEntry("100644", blob, "new\nline")])
+    assert ls_files(repo) == ["a"]
 
 
 def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:

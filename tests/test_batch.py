@@ -1276,6 +1276,8 @@ _PUSH_TO_O = {"remote.o.url": ".", "branch.main.pushremote": "o"}
         (Upstream("nosuch"), {}, "no such branch: 'nosuch'"),
         (Upstream(None), {}, "HEAD does not point to a branch"),
         (Upstream("main"), _NO_UPSTREAM, "not stored as a remote-tracking branch"),
+        # No remote at all: git takes origin's name for its URL, so this is git's upstream's.
+        (Push("main"), {}, "no upstream configured for branch 'main'"),
         (Push("main"), {**_PUSH_TO_O, "push.default": "nothing"}, "push has no destination"),
         (Push("main"), {**_PUSH_TO_O, "push.default": "current"}, "has no local tracking branch"),
         (Push("main"), {**_PUSH_TO_O, "remote.o.push": "refs/heads/x"}, "do not include 'main'"),
