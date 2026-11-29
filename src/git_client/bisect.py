@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from, stdout_of
+from git_client.revisions import Rev, revision_arg
 
 # What git prints on stdout, in English (see Git.process) and with the default terms (good
 # and bad: a bisect started with others raises GitError where these don't match), for each step (2.36 to 2.56; from
@@ -54,34 +55,27 @@ class Bisect:
     git: Git
     first_step: BisectStep = BisectStep()
 
-    def good(self, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    def good(self, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
         """`bisect_good(git, *commits)`: these commits (HEAD if none) don't have the bug."""
         return bisect_good(self.git, *commits, timeout=timeout)
 
-    def bad(self, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    def bad(self, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
         """`bisect_bad(git, commit)`: this commit (HEAD if None) has the bug."""
         return bisect_bad(self.git, commit, timeout=timeout)
 
-    def skip(self, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    def skip(self, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
         """`bisect_skip(git, *commits)`: these commits (HEAD if none) can't be tested."""
         return bisect_skip(self.git, *commits, timeout=timeout)
 
-    def reset(self, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+    def reset(self, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
         """`bisect_reset(git, commit)`: end the bisect (if there is one)."""
         bisect_reset(self.git, commit, timeout=timeout)
 
 
-def _refuse_options(commits: Sequence[str | None]) -> None:
-    """Refuse a name git would read as an option: `git bisect` takes no `--end-of-options`."""
-    for name in commits:
-        if name is not None and name.startswith("-"):
-            raise ValueError(f"commit {name!r} would be read as an option")
-
-
 def bisect_start(
     git: Git,
-    bad: str | None = None,
-    good: Sequence[str] = (),
+    bad: Rev | None = None,
+    good: Sequence[Rev] = (),
     *,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> Bisect:
@@ -89,25 +83,25 @@ def bisect_start(
     the bug) and any `good` ones (without), git checks out the commit halfway, its
     `first_step`'s `next` (or gives the first bad commit, if they're adjacent); given no good
     commit, it waits to be told. Raises ValueError for good commits without a bad one, and for
-    a commit starting with `-`; GitError if git fails (e.g. a bisect already in progress, or a
-    revision that names nothing)."""
+    a str that isn't only a name (see `Rev`), e.g. one starting with `-`; GitError if git
+    fails (e.g. a bisect already in progress, or a revision that names nothing)."""
     if good and bad is None:
         raise ValueError("bisect_start takes good commits only after a bad one")
-    _refuse_options([bad, *good])
-    args = ("bisect", "start", *([] if bad is None else [bad]), *good)
+    # revision_arg refuses a str starting with "-": `git bisect` takes no `--end-of-options`.
+    args = ("bisect", "start", *map(revision_arg, [] if bad is None else [bad, *good]))
     return Bisect(git, _step(args, git.process(*args, capture_output=True, timeout=timeout)))
 
 
-def bisect_good(git: Git, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+def bisect_good(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
     """Mark `commits` (HEAD if none) good, with one `git bisect good` for them all, and return
     what git said: the next commit to test, which it checked out, or the first bad commit
-    (see `BisectStep`). Raises ValueError for a commit starting with `-`; GitError if git fails
-    (e.g. no bisect in progress, or a commit already marked bad)."""
+    (see `BisectStep`). Raises ValueError for a str that isn't only a name (see `Rev`);
+    GitError if git fails (e.g. no bisect in progress, or a commit already marked bad)."""
     return _mark(git, "good", commits, timeout)
 
 
 def bisect_bad(
-    git: Git, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
+    git: Git, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> BisectStep:
     """Mark `commit` (HEAD if None) bad, with one `git bisect bad`, and return what git said,
     as `bisect_good` does; or, for a merge base git checked out to test, that the bug was
@@ -115,25 +109,23 @@ def bisect_bad(
     return _mark(git, "bad", () if commit is None else (commit,), timeout)
 
 
-def bisect_skip(git: Git, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+def bisect_skip(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
     """Mark `commits` (HEAD if none) as ones that can't be tested, with one `git bisect skip`
     for them all, and return what git said, as `bisect_good` does: with only skipped commits
     left, the candidates for the first bad one."""
     return _mark(git, "skip", commits, timeout)
 
 
-def bisect_reset(git: Git, commit: str | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+def bisect_reset(git: Git, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """End the bisect, with one `git bisect reset`, checking out where it started, or `commit`.
     Without a bisect in progress, it does nothing (git says so and exits with status 0).
-    Raises ValueError for a commit starting with `-`; GitError if git fails."""
-    _refuse_options([commit])
-    args = ("bisect", "reset", *([] if commit is None else [commit]))
+    Raises ValueError for a str that isn't only a name (see `Rev`); GitError if git fails."""
+    args = ("bisect", "reset", *([] if commit is None else [revision_arg(commit)]))
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
 
 
-def _mark(git: Git, term: str, commits: Sequence[str], timeout: Timeout) -> BisectStep:
-    _refuse_options(commits)
-    args = ("bisect", term, *commits)
+def _mark(git: Git, term: str, commits: Sequence[Rev], timeout: Timeout) -> BisectStep:
+    args = ("bisect", term, *map(revision_arg, commits))
     return _step(args, git.process(*args, capture_output=True, timeout=timeout))
 
 

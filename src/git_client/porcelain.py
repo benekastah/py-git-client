@@ -23,6 +23,7 @@ from git_client.client import (
 from git_client.errors import ConflictError, GitError
 from git_client.history import Signature
 from git_client.objects import identity_variables
+from git_client.revisions import Rev, revision_arg
 
 type Stdout = int | IO[bytes] | IO[str] | None
 """Where git's stdout goes with `inherit_output` (None: the tool's), e.g. sys.stderr."""
@@ -145,23 +146,17 @@ def _refuse_edit(edit: bool, inherit_output: bool) -> None:
         raise ValueError("edit opens the editor, which needs the terminal: give inherit_output")
 
 
-def _refuse_option(name: str, what: str) -> None:
-    """Refuse a name git 2.36 reads as an option, even after `--end-of-options` (in reset,
-    cherry-pick and revert)."""
-    if name.startswith("-"):
-        raise ValueError(f"{what} {name!r} would be read as an option")
-
-
-def _refuse_options(command: str, commits: tuple[str, ...]) -> None:
+def _commits(command: str, commits: tuple[Rev, ...]) -> list[str]:
+    """`commits` as git's syntax, which revision_arg never starts with "-" (git 2.36 reads
+    that as an option, even after `--end-of-options`, in reset, cherry-pick and revert)."""
     if not commits:
         raise ValueError(f"{command} was given no commits")
-    for name in commits:
-        _refuse_option(name, "commit")
+    return [revision_arg(commit) for commit in commits]
 
 
 def switch(
     git: Git,
-    target: str | None = None,
+    target: Rev | None = None,
     *,
     create: str | CreateBranch | None = None,
     orphan: str | None = None,
@@ -182,9 +177,9 @@ def switch(
     file. `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`,
     `stdout` and what's raised. The post-checkout hook runs.
 
-    A `target` reaches git as it is, which decides what it means: one that names no branch
-    but a remote's (e.g. `origin/feat` for "feat") has git create that branch tracking it
-    (`checkout.guess`, true by default)."""
+    A `target` (a `Rev`) reaches git as it is, which decides what it means: one that names no
+    branch but a remote's (e.g. `origin/feat` for "feat") has git create that branch tracking
+    it (`checkout.guess`, true by default); `PreviousBranch()` is the branch switched from."""
     if sum(mode is not None for mode in (target, create, orphan)) != 1:
         raise ValueError("switch takes exactly one of a target, create and orphan")
     if detach and target is None:
@@ -197,20 +192,20 @@ def switch(
             *track_options(new.track),
             f"{option}={new.name}",
             "--end-of-options",
-            *(() if new.start_point is None else (new.start_point,)),
+            *(() if new.start_point is None else (revision_arg(new.start_point),)),
         )
     elif orphan is not None:
         names = (f"--orphan={orphan}", "--end-of-options")
     else:
         assert target is not None
-        names = ("--end-of-options", target)
+        names = ("--end-of-options", revision_arg(target))
     args = ("switch", *(switch for switch, on in switches.items() if on), *names)
     return _write(git, args, inherit_output=inherit_output, stdout=stdout, timeout=timeout)
 
 
 def reset(
     git: Git,
-    commit: str | None = None,
+    commit: Rev | None = None,
     *,
     mode: Literal["soft", "mixed", "hard", "keep", "merge"] = "mixed",
     quiet: bool = False,
@@ -223,15 +218,12 @@ def reset(
     `hard` both, throwing away changes; `keep` resets both but refuses (raising GitError,
     changing nothing) to lose a change, and `merge` keeps changes that aren't staged.
     `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`, `stdout` and
-    what's raised. Raises ValueError for a commit starting with `-`, which git 2.36 reads as an
-    option, even after `--end-of-options`."""
-    if commit is not None:
-        _refuse_option(commit, "commit")
+    what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`)."""
     args = (
         "reset",
         f"--{mode}",
         *(("--quiet",) if quiet else ()),
-        *(() if commit is None else (commit, "--")),
+        *(() if commit is None else (*_commits("reset", (commit,)), "--")),
     )
     return _write(git, args, inherit_output=inherit_output, stdout=stdout, timeout=timeout)
 
@@ -283,7 +275,7 @@ def _refuse_with_action(action: SequenceAction | None, **given: object) -> None:
 
 def merge(
     git: Git,
-    commit: str | None = None,
+    commit: Rev | None = None,
     *,
     action: SequenceAction | None = None,
     ff: Literal["only", "no"] | None = None,
@@ -362,7 +354,7 @@ def merge(
         *(switch for switch, on in switches.items() if on),
         *given,
         "--end-of-options",
-        commit,
+        revision_arg(commit),
     )
     return _write(
         git,
@@ -377,7 +369,7 @@ def merge(
 
 def cherry_pick(
     git: Git,
-    *commits: str,
+    *commits: Rev,
     action: SequenceAction | None = None,
     ff: bool = False,
     record_origin: bool = False,
@@ -395,8 +387,8 @@ def cherry_pick(
     output), the cherry-pick left to `skip` or `abort`. A conflict stops it, the rest left
     for `skip`, `abort`, or the user (`git cherry-pick --continue`): see `merge` for that, and
     for `inherit_output`, `stdout` and what's raised. Raises ValueError without a commit, and for
-    one starting with `-` (see `reset`). `committer` is each new commit's (see `merge`); each
-    keeps its author.
+    a str that isn't only a name (see `Rev`): each commit is one, not a range. `committer`
+    is each new commit's (see `merge`); each keeps its author.
 
     With `action`, go on with ("continue"), abort or skip a stopped cherry-pick instead (see
     `sequence`), taking no commits."""
@@ -407,9 +399,9 @@ def cherry_pick(
     if action is not None:
         return _act(git, "cherry-pick", action, edit=False, inherit_output=inherit_output,
                     stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
-    _refuse_options("cherry_pick", commits)
+    named = _commits("cherry_pick", commits)
     switches = {"--ff": ff, "-x": record_origin, "--allow-empty": allow_empty}
-    args = ("cherry-pick", *(switch for switch, on in switches.items() if on), *commits)
+    args = ("cherry-pick", *(switch for switch, on in switches.items() if on), *named)
     return _write(
         git,
         args,
@@ -423,7 +415,7 @@ def cherry_pick(
 
 def revert(
     git: Git,
-    *commits: str,
+    *commits: Rev,
     action: SequenceAction | None = None,
     edit: bool = False,
     inherit_output: bool = False,
@@ -436,8 +428,8 @@ def revert(
     message ("Revert ..."), which `edit` opens the editor on (`--edit`, which needs
     `inherit_output`, as `merge`'s does; without, never: `--no-edit`). A conflict stops it, as
     for `cherry_pick`; see `merge` for that, and for `inherit_output`, `stdout` and what's
-    raised. Raises ValueError without a commit, and for one starting with `-` (see `reset`).
-    `author` and `committer` are each reverting commit's (see `merge`).
+    raised. Raises ValueError without a commit, and for a str that isn't only a name (see
+    `Rev`). `author` and `committer` are each reverting commit's (see `merge`).
 
     With `action`, go on with ("continue"), abort or skip a stopped revert instead (see
     `sequence`), taking no commits; `edit` then opens the editor on the commit "continue"
@@ -447,9 +439,9 @@ def revert(
     if action is not None:
         return _act(git, "revert", action, edit=edit, inherit_output=inherit_output,
                     stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
-    _refuse_options("revert", commits)
+    named = _commits("revert", commits)
     _refuse_edit(edit, inherit_output)
-    args = ("revert", "--edit" if edit else "--no-edit", *commits)
+    args = ("revert", "--edit" if edit else "--no-edit", *named)
     return _write(
         git,
         args,
@@ -463,12 +455,12 @@ def revert(
 
 def rebase(
     git: Git,
-    upstream: str | None = None,
-    branch: str | None = None,
+    upstream: Rev | None = None,
+    branch: Rev | None = None,
     *,
     action: SequenceAction | None = None,
     root: bool = False,
-    onto: str | None = None,
+    onto: Rev | None = None,
     update_refs: bool | None = None,
     stop_at: Sequence[str] = (),
     apply: bool = False,
@@ -532,10 +524,10 @@ def rebase(
         *(("-c", "core.abbrev=no") if stop_at else ()),
         "rebase",
         *(switch for switch, on in switches.items() if on),
-        *(() if onto is None else (f"--onto={onto}",)),
+        *(() if onto is None else (f"--onto={revision_arg(onto)}",)),
         "--end-of-options",
-        *(() if upstream is None else (upstream,)),
-        *(() if branch is None else (branch,)),
+        *(() if upstream is None else (revision_arg(upstream),)),
+        *(() if branch is None else (revision_arg(branch),)),
     )
     if stop_at:
         editor = [Path(sys.executable).as_posix(), "-I", _SEQUENCE_EDITOR, *stop_at]
@@ -783,7 +775,7 @@ def restore(
     git: Git,
     paths: Sequence[str],
     *,
-    source: str | None = None,
+    source: Rev | None = None,
     staged: bool = False,
     worktree: bool | None = None,
     side: Literal["ours", "theirs"] | None = None,
@@ -813,7 +805,7 @@ def restore(
     args = (
         "restore",
         *(switch for switch, on in switches.items() if on),
-        *(() if source is None else (f"--source={source}",)),
+        *(() if source is None else (f"--source={revision_arg(source)}",)),
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
     )

@@ -23,6 +23,7 @@ from git_client import (
     GitError,
     IndexEntry,
     NotARepositoryError,
+    Peel,
     ReadOnlyGit,
     Ref,
     RefUpdate,
@@ -215,7 +216,7 @@ def _branches_that_track(git: Git) -> None:
     )
     update_ref(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
     tag(git, "v1", annotate="v1")
-    tag(git, "tree", "main^{tree}")
+    tag(git, "tree", Peel("main", "tree"))
 
 
 @pytest.fixture
@@ -362,7 +363,7 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     switch(repo, "main", quiet=True)
     # A commit of main's own first, so the cherry-pick has another parent, and so another id.
     commit(repo, "on main", quiet=True, allow_empty=True)
-    cherry_pick(repo, "topic~1")
+    cherry_pick(repo, Ancestor("topic", 1))
     topic, topic_1, main = (rev(repo, name) for name in ("topic", "topic~1", "main"))
     git_calls.clear()
 
@@ -417,7 +418,7 @@ def reverting(repo: Git) -> None:
         path.write_bytes(b"".join(lines))
         add(repo, ["f"])
         commit(repo, message, quiet=True)
-    revert(repo, "HEAD~1")
+    revert(repo, Ancestor("HEAD", 1))
 
 
 def test_patch_ids_gives_a_reversed_patch_the_id_of_its_revert(repo_from: RepoFrom) -> None:

@@ -529,7 +529,7 @@ def test_sees_refs_as_they_are_when_asked(repo: Git) -> None:
 
 def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
     head = rev(repo, "HEAD")
-    replacement = commit_tree(repo, f"{head}^{{tree}}", [], "replacement\n")
+    replacement = commit_tree(repo, Peel(head, "tree"), [], "replacement\n")
     # Backend.GIT: libgit2 would answer the first read, and git the next, which sees them.
     with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         before = cat_file.read(head)

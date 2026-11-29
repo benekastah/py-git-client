@@ -11,6 +11,7 @@ from conftest import rev
 from oracle import git_output
 
 from git_client import (
+    Ancestor,
     Backend,
     CreateBranch,
     Git,
@@ -185,7 +186,7 @@ def test_core_disambiguate_is_answered_as_git_does(repo: Git) -> None:
 
 def test_a_branch_and_tag_of_one_name_are_answered_as_git_does(repo: Git) -> None:
     commit(repo, "second", quiet=True, allow_empty=True)
-    branch(repo, create=CreateBranch("dup", "HEAD~1"))
+    branch(repo, create=CreateBranch("dup", Ancestor("HEAD", 1)))
     tag(repo, "dup")
     found = same_as_gits(repo, "dup", "heads/dup", "tags/dup", "refs/heads/dup")
     assert found == [rev(repo, "HEAD"), rev(repo, "HEAD~1"), rev(repo, "HEAD"), rev(repo, "HEAD~1")]
@@ -332,7 +333,7 @@ def test_git_path_is_always_gits(repo: Git, git_calls: list[GitCall]) -> None:
 
 
 def test_a_repository_with_replace_refs_is_gits(history: Git, git_calls: list[GitCall]) -> None:
-    replace(history, "HEAD", "HEAD~1")  # HEAD^ is now the first commit's parent: none
+    replace(history, "HEAD", Ancestor("HEAD", 1))  # HEAD^ is now the first commit's parent: none
     with pytest.raises(NeedsGitError, match="replace refs"):
         rev_parse(Git(history.directory, backend=Backend.LIBGIT2), "HEAD^")
     head = rev(history, "HEAD")

@@ -444,6 +444,39 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   starting with `-` (e.g. `merge_base(git, "-x", ...)`) is given in full (`refs/heads/-x`).
   A `Diff` can be a `MergeBase(a, b)`, git diff's `a...b`: one `git rev-parse` more for all
   of them.
+- The writes take a `Rev` too: `switch`'s target, `CreateBranch`'s start point, `reset`,
+  `merge`, `cherry_pick`, `revert`, `rebase` (its upstream, branch and `onto`),
+  `bisect_start`, `bisect_good`, `bisect_bad`, `bisect_skip` and `bisect_reset` (and
+  `Bisect`'s methods; `skip` no longer takes git's `a..b`), `restore`'s source, `tag`'s
+  target, `worktree_add`'s commit, `read_tree` (and `TemporaryIndex.read_tree`),
+  `commit_tree`'s tree and parents, `replace` and `replace_delete`, `RefUpdate`'s and
+  `RefTransaction`'s values, `PushUpdate`'s source, and `for_each_ref`'s `contains`,
+  `no_contains`, `merged`, `no_merged`, `points_at` and `ahead_behind`. A name starting with
+  `-` raises ValueError in each, where `switch`, `merge`, `rebase`, `tag` and `read_tree`
+  gave it to git as a name: give the ref in full (`refs/heads/-x`).
+- What git-stack, git-recommit and move-forward pass as git's syntax, and its objects, once
+  they call the typed function (most go through `Git.run` now, which takes any argument):
+  - `f"{a}..{b}"` (git-stack's `core.py`, `git.py`, `stack.py`, `integrations.py`,
+    `adapters/git.py`; git-recommit's `session.py`, `oldcommits.py`, `revisions.py`) →
+    `Revisions(b, exclude=a)`; `--cherry-pick --right-only f"{a}...{b}"` (git-stack's
+    `core.py:953`, `adapters/github.py:940`) → `Revisions(b, exclude=a, cherry_pick=True)`;
+    `rev-list --left-right --count f"{a}...{b}"` (move-forward's `plugins/git/client.py:436`)
+    → `for_each_ref(git, a, ahead_behind=b)` where `a` is a ref.
+  - `f"{branch}@{{upstream}}"` (git-stack's `git.rev`, `core.py`, `stack.py`, `git.py`,
+    `adapters`; move-forward's `plugins/git/actions.py:215,250`) → `Upstream(branch)`;
+    `"@{upstream}"` (move-forward's `plugins/github/setup.py:33`) → `Upstream()`. Where a tool
+    reads the upstream's name (`rev-parse --abbrev-ref`, `--symbolic-full-name`), that's a
+    rev-parse question, not a revision to pass.
+  - `f"{x}^{{commit}}"` / `f"{x}^{{tree}}"` / `f"{x}^{{{kind}}}"` (git-stack's `git.py:668,829`,
+    `stack.py:1051`, `push_repair.py:35`; git-recommit's `git.py:113,120,133`, through
+    `CatFile.resolve` and `verify`; move-forward's `plugins/git/actions.py:167`, through
+    `CatFile.resolve`) → `Peel(x, "commit")`, `Peel(x, "tree")`, `Peel(x, kind)`.
+  - `f"{m}^"` (git-stack's `adapters/git.py:196`; git-recommit's `edit_commit.py:21`, as
+    `rebase`'s onto and `commit_sha`) → `Parent(m)`.
+  - A range or revision a user types (git-recommit's `revisions.py` and its `HEAD~6`
+    argument) stays git's syntax only as far as `resolve`, which reads it as git does; its
+    ids then go to the typed functions. git-stack's own `is_branch_name` (`git.py:124`) need
+    not change.
 
 ### Added
 

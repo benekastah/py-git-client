@@ -25,6 +25,7 @@ from git_client import (
     Message,
     Operation,
     OperationInProgressError,
+    Parent,
     Revisions,
     SequenceOperation,
     Signature,
@@ -173,8 +174,8 @@ def test_switch_create_inherits_the_start_points_upstream(repo: Git) -> None:
     assert config_get(repo, "branch.new.merge")["branch.new.merge"] == "refs/heads/b"
 
 
-def test_switch_reads_a_name_like_an_option_as_a_name(repo: Git) -> None:
-    with pytest.raises(UnknownRevisionError):
+def test_switch_refuses_a_name_like_an_option(repo: Git) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
         switch(repo, "--orphan=x")
     assert head(repo) == "refs/heads/main"
 
@@ -228,7 +229,7 @@ def test_reset_modes_move_the_index_and_worktree(
 ) -> None:
     parent = rev(repo, "main~1")
 
-    reset(repo, "main~1", mode=mode)  # pyright: ignore[reportArgumentType]
+    reset(repo, Ancestor("main", 1), mode=mode)  # pyright: ignore[reportArgumentType]
 
     assert rev(repo, "HEAD") == parent
     assert decode(read_blob(repo, rev(repo, ":a"))) == index
@@ -270,7 +271,7 @@ def test_reset_merge_keeps_an_unstaged_change(repo: Git) -> None:
 
 
 def test_reset_reads_a_commit_that_is_also_a_path_as_a_commit(repo: Git) -> None:
-    branch(repo, create=CreateBranch("a", "main~1"))
+    branch(repo, create=CreateBranch("a", Ancestor("main", 1)))
 
     reset(repo, "a", mode="hard")
 
@@ -311,7 +312,7 @@ def test_merge_never_opens_an_editor_unless_asked(
     assert not edited.exists()
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "Merge branch 'c'"
 
-    reset(repo, "HEAD^", mode="hard", quiet=True)
+    reset(repo, Parent("HEAD"), mode="hard", quiet=True)
     merge(repo, "c", edit=True, inherit_output=True, stdout=subprocess.DEVNULL)
     assert edited.exists()
 
@@ -348,8 +349,8 @@ def test_merge_of_nothing_named_raises_unknown_revision(repo: Git) -> None:
         merge(repo, "nothing")
 
 
-def test_merge_reads_a_name_like_an_option_as_a_name(repo: Git) -> None:
-    with pytest.raises(UnknownRevisionError):
+def test_merge_refuses_a_name_like_an_option(repo: Git) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
         merge(repo, "--abort")
 
 
@@ -394,7 +395,7 @@ def test_cherry_pick_without_ff_makes_a_new_commit(repo: Git) -> None:
 def test_cherry_pick_allow_empty_keeps_an_empty_commit(repo: Git) -> None:
     commit(repo, "empty", quiet=True, allow_empty=True)
     empty = rev(repo, "HEAD")
-    reset(repo, "HEAD^", mode="hard", quiet=True)
+    reset(repo, Parent("HEAD"), mode="hard", quiet=True)
 
     with pytest.raises(EmptyCherryPickError):
         cherry_pick(repo, empty)
@@ -676,7 +677,7 @@ def test_revert_conflict_raises_conflict_error(repo: Git) -> None:
     commit(repo, "later", quiet=True, all=True)
 
     with pytest.raises(ConflictError):
-        revert(repo, "HEAD~1")
+        revert(repo, Ancestor("HEAD", 1))
     abort(repo, "revert")
     assert text(repo, "a") == "later\n"
 
@@ -971,11 +972,13 @@ def test_rebase_refused_by_its_hook_is_an_error(repo: Git) -> None:
         rebase(repo, "main", "c")
 
 
-def test_rebase_reads_names_like_options_as_names(repo: Git) -> None:
-    with pytest.raises(UnknownRevisionError):
+def test_rebase_refuses_names_like_options(repo: Git) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
         rebase(repo, "--root")
-    with pytest.raises(GitError):
+    with pytest.raises(ValueError, match="isn't a name"):
         rebase(repo, "main", "--root")
+    with pytest.raises(ValueError, match="isn't a name"):
+        rebase(repo, "main", onto="--root")
     assert not rebasing(repo)
     assert head(repo) == "refs/heads/main"
 
@@ -1267,7 +1270,7 @@ def test_commit_takes_its_author_and_committer_whatever_the_environment_says(
 def test_merge_and_revert_take_an_author_and_committer(repo: Git) -> None:
     merge(repo, "c", ff="no", author=AUTHOR, committer=COMMITTER)
     merged = _head(repo)
-    revert(repo, "HEAD^", author=AUTHOR, committer=COMMITTER)
+    revert(repo, Parent("HEAD"), author=AUTHOR, committer=COMMITTER)
     reverted = _head(repo)
 
     assert (merged.author, merged.committer) == (AUTHOR, COMMITTER)
@@ -1278,7 +1281,7 @@ def test_cherry_pick_rebase_and_am_take_a_committer_keeping_each_author(repo: Gi
     c = _head_of(repo, "c")
     cherry_pick(repo, "c", committer=COMMITTER)
     picked = _head(repo)
-    reset(repo, "HEAD^", mode="hard", quiet=True)
+    reset(repo, Parent("HEAD"), mode="hard", quiet=True)
     am(repo, format_patch(repo, Revisions("c", "main")), committer=COMMITTER)
     applied = _head(repo)
     rebase(repo, "main", "c", committer=COMMITTER)
@@ -1295,7 +1298,7 @@ def test_continue_takes_an_author_and_committer(repo: Git) -> None:
     continue_(repo, "cherry-pick", committer=COMMITTER)
     picked = _head(repo)
     with pytest.raises(ConflictError):
-        revert(repo, "HEAD^")
+        revert(repo, Parent("HEAD"))
     (Path(repo.directory) / "a").write_bytes(b"reverted\n")  # not what HEAD has
     add(repo, ["a"])
     continue_(repo, "revert", author=AUTHOR, committer=COMMITTER)
@@ -1324,7 +1327,7 @@ def test_skip_takes_an_author_and_committer_for_the_commits_going_on_makes(repo:
         (Path(repo.directory) / "a").write_text(content, encoding="utf-8")
         commit(repo, content, all=True, quiet=True)
     with pytest.raises(ConflictError):
-        revert(repo, "HEAD^", "HEAD")
+        revert(repo, Parent("HEAD"), "HEAD")
     skip(repo, "revert", author=AUTHOR, committer=COMMITTER)
     reverted = _head(repo)
 

@@ -7,24 +7,26 @@ from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode
+from git_client.revisions import Rev, revision_arg
 
 
 @dataclass(frozen=True)
 class PushUpdate:
-    """A ref for `push` to change at the remote: point `target` there at `source` (a local
-    ref or object, read by git as a refspec's source), or delete it if `source` is None.
+    """A ref for `push` to change at the remote: point `target` there at `source` (a `Rev`,
+    e.g. a local ref or object id, read by git as a refspec's source), or delete it if
+    `source` is None.
 
     `force` lets git make a change that isn't a fast-forward. `lease`, if given, has git make
     it only if the remote's `target` is at that object now (`""`: only if it doesn't exist),
     and then even if it isn't a fast-forward: git's `--force-with-lease=<target>:<lease>`.
 
     Raises ValueError for a `source` that git would read otherwise in the refspec `push`
-    builds: one starting with `+` (it would force; `refs/heads/+x` names such a branch) or
-    `""` (it would delete).
+    builds: a str that isn't only a name (see `Rev`), or one starting with `+` (it would
+    force; `refs/heads/+x` names such a branch).
     """
 
     target: str
-    source: str | None
+    source: Rev | None
     _: KW_ONLY
     force: bool = False
     lease: str | None = None
@@ -32,7 +34,7 @@ class PushUpdate:
     def __post_init__(self) -> None:
         if self.source == "":
             raise ValueError("an empty source would delete the target: give None to delete")
-        if self.source is not None and self.source.startswith("+"):
+        if self.source is not None and revision_arg(self.source).startswith("+"):
             raise ValueError(f"source {self.source!r} would force: give force=True to force")
 
 
@@ -225,7 +227,7 @@ def push(
         "--",
         remote,
         *(
-            f"{'+' if u.force else ''}{'' if u.source is None else u.source}:{u.target}"
+            f"{'+' if u.force else ''}{'' if u.source is None else revision_arg(u.source)}:{u.target}"
             for u in updates
         ),
     )

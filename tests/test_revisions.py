@@ -6,6 +6,7 @@ from conftest import rev
 
 from git_client import (
     Ancestor,
+    CreateBranch,
     Git,
     IndexPath,
     MergeBase,
@@ -13,22 +14,39 @@ from git_client import (
     Peel,
     PreviousBranch,
     Push,
+    PushUpdate,
     Reflog,
+    RefUpdate,
     Rev,
     Revisions,
+    SetUpstream,
     SymmetricDifference,
     TreePath,
     Upstream,
     add,
+    bisect_start,
     branch,
+    cherry_pick,
     commit,
+    commit_tree,
+    for_each_ref,
     hash_object,
     merge,
+    read_tree,
+    rebase,
+    ref_transaction,
+    replace,
+    replace_delete,
+    reset,
+    restore,
     rev_list,
+    revert,
     switch,
     tag,
+    update_ref,
+    worktree_add,
+    worktree_list,
 )
-from git_client.branches import CreateBranch, SetUpstream
 from git_client.revisions import AllParents, revision_arg, walk_arg
 from git_client.testing import GitCall
 
@@ -244,3 +262,79 @@ def test_upstream_and_push_take_a_bare_branch_name(name: str) -> None:
 def test_counts_and_types_git_doesnt_take_raise(make: Callable[[], object]) -> None:
     with pytest.raises(ValueError):
         make()
+
+
+def test_writes_take_revision_objects(revs: Git) -> None:
+    second = Ancestor("main", 1)  # main is the merge of side
+
+    tag(revs, "t", Parent(Upstream("feat"), 2))
+    branch(revs, create=CreateBranch("b", second))
+    update_ref(revs, [RefUpdate("refs/heads/u", Parent("main", 2), old="0" * 40)])
+    with ref_transaction(revs) as transaction:
+        transaction.update("refs/heads/v", Peel("v1", "commit"), old="0" * 40)
+        transaction.verify("refs/heads/u", Parent("main", 2))
+        transaction.commit()
+    replace(revs, Parent("main", 2), second)
+    replace_delete(revs, [Parent("main", 2)])
+    worktree_add(revs, "../w", Parent("main", 2), detach=True)
+
+    assert [rev(revs, name) for name in ("t", "b", "u", "v")] == [
+        rev(revs, name) for name in ("side", "main~1", "side", "main")
+    ]
+    assert for_each_ref(revs, "refs/heads/", points_at=Parent("main", 2)).keys() == {
+        "refs/heads/side",
+        "refs/heads/u",
+    }
+    [w] = [tree for tree in worktree_list(revs) if Path(tree.path).name == "w"]
+    assert w.head == rev(revs, "side")
+
+
+def test_porcelain_writes_take_revision_objects(revs: Git) -> None:
+    switch(revs, "feat", quiet=True)
+    switch(revs, PreviousBranch(), quiet=True)  # back to main
+    reset(revs, Ancestor("main", 1), mode="hard", quiet=True)
+    merge(revs, Peel("v1", "commit"), ff="only", quiet=True)
+
+    assert rev(revs, "HEAD") == rev(revs, "v1^{commit}")
+    assert rev(revs, "refs/heads/main") == rev(revs, "HEAD")
+    rebase(revs, Ancestor("main", 1), "side", onto=Upstream("feat"))
+    assert rev(revs, "side~1") == rev(revs, "main")
+
+
+SYNTAX_STR = "main~1"
+
+
+# Each write given SYNTAX_STR as a revision.
+WRITES: list[Callable[[Git], object]] = [
+    lambda git: switch(git, SYNTAX_STR),
+    lambda git: switch(git, create=CreateBranch("x", SYNTAX_STR)),
+    lambda git: reset(git, SYNTAX_STR),
+    lambda git: merge(git, SYNTAX_STR),
+    lambda git: cherry_pick(git, "main", SYNTAX_STR),
+    lambda git: revert(git, SYNTAX_STR),
+    lambda git: rebase(git, SYNTAX_STR),
+    lambda git: rebase(git, "main", onto=SYNTAX_STR),
+    lambda git: bisect_start(git, "main", [SYNTAX_STR]),
+    lambda git: restore(git, ["a"], source=SYNTAX_STR),
+    lambda git: tag(git, "t", SYNTAX_STR),
+    lambda git: branch(git, create=CreateBranch("x", SYNTAX_STR)),
+    lambda git: worktree_add(git, "../w", SYNTAX_STR),
+    lambda git: read_tree(git, SYNTAX_STR),
+    lambda git: commit_tree(git, "main", [SYNTAX_STR], "m"),
+    lambda git: replace(git, "main", SYNTAX_STR),
+    lambda git: replace_delete(git, [SYNTAX_STR]),
+    lambda git: update_ref(git, [RefUpdate("refs/heads/x", SYNTAX_STR)]),
+    lambda git: update_ref(git, [RefUpdate("refs/heads/x", "main", old=SYNTAX_STR)]),
+    lambda git: for_each_ref(git, merged=SYNTAX_STR),
+    lambda git: for_each_ref(git, ahead_behind=SYNTAX_STR),
+    lambda git: PushUpdate("refs/heads/x", SYNTAX_STR),
+]
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_writes_refuse_a_str_with_an_operator_starting_no_git(
+    revs: Git, write: Callable[[Git], object], git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(ValueError, match="isn't a name"):
+        write(revs)
+    assert git_calls == []

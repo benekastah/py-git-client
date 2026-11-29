@@ -14,6 +14,7 @@ from git_client import (
     GitTimeoutError,
     NotARepositoryError,
     NotStartedError,
+    Peel,
     RefUpdate,
     branch,
     commit_tree,
@@ -35,7 +36,7 @@ def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
     branch(git, create="a")
-    branch(git, create=CreateBranch("b", commit_tree(git, "main^{tree}", ["main"], "b\n")))
+    branch(git, create=CreateBranch("b", commit_tree(git, Peel("main", "tree"), ["main"], "b\n")))
     symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
 
 

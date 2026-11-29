@@ -13,6 +13,7 @@ from git_client import (
     PushStatus,
     PushUpdate,
     RefUpdate,
+    TreePath,
     branch,
     clone,
     commit,
@@ -212,7 +213,7 @@ def test_push_reports_source_expressions_with_colons(repo: Git, tmp_path: Path) 
     destination = tmp_path / "remote"
     clone(repo, ".", str(destination), bare=True)
 
-    result = push(repo, str(destination), [PushUpdate("refs/tags/blob", "HEAD:a")])
+    result = push(repo, str(destination), [PushUpdate("refs/tags/blob", TreePath("HEAD", "a"))])
 
     assert result.returncode == 0
     (reported,) = result.destinations

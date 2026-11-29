@@ -10,6 +10,7 @@ from typing import IO, Self
 from git_client.cat_file import EXIT_WAIT, Output, PastDeadline
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, encode, error_from
 from git_client.errors import GitError, GitTimeoutError
+from git_client.revisions import Rev, revision_arg
 
 
 class RefTransaction:
@@ -18,8 +19,8 @@ class RefTransaction:
     their refs, so that nothing else changes those refs until `commit` or `abort` ends the
     transaction. Changes go to git with the next `prepare`, `commit` or `abort`.
 
-    A ref is a full name (`refs/heads/main`), and a value an object id or a revision git
-    resolves; git checks both. An `old` value is where the ref must be for the change to be
+    A ref is a full name (`refs/heads/main`), and a value a `Rev` git resolves (e.g. an
+    object id); git checks both. An `old` value is where the ref must be for the change to be
     made: all zeros for nowhere (it must not exist yet), or None (for `update` and `delete`)
     for anywhere."""
 
@@ -75,15 +76,15 @@ class RefTransaction:
         finally:
             self._stderr.close()
 
-    def update(self, ref: str, new: str, old: str | None = None) -> None:
+    def update(self, ref: str, new: Rev, old: Rev | None = None) -> None:
         """Point `ref` at `new` (making it if need be), if it's at `old`."""
         self._change("update", ref, new, old)
 
-    def delete(self, ref: str, old: str | None = None) -> None:
+    def delete(self, ref: str, old: Rev | None = None) -> None:
         """Delete `ref`, if it's at `old`."""
         self._change("delete", ref, old)
 
-    def verify(self, ref: str, old: str | None) -> None:
+    def verify(self, ref: str, old: Rev | None) -> None:
         """Change nothing, but only if `ref` is at `old`; None: only if it doesn't exist."""
         self._change("verify", ref, old)
 
@@ -106,15 +107,16 @@ class RefTransaction:
         self._send("abort")
         self._closed = True
 
-    def _change(self, command: str, ref: str, *values: str | None) -> None:
+    def _change(self, command: str, ref: str, *values: Rev | None) -> None:
         """Add a change, `command` of `ref`, given `values`, None for an empty field."""
         if self._closed:
             raise ValueError("the ref transaction is closed")
-        for value in (ref, *values):
-            # In git's -z input, a NUL ends a field, and an empty one is a value left out.
-            if value is not None and (not value or "\0" in value):
-                raise ValueError(f"a ref transaction can't take {value!r}")
-        fields = [encode(ref), *(encode(value or "") for value in values)]
+        # In git's -z input, a NUL ends a field, and an empty one is a value left out:
+        # revision_arg refuses both.
+        if not ref or "\0" in ref:
+            raise ValueError(f"a ref transaction can't take {ref!r}")
+        named = ["" if value is None else revision_arg(value) for value in values]
+        fields = [encode(ref), *(encode(value) for value in named)]
         self._changes.append(command.encode() + b" " + b"\0".join(fields) + b"\0")
 
     def _send(self, command: str) -> None:

@@ -52,6 +52,7 @@ from git_client.errors import (
 )
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
+from git_client.revisions import Rev, revision_arg
 
 # What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
 # drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
@@ -381,26 +382,26 @@ _NO_BASE = re.compile(r"^fatal: failed to find '.*'$", re.MULTILINE)
 def for_each_ref(
     git: ReadOnlyGit,
     *patterns: str,
-    contains: str | None = None,
-    no_contains: str | None = None,
-    merged: str | None = None,
-    no_merged: str | None = None,
-    points_at: str | None = None,
+    contains: Rev | None = None,
+    no_contains: Rev | None = None,
+    merged: Rev | None = None,
+    no_merged: Rev | None = None,
+    points_at: Rev | None = None,
     sort: Sequence[SortKey] = (),
     count: int | None = None,
     remotes: bool = False,
     track: bool = False,
     push_track: bool = False,
     dates: bool = False,
-    ahead_behind: str | None = None,
+    ahead_behind: Rev | None = None,
     short_names: bool = False,
 ) -> dict[str, Ref]:
     """The refs matching patterns (as `git for-each-ref` takes them, e.g. "refs/heads/"; all
     refs if none), by full name, in git's order, from one `git for-each-ref`.
 
     Only those whose commit contains `contains` (or doesn't contain `no_contains`), whose
-    commit `merged` contains (or `no_merged` doesn't), or that point at `points_at`, as git's
-    options of those names filter them. `sort` orders them by each key in turn, the first
+    commit `merged` contains (or `no_merged` doesn't), or that point at `points_at` (each a
+    `Rev`), as git's options of those names filter them. `sort` orders them by each key in turn, the first
     deciding (git's `--sort`, whose last decides), and `count` keeps the first so many (at
     least 1: ValueError otherwise, as git would take 0 for all).
 
@@ -415,10 +416,11 @@ def for_each_ref(
     (e.g. a tag named like a branch)."""
     if count is not None and count < 1:
         raise ValueError(f"refs can't keep fewer than 1 ref: count={count}")
-    if ahead_behind is not None and ")" in ahead_behind:
-        raise ValueError(f"refs can't count against a base with ')': {ahead_behind!r}")
+    base = None if ahead_behind is None else revision_arg(ahead_behind)
+    if base is not None and ")" in base:
+        raise ValueError(f"refs can't count against a base with ')': {base!r}")
     options = [
-        f"--{option}={value}"
+        f"--{option}={revision_arg(value)}"
         for option, value in (
             ("contains", contains),
             ("no-contains", no_contains),
@@ -446,7 +448,7 @@ def for_each_ref(
     if short_names:
         typed += [("short_name", "refname:short"), ("upstream_short_name", "upstream:short")]
     # Last, as git before 2.41 can't read it: then it's popped, and counted otherwise.
-    typed += [("ahead_behind", f"ahead-behind:{ahead_behind}")] if ahead_behind is not None else []
+    typed += [("ahead_behind", f"ahead-behind:{base}")] if base is not None else []
 
     def listing(typed: list[tuple[str, str]]) -> str:
         atoms = ["refname", "objectname", "upstream", "symref", "HEAD"]
@@ -491,8 +493,8 @@ def for_each_ref(
             short_name=said.get("short_name"),
             upstream_short_name=said.get("upstream_short_name"),
         )
-    if counted_alone and ahead_behind is not None:
-        alone = _ahead_behind_alone(git, ahead_behind, found.values())
+    if counted_alone and base is not None:
+        alone = _ahead_behind_alone(git, base, found.values())
         found = {name: replace(ref, ahead_behind=alone[name]) for name, ref in found.items()}
     return found
 
@@ -1019,13 +1021,13 @@ def merge_file(
 
 @dataclass(frozen=True)
 class RefUpdate:
-    """A change to a ref, for `update_ref`: point `ref` at `new`, or delete it if `new` is
-    None; and if `old` is given, only if the ref points there now (all zeros: only if it
-    doesn't exist yet)."""
+    """A change to a ref, for `update_ref`: point `ref` at `new` (a `Rev`), or delete it if
+    `new` is None; and if `old` is given, only if the ref points there now (all zeros: only if
+    it doesn't exist yet)."""
 
     ref: str
-    new: str | None
-    old: str | None = None
+    new: Rev | None
+    old: Rev | None = None
 
 
 def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = None) -> None:
@@ -1034,13 +1036,12 @@ def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = Non
     Raises GitError if they weren't made."""
     commands: list[bytes] = []
     for update in updates:
-        old = encode(update.old or "")
+        old = b"" if update.old is None else encode(revision_arg(update.old))
         if update.new is None:
             commands.append(b"delete " + encode(update.ref) + b"\0" + old + b"\0")
         else:
-            commands.append(
-                b"update " + encode(update.ref) + b"\0" + encode(update.new) + b"\0" + old + b"\0"
-            )
+            new = encode(revision_arg(update.new))
+            commands.append(b"update " + encode(update.ref) + b"\0" + new + b"\0" + old + b"\0")
     if commands:
         git.run_bytes(
             "update-ref",
