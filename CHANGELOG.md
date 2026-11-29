@@ -381,7 +381,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `foo` and libgit2 doesn't. A `Git` subclass that overrides `process` no longer sees those
   reads (use `Backend.GIT` to keep them git's), and they aren't kept in a `GitCache`: a tool
   that counted on a cache's stale answer (none known) passes `Backend.GIT`.
-- `operations_in_progress` is `in_progress`, unchanged. `rebase_in_progress`,
+- `operations_in_progress` is `in_progress`, unchanged, with no alias: importing
+  `operations_in_progress` raises ImportError, so a tool renames its imports and calls. None
+  of git-stack, git-recommit and move-forward uses it (git-stack's
+  `ensure_no_operation_in_progress` is its own), so none changes. `rebase_in_progress`,
   `am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
   `bisect_in_progress` are new: each says whether that operation is in progress as git status
   would, in-process where libgit2 can tell as git would, else from one `git status`. A tool

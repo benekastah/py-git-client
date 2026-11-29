@@ -462,13 +462,23 @@ def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None
     return Path(repository.workdir)
 
 
+@_answers
 def operation_state(directory: str, env: Mapping[str, str | bytes]) -> tuple[str, bool]:
     """libgit2's `git_repository_state` of the client's worktree (pygit2's RepositoryState's
     name, e.g. "MERGE"), and whether a `sequencer` directory is where libgit2 itself looks for
     one (repository.c: the worktree's git directory), which git can be in the middle of a
-    cherry-pick or revert by alone. Raises Unanswerable where open_repository does."""
+    cherry-pick or revert by alone. Raises Unanswerable where open_repository does, and
+    where git knows no worktree (a bare repository, or from in the git directory), where `git
+    status` fails."""
     repository = open_repository(directory, env)
     assert repository.path is not None
+    inside = Path(os.path.realpath(directory or "."))
+    if (
+        repository.is_bare
+        or inside == Path(repository.path)
+        or Path(repository.path) in inside.parents
+    ):
+        raise Unanswerable("git knows no worktree there, which git status needs")
     return repository.state().name, os.path.isdir(os.path.join(repository.path, "sequencer"))
 
 

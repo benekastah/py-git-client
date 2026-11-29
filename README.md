@@ -1231,15 +1231,17 @@ operations' `--continue`.
 
 Three ways to ask what a worktree is in the middle of. `rebase_in_progress`,
 `am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
-`bisect_in_progress` each say whether that one operation is, as git status would, from
-libgit2, in-process, wherever libgit2 can tell as git would; where it can't (it gives one state
-at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in that order,
-so it can't say whether one it looks for earlier is in progress too; and it misses a
-cherry-pick or revert that git's sequencer state alone records), they take one `git status`
-(`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git status` (in
-English, its long format), and gives the set of operations it says are in progress: it sees
-every state git records, at the cost of a `git status`. `repository_state` gives libgit2's own
-answer, in-process, one `RepositoryState`, with libgit2's names. Each takes a `ReadOnlyGit`:
+`bisect_in_progress` each say whether that one operation is in progress, as git status would
+say, from libgit2, in-process, wherever libgit2 can tell as git would. libgit2 gives one
+state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
+that order, so it can't say whether an operation it looks for earlier is in progress too; and
+it misses a cherry-pick or revert that git's sequencer state alone records. There, and where
+git knows no worktree (a bare repository, or from in the git directory), these take one `git
+status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
+status` (in English, its long format), and gives the set of operations it says are in
+progress: it sees every state git records, at the cost of a `git status`. `repository_state`
+gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
+takes a `ReadOnlyGit`:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1253,7 +1255,8 @@ assert not rebase_in_progress(reader)  # in-process here
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
 repository, each raises `NotARepositoryError`; in a bare repository, `repository_state` says
-NONE, and `git status`, which needs a worktree, raises `GitError`.
+NONE, and `git status`, which needs a worktree, raises `GitError` (as `in_progress` and the
+`*_in_progress` do).
 
 What each says of each stopped state, with git 2.36 to 2.56:
 

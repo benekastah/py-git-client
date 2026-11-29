@@ -234,6 +234,16 @@ def test_a_bare_repository(tmp_path: Path) -> None:
     assert raised.value.returncode == 128
 
 
+@pytest.mark.parametrize("place", ["bare.git", "work/.git", "work/.git/refs"])
+def test_no_worktree_is_gits_to_refuse(tmp_path: Path, place: str) -> None:
+    init(Git(tmp_path), "bare.git", bare=True)
+    init(Git(tmp_path), "work")
+    with pytest.raises(GitError, match="must be run in a work tree"):
+        rebase_in_progress(ReadOnlyGit(tmp_path / place))
+    with pytest.raises(NeedsGitError, match="knows no worktree"):
+        rebase_in_progress(ReadOnlyGit(tmp_path / place, backend=Backend.LIBGIT2))
+
+
 def test_outside_a_repository(outside_any_repository: Path) -> None:
     git = ReadOnlyGit(outside_any_repository)
     with pytest.raises(NotARepositoryError, match="^not a git repository: "):
