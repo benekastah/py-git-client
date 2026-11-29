@@ -1408,14 +1408,14 @@ Dependencies are locked in `uv.lock`. `dev.py` installs from it with uv, and upd
 
 ### Releasing
 
-Versions are 0.0.N. `main` always carries the next version to release, in `pyproject.toml`;
+Versions are 0.Y.Z (0.1.0 follows 0.0.2: its API changed throughout). `main` always carries the next version to release, in `pyproject.toml`;
 PRs never change it themselves. Release whenever a change should reach git-stack,
 git-recommit or move-forward (a change that could break one is simply released as the next
 patch version; see PROJECT_AGENTS.md). Once CI has passed on `main`'s latest commit, release its
 version:
 
 ```sh
-python3 dev.py release 0.0.1
+python3 dev.py release 0.1.0
 ```
 
 It needs git, uv and gh (logged in). Every one of origin's fetch and push URLs, after git's

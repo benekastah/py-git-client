@@ -127,9 +127,10 @@ the shape of the code or a rule here changes.
   its own, runs only on that git or newer). They depend on
   `git+https://github.com/benekastah/py-git-client@main` (or a tag), locked to a commit by
   their uv.lock.
-- **Versions** are 0.0.N, each released as a git tag, `v0.0.N`, and a GitHub release whose
-  notes are its CHANGELOG.md section, as often as needed, with
-  `python3 dev.py release 0.0.N` (see the README). After each release, `main` carries the
+- **Versions** are 0.Y.Z (0.1.0, after 0.0.2, by the maintainer's choice, as the API changed
+  throughout), each released as a git tag, `v0.Y.Z`, and a GitHub release whose notes are its
+  CHANGELOG.md section, as often as needed, with `python3 dev.py release 0.Y.Z` (see the
+  README). After each release, `main` carries the
   next version (the release command opens that PR), so a change that could break git-stack,
   git-recommit or move-forward is simply released as the next patch version. PRs never change
   the version themselves.
