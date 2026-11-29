@@ -346,3 +346,27 @@ def _lines(output: str) -> list[str]:
     """The lines git printed, each ended by a newline. Not splitlines(), which also ends one at
     characters a ref name or URL can hold (e.g. U+2028, U+0085)."""
     return output.removesuffix("\n").split("\n") if output else []
+
+
+def remote_add(git: Git, name: str, url: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
+    """Add the remote `name`, fetching from `url` with git's default refspec, with one `git
+    remote add`; nothing is fetched. A relative path is stored as given, and git reads it from
+    the top of the worktree (not the client's directory, where that's below it).
+    Raises GitError if git refuses: e.g. a remote of that name that exists, or a name git
+    doesn't take."""
+    args = ("remote", "add", "--", name, url)
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+
+
+def remote_set_head(
+    git: Git, remote: str, branch: str | None, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> None:
+    """Point `refs/remotes/<remote>/HEAD` at the remote-tracking branch of `branch` (its
+    name at the remote, e.g. "main", whose tracking branch must exist), or, given None,
+    delete it, with one `git remote set-head` (`--delete`). Nothing is fetched or asked of the
+    remote. Raises GitError if git refuses: e.g. no such remote, or no such tracking branch."""
+    if branch is None:
+        args = ("remote", "set-head", "--delete", "--", remote)
+    else:
+        args = ("remote", "set-head", "--", remote, branch)
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))

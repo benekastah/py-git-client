@@ -11,6 +11,7 @@ from git_client import (
     config_values,
     create_branch,
     delete_branches,
+    remote_add,
     rename_branch,
     resolve,
     set_upstream,
@@ -35,7 +36,7 @@ def make_branches(git: Git) -> None:
     create_branch(git, "ahead", ahead)
     switch(git, "previous", quiet=True, create=True)
     switch(git, "main", quiet=True)
-    git.run("remote", "add", "origin", "../nowhere")
+    remote_add(git, "origin", "../nowhere")
     update_refs(git, [RefUpdate("refs/remotes/origin/topic", "main")])
 
 

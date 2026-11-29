@@ -18,6 +18,7 @@ from git_client import (
     encode,
     hash_blobs,
     resolve,
+    tag,
     update_refs,
     write_trees,
 )
@@ -118,7 +119,7 @@ def test_object_read_with_deadline_uses_git(repo: Git, git_calls: list[GitCall])
 def test_hex_named_ref_is_left_to_git(repo: Git, git_calls: list[GitCall]) -> None:
     commit = resolve(repo, "HEAD")[0]
     assert commit is not None
-    repo.run("tag", commit)
+    tag(repo, commit)
     with CatFile(repo) as objects:
         expected = objects.info(commit)
     assert expected is not None

@@ -19,6 +19,7 @@ from git_client import (
     independent,
     is_ancestor,
     merge_bases,
+    tag,
     update_refs,
     write_commit,
 )
@@ -161,7 +162,7 @@ def test_fork_point_raises_where_git_says_it_failed_though_it_exits_1(graph: Git
     # Where --fork-point exits 1, its no, but prints an error: a commit that's a tree or a
     # blob, and an upstream that's an annotated tag with no reflog (no commit, as it reads it).
     blob = hash_blobs(graph, [encode("x\n")])[0]
-    graph.run("tag", "-a", "-m", "t", "tg", "main")
+    tag(graph, "tg", "main", message="t")
     for commit in ("main^{tree}", blob):
         with pytest.raises(WrongTypeError):
             fork_point(graph, "up", commit)

@@ -12,10 +12,12 @@ from git_client import (
     Git,
     PushUpdate,
     ReadOnlyGit,
+    add,
     commit,
     config_values,
     decode,
     find_git,
+    init,
     push,
     resolve,
 )
@@ -88,9 +90,9 @@ Changes = Callable[[Git], None]
 def make_repo(directory: Path) -> None:
     """A repository, `repo`, on main with one commit (a file, `a`)."""
     path = directory / "repo"
-    Git(directory).run("init", "--quiet", str(path))
+    init(Git(directory), str(path))
     (path / "a").write_bytes(b"a\n")
-    Git(path).run("add", "a")
+    add(Git(path), ["a"])
     commit(Git(path), "first", quiet=True)
 
 

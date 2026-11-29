@@ -35,6 +35,7 @@ from git_client.branches import (
     delete_branches,
     rename_branch,
     set_upstream,
+    symbolic_ref,
     valid_branch_name,
 )
 from git_client.cat_file import CatFile, ObjectInfo, ObjectType
@@ -94,7 +95,15 @@ from git_client.history import (
     reflogs,
 )
 from git_client.hooks import HookResult, run_hook, stripspace
-from git_client.index import add, snapshot_tree
+from git_client.index import (
+    IndexEntry,
+    add,
+    mv,
+    read_tree,
+    snapshot_tree,
+    update_index,
+    write_tree,
+)
 from git_client.merging import Merge, MergeResult, merge_trees
 from git_client.objects import write_commit, write_trees
 from git_client.performance import PerformanceEvent, PerformanceRecorder
@@ -126,9 +135,13 @@ from git_client.remote import (
     RemoteRefs,
     RemoteUrls,
     fetch,
+    remote_add,
     remote_refs,
+    remote_set_head,
     remotes,
 )
+from git_client.repository import clone, init
+from git_client.tags import tag
 from git_client.transaction import RefTransaction, ref_transaction
 from git_client.worktree import (
     Changed,
@@ -191,6 +204,7 @@ __all__ = [
     "HookResult",
     "Ignored",
     "InProgress",
+    "IndexEntry",
     "LineChange",
     "Merge",
     "MergeResult",
@@ -244,6 +258,7 @@ __all__ = [
     "blame",
     "changed_paths",
     "cherry_pick",
+    "clone",
     "color_enabled",
     "commit",
     "commits",
@@ -264,12 +279,14 @@ __all__ = [
     "hash_blob_at",
     "hash_blobs",
     "independent",
+    "init",
     "is_ancestor",
     "line_changes",
     "merge",
     "merge_bases",
     "merge_file",
     "merge_trees",
+    "mv",
     "no_operation_in_progress",
     "operations_in_progress",
     "patch_ids",
@@ -277,11 +294,14 @@ __all__ = [
     "printable",
     "prune_worktrees",
     "push",
+    "read_tree",
     "rebase",
     "ref_transaction",
     "reflogs",
     "refs",
+    "remote_add",
     "remote_refs",
+    "remote_set_head",
     "remotes",
     "remove_worktree",
     "rename_branch",
@@ -296,11 +316,15 @@ __all__ = [
     "status",
     "stripspace",
     "switch",
+    "symbolic_ref",
+    "tag",
     "toplevel",
     "tree_entries",
+    "update_index",
     "update_refs",
     "valid_branch_name",
     "worktrees",
     "write_commit",
+    "write_tree",
     "write_trees",
 ]

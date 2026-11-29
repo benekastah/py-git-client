@@ -23,6 +23,7 @@ from git_client import (
     refs,
     resolve,
 )
+from git_client import clone as clone_repo
 from git_client.testing import FakeGit, GitCall
 
 # What runs a command of the caller's, or writes: a Git's alone.
@@ -213,7 +214,7 @@ def test_in_a_partial_clone_a_read_only_client_fetches_no_missing_object(repo: G
     blob = rev(repo, "HEAD:a")
     clone = origin.parent / "clone"
     url = origin.as_uri()
-    Git(origin.parent).run("clone", "--quiet", "--no-checkout", "--filter=blob:none", url, "clone")
+    clone_repo(Git(origin.parent), url, "clone", no_checkout=True, filter="blob:none")
     before = files(clone)
 
     assert resolve(ReadOnlyGit(clone), blob)[0] is None

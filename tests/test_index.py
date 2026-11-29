@@ -21,11 +21,14 @@ from git_client import (
     Timeout,
     Untracked,
     add,
+    clone,
     commit,
     git_paths,
+    init,
     snapshot_tree,
     status,
     tree_entries,
+    write_tree,
 )
 from git_client.client import CLIENT_TIMEOUT, Arg
 from git_client.testing import FakeGit, GitCall
@@ -57,15 +60,15 @@ def _state(git: Git) -> tuple[bytes, bytes]:
 def test_a_snapshot_is_what_git_stash_makes(repo: Git) -> None:
     _write(repo, "b", "b\n")
     _write(repo, "gone", "gone\n")
-    repo.run("add", "b", "gone")
+    add(repo, ["b", "gone"])
     repo.run("commit", "--quiet", "-m", "more")
     _write(repo, "a", "changed\n")  # unstaged
     _write(repo, "b", "staged\n")
-    repo.run("add", "b")
+    add(repo, ["b"])
     _write(repo, "b", "staged, then edited\n")
     (Path(repo.directory) / "gone").unlink()
     _write(repo, "new", "staged new\n")
-    repo.run("add", "new")
+    add(repo, ["new"])
     _write(repo, "untracked", "untracked\n")
 
     tree = snapshot_tree(repo)
@@ -77,7 +80,7 @@ def test_a_snapshot_is_what_git_stash_makes(repo: Git) -> None:
 
 def test_untracked_files_only_on_request_but_not_ignored_ones(repo: Git) -> None:
     _write(repo, ".gitignore", "ignored\n")
-    repo.run("add", ".gitignore")
+    add(repo, [".gitignore"])
     repo.run("commit", "--quiet", "-m", "ignore")
     _write(repo, "untracked", "u\n")
     _write(repo, "dir/nested", "n\n")
@@ -100,7 +103,7 @@ def test_it_changes_neither_the_index_nor_the_worktree(repo: Git) -> None:
     snapshot_tree(repo, include_untracked=True)
 
     assert _state(repo) == before
-    assert _files(repo, repo.run("write-tree")) == {"a": "a"}  # the index still has the old a
+    assert _files(repo, write_tree(repo)) == {"a": "a"}  # the index still has the old a
 
 
 def test_nothing_changed_is_heads_tree(repo: Git) -> None:
@@ -157,7 +160,7 @@ def test_an_unmerged_path_takes_the_worktrees_file(repo: Git) -> None:
 
 def test_a_repository_with_no_commits_or_index(tmp_path: Path) -> None:
     git = Git(tmp_path)
-    git.run("init", "--quiet")
+    init(git, ".")
     _write(git, "u", "u\n")
 
     assert _files(git, snapshot_tree(git)) == {}
@@ -215,7 +218,7 @@ def test_outside_any_repository_raises_not_a_repository(outside_any_repository: 
 
 
 def test_a_bare_repository_raises_a_git_error(repo: Git, tmp_path: Path) -> None:
-    repo.run("clone", "--quiet", "--bare", repo.directory, str(tmp_path / "bare.git"))
+    clone(repo, repo.directory, str(tmp_path / "bare.git"), bare=True)
 
     with pytest.raises(GitError, match="must be run in a work tree") as raised:
         snapshot_tree(Git(tmp_path / "bare.git"))

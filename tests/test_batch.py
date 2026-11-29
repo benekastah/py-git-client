@@ -18,6 +18,7 @@ from git_client import (
     GitCache,
     GitError,
     Head,
+    IndexEntry,
     NotARepositoryError,
     ReadOnlyGit,
     Ref,
@@ -25,8 +26,10 @@ from git_client import (
     Revisions,
     Track,
     UnknownRevisionError,
+    add,
     add_worktree,
     cherry_pick,
+    clone,
     commit,
     commits,
     config,
@@ -39,17 +42,24 @@ from git_client import (
     git_paths_and_head,
     hash_blob_at,
     hash_blobs,
+    init,
     merge,
     merge_file,
+    mv,
     patch_ids,
     printable,
     reflogs,
     refs,
+    remote_add,
+    remote_set_head,
     resolve,
     revert,
     set_upstream,
     switch,
+    symbolic_ref,
+    tag,
     toplevel,
+    update_index,
     update_refs,
 )
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
@@ -104,9 +114,9 @@ def test_config_gives_keys_as_git_prints_them(repo: Git) -> None:
 
 def test_patch_ids_in_a_sha256_repository(tmp_path: Path) -> None:
     git = Git(tmp_path / "repo")
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", str(tmp_path / "repo"))
+    init(Git(tmp_path), str(tmp_path / "repo"), object_format="sha256")
     (tmp_path / "repo" / "a").write_bytes(b"a\n")
-    git.run("add", "a")
+    add(git, ["a"])
     commit(git, "first", quiet=True)
 
     [patches] = patch_ids(git, [CommitPatches(Revisions("HEAD"))])
@@ -118,12 +128,12 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
     repo: Git, tmp_path: Path
 ) -> None:
     origin = tmp_path / "origin.git"
-    repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
-    repo.run("remote", "add", "origin", str(origin))
+    clone(repo, repo.directory, str(origin), bare=True)
+    remote_add(repo, "origin", str(origin))
     fetch(repo, ["origin"])
     set_upstream(repo, "main", "origin/main")
     create_branch(repo, "topic")
-    repo.run("remote", "set-head", "origin", "main")
+    remote_set_head(repo, "origin", "main")
 
     found = refs(repo, "refs/heads/", "refs/remotes/")
 
@@ -138,7 +148,7 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
 
 def test_refs_names_a_branch_fully_even_when_a_tag_has_its_name(repo: Git) -> None:
     # %(refname:short) would give the branch as "heads/v1", which names no branch.
-    repo.run("tag", "v1")
+    tag(repo, "v1")
     commit(repo, "second", quiet=True, allow_empty=True)
     create_branch(repo, "v1")
     set_upstream(repo, "v1", "main")
@@ -198,7 +208,7 @@ def _branches_that_track(git: Git) -> None:
     switch(git, "main", quiet=True)
     for branch in ("synced", "ahead", "behind", "topic"):
         set_upstream(git, branch, "main")
-    git.run("remote", "add", "origin", "https://example.invalid/repo.git")
+    remote_add(git, "origin", "https://example.invalid/repo.git")
     git.write_configs(
         ConfigSet("branch.gone.remote", "origin"),
         ConfigSet("branch.gone.merge", "refs/heads/gone"),
@@ -206,8 +216,8 @@ def _branches_that_track(git: Git) -> None:
         ConfigSet("branch.topic.pushRemote", "origin"),
     )
     update_refs(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
-    git.run("tag", "-a", "-m", "v1", "v1")
-    git.run("tag", "tree", "main^{tree}")
+    tag(git, "v1", message="v1")
+    tag(git, "tree", "main^{tree}")
 
 
 @pytest.fixture
@@ -349,7 +359,7 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     switch(repo, "topic", quiet=True, create=True)
     for name in ("b", "c"):
         (Path(repo.directory) / name).write_bytes(f"{name}\n".encode())
-        repo.run("add", name)
+        add(repo, [name])
         commit(repo, name, quiet=True)
     switch(repo, "main", quiet=True)
     # A commit of main's own first, so the cherry-pick has another parent, and so another id.
@@ -408,7 +418,7 @@ def reverting(repo: Git) -> None:
         if line is not None:
             lines[line] = b"x" + lines[line]
         path.write_bytes(b"".join(lines))
-        repo.run("add", "f")
+        add(repo, ["f"])
         commit(repo, message, quiet=True)
     revert(repo, "HEAD~1")
 
@@ -453,7 +463,7 @@ def test_patch_ids_gives_a_commits_whole_patch_with_full_diff(repo_from: RepoFro
     def change_two(repo: Git) -> None:
         for name in ("b", "c"):
             (Path(repo.directory) / name).write_bytes(b"x\n")
-        repo.run("add", "b", "c")
+        add(repo, ["b", "c"])
         commit(repo, "two", quiet=True)
 
     repo = repo_from("changing-two", change_two)
@@ -494,7 +504,7 @@ def topic_changing(repo_from: RepoFrom, path: str, after: bytes = b"after\n") ->
         file = Path(repo.directory) / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"before\n")
-        repo.run("add", path)
+        add(repo, [path])
         commit(repo, f"add {path}", quiet=True)
         switch(repo, "topic", quiet=True, create=True)
         file.write_bytes(after)
@@ -519,11 +529,11 @@ def test_patch_ids_sees_a_submodule_the_config_ignores(repo: Git) -> None:
     (Path(repo.directory) / ".gitmodules").write_text(
         '[submodule "mod"]\n\tpath = mod\n\turl = ./mod\n', encoding="utf-8"
     )
-    repo.run("add", ".gitmodules")
-    repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
+    add(repo, [".gitmodules"])
+    update_index(repo, [IndexEntry("160000", f"{'1' * 40}", "mod")])
     commit(repo, "add mod", quiet=True)
     switch(repo, "topic", quiet=True, create=True)
-    repo.run("update-index", "--cacheinfo", f"160000,{'2' * 40},mod")
+    update_index(repo, [IndexEntry("160000", f"{'2' * 40}", "mod")])
     commit(repo, "move mod", quiet=True)
     expected = patch_ids(repo, TOPIC)
     repo.write_configs(ConfigSet("submodule.mod.ignore", "all"))
@@ -538,10 +548,10 @@ def moving_a_submodule(repo: Git) -> None:
     (Path(repo.directory) / ".gitmodules").write_text(
         '[submodule "mod"]\n\tpath = mod\n\turl = ./mod\n', encoding="utf-8"
     )
-    repo.run("add", ".gitmodules")
-    repo.run("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},mod")
+    add(repo, [".gitmodules"])
+    update_index(repo, [IndexEntry("160000", f"{'1' * 40}", "mod")])
     commit(repo, "add mod", quiet=True)
-    repo.run("update-index", "--cacheinfo", f"160000,{'2' * 40},mod")
+    update_index(repo, [IndexEntry("160000", f"{'2' * 40}", "mod")])
     commit(repo, "move mod", quiet=True)
 
 
@@ -587,10 +597,10 @@ def renaming_topic(repo_from: RepoFrom) -> Git:
     def change(repo: Git) -> None:
         directory = Path(repo.directory)
         (directory / "old").write_bytes(b"b\na\n{\na\n}\n}\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nq\n")
-        repo.run("add", "old")
+        add(repo, ["old"])
         commit(repo, "add old", quiet=True)
         switch(repo, "topic", quiet=True, create=True)
-        repo.run("mv", "old", "new")
+        mv(repo, ["old"], "new")
         (directory / "new").write_bytes(b"}\nb\na\n{\n}\n}\na\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nQ\n")
         commit(repo, "rename old", quiet=True, all=True)
 
@@ -670,7 +680,7 @@ def merging(repo: Git) -> None:
     """Changes for repo_from: on main, a commit, then a merge of topic, which adds a file."""
     switch(repo, "topic", quiet=True, create=True)
     (Path(repo.directory) / "t").write_bytes(b"t\n")
-    repo.run("add", "t")
+    add(repo, ["t"])
     commit(repo, "t", quiet=True)
     switch(repo, "main", quiet=True)
     commit(repo, "m", quiet=True, allow_empty=True)
@@ -696,7 +706,7 @@ def changing_two_with_blank_lines(repo: Git) -> None:
     for contents in ((b"1\n2\n\n4\n", b"x\n"), (b"1\nTWO\n\n4\n", b"y\n")):
         for name, content in zip(("a", "b"), contents, strict=True):
             (Path(repo.directory) / name).write_bytes(content)
-        repo.run("add", "a", "b")
+        add(repo, ["a", "b"])
         commit(repo, "change", quiet=True)
 
 
@@ -1148,7 +1158,7 @@ def test_git_paths_learns_the_prefix_in_the_same_process(
 def test_git_paths_learns_the_object_id_length_in_the_same_process(
     ask: Callable[[Git, str], object], tmp_path: Path, git_calls: list[list[str]]
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", "--object-format=sha256", "sha256")
+    init(Git(tmp_path), "sha256", object_format="sha256")
     git = Git(tmp_path / "sha256", cache=GitCache())
     started = len(git_calls)
     ask(git, "HEAD")
@@ -1217,7 +1227,7 @@ def test_git_paths_and_head_asks_git_each_time_since_head_moves(
 
 
 def test_git_paths_and_head_does_not_know_an_unborn_branch(tmp_path: Path) -> None:
-    Git(tmp_path).run("init", "--quiet", "--initial-branch=main", "new")
+    init(Git(tmp_path), "new", initial_branch="main")
     git = Git(tmp_path / "new")
 
     paths, head = git_paths_and_head(git, "HEAD")
@@ -1283,8 +1293,8 @@ def test_git_paths_and_head_reads_a_fakes_answer(stdout: str, head: Head) -> Non
 
 def test_git_paths_and_head_does_not_know_an_unborn_branch_wherever_it_is(tmp_path: Path) -> None:
     git = Git(tmp_path)
-    git.run("init", "--quiet", "--initial-branch=main", "--bare", "bare")
-    git.run("init", "--quiet", "--initial-branch=main", "checkout")
+    init(git, "bare", initial_branch="main", bare=True)
+    init(git, "checkout", initial_branch="main")
     (tmp_path / "checkout" / "HEAD").write_bytes(b"")  # a file git could take for the ref
 
     for directory in ("bare", "checkout", "checkout/.git"):
@@ -1309,7 +1319,7 @@ def test_git_paths_and_head_follows_hooks_wherever_config_puts_them(repo: Git) -
 
 def test_git_paths_and_head_names_any_ref_head_points_at(repo: Git) -> None:
     update_refs(repo, [RefUpdate("refs/remotes/origin/x", "HEAD")])
-    repo.run("symbolic-ref", "HEAD", "refs/remotes/origin/x")
+    symbolic_ref(repo, "HEAD", "refs/remotes/origin/x")
 
     assert git_paths_and_head(repo, "HEAD")[1] == Head(branch="refs/remotes/origin/x")
 
@@ -1333,7 +1343,7 @@ def make_adversarial_repositories(directory: Path) -> None:
     for state in HEAD_STATES:
         for i, name in enumerate(ADVERSARIAL_NAMES):
             top = directory / state / name
-            Git(directory).run("init", "--quiet", str(top))
+            init(Git(directory), str(top))
             git = Git(top)
             (top / name).mkdir()
             if state != "unborn":
@@ -1342,9 +1352,9 @@ def make_adversarial_repositories(directory: Path) -> None:
                 update_refs(git, [RefUpdate("refs/heads/HEAD", "HEAD")])
             bare = directory / state / f"bare{i}{name}"
             if state == "unborn":
-                Git(directory).run("init", "--quiet", "--bare", str(bare))
+                init(Git(directory), str(bare), bare=True)
             else:
-                Git(directory).run("clone", "--quiet", "--bare", str(top), str(bare))
+                clone(Git(directory), str(top), str(bare), bare=True)
                 if state == "ambiguous":
                     update_refs(Git(bare), [RefUpdate("refs/heads/HEAD", "HEAD")])
 
@@ -1405,7 +1415,7 @@ def test_a_bare_repositorys_marker_after_no_cdup_isnt_taken_for_one_line_each(
 ) -> None:
     # No cdup, then "false", then as many lines as asked for: the one path with a newline (the
     # objects', which the git directories' don't hold) adds one.
-    Git(tmp_path).run("init", "--quiet", "--bare", "bare")
+    init(Git(tmp_path), "bare", bare=True)
     objects = tmp_path / "o\nz"
     objects.mkdir()
     git = Git(tmp_path / "bare", env={"GIT_OBJECT_DIRECTORY": str(objects)})
@@ -1417,7 +1427,7 @@ def test_a_bare_repositorys_marker_after_no_cdup_isnt_taken_for_one_line_each(
 
 def test_git_paths_and_head_takes_an_unborn_branch_whatever_git_warns(tmp_path: Path) -> None:
     git = Git(tmp_path)
-    git.run("init", "--quiet", "repo")
+    init(git, "repo")
     repo = Git(tmp_path / "repo")
     # git warns of this ("core.bare and core.worktree do not make sense"), and answers.
     repo.write_configs(
@@ -1469,8 +1479,8 @@ def resolved_toplevel(git: ReadOnlyGit) -> Path | None:
 
 def test_toplevel_is_the_worktrees_top_wherever_git_knows_one(tmp_path: Path) -> None:
     git = Git(tmp_path)
-    git.run("init", "--quiet", "--bare", "bare")
-    git.run("init", "--quiet", "checkout")
+    init(git, "bare", bare=True)
+    init(git, "checkout")
     top = (tmp_path / "checkout").resolve()
     (top / "sub").mkdir()
     outside = {"GIT_DIR": str(top / ".git"), "GIT_WORK_TREE": str(top)}

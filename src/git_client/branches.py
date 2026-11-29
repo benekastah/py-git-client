@@ -143,3 +143,26 @@ def valid_branch_name(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_
     if result.returncode == FATAL:  # git's no: not a branch's name, or one it can't expand
         return False
     return decode(stdout_of(args, result)).removesuffix("\n") == name
+
+
+def symbolic_ref(
+    git: Git,
+    name: str,
+    target: str,
+    *,
+    message: str | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> None:
+    """Make the ref `name` (e.g. "HEAD", "refs/heads/sym") symbolic, pointing at the ref
+    `target` (which needn't exist: HEAD at a branch with no commits is unborn), with one `git
+    symbolic-ref`; `message` goes in the reflog. HEAD changes without a checkout: the index
+    and worktree stay as they were. Raises GitError if git refuses: e.g. a target outside
+    `refs/` for HEAD."""
+    args = [
+        "symbolic-ref",
+        *(["-m", message] if message is not None else []),
+        "--end-of-options",
+        name,
+        target,
+    ]
+    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))

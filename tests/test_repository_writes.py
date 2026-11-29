@@ -1,0 +1,340 @@
+"""The writes that make repositories, tags, remotes, symbolic refs and index entries (init,
+clone, tag, remote_add, remote_set_head, symbolic_ref, mv, update_index,
+read_tree, write_tree), against real git."""
+
+from pathlib import Path
+
+import pytest
+from conftest import rev
+
+from git_client import (
+    CatFile,
+    ConfigSet,
+    ConflictError,
+    Git,
+    GitError,
+    IndexEntry,
+    RefUpdate,
+    add,
+    clone,
+    commit,
+    fetch,
+    git_dir,
+    hash_blobs,
+    init,
+    merge,
+    mv,
+    read_tree,
+    refs,
+    remote_add,
+    remote_set_head,
+    remotes,
+    resolve,
+    status,
+    switch,
+    symbolic_ref,
+    tag,
+    tree_entries,
+    update_index,
+    update_refs,
+    write_tree,
+)
+from git_client.testing import GitCall
+
+ZERO = "0" * 40
+
+
+# init and clone
+
+
+def test_init_makes_a_repository_relative_to_the_client(tmp_path: Path) -> None:
+    init(Git(tmp_path), "new", initial_branch="trunk")
+
+    made = Git(tmp_path / "new")
+    assert git_dir(made) == (tmp_path / "new" / ".git").resolve()
+    branch = status(made, branch=True).branch
+    assert branch is not None
+    assert (branch.commit, branch.head) == (None, "trunk")  # unborn
+
+
+def test_init_bare_and_of_another_object_format(tmp_path: Path) -> None:
+    init(Git(tmp_path), "bare.git", bare=True, object_format="sha256")
+
+    made = Git(tmp_path / "bare.git")
+    assert git_dir(made) == (tmp_path / "bare.git").resolve()
+    assert made.object_id_length() == 64
+
+
+def test_init_with_a_separate_git_dir(tmp_path: Path) -> None:
+    init(Git(tmp_path), "work", separate_git_dir=tmp_path / "elsewhere.git")
+
+    assert git_dir(Git(tmp_path / "work")) == (tmp_path / "elsewhere.git").resolve()
+
+
+def test_init_takes_a_path_that_looks_like_an_option(tmp_path: Path) -> None:
+    init(Git(tmp_path), "--bare")
+
+    assert (tmp_path / "--bare" / ".git").is_dir()
+
+
+def test_clone_copies_a_repository(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    clone(repo, repo.directory, tmp_path / "bare.git", bare=True)
+    clone(repo, repo.directory, tmp_path / "empty", no_checkout=True)
+
+    head = resolve(repo, "HEAD")
+    assert resolve(Git(tmp_path / "cloned"), "HEAD") == head
+    assert (tmp_path / "cloned" / "a").read_bytes() == b"a\n"
+    assert git_dir(Git(tmp_path / "bare.git")) == (tmp_path / "bare.git").resolve()
+    assert resolve(Git(tmp_path / "empty"), "HEAD") == head
+    assert not (tmp_path / "empty" / "a").exists()
+
+
+def test_clone_with_a_filter_is_a_partial_clone(repo: Git, tmp_path: Path) -> None:
+    repo.write_configs(ConfigSet("uploadpack.allowFilter", "true"))
+
+    clone(repo, Path(repo.directory).as_uri(), tmp_path / "partial", filter="blob:none")
+
+    partial = Git(tmp_path / "partial", env={"GIT_NO_LAZY_FETCH": "1"})
+    assert resolve(partial, "HEAD") == resolve(repo, "HEAD")
+
+
+def test_clone_takes_a_source_and_path_that_look_like_options(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "-src.git", bare=True)
+
+    clone(Git(tmp_path), "-src.git", "-cloned")
+
+    assert resolve(Git(tmp_path / "-cloned"), "HEAD") == resolve(repo, "HEAD")
+
+
+def test_clone_of_nothing_raises(repo: Git, tmp_path: Path) -> None:
+    with pytest.raises(GitError):
+        clone(repo, str(tmp_path / "missing"), tmp_path / "cloned")
+
+
+# tag
+
+
+def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
+    head = resolve(repo, "HEAD")[0]
+
+    tag(repo, "light")
+    tag(repo, "annotated", "main", message="Release")
+
+    found = refs(repo, "refs/tags/")
+    assert found["refs/tags/light"].object == head
+    annotated = found["refs/tags/annotated"].object
+    assert annotated != head
+    with CatFile(repo) as cat_file:
+        kind, content = cat_file.read(annotated)
+    assert kind == "tag"
+    assert content.endswith(b"\n\nRelease\n")
+    assert resolve(repo, "annotated^{commit}") == [head]
+
+
+@pytest.mark.parametrize(
+    "message", ["Ends\n", "Subject\n\nBody\nmore\n", "# not a comment\nkept\n\n\n  spaced  "]
+)
+def test_create_tag_stores_its_message_as_it_is(repo: Git, message: str) -> None:
+    tag(repo, "v1", message=message)
+
+    with CatFile(repo) as cat_file:
+        _, content = cat_file.read(rev(repo, "refs/tags/v1"))
+    expected = message if message.endswith("\n") else message + "\n"
+    assert content.split(b"\n\n", 1)[1] == expected.encode()
+
+
+def test_create_tag_takes_a_name_and_target_that_look_like_options(repo: Git) -> None:
+    # Each refused for what it is, not taken as an option ("unknown switch").
+    with pytest.raises(GitError, match="not a valid tag name"):
+        tag(repo, "-x")
+    with pytest.raises(GitError, match="'-x'"):
+        tag(repo, "v1", "-x")
+
+
+def test_create_tag_of_a_tree(repo: Git) -> None:
+    tag(repo, "tree", "main^{tree}")
+
+    assert refs(repo, "refs/tags/tree")["refs/tags/tree"].object == resolve(repo, "main^{tree}")[0]
+
+
+def test_create_tag_that_exists_raises(repo: Git) -> None:
+    tag(repo, "v1")
+    with pytest.raises(GitError, match="already exists"):
+        tag(repo, "v1")
+
+
+# remote_add and remote_set_head
+
+
+def test_add_remote_and_set_its_head(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "origin.git", bare=True)
+    remote_add(repo, "origin", str(tmp_path / "origin.git"))
+    fetch(repo, ["origin"])
+
+    remote_set_head(repo, "origin", "main")
+
+    assert "origin" in remotes(repo)
+    head = refs(repo, "refs/remotes/origin/HEAD")["refs/remotes/origin/HEAD"]
+    assert head.symref == "refs/remotes/origin/main"
+
+    remote_set_head(repo, "origin", None)
+
+    assert refs(repo, "refs/remotes/origin/HEAD") == {}
+
+
+def test_remote_names_that_look_like_options(repo: Git) -> None:
+    remote_add(repo, "-x", "https://example.invalid/repo.git")
+    update_refs(repo, [RefUpdate("refs/remotes/-x/main", "HEAD")])
+
+    remote_set_head(repo, "-x", "main")
+
+    head = refs(repo, "refs/remotes/-x/HEAD")["refs/remotes/-x/HEAD"]
+    assert head.symref == "refs/remotes/-x/main"
+    remote_set_head(repo, "-x", None)
+    assert refs(repo, "refs/remotes/-x/HEAD") == {}
+
+
+def test_add_remote_that_exists_raises(repo: Git) -> None:
+    remote_add(repo, "origin", "https://example.invalid/repo.git")
+    with pytest.raises(GitError):
+        remote_add(repo, "origin", "https://example.invalid/other.git")
+
+
+# symbolic_ref
+
+
+def test_set_symbolic_ref_points_a_ref_at_another(repo: Git) -> None:
+    symbolic_ref(repo, "refs/heads/sym", "refs/heads/main", message="pointed")
+
+    assert refs(repo, "refs/heads/sym")["refs/heads/sym"].symref == "refs/heads/main"
+
+
+def test_set_symbolic_ref_of_head_switches_without_a_checkout(repo: Git) -> None:
+    symbolic_ref(repo, "HEAD", "refs/heads/unborn")
+
+    assert refs(repo, "refs/heads/").keys() == {"refs/heads/main"}
+    branch = status(repo, branch=True).branch
+    assert branch is not None
+    assert (branch.commit, branch.head) == (None, "unborn")
+
+
+def test_set_symbolic_ref_takes_a_target_that_looks_like_an_option(repo: Git) -> None:
+    # Refused for what it is, not taken as an option ("unknown switch").
+    with pytest.raises(GitError, match="(?i)refusing to point HEAD outside of refs/"):
+        symbolic_ref(repo, "HEAD", "-x")
+
+
+# mv
+
+
+def test_move_renames_files_in_the_worktree_and_the_index(repo: Git) -> None:
+    mv(repo, ["a"], "# branch.head x")
+
+    assert not (Path(repo.directory) / "a").exists()
+    assert (Path(repo.directory) / "# branch.head x").read_bytes() == b"a\n"
+    assert {entry.path for entry in status(repo).entries} == {"# branch.head x"}
+
+
+def test_move_of_many_into_a_directory_is_one_process(repo: Git, git_calls: list[GitCall]) -> None:
+    (Path(repo.directory) / "b").write_bytes(b"b\n")
+    (Path(repo.directory) / "dir").mkdir()
+    add(repo, ["b"])
+    git_calls.clear()
+
+    mv(repo, ["a", "b"], "dir")
+
+    assert len(git_calls) == 1
+    assert sorted(entry.path for entry in tree_entries(repo, write_tree(repo), recursive=True)) == [
+        "dir/a",
+        "dir/b",
+    ]
+
+
+def test_move_of_nothing_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
+    mv(repo, [], "dir")
+    assert git_calls == []
+
+
+def test_move_of_a_missing_file_raises(repo: Git) -> None:
+    with pytest.raises(GitError):
+        mv(repo, ["missing"], "b")
+
+
+# update_index, read_tree and write_tree
+
+
+def test_update_index_sets_and_removes_entries_in_one_process(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    [blob] = hash_blobs(repo, [b"new\n"])
+    git_calls.clear()
+
+    update_index(
+        repo,
+        [
+            IndexEntry("100755", blob, "tool"),
+            IndexEntry("160000", "1" * 40, "mod"),  # a submodule's commit, which needn't exist
+            IndexEntry("0", ZERO, "a"),  # removed
+        ],
+    )
+
+    assert len(git_calls) == 1
+    entries = {e.path: (e.mode, e.id) for e in tree_entries(repo, write_tree(repo))}
+    assert entries == {"tool": ("100755", blob), "mod": ("160000", "1" * 40)}
+
+
+def test_update_index_of_nothing_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
+    update_index(repo, [])
+    assert git_calls == []
+
+
+def test_update_index_refuses_a_path_git_cant_take(repo: Git) -> None:
+    with pytest.raises(ValueError, match="empty or holds a NUL"):
+        update_index(repo, [IndexEntry("100644", ZERO, "a\0b")])
+
+
+def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path) -> None:
+    index = tmp_path / "index"
+    [blob] = hash_blobs(repo, [b"b\n"])
+
+    read_tree(repo, "HEAD", index_file=index)
+    update_index(repo, [IndexEntry("100644", blob, "b")], index_file=index)
+    tree = write_tree(repo, index_file=index)
+    read_tree(repo, None, index_file=index)  # --empty
+
+    assert sorted(e.path for e in tree_entries(repo, tree)) == ["a", "b"]
+    assert write_tree(repo, index_file=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    # The real index is as it was.
+    assert write_tree(repo) == resolve(repo, "HEAD^{tree}")[0]
+    assert status(repo).entries == ()
+
+
+def test_read_tree_takes_a_tree_that_looks_like_an_option(repo: Git) -> None:
+    with pytest.raises(GitError, match="(?i)not a valid object name -x"):
+        read_tree(repo, "-x")
+
+
+def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) -> None:
+    init(Git(tmp_path), "repo", object_format="sha256")
+    made = Git(tmp_path / "repo")
+    [blob] = hash_blobs(made, [b"a\n"])
+    update_index(made, [IndexEntry("100644", blob, "a"), IndexEntry("100644", blob, "b")])
+
+    update_index(made, [IndexEntry("0", "0" * 64, "a")])
+
+    assert [e.path for e in tree_entries(made, write_tree(made))] == ["b"]
+
+
+def test_write_tree_of_an_index_with_a_conflict_raises(repo: Git) -> None:
+    switch(repo, "other", create=True, quiet=True)
+    (Path(repo.directory) / "a").write_bytes(b"other\n")
+    commit(repo, "other", all=True, quiet=True)
+    switch(repo, "main", quiet=True)
+    (Path(repo.directory) / "a").write_bytes(b"main\n")
+    commit(repo, "main", all=True, quiet=True)
+    with pytest.raises(ConflictError):
+        merge(repo, "other")
+
+    with pytest.raises(GitError):
+        write_tree(repo)

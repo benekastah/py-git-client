@@ -18,8 +18,12 @@ import git_client.testing
 from git_client import (
     Git,
     PushUpdate,
+    add,
+    clone,
     commit,
     create_branch,
+    init,
+    remote_add,
     resolve,
 )
 from git_client.testing import RepoTemplates
@@ -40,14 +44,14 @@ def make_readme_repository(directory: Path) -> None:
     """What the README's examples name: path/to/repo, a clone of origin.git, on main with a
     README.md and an upstream, a second remote, upstream (origin.git too), and branches a, b
     and old."""
-    Git(directory).run("init", "--quiet", "--bare", "origin.git")
-    Git(directory).run("clone", "--quiet", "origin.git", str(Path("path", "to", "repo")))
+    init(Git(directory), "origin.git", bare=True)
+    clone(Git(directory), "origin.git", str(Path("path", "to", "repo")))
     repo = Git(directory / "path" / "to" / "repo")
     (directory / "path" / "to" / "repo" / "README.md").write_bytes(b"# A repository\n")
-    repo.run("add", "README.md")
+    add(repo, ["README.md"])
     commit(repo, "first", quiet=True)
     pushed(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
-    repo.run("remote", "add", "upstream", "../../../origin.git")
+    remote_add(repo, "upstream", "../../../origin.git")
     for branch in ("a", "b", "old"):
         create_branch(repo, branch)
 
