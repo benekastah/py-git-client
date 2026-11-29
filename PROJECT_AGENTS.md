@@ -34,8 +34,8 @@ the shape of the code or a rule here changes.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: reads and writes that each take one git process, but
   `rev_parse`, whose names take one more `git cat-file --batch-check` after each name cat-file
-  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one `git
-  patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
+  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one
+  `git patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log

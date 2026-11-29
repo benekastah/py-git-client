@@ -25,6 +25,7 @@ from git_client.client import (
     encode,
     error_from,
     git_path_question,
+    libgit2_env,
     libgit2_read,
     location,
     object_header,
@@ -501,14 +502,18 @@ def rev_parse(
       MissingObjectError if it's in a partial clone that couldn't fetch it (from a Git: a
       ReadOnlyGit's gives None), and GitError for another failure (e.g.
       NotARepositoryError). In-process (see the client's `backend`), for the revision syntax
-      libgit2 reads as git does (names of refs and ids, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
-      `^{<type>}`, `<rev>:<path>`: see native._REVISION); for a name in any other (e.g.
-      `@{push}`, `@{-1}`, a date, `:/text`), or a repository libgit2 reads unlike git (e.g.
-      with replace refs, a partial clone, SHA-256), Backend.SMART asks git for all the call's
-      names: one `git cat-file --batch-check`, and one more for the names after each that git
-      exits on rather than say it names nothing (e.g. `@{u}` of a branch with no upstream). A FakeGit test responds to
-      `["cat-file", "--batch-check"]` with an answer for a name of all zeros (`<zeros>
-      missing`), which it sends first, then a line for each name.
+      libgit2 reads as git does (HEAD, full ids, names of refs with a `/` in them such as
+      `heads/main`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`, `^{<type>}`, `<rev>:<path>`: see
+      native._REVISION); for a name in any other (e.g. `main`, which git may also read from
+      a file in the git directory, a short id, `@{push}`, `@{-1}`, a date, `:/text`), a name
+      libgit2 finds nothing for where git may (`@{u}` of a branch with no upstream, `@{<n>}`
+      past the reflog's start), or a repository libgit2 reads unlike git (e.g. with replace
+      refs, a partial clone, SHA-256), or none, Backend.SMART asks git for all the call's
+      names (and Backend.LIBGIT2 raises NeedsGitError): one `git cat-file --batch-check`, and one
+      more for the names after each that git exits on rather than say it names nothing (e.g. `@{u}`
+      of a branch with no upstream). A FakeGit test responds to `["cat-file", "--batch-check"]` with
+      an answer for a name of all zeros (`<zeros> missing`), which it sends first, then a line for
+      each name.
     - `symbolic_full_name`: each name's full ref name, as `git rev-parse --symbolic-full-name`
       gives it ("refs/heads/main" for "main", or for HEAD on main; "HEAD" for a detached
       HEAD), or None where git gives none: a name that isn't a ref (e.g. an id, `HEAD~1`),
@@ -566,7 +571,7 @@ def rev_parse(
         raise ValueError(f"rev_parse takes no names with {modes[0]}")
     if git_path is not None:
         return _git_paths(git, git_path, timeout)
-    where = (git.directory, git.env)
+    where = (git.directory, libgit2_env(git))
     # What a cache holds wins, as the cache promises (see GitCache).
     if (git_dir or git_common_dir) and recall_where(git, location(git), *DIR_QUESTIONS):
         return _git_dirs(git)[0 if git_dir else 1]

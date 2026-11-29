@@ -1425,10 +1425,10 @@ A client's `backend` says what answers its reads. By default, `Backend.SMART`, l
 in-process wherever it answers as git does, and where it wouldn't (a case the library detects:
 replace refs, a shallow or partial clone, SHA-256, reftable, an environment libgit2 can't be
 given) or the call uses syntax libgit2 reads unlike git (e.g. `@{push}`), git answers
-instead, one process for the call. Each read's docstring says what it costs. `Backend.GIT` runs git for every read, as a `FakeGit` does; `Backend.LIBGIT2` never
-falls back, raising `NeedsGitError` (saying why) where libgit2 can't answer as git would, so a
-tool sees every such place. A read with no libgit2 path yet runs git whatever the backend.
-Writes are git processes whatever it says.
+instead, one process for the call. Each read's docstring says what it costs. `Backend.GIT` runs git
+for every read, as a `FakeGit` does; `Backend.LIBGIT2` never falls back, raising `NeedsGitError`
+(saying why) where libgit2 can't answer as git would, so a tool sees every such place. A read with
+no libgit2 path yet runs git whatever the backend. Writes are git processes whatever it says.
 
 ```python
 from git_client import Backend, NeedsGitError
@@ -1443,12 +1443,16 @@ except NeedsGitError as error:
     print(error.reason)  # "libgit2 doesn't read '@{push}' as git does"
 ```
 
-So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD,
-`^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one
-where there are no linked worktrees, and the worktree's top; but not `git_path`) and
-`CatFile`'s full SHA-1 ids; the rest is git's. In-process answers aren't kept in a
-`GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that answers every
-request after it, until it closes or exits. Each in-process read opens the repository afresh
+So far libgit2 answers `rev_parse` (HEAD, full ids, names of refs with a `/` in them, `@`,
+`@{u}`, `@{<n>}` of HEAD, `^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git
+directory, the common one where there are no linked worktrees, and the worktree's top; but
+not `git_path`) and `CatFile`'s full SHA-1 ids; the rest is git's: e.g. a one-level name
+such as `main` or a short id, which git may also read from a file of that name in the git
+directory (`heads/main` or `refs/heads/main` is in-process). With `Backend.LIBGIT2`,
+`NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}` of a branch with
+no upstream, `@{<n>}` past the reflog's start), and outside a repository. In-process answers aren't kept in a
+`GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that answers
+every request after it, until it closes or exits. Each in-process read opens the repository afresh
 (once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
 process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
 client whose `env` (or, for a `Git` subclass, whose `environment()`) sets a

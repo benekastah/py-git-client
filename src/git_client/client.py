@@ -615,8 +615,8 @@ def read_process(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one of the library's reads, a command it fixes, through `git`: the way every typed
-    read (e.g. `for_each_ref`, `config_list`, `rev_parse`) starts a process. A Git's goes through its own
-    `process`, which a subclass may override; a ReadOnlyGit offers no such method. `env` is
+    read (e.g. `for_each_ref`, `config_list`, `rev_parse`) starts a process. A Git's goes through
+    its own `process`, which a subclass may override; a ReadOnlyGit offers no such method. `env` is
     added to the client's environment, as Git.process adds it."""
     return git._process(  # pyright: ignore[reportPrivateUsage]
         *args, capture_output=capture_output, input=input, stdout=stdout, env=env, timeout=timeout
@@ -813,9 +813,9 @@ def where_questions(git: ReadOnlyGit, where: Location, needed: Sequence[str] = (
     wants answered whatever is known), in this order: `--show-prefix` and `--show-cdup` (with
     `--is-inside-work-tree`) for `prefix()` and `cdup()`, `--show-object-format` for
     `object_id_length()` (unless the client was given it), and `--git-dir` and
-    `--git-common-dir` for rev_parse's `git_dir` and `git_common_dir`. A function that runs `rev-parse`
-    anyway runs `where_command(questions)`, then its own options, so they cost no process of
-    their own, then reads the lines git printed with `read_where`."""
+    `--git-common-dir` for rev_parse's `git_dir` and `git_common_dir`. A function that runs
+    `rev-parse` anyway runs `where_command(questions)`, then its own options, so they cost no
+    process of their own, then reads the lines git printed with `read_where`."""
     cache = git.cache
     if cache is None:
         return list(needed)
@@ -1257,8 +1257,8 @@ class Git(ReadOnlyGit):
     `process` and `popen`) and writes, and without the variables and `-c` a ReadOnlyGit gives
     git. How it finds git, and stops one past its timeout, is ReadOnlyGit's (see there).
 
-    Every process it starts, its reads' too (`rev_parse`, `for_each_ref`, `config_list`, `CatFile`, ...),
-    starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
+    Every process it starts, its reads' too (`rev_parse`, `for_each_ref`, `config_list`, `CatFile`,
+    ...), starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
     each) sees them all; but not those of the ReadOnlyGit its `read_only()` gives, a client of
     its own. Reads libgit2 answers in-process (see `backend`) start no process for it to see:
     give it Backend.GIT for that."""

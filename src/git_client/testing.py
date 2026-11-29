@@ -485,11 +485,11 @@ class FakeGit(Git):
     `calls` also has what was sent on stdin, e.g. to `update-ref --stdin`); otherwise give
     realistic output and assert the result. Its backend is Backend.GIT, so every read is a
     command it answers (libgit2's in-process answers couldn't be faked). It can't start
-    long-lived processes (`popen`), so CatFile needs a real Git. Like Git, it raises NotStartedError, recording nothing,
-    once its `stopping` says so. Its `read_only()` is a ReadOnlyGit (not a FakeGit) that
-    answers from the fake's responses and records in its `calls` (through FakeGit's own
-    `process`, not a faked subclass's, as with a real Git): give that to code that only reads,
-    so it has no public way to run a command of its own.
+    long-lived processes (`popen`), so CatFile needs a real Git. Like Git, it raises
+    NotStartedError, recording nothing, once its `stopping` says so. Its `read_only()` is a
+    ReadOnlyGit (not a FakeGit) that answers from the fake's responses and records in its `calls`
+    (through FakeGit's own `process`, not a faked subclass's, as with a real Git): give that to code
+    that only reads, so it has no public way to run a command of its own.
 
     To fake a project's own subclass of Git, put that class first, so FakeGit stands where
     Git was beneath it: its methods, and its own `process` (which calls `super().process`),

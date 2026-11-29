@@ -11,14 +11,20 @@ from oracle import git_output
 
 from git_client import (
     Backend,
+    CreateBranch,
     Git,
+    GitError,
     NeedsGitError,
     ReadOnlyGit,
     RefUpdate,
     SetUpstream,
+    TreeEntry,
     branch,
     commit,
+    hash_object,
     init,
+    mktree,
+    pack_refs,
     replace,
     rev_parse,
     switch,
@@ -26,14 +32,15 @@ from git_client import (
     update_ref,
     worktree_add,
 )
+from git_client.config_file import ConfigSet
 from git_client.testing import GitCall
 
 # The syntax libgit2 answers as git does (see native._REVISION), each naming something in the
 # `history` repository below, or nothing (the last few).
 IN_PROCESS = [
     "HEAD",
-    "main",
     "refs/heads/main",
+    "heads/main~1",
     "@",
     "@~1",
     "HEAD^",
@@ -42,8 +49,8 @@ IN_PROCESS = [
     "HEAD^{tree}",
     "HEAD^{commit}",
     "HEAD^{}",
-    "v1^{}",
-    "v1^{tag}",
+    "tags/v1^{}",
+    "refs/tags/v1^{tag}",
     "HEAD:a",
     "HEAD~1:a",
     "HEAD:",
@@ -51,7 +58,7 @@ IN_PROCESS = [
     "topic@{upstream}^{tree}",
     "@{1}",
     "HEAD@{1}",
-    "no-such-branch",
+    "heads/no-such-branch",
     "HEAD:no-such-file",
     "HEAD^3",
     "HEAD~9",
@@ -74,6 +81,13 @@ GIT_ALONE = [
     "ORIG_HEAD",
     "main..topic",
     "v1-1-gabcdef0",
+    # A one-level name but HEAD: git also reads a file of that name in the git directory.
+    "main",
+    "v1^{}",
+    "no-such-branch",
+    # @{u} of a name git doesn't take for a branch's, where libgit2 expands it.
+    "refs/heads/topic@{u}",
+    "heads/topic@{upstream}",
 ]
 
 
@@ -106,7 +120,7 @@ def test_libgit2_answers_its_syntax_as_git_does_without_a_process(
 @pytest.mark.parametrize("name", GIT_ALONE)
 def test_syntax_only_git_answers_is_gits(history: Git, git_calls: list[GitCall], name: str) -> None:
     [expected] = rev_parse(Git(history.directory, backend=Backend.GIT), name)
-    with pytest.raises(NeedsGitError, match="doesn't read"):
+    with pytest.raises(NeedsGitError, match="doesn't read|for a branch's name"):
         rev_parse(Git(history.directory, backend=Backend.LIBGIT2), "HEAD", name)
     git_calls.clear()
 
@@ -126,6 +140,89 @@ def test_an_ambiguous_short_id_is_gits(repo: Git) -> None:
     assert rev_parse(repo, "abc") == [None]
 
 
+def same_as_gits(git: Git, *names: str) -> list[str | None]:
+    """rev_parse's answer for `names` from `git`'s client (Backend.SMART), checked against
+    Backend.GIT's."""
+    found = rev_parse(git, *names)
+    assert found == rev_parse(Git(git.directory, backend=Backend.GIT), *names)
+    return found
+
+
+def ambiguous_blobs(git: Git) -> tuple[str, str]:
+    """Two blobs written to `git` whose ids share their first 4 hex digits."""
+    seen: dict[str, tuple[str, bytes]] = {}
+    contents = [b"%d\n" % n for n in range(2000)]
+    for content, found in zip(contents, hash_object(git, contents), strict=True):
+        other, other_content = seen.setdefault(found[:4], (found, content))
+        if other != found:
+            hash_object(git, [other_content, content], write=True)
+            return other, found
+    raise AssertionError("no two of 2000 blobs share 4 hex digits")
+
+
+def test_a_short_id_two_objects_share_is_answered_as_git_does(repo: Git) -> None:
+    first, second = ambiguous_blobs(repo)
+    assert same_as_gits(repo, first[:4]) == [None]
+    assert same_as_gits(repo, first[:12], second[:12]) == [first, second]
+
+
+def test_core_disambiguate_is_answered_as_git_does(repo: Git) -> None:
+    file = rev(repo, "HEAD:a")
+    trees = mktree(repo, [[TreeEntry("100644", "blob", file, f"f{n}")] for n in range(2000)])
+    contents = [b"%d\n" % n for n in range(2000)]
+    by_prefix = {tree[:4]: tree for tree in trees}
+    for content, blob in zip(contents, hash_object(repo, contents), strict=True):
+        if (tree := by_prefix.get(blob[:4])) is not None:
+            hash_object(repo, [content], write=True)
+            break
+    else:
+        raise AssertionError("no blob of 2000 shares 4 hex digits with a tree of 2000")
+    assert same_as_gits(repo, tree[:4]) == [None]
+    repo.write_configs(ConfigSet("core.disambiguate", "tree"))
+    assert same_as_gits(repo, tree[:4]) == [tree]
+
+
+def test_a_branch_and_tag_of_one_name_are_answered_as_git_does(repo: Git) -> None:
+    commit(repo, "second", quiet=True, allow_empty=True)
+    branch(repo, create=CreateBranch("dup", "HEAD~1"))
+    tag(repo, "dup")
+    found = same_as_gits(repo, "dup", "heads/dup", "tags/dup", "refs/heads/dup")
+    assert found == [rev(repo, "HEAD"), rev(repo, "HEAD~1"), rev(repo, "HEAD"), rev(repo, "HEAD~1")]
+
+
+def test_a_branch_named_like_a_short_id_is_answered_as_git_does(repo: Git) -> None:
+    commit(repo, "second", quiet=True, allow_empty=True)
+    first = rev(repo, "HEAD~1")
+    branch(repo, create=CreateBranch(first[:7], "HEAD"))
+    assert same_as_gits(repo, first[:7], f"heads/{first[:7]}") == [rev(repo, "HEAD")] * 2
+
+
+@pytest.mark.parametrize("name", ["foo", "main"])
+def test_a_file_in_the_git_directory_is_answered_as_git_does(repo: Git, name: str) -> None:
+    commit(repo, "second", quiet=True, allow_empty=True)
+    (Path(repo.directory) / ".git" / name).write_text(rev(repo, "HEAD~1") + "\n", encoding="utf-8")
+    assert same_as_gits(repo, name) == [rev(repo, "HEAD~1")]
+
+
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.LIBGIT2])
+@pytest.mark.parametrize("symbolic", [False, True])
+def test_what_libgit2_fails_at_is_gits(repo: Git, backend: Backend, symbolic: bool) -> None:
+    pack_refs(repo, all=True)
+    with (Path(repo.directory) / ".git" / "packed-refs").open("a", encoding="utf-8") as file:
+        file.write("not a ref\n")
+    client = Git(repo.directory, backend=backend)
+    expected = (
+        pytest.raises(NeedsGitError, match="corrupted packed references")
+        if backend is Backend.LIBGIT2
+        else pytest.raises(GitError, match="packed-refs")
+    )
+    with expected:
+        if symbolic:
+            rev_parse(client, "refs/heads/main", symbolic_full_name=True)
+        else:
+            rev_parse(client, "refs/heads/main")
+
+
 def test_a_read_sees_what_git_wrote_before_it(repo: Git) -> None:
     before = rev_parse(repo, "HEAD")
     commit(repo, "next", quiet=True, allow_empty=True)
@@ -134,7 +231,14 @@ def test_a_read_sees_what_git_wrote_before_it(repo: Git) -> None:
 
 
 def test_symbolic_full_name_is_answered_in_process(history: Git, git_calls: list[GitCall]) -> None:
-    names = ("HEAD", "main", "topic", "v1", "no-such", rev(history, "HEAD"))
+    names = (
+        "HEAD",
+        "heads/main",
+        "refs/heads/topic",
+        "tags/v1",
+        "heads/no-such",
+        rev(history, "HEAD"),
+    )
     expected = rev_parse(
         Git(history.directory, backend=Backend.GIT), *names, symbolic_full_name=True
     )
@@ -152,7 +256,7 @@ def test_symbolic_full_name_is_answered_in_process(history: Git, git_calls: list
     assert rev_parse(history, "HEAD", symbolic_full_name=True) == ["HEAD"]
 
 
-@pytest.mark.parametrize("name", ["main@{u}", "HEAD~1", "@"])
+@pytest.mark.parametrize("name", ["main@{u}", "HEAD~1", "@", "main"])
 def test_symbolic_full_name_of_more_than_a_ref_is_gits(history: Git, name: str) -> None:
     with pytest.raises(NeedsGitError):
         rev_parse(Git(history.directory, backend=Backend.LIBGIT2), name, symbolic_full_name=True)
@@ -162,10 +266,10 @@ def test_symbolic_full_name_of_more_than_a_ref_is_gits(history: Git, name: str) 
 
 
 def test_symbolic_full_name_of_an_ambiguous_name_is_gits(repo: Git) -> None:
-    update_ref(repo, [RefUpdate("refs/tags/main", "HEAD")])
+    update_ref(repo, [RefUpdate("refs/tags/a/b", "HEAD"), RefUpdate("refs/heads/a/b", "HEAD")])
     with pytest.raises(NeedsGitError, match="several refs"):
-        rev_parse(Git(repo.directory, backend=Backend.LIBGIT2), "main", symbolic_full_name=True)
-    assert rev_parse(repo, "main", symbolic_full_name=True) == [None]
+        rev_parse(Git(repo.directory, backend=Backend.LIBGIT2), "a/b", symbolic_full_name=True)
+    assert rev_parse(repo, "a/b", symbolic_full_name=True) == [None]
 
 
 def real(path: str | os.PathLike[str]) -> Path:
