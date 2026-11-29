@@ -27,6 +27,7 @@ from git_client import (
     Git,
     GitError,
     GitTimeoutError,
+    NeedsGitError,
     NotARepositoryError,
     Peel,
     Reflog,
@@ -48,7 +49,7 @@ from git_client import (
 )
 from git_client import cat_file as cat_file_module
 from git_client.client import FATAL, git_popen, object_header
-from git_client.testing import real_git
+from git_client.testing import GitCall, real_git
 
 
 def test_resolves_names_to_object_ids(repo: Git) -> None:
@@ -722,6 +723,21 @@ def test_works_in_a_sha256_repository(tmp_path: Path) -> None:
         assert len(blob) == 64
         assert cat_file.resolve(blob) == blob
         assert cat_file.read(blob) == ("blob", b"content\n")
+
+
+def test_a_libgit2_client_in_a_sha256_repository_runs_no_git_to_read(
+    tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    init(Git(tmp_path), str(tmp_path / "repo"), object_format="sha256")
+    blob = hash_object(Git(tmp_path / "repo"), [encode("content\n")], write=True)[0]
+    git_calls.clear()
+
+    with CatFile(Git(tmp_path / "repo", backend=Backend.LIBGIT2)) as cat_file:
+        with pytest.raises(NeedsGitError):
+            cat_file.read(blob)
+        with pytest.raises(NeedsGitError):
+            cat_file.read(blob, "blob")
+    assert git_calls == []
 
 
 def test_its_process_holds_no_descriptor_of_ours_open(repo: Git) -> None:

@@ -229,7 +229,8 @@ class CatFile:
         Raises UnknownRevisionError if there's no such object (or a ReadOnlyGit's partial
         clone lacks it), MissingObjectError if a Git's couldn't fetch it, CorruptObjectError
         if it's damaged, and GitError if git stops partway through it, or can't read it at
-        all (see CatFile)."""
+        all (see CatFile). From a `Backend.LIBGIT2` client, raises NeedsGitError for a
+        SHA-256 id, which libgit2 can't read, rather than run git."""
         if not OBJECT_ID.fullmatch(object_id):
             raise ValueError(f"{object_id!r} isn't a full object id")
         if type is not None and type not in _TYPES:

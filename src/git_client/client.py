@@ -34,8 +34,10 @@ from git_client.native import (
     NativeObject,
     Unanswerable,
     is_full_sha1_name,
+    is_full_sha256_name,
     read_local_objects,
     read_object_info,
+    refuse_sha256,
 )
 from git_client.performance import (
     PerformanceRecorder,
@@ -953,6 +955,9 @@ def local_object(
         return libgit2_read(
             git, args, lambda: read_object_info(git.directory, added_environment(git), name)
         )
+    if is_full_sha256_name(name):
+        # Which libgit2 can't read: Backend.LIBGIT2 raises NeedsGitError, as it never runs git.
+        return libgit2_read(git, args, refuse_sha256)
     if not is_full_sha1_name(name):
         return GIT_NEEDED
     found = libgit2_read(

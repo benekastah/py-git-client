@@ -1246,6 +1246,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `CatFile.read` from a `Backend.LIBGIT2` client raises NeedsGitError for a SHA-256 id, which
+  libgit2 can't read, where it ran git, though that backend never falls back.
 - `skip` (and `sequence(..., "skip")`, and each operation's `action="skip"`) opens no editor
   (`GIT_EDITOR=":"`), as `continue_` already didn't: going on past a revert started with
   `edit`, git opened the editor on each commit after.
