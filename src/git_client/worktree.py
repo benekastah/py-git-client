@@ -16,8 +16,8 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
-    added_environment,
     decode,
+    libgit2_env,
     read_output,
     refuse_if_stopping,
     stdout_of,
@@ -300,7 +300,7 @@ def repository_state(git: ReadOnlyGit) -> RepositoryState:
     state, the first of rebase, `git am`, merge, revert, cherry-pick and bisect: a merge
     stopped during a bisect is MERGE. See the README's "Operations in progress"."""
     refuse_if_stopping(git, ("repository_state",))
-    name = read_repository_state(git.directory, added_environment(git))
+    name = read_repository_state(git.directory, libgit2_env(git))
     if name is None:
         raise NotARepositoryError(
             (), None, "", message=f"not a git repository: {git.directory or '.'}"

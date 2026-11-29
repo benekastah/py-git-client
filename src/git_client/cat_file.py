@@ -19,6 +19,7 @@ from typing import IO, Literal, Self, get_args
 
 from git_client.client import (
     FATAL,
+    GIT_NEEDED,
     OBJECT_ID,
     ReadOnlyGit,
     batch_line,
@@ -96,7 +97,8 @@ class CatFile:
     It sees refs and objects as they are when asked, even when other processes have changed them
     since it started, but for replace refs (`git replace`), which its process reads once, as it
     starts: after changing them, `close` it, and the next request starts a process that sees
-    them. With a native reader, eligible requests run in-process until a request starts cat-file.
+    them. Requests libgit2 answers (full SHA-1 ids, see `resolve` and the client's `backend`)
+    are answered in-process until a request starts cat-file, which answers all after it.
     Threads can share it. For some names (e.g. `@{u}` on a branch with no
     upstream), git cat-file exits rather than saying they name nothing; then that name resolves to
     nothing, and the next request starts another process. One that stopped between requests (killed,
@@ -108,8 +110,8 @@ class CatFile:
     NotARepositoryError, or a broken config), and CorruptObjectError if an object git reads for it
     is damaged (e.g. a corrupt loose object), rather than say the name names nothing: git can't tell
     what it would name. A ref git ignores as broken names nothing, as `git rev-parse --verify` finds
-    it. Native reads validate the configuration libgit2 needs for each object;
-    a subprocess-backed reader reports Git's configuration errors.
+    it. A repository libgit2 can't open (e.g. a broken config) is git's to answer (see the
+    client's `backend`), which says what's wrong.
 
     Its process stops when it's no longer used, as Python frees it (or, at exit, as its stdin
     closes). With `weak`, it holds `git` by a weak reference, for a CatFile the client keeps itself
@@ -177,9 +179,9 @@ class CatFile:
             # Keep using an open process so its view of replace refs stays consistent.
             if (
                 self._process is None
-                and (found := local_object(self.git, name, _COMMAND)) is not None
+                and (found := local_object(self.git, name, _COMMAND)) is not GIT_NEEDED
             ):
-                return ObjectInfo(found.id, found.kind, found.size)
+                return None if found is None else ObjectInfo(found.id, found.kind, found.size)
             reply, said = self._request(b"info " + line, name, self._deadline())
             self._unanswered = False
         header = object_header(reply)
@@ -206,8 +208,10 @@ class CatFile:
         with self._lock:
             if (
                 self._process is None
-                and (found := local_object(self.git, name, _COMMAND)) is not None
+                and (found := local_object(self.git, name, _COMMAND)) is not GIT_NEEDED
             ):
+                if found is None:
+                    raise _failure(name, "", exited=False)
                 return found.id
             reply, reason = self._request(b"info " + line, name, self._deadline())
             self._unanswered = False
@@ -234,8 +238,11 @@ class CatFile:
         with self._lock:
             if (
                 self._process is None
-                and (found := local_object(self.git, name, _COMMAND, contents=True)) is not None
+                and (found := local_object(self.git, name, _COMMAND, contents=True))
+                is not GIT_NEEDED
             ):
+                if found is None:
+                    raise _failure(name, "", exited=False)
                 return found.kind, found.content
             deadline = self._deadline()
             reply, reason = self._request(b"contents " + name.encode() + b"\n", name, deadline)

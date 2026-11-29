@@ -18,6 +18,7 @@ from conftest import rev
 
 from git_client import (
     Arg,
+    Backend,
     CatFile,
     ConfigSet,
     CorruptObjectError,
@@ -514,7 +515,8 @@ def test_sees_refs_as_they_are_when_asked(repo: Git) -> None:
 def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
     head = rev(repo, "HEAD")
     replacement = commit_tree(repo, f"{head}^{{tree}}", [], "replacement\n")
-    with CatFile(repo) as cat_file:
+    # Backend.GIT: libgit2 would answer the first read, and git the next, which sees them.
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         before = cat_file.read(head)
         replace(repo, head, replacement)
 
@@ -835,7 +837,7 @@ class GitThatDiesMidObject(Git):
 
 def test_an_object_cut_short_is_an_error_not_its_content(repo: Git) -> None:
     with (
-        CatFile(GitThatDiesMidObject(repo.directory)) as cat_file,
+        CatFile(GitThatDiesMidObject(repo.directory, backend=Backend.GIT)) as cat_file,
         pytest.raises(GitError, match="10 of its 100 bytes"),
     ):
         cat_file.read("1" * 40)

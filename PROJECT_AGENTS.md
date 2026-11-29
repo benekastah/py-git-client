@@ -8,7 +8,9 @@ the shape of the code or a rule here changes.
 
 - `src/git_client/client.py`: `ReadOnlyGit`, which offers only the library's reads (commands
   it fixes), `Git`, which extends it with runners for a caller's command line (`run`, `run_bytes`,
-  `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `start_process` and
+  `ok`, `succeeds`, `passthrough`, `process`, `popen`), and `find_git`; `Backend`, what answers
+  a client's reads, and `libgit2_read`, where every in-process read applies it (libgit2's
+  answer, `GIT_NEEDED` for git's, or `NeedsGitError`); `start_process` and
   `start_popen`, where every git process starts,
   and `read_process`, `read_popen` and `read_output`, which the reads run through; and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
@@ -20,8 +22,11 @@ the shape of the code or a rule here changes.
   public until every operation is typed.
 - `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
-- `src/git_client/native.py`: opt-in pygit2 reads of objects named by full SHA-1 ids, and
-  `read_repository_state` (`repository_state`'s); there are no native writes.
+- `src/git_client/native.py`: the libgit2 reads: `open_repository`, which opens a client's
+  repository afresh for each call (so a read sees what git wrote before it) and raises
+  `Unanswerable` for each case it detects libgit2 would read unlike git (documented there);
+  `read_local_objects`, objects named by full SHA-1 ids; and `read_repository_state`
+  (`repository_state`'s). There are no libgit2 writes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
@@ -112,8 +117,8 @@ the shape of the code or a rule here changes.
   decision that changes the plan, updates it in the same change.
 - **Keep runtime dependencies few and justified.** The maintainer isn't worried about them,
   but each needs a reason and the maintainer's go-ahead before it's added. Today one is
-  required: `pygit2` (libgit2, from wheels), for the reads libgit2 answers in-process (the
-  opt-in native backend of `ReadOnlyGit`, and `repository_state`). It's imported where it's
+  required: `pygit2` (libgit2, from wheels), for the reads libgit2 answers in-process (see
+  `Backend`, and `repository_state`). It's imported where it's
   used, not at import time, which it would make about 65% slower; but nothing copes with it
   missing. The `pygit2` extra is empty, kept so `py-git-client[pygit2]` still installs.
 - **pygit2 where it can; git where libgit2 would answer differently.** Use pygit2 (libgit2)
@@ -128,8 +133,9 @@ the shape of the code or a rule here changes.
   libgit2, so their cost is predictable; each read's docstring says what it costs (in-process,
   and when it takes a git process). A client's backend chooses: git alone, libgit2 alone
   (strict: it raises where a case needs a workaround or git), or libgit2 with workarounds and
-  fallbacks applied automatically (the default). That's being built (step 1 of
-  `docs/in_progress.md`): until then native reads are opt-in (`native=True`).
+  fallbacks applied automatically (the default): `Backend.GIT`, `Backend.LIBGIT2` and
+  `Backend.SMART`, through `libgit2_read`. A read with no libgit2 path yet runs git under every
+  backend, and says so. `FakeGit` uses `Backend.GIT`, as it can't fake in-process reads.
   `repository_state` is libgit2's own answer by the maintainer's choice, beside
   `operations_in_progress`, git's. Some differences can't be detected without
   reimplementing git, so those stay git processes: the network (push, fetch), hooks (libgit2
@@ -229,7 +235,7 @@ the shape of the code or a rule here changes.
   descriptors or handles. Never pass a working directory (`cwd=`): it keeps Python from
   using `posix_spawn`; use `-C`.
 - **Performance recording uses the launch boundary.** Count one Git process per successful
-  launch. Native reads record only the typed read, and cache hits record nothing. CatFile
+  launch. In-process reads record only the typed read, and cache hits record nothing. CatFile
   records work separately so the lifetime of a persistent process can include idle time.
 - **Real git, not mocks, in this library's tests:** what it promises is how git behaves.
   `FakeGit` is for projects using it, to unit-test the commands they run, once this library
