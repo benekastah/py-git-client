@@ -124,9 +124,9 @@ def merge_base(
       forked from the ref `upstream`, or None if git finds no such point: not only their
       merge base, as git looks in upstream's reflog too, for a commit upstream once pointed
       at, before it was rewritten, that the history of `commit` was built on. `upstream` is a
-      ref ("refs/heads/main", a name git expands to one, or `Upstream()`): one that names no ref (an object
-      id too) raises UnknownRevisionError, and one that names no commit (an annotated tag
-      with no reflog) GitError. For a full id the repository lacks as `commit`, git says
+      ref ("refs/heads/main", a name git expands to one, or `Upstream()`): one that names no
+      ref (an object id too) raises UnknownRevisionError, and one that names no commit (an
+      annotated tag with no reflog) GitError. For a full id the repository lacks as `commit`, git says
       nothing, as when it finds no fork point: None. An error git reports as it reads
       upstream's reflog (e.g. an entry whose commit is missing, or is a tree) raises when git
       finds no fork point, as git then says it failed, though not when it finds one, as git

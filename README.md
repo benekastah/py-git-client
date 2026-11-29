@@ -658,10 +658,9 @@ Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`,
 client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
 boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
 for. A str revision that isn't only a name (see "Revisions"), an empty path, or `reverse` with
-no start raise ValueError; a
-revision that names nothing, `UnknownRevisionError`. A `FakeGit` test responds to `["blame",
-"--porcelain"]` with git's output; as `blame` asks `cdup()` first, the test's `FakeGit` subclass
-can override `cdup`.
+no start raise ValueError; a revision that names nothing, `UnknownRevisionError`. A `FakeGit`
+test responds to `["blame", "--porcelain"]` with git's output; as `blame` asks `cdup()` first,
+the test's `FakeGit` subclass can override `cdup`.
 
 ### Writing trees and commits
 

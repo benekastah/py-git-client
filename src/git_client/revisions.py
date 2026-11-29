@@ -213,9 +213,9 @@ def check_name(name: str) -> None:
     ):
         raise ValueError(
             f"{name!r} isn't a name: give revision syntax as objects (Parent, Ancestor, Peel,"
-            " TreePath, IndexPath, Upstream, Push, Reflog, PreviousBranch, and for ranges Revisions,"
-            ' SymmetricDifference, MergeBase), "HEAD" for "@", and a ref starting with "-" in'
-            " full"
+            " TreePath, IndexPath, Upstream, Push, Reflog, PreviousBranch, and for ranges"
+            ' Revisions, SymmetricDifference, MergeBase), "HEAD" for "@", and a ref starting'
+            ' with "-" in full'
         )
 
 
