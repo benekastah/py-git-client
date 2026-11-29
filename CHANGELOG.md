@@ -637,6 +637,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `FakeGit.respond(..., once=True)`: a response that answers the next matching command alone,
+  after which a later response answers them, for a command run more than once with different
+  answers (e.g. the reads of HEAD before and after a porcelain write).
 - `parse_revision(text)` reads one revision in git's syntax (e.g. a tool's argument) into its
   object (`"HEAD~2"` → `Ancestor("HEAD", 2)`), and `parse_revisions(texts)` a walk's, as `git
   rev-list` takes them, into a `Revisions` (`"main..feat"` → `Revisions("feat",

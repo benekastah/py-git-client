@@ -784,6 +784,16 @@ def test_fake_git_answers_with_the_first_response_that_matches() -> None:
     assert git_run(git, "rev-parse", "HEAD") == "second"
 
 
+def test_fake_git_answers_once_with_a_response_given_once() -> None:
+    git = FakeGit()
+    git.respond(["rev-parse"], stdout="before\n", once=True)
+    git.respond(["rev-parse"], stdout="after\n")
+
+    assert git_run(git, "rev-parse", "HEAD") == "before"
+    assert git_run(git, "rev-parse", "HEAD") == "after"
+    assert git_run(git, "rev-parse", "HEAD") == "after"
+
+
 def test_fake_git_records_what_was_sent_on_stdin() -> None:
     git = FakeGit()
     git.respond(["update-ref"])

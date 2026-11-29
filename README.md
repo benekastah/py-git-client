@@ -1771,6 +1771,10 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
   assert git.commands[-1][-2:] == ["origin", "main:refs/heads/main"]
   ```
 
+  Earlier responses win, so a command run twice gets the same answer, unless the first is
+  given `once=True`: it answers the next such command alone, and a later response the ones
+  after (e.g. a write's read of HEAD before git runs, then after: see "Porcelain writes").
+
   For code that only reads, give it the fake's `read_only()`: a `ReadOnlyGit` that answers
   from the fake's responses and records in its `calls`, and offers no public way to run a
   command of the caller's.

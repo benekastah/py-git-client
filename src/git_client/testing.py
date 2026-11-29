@@ -549,7 +549,7 @@ class FakeGit(Git):
             performance=performance,
         )
         self.calls: list[Call] = []
-        self._responses: list[tuple[list[str], subprocess.CompletedProcess[bytes]]] = []
+        self._responses: list[tuple[list[str], subprocess.CompletedProcess[bytes], bool]] = []
 
     @property
     def commands(self) -> list[list[str]]:
@@ -562,16 +562,19 @@ class FakeGit(Git):
         stdout: str | bytes = b"",
         stderr: str | bytes = b"",
         returncode: int = 0,
+        *,
+        once: bool = False,
     ) -> None:
         """Answer each command whose arguments begin with `args` with this output and exit
-        status. Earlier responses win."""
+        status. Earlier responses win. With `once`, only the next such command, after which a
+        later response answers them: e.g. a write's read of HEAD before it, then after."""
         completed = subprocess.CompletedProcess(
             list(args),
             returncode,
             stdout if isinstance(stdout, bytes) else encode(stdout),
             stderr if isinstance(stderr, bytes) else encode(stderr),
         )
-        self._responses.append((list(args), completed))
+        self._responses.append((list(args), completed, once))
 
     def _process(
         self,
@@ -586,8 +589,10 @@ class FakeGit(Git):
         command = [os.fsdecode(arg) for arg in args]
         added = {**added_environment(self), **(env or {})}
         self.calls.append(Call(command, input, {k: os.fsdecode(v) for k, v in added.items()}))
-        for prefix, completed in self._responses:
+        for index, (prefix, completed, once) in enumerate(self._responses):
             if command[: len(prefix)] == prefix:
+                if once:
+                    del self._responses[index]
                 return completed
         raise UnexpectedCommand(f"no response for git {' '.join(command)}")
 
