@@ -35,11 +35,15 @@ the shape of the code or a rule here changes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
-- `src/git_client/batch.py`: reads and writes that each take one git process, but
-  `rev_parse`, whose names take one more `git cat-file --batch-check` after each name cat-file
-  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one
-  `git patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
-  diff-tree -p --stdin` for the diffs).
+- `src/git_client/batch.py`: the reads and writes that answer many questions, or make many
+  changes, in one git process: `config_list`, `config_get` and `config_get_colorbool`;
+  `for_each_ref` (`Ref`, `Track`); `rev_parse` in each of its modes; `patch_id`;
+  `merge_file`; and `update_ref` (`RefUpdate`). `config_list`, `config_get` and `rev_parse`
+  answer through libgit2 where it reads as git does; the rest always run git. Two take more
+  than one process: `rev_parse`'s names take one more `git cat-file --batch-check` after each
+  name cat-file exits on (and `symbolic_full_name` one `git rev-parse` per name), and
+  `patch_id` takes one `git patch-id` for all its specs (with a `git log -p` for each walk,
+  and a CatFile and `git diff-tree -p --stdin` for the diffs).
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
   `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
@@ -240,8 +244,8 @@ the shape of the code or a rule here changes.
   `merge-tree --stdin`, `update-ref --stdin`, `cat-file --batch`, `mktree --batch`,
   `branch -d` with many names, `fetch --multiple` for many remotes or groups, not
   refspecs), use it; where git has no batch form, the function takes one item and callers
-  run more processes, which is fine. Existing single-case functions are merged as they are
-  touched (a shape-audit PR is planned).
+  run more processes, which is fine. The API audit of 0.1.0 brought every function to this
+  shape; a new one is written this way from the start.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
