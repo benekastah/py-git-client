@@ -16,6 +16,7 @@ from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
 
 import git_client
 from git_client import (
+    Ancestor,
     Arg,
     Backend,
     CatFile,
@@ -31,14 +32,18 @@ from git_client import (
     GitError,
     GitTimeoutError,
     IndexEntry,
+    IndexPath,
     NoAnswerError,
     NotARepositoryError,
     NotStartedError,
+    Peel,
     ReadOnlyGit,
     RefUpdate,
     Revisions,
     Signature,
+    TreePath,
     UnknownRevisionError,
+    Upstream,
     add,
     branch,
     clone,
@@ -443,7 +448,7 @@ def test_resolve_gives_what_each_name_names_or_none_in_order_from_one_process(
     head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
 
     reader = ReadOnlyGit(repo.directory, backend=Backend.GIT)
-    found = rev_parse(reader, "no-such-branch", "main", "HEAD:a", "main")
+    found = rev_parse(reader, "no-such-branch", "main", TreePath("HEAD", "a"), "main")
 
     assert found == [None, head, blob, head]
     assert [call for call in git_calls if call[0] == "cat-file"] == [["cat-file", "--batch-check"]]
@@ -460,7 +465,11 @@ def test_resolve_gives_none_for_an_object_the_repository_lacks(repo: Git) -> Non
     commit(repo, "add mod", quiet=True)
 
     blob = rev(repo, "HEAD:a")
-    assert rev_parse(repo, "0123" * 10, "HEAD:mod", "HEAD:a") == [None, None, blob]
+    assert rev_parse(repo, "0123" * 10, TreePath("HEAD", "mod"), TreePath("HEAD", "a")) == [
+        None,
+        None,
+        blob,
+    ]
 
 
 def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
@@ -469,7 +478,8 @@ def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
     head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
 
-    found = rev_parse(repo, "main", "main@{u}", "HEAD:a", "main@{u}", "nothing")
+    upstream = Upstream("main")
+    found = rev_parse(repo, "main", upstream, TreePath("HEAD", "a"), upstream, "nothing")
 
     assert found == [head, None, blob, None, None]
     # One, and one more after each exit.
@@ -527,26 +537,27 @@ def test_resolve_raises_for_a_corrupt_object_rather_than_say_it_names_nothing(
 ) -> None:
     # Loose, cat-file says the name is missing; packed, it exits.
     with pytest.raises(CorruptObjectError):
-        rev_parse(damaged_repo, "main", "HEAD~1")
+        rev_parse(damaged_repo, "main", Ancestor("HEAD", 1))
     with pytest.raises(CorruptObjectError):
-        rev_parse(damaged_repo, "main^{tree}", "main")
-    assert rev_parse(damaged_repo, "main@{u}") == [None]
+        rev_parse(damaged_repo, Peel("main", "tree"), "main")
+    assert rev_parse(damaged_repo, Upstream("main")) == [None]
 
 
-def test_resolve_gives_none_for_a_name_that_isnt_one_line(
-    repo: Git, git_calls: list[GitCall]
+# What isn't one line, or is git's syntax (which parse_revision reads into an object), or
+# like an option.
+@pytest.mark.parametrize("name", ["HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD~1", "-x"])
+def test_rev_parse_refuses_a_str_that_isnt_a_name_starting_no_git(
+    repo: Git, name: str, git_calls: list[GitCall]
 ) -> None:
-    git = Git(repo.directory, backend=Backend.GIT)
-    found = rev_parse(git, "HEAD\nHEAD", "HEAD\r", "HEAD\0", "", "HEAD")
-
-    assert len(git_calls) == 1
-    assert found == [None, None, None, None, rev(repo, "HEAD")]
+    with pytest.raises(ValueError, match="isn't a name"):
+        rev_parse(repo, "HEAD", name)
+    assert git_calls == []
 
 
-def test_resolve_takes_a_name_that_looks_like_an_option_as_a_name(repo: Git) -> None:
+def test_rev_parse_takes_a_ref_like_an_option_in_full(repo: Git) -> None:
     update_ref(repo, [RefUpdate("refs/tags/-x", "HEAD")])
 
-    assert rev_parse(repo, "-x") == [rev(repo, "HEAD")]
+    assert rev_parse(repo, "refs/tags/-x") == [rev(repo, "HEAD")]
 
 
 def test_resolve_raises_for_what_isnt_a_name_naming_nothing(
@@ -872,7 +883,7 @@ def test_git_dir_and_work_tree_reach_a_repository_from_outside_it(
 
     add(git, ["new.txt"])
 
-    assert rev_parse(repo, ":new.txt") == hash_object(repo, [b"new\n"])
+    assert rev_parse(repo, IndexPath("new.txt")) == hash_object(repo, [b"new\n"])
     assert Path(git.read_only().cdup()) == Path(repo.directory)
 
 

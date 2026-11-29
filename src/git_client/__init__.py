@@ -170,11 +170,13 @@ from git_client.remotes import (
     remote_set_head,
 )
 from git_client.repository import clone, init
+from git_client.revision_syntax import parse_revision, parse_revisions
 from git_client.revisions import (
     AllParents,
     Ancestor,
     IndexPath,
     MergeBase,
+    Name,
     Parent,
     Peel,
     PeelType,
@@ -285,6 +287,7 @@ __all__ = [
     "Message",
     "MissingObjectError",
     "MoveBranch",
+    "Name",
     "NeedsGitError",
     "NoAnswerError",
     "NotARepositoryError",
@@ -394,6 +397,8 @@ __all__ = [
     "mktree",
     "mv",
     "pack_refs",
+    "parse_revision",
+    "parse_revisions",
     "patch_id",
     "printable",
     "pull",

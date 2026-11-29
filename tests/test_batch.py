@@ -1280,8 +1280,13 @@ def test_symbolic_full_name_raises_for_another_failure() -> None:
         rev_parse(git, "HEAD", symbolic_full_name=True)
 
 
-def test_symbolic_full_name_of_names_git_would_take_for_more_is_none(repo: Git) -> None:
-    assert rev_parse(repo, "a\nb", "--all", symbolic_full_name=True) == [None, None]
+def test_symbolic_full_name_refuses_what_git_would_take_for_more(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    for name in ("a\nb", "--all"):
+        with pytest.raises(ValueError, match="isn't a name"):
+            rev_parse(repo, name, symbolic_full_name=True)
+    assert git_calls == []
 
 
 def test_symbolic_full_name_does_not_know_an_unborn_branch_wherever_it_is(tmp_path: Path) -> None:

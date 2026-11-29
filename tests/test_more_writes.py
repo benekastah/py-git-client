@@ -18,10 +18,13 @@ from git_client import (
     Git,
     GitError,
     Message,
+    Parent,
+    Peel,
     PushUpdate,
     RepositoryState,
     Revisions,
     Signature,
+    TreePath,
     Untracked,
     add,
     am,
@@ -110,7 +113,7 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
     assert made is not None
     assert _entries(repo) == {("a", ".", "M")}
     assert for_each_ref(repo, "refs/stash") == {}
-    assert rev_parse(repo, f"{made}^1") == rev_parse(repo, "HEAD")
+    assert rev_parse(repo, Parent(made)) == rev_parse(repo, "HEAD")
 
 
 # replace
@@ -255,12 +258,12 @@ def test_pack_refs_packs_every_ref(repo: Git) -> None:
 
 
 def test_verify_pack_of_two_packs_gives_each_its_objects(repo: Git) -> None:
-    first = frozenset(rev_parse(repo, "HEAD", "HEAD^{tree}", "HEAD:a"))
+    first = frozenset(rev_parse(repo, "HEAD", Peel("HEAD", "tree"), TreePath("HEAD", "a")))
     repack(repo)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "b", quiet=True)
-    second = frozenset(rev_parse(repo, "HEAD", "HEAD^{tree}", "HEAD:b"))
+    second = frozenset(rev_parse(repo, "HEAD", Peel("HEAD", "tree"), TreePath("HEAD", "b")))
     repack(repo)  # its loose objects, in a pack of their own
 
     [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
@@ -278,7 +281,7 @@ def test_verify_pack_gives_a_deltas_depth_and_base(repo: Git) -> None:
     _write(repo, "new", text + "one more\n")
     add(repo, ["old", "new"])
     commit(repo, "similar", quiet=True)
-    old, new = rev_parse(repo, "HEAD:old", "HEAD:new")
+    old, new = rev_parse(repo, TreePath("HEAD", "old"), TreePath("HEAD", "new"))
     repack(repo, all=True, delete=True)  # -a packs what's reachable
 
     [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
@@ -308,7 +311,7 @@ def test_verify_pack_raises_for_fewer_packs_than_it_was_given() -> None:
 
 
 def test_repack_and_verify_pack(repo: Git) -> None:
-    head, tree, blob = rev_parse(repo, "HEAD", "HEAD^{tree}", "HEAD:a")
+    head, tree, blob = rev_parse(repo, "HEAD", Peel("HEAD", "tree"), TreePath("HEAD", "a"))
     assert head is not None and tree is not None and blob is not None
 
     repack(repo, all=True, delete=True)
