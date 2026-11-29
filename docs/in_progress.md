@@ -10,6 +10,43 @@ command, named after it; no raw command lines or environment from callers; as fe
 processes as possible, with pygit2 answering in-process wherever it can; and then a `Plan`
 that batches and reorders those functions.
 
+## Decisions for this effort (2026-11-29)
+
+The maintainer's answers to the questions asked before starting, so the work can run without
+stopping:
+
+- **Scope today:** step 1 for `rev_parse`, `in_progress` and the per-operation reads, and the
+  simple reads (`cat_file`'s reads, `ls_tree`, `reflog`, `merge_base`, `config_get` and
+  `config_list`, `worktree_list`); the other reads (`for_each_ref`, `rev_list`, `diff_tree`,
+  `blame`) go to `roadmap.md`. Steps 2 to 6 in full. The Plan (7) and the tools' migration
+  (8) come after the release, as their own effort.
+- **Process:** each PR goes through a review loop (fresh reviewer agents, Sonnet), merges once
+  it's clean and CI passes, bottom of the stack first. The maintainer authorized the merges and
+  `--force` pushes (with leases) this needs.
+- **git-stack's lock marker:** a small git-stack PR moves `GIT_STACK_LOCK_HELD` into the lock
+  file's contents, so step 4 can drop `env=` from writes.
+- **Backend:** `Git(..., backend=Backend.SMART)`, with `Backend.GIT`, `Backend.LIBGIT2` and
+  `Backend.SMART`, on `Git` and `ReadOnlyGit`, replacing `native=`. Under `LIBGIT2` a function
+  with no libgit2 path at all (a hook-running write, `status`) still runs git, and its
+  docstring says so: strict only refuses to work around a difference or fall back.
+- **`rev_parse`:** one mode per call, with overloads: `rev_parse(git, *names) -> list[str |
+  None]`; `git_path=[...] -> list[Path]`; `git_dir=True -> Path`; `git_common_dir=True ->
+  Path`; `show_toplevel=True -> Path | None`; `symbolic_full_name=True` for `Head`.
+  `git_paths_and_head` goes: in-process, combining modes saves nothing.
+- **Scoped objects:** `rebase_in_progress(git) -> Rebase | None` (and one for each operation)
+  gives the object, whose `continue_()`, `abort()` and `skip()` call those functions, which
+  stay. `bisect_start` returns a `Bisect`. The porcelain functions still raise `ConflictError`
+  when git stops; their return types don't change.
+- **Temporary index:** a `TemporaryIndex` (a path, with methods calling `read_tree`,
+  `update_index`, `add` and `write_tree`) replaces `index_file=`; `snapshot_tree` uses it.
+- **Message:** one `Message(text, cleanup=...)` group for `commit`, `tag(annotate=...)` and
+  `merge`, a `str` its simple case. `commit(amend=True | Amend(no_edit=True))`.
+  `remote_set_head(head="main" | None, auto=True)`.
+- **`PushRejectedError`:** `push` raises it when git rejects an update, with the `PushResult`
+  on the error.
+- **`FakeGit`:** can't fake in-process reads, so a `FakeGit` client uses `Backend.GIT`.
+- **`command` and `environment`** become private with the raw runners.
+
 ## Order
 
 | Step | Work | Blocked by | Blocks |
@@ -110,7 +147,7 @@ has none); and there are no helpers that only call a more general function (but 
 `abort` and `skip`). These rules are in `PROJECT_AGENTS.md` on branch `api-audit`, till it
 merges.
 
-**State:** branch `api-audit` (on #112, no PR yet) has the rules and the renames
+**State:** branch `api-audit` (#118, on #112) has the rules and the renames
 (`worktree_add`, `hook_run`, `check_ref_format`, `for_each_ref`, `reflog`, `ls_tree`,
 `ls_remote`, `remote`, `mktree`, `commit_tree`, `merge_tree`, `update_ref`, `patch_id`,
 `config_list`, `config_get`, `config_get_colorbool`, `rev_list`; the module
