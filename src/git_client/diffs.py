@@ -6,13 +6,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, NoReturn, cast, overload
 
+from git_client import native
 from git_client.cat_file import CatFile
 from git_client.client import (
     CLIENT_TIMEOUT,
+    GIT_NEEDED,
     ReadOnlyGit,
     Timeout,
     decode,
     encode,
+    libgit2_env,
+    libgit2_read,
     read_output,
     read_process,
     stdout_of,
@@ -469,9 +473,24 @@ def ls_tree(
     """The entries of `tree` (a revision that names a tree or a commit), in git's order, from
     one `git ls-tree -z`: those at its top, or with `recursive`, every file (`-r`, which lists
     no directories). With `paths` (each from the top, literally), only those: a directory's
-    entry, or with `recursive` or a path ending in "/", its files. git's ls-tree takes one
-    tree, so it's one process for each. Raises UnknownRevisionError if `tree` names nothing,
-    and WrongTypeError if it names a blob."""
+    entry, or with `recursive` or a path ending in "/", its files. In-process (see the
+    client's `backend`), without `paths`, for a revision libgit2 reads as git does (see
+    `rev_parse`); else one process for each, as git's ls-tree takes one tree: with `paths`
+    (git's pathspecs), and where `tree` names nothing or a blob, of which git says. Raises
+    UnknownRevisionError if `tree` names nothing, and WrongTypeError if it names a blob."""
+
+    def libgit2() -> list[TreeEntry]:
+        if paths:
+            raise native.Unanswerable("ls-tree's paths are git's pathspecs")
+        return [
+            TreeEntry(mode, cast(Literal["blob", "tree", "commit"], type), id, decode(path))
+            for mode, type, id, path in native.ls_tree(
+                git.directory, libgit2_env(git), tree, recursive=recursive
+            )
+        ]
+
+    if (entries := libgit2_read(git, ("ls-tree",), libgit2)) is not GIT_NEEDED:
+        return entries
     args = ("ls-tree", "-z", "--full-tree", *(["-r"] if recursive else []))
     # Not "--", which after --end-of-options is a path; nothing after it is an option.
     args += ("--end-of-options", tree, *paths)

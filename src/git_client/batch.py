@@ -97,6 +97,68 @@ _MOST_CONFLICTS = 127
 _END_MARKER_DIFF = "diff --git a/end b/end\n--- a/end\n+++ b/end\n@@ -0,0 +1 @@\n+end\n"
 
 
+# Where each git reads the system-wide config, as it said once in this process (see
+# _git_system_config), by its program and the PATH and GIT_EXEC_PATH it runs with (which can
+# make a program name another git).
+_system_configs: dict[tuple[str, str | None, str | None], str | None] = {}
+
+# What git before 2.42 (which has no `git var GIT_CONFIG_SYSTEM`) says of a missing file.
+_UNREADABLE_CONFIG = re.compile(r"^fatal: unable to read config file '(.*)': ", re.MULTILINE)
+
+
+def _git_system_config(git: ReadOnlyGit, env: Mapping[str, EnvValue]) -> str | None:
+    """The file git reads the system-wide config from, asked of git once per process for each
+    git (see _system_configs; `env` is what the client sets beyond os.environ): `git var
+    GIT_CONFIG_SYSTEM`, or before git 2.42, where `git config --system --show-origin` says it
+    is; None where git can't tell (an empty file, on old git)."""
+
+    def variable(name: str) -> str | None:
+        value = env.get(name, os.environ.get(name))
+        return None if value is None else os.fsdecode(value)
+
+    key = (git.program, variable("PATH"), variable("GIT_EXEC_PATH"))
+    if key in _system_configs:
+        return _system_configs[key]
+    result = read_process(git, "var", "GIT_CONFIG_SYSTEM", capture_output=True)
+    found: str | None = None
+    if result.returncode == 0:
+        found = os.fsdecode(result.stdout.rstrip(b"\n"))
+    else:
+        args = ("config", "--system", "--show-origin", "--list", "-z")
+        result = read_process(git, *args, capture_output=True)
+        if result.returncode == 0 and result.stdout.startswith(b"file:"):
+            found = os.fsdecode(result.stdout[5:].split(b"\0", 1)[0])
+        elif match := _UNREADABLE_CONFIG.search(decode(result.stderr)):
+            found = match[1]
+    _system_configs[key] = found
+    return found
+
+
+def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
+    """native.config_list's entries, but Unanswerable where libgit2 would read the system-wide
+    config from another file than git does (e.g. a git installed under another prefix, as
+    Homebrew's and Nix's are, which reads $(prefix)/etc/gitconfig, where libgit2 reads
+    /etc/gitconfig), which takes a git process the first time in a process (see
+    _git_system_config). Under GIT_CONFIG_NOSYSTEM or GIT_CONFIG_SYSTEM in the process's
+    environment, both read alike, and one the client sets is git's to read (see
+    native.open_repository): either way, git isn't asked."""
+    env = libgit2_env(git)
+    if not {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"} & {*os.environ, *env}:
+        named = _git_system_config(git, env)
+        gits = named if named is not None and os.path.isfile(named) else None
+        libgit2s = next(
+            (path for path in native.system_config_files() if os.path.isfile(path)), None
+        )
+        if (gits, libgit2s) != (None, None) and (
+            gits is None or libgit2s is None or not os.path.samefile(gits, libgit2s)
+        ):
+            raise native.Unanswerable(
+                f"git reads the system-wide config from {gits or 'no file'}, libgit2 from"
+                f" {libgit2s or 'none'}"
+            )
+    return native.config_list(git.directory, env)
+
+
 @record_read("git")
 def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     """Every config entry git sees for the repository (system, global, local, worktree and
@@ -108,8 +170,18 @@ def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     written. So a lookup uses that form: `config_list(git).get("init.defaultbranch")`, not
     `"init.defaultBranch"`, which finds nothing, with no error; `branch.Topic.pushremote`
     keeps `Topic`. For a key a user typed, a tool runs `git config --get <key>` (one process),
-    so git reads it and says what's wrong with it."""
+    so git reads it and says what's wrong with it.
+
+    In-process (see the client's `backend`): libgit2 reads the same files in the same order;
+    one process where the config includes others (include.path, includeIf: libgit2 doesn't
+    take every condition git does), sets extensions.worktreeConfig, or can't be read (git
+    says what's wrong), or in a repository libgit2 reads unlike git."""
     entries: dict[str, list[str | None]] = {}
+    found = libgit2_read(git, ("config", "--list"), lambda: _libgit2_config(git))
+    if found is not GIT_NEEDED:
+        for key, value in found:
+            entries.setdefault(decode(key), []).append(None if value is None else decode(value))
+        return entries
     for entry in decode(read_output(git, "config", "--list", "-z")).split("\0"):
         if entry:
             # A key, then its value after a newline; a key with no value has no newline.
@@ -170,9 +242,25 @@ def config_get(
 
     The keys are as `config_list` gives them: section and name in lower case, the subsection as
     written. "commit.gpgSign" finds nothing, with no error, and neither does a key that isn't
-    one (e.g. "nosection")."""
+    one (e.g. "nosection").
+
+    With no type, in-process where `config_list` is; with one (git's own reading of values),
+    the one process: Backend.LIBGIT2 raises NeedsGitError for it."""
     if not keys:
         return {}
+
+    def libgit2() -> dict[str, ConfigValue | None]:
+        if type is not None:
+            raise native.Unanswerable(f"git reads values as {type} its own way")
+        values: dict[str, ConfigValue | None] = dict.fromkeys(keys)
+        for key, value in _libgit2_config(git):
+            if (name := decode(key)) in values:
+                values[name] = "" if value is None else decode(value)
+        return values
+
+    known = libgit2_read(git, ("config", "--get-regexp"), libgit2)
+    if known is not GIT_NEEDED:
+        return known
     # git lowercases the pattern up to its first "." and after its last, to find a key given
     # in any case: `.{0}`, matching nothing, takes those, so every key is matched as it is.
     escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)

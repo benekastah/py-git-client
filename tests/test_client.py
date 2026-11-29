@@ -410,7 +410,7 @@ def test_no_answer_from_git_isnt_a_git_error(waiting: Git, cause: str) -> None:
 
 def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
     stop = threading.Event()
-    git = Git(repo.directory, stopping=stop.is_set)
+    git = Git(repo.directory, stopping=stop.is_set, backend=Backend.GIT)  # a process to keep
     branch(git, create="before")
     stop.set()
 
@@ -427,7 +427,7 @@ def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
 
 def test_stopping_starts_no_cat_file_but_leaves_a_running_one(repo: Git) -> None:
     stop = threading.Event()
-    git = Git(repo.directory, stopping=stop.is_set)
+    git = Git(repo.directory, stopping=stop.is_set, backend=Backend.GIT)  # a process to keep
     with CatFile(git) as running:
         head = running.resolve("HEAD")
         stop.set()

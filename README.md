@@ -1454,14 +1454,17 @@ except NeedsGitError as error:
 
 So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD,
 `^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one
-where there are no linked worktrees, and the worktree's top; but not `git_path`) and
-`CatFile`'s full SHA-1 ids; the rest is git's (e.g. FETCH_HEAD, `@{push}`). It reads `foo`
-as a ref even where a lowercase file `.git/foo` exists, which git would read first: a
-difference accepted as insignificant. With `Backend.LIBGIT2`, `NeedsGitError` also comes
-where libgit2 finds nothing and git may (`@{u}` of a branch with no upstream, `@{<n>}` past
-the reflog's start), and outside a repository. In-process answers aren't kept in a
-`GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that answers
-every request after it, until it closes or exits. Each in-process read opens the repository afresh
+where there are no linked worktrees, and the worktree's top; but not `git_path`), `CatFile`
+(names in that syntax that git warns nothing of), `ls_tree` without paths, `config_list`,
+and `config_get` without a type (a config that includes others, or sets
+`extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
+`reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file
+`.git/foo` exists, which git would read first: a difference accepted as insignificant. With
+`Backend.LIBGIT2`, `NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}`
+of a branch with no upstream, `@{<n>}` past the reflog's start), and outside a repository.
+In-process answers aren't kept in a `GitCache`, but what one holds is used first. Once a
+`CatFile` starts its process, that answers every request after it, until it closes or
+exits. Each in-process read opens the repository afresh
 (once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
 process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
 client whose `env` (or, for a `Git` subclass, whose `environment()`) sets a

@@ -258,7 +258,7 @@ class StartsKeepingGit(Git):
     running."""
 
     def __init__(self, directory: str) -> None:
-        super().__init__(directory, program=real_git())
+        super().__init__(directory, program=real_git(), backend=Backend.GIT)
         self.started: list[subprocess.Popen[bytes]] = []
 
     def popen(
@@ -384,7 +384,7 @@ def test_a_read_interrupted_before_its_content_leaves_none_for_the_next(
             raise KeyboardInterrupt
         return header
 
-    with CatFile(repo) as cat_file:
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         cat_file.resolve("HEAD")
         with monkeypatch.context() as patched, pytest.raises(KeyboardInterrupt):
             patched.setattr("git_client.cat_file.object_header", interrupted)
@@ -418,7 +418,7 @@ def test_a_stop_interrupted_leaves_the_next_request_another_process(
         end(*args)
         raise KeyboardInterrupt
 
-    with CatFile(repo) as cat_file:
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         with monkeypatch.context() as patched:
             patched.setattr(cat_file_module, "_end", interrupted)
             cat_file.resolve("HEAD")
@@ -582,7 +582,7 @@ def test_reading_a_large_object_holds_it_once(
         return read(output, size, deadline)
 
     monkeypatch.setattr(cat_file_module.Output, "read", once_read_ahead)
-    with CatFile(repo) as cat_file:
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         cat_file.resolve("HEAD")
         tracemalloc.start()
         try:
@@ -757,7 +757,7 @@ class GitThatCantStart(Git):
 def test_a_process_that_cant_start_leaves_no_file_open(repo: Git) -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
-        cat_file = CatFile(GitThatCantStart(repo.directory))
+        cat_file = CatFile(GitThatCantStart(repo.directory, backend=Backend.GIT))
         with pytest.raises(RuntimeError):
             cat_file.resolve("HEAD")
         del cat_file
@@ -807,7 +807,7 @@ class GitWithoutBatchCommand(Git):
 
 def test_a_git_without_batch_command_is_an_error_not_an_empty_answer(repo: Git) -> None:
     with (
-        CatFile(GitWithoutBatchCommand(repo.directory)) as cat_file,
+        CatFile(GitWithoutBatchCommand(repo.directory, backend=Backend.GIT)) as cat_file,
         pytest.raises(GitError, match="2.36"),
     ):
         cat_file.resolve("HEAD")
@@ -848,7 +848,7 @@ class GitThatAnswersOnce(Git):
     it) with an object, then runs `then` (Python), whatever it's asked."""
 
     def __init__(self, directory: str, then: str) -> None:
-        super().__init__(directory)
+        super().__init__(directory, backend=Backend.GIT)
         self.then = then
         self.started: list[subprocess.Popen[bytes]] = []
 

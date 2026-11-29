@@ -388,10 +388,9 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     assert nothing == []
     assert a_commit == [on_topic[1]]
     assert an_empty_commit == []
-    # A log for each walk, but one diff-tree (and the cat-file resolving its names) for the
-    # diffs, and one patch-id for all.
+    # A log for each walk, but one diff-tree for the diffs (whose names libgit2 resolves), and
+    # one patch-id for all.
     assert sorted(command_name(call) for call in git_calls if call[0] != "rev-parse") == [
-        "cat-file",
         "diff-tree",
         "log",
         "log",

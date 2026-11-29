@@ -35,8 +35,7 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
         ("process", "git"),
         ("read", "ReadOnlyGit.prefix"),
         ("process", "git"),
-        ("read", "config_list"),
-        ("process", "git"),
+        ("read", "config_list"),  # in-process: libgit2's
     ]
     for event in recorder.events:
         assert event.end is not None and event.start <= event.end
@@ -48,7 +47,8 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
 
 def test_cat_file_lifetime_is_separate_from_work(repo: Git) -> None:
     recorder = PerformanceRecorder()
-    with CatFile(ReadOnlyGit(repo.directory, performance=recorder)) as objects:
+    reader = ReadOnlyGit(repo.directory, performance=recorder, backend=Backend.GIT)
+    with CatFile(reader) as objects:
         assert objects.resolve("HEAD") is not None
         (opened,) = [event for event in recorder.events if event.kind == "process"]
         assert opened.pid is not None and opened.end is None
