@@ -47,7 +47,7 @@ stopping:
   `feat@{upstream}`, a bare branch name), and libgit2 answers it through its own API rather
   than its revision parser, where it can. A revision a user typed as git's syntax (a tool's
   argument, e.g. "HEAD~2") is resolved with `rev_parse`, the one function that keeps taking
-  git's syntax in a plain str (until step 1 replaces it, that function is `resolve`).
+  git's syntax in a plain str.
 - **Typed results, not output.** A write returns what it did, read from the repository
   afterwards (in-process, from libgit2), never git's printed text, so its type is the same
   under any backend: `commit` the new commit's id; `merge` and `pull` a `MergeResult(head,

@@ -366,8 +366,8 @@ git's ref-name rules (`git check-ref-format`) forbid each in a name, so no ref i
 string never means more than it says. So do "" and "@" (HEAD's alias: give "HEAD"), a name
 starting with `-`, which git would read as an option (a ref named so is given in full,
 "refs/heads/-x"), and a control character. To use a revision a user typed as git's syntax
-(e.g. a tool's argument, "HEAD~2"), resolve it to an id first with `resolve`, the one function
-that takes git's syntax in a str. A `TreePath` names no commit, so it takes no operator
+(e.g. a tool's argument, "HEAD~2"), resolve it to an id first with `rev_parse`, the one
+function that takes git's syntax in a str. A `TreePath` names no commit, so it takes no operator
 after it, and its path is from the top: not "", "/a", or relative ("./a", "../a").
 
 ### Commits

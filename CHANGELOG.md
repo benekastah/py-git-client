@@ -433,8 +433,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   for ranges (a str can't hold one), but refuses a SymmetricDifference;
   `Revisions(cherry_pick=True)` takes one `Rev` as its include and one as its exclude, not a
   range object. A revision a user typed as git's syntax (e.g. a tool's argument, "HEAD~2") is
-  resolved to an id first with `resolve`, the one function that takes git's syntax in a str
-  (`rev_parse`, which replaces it, with step 1 of `docs/in_progress.md`).
+  resolved to an id first with `rev_parse`, the one function that takes git's syntax in a
+  str.
 
 ### Added
 

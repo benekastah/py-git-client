@@ -203,8 +203,8 @@ the shape of the code or a rule here changes.
   one). A str holding what git's syntax gives a meaning to and its ref-name rules forbid
   (`~ ^ : .. @{`), or "", "@", a leading "-" or a control character, raises ValueError: that
   isn't porting git's ref-name rules (git still judges whether a name is valid), only
-  refusing what it would read as more than a name. `resolve` is the one function that reads a
-  user's revision syntax as git does.
+  refusing what it would read as more than a name. `rev_parse` is the one function that reads
+  a user's revision syntax as git does.
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
   than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for
