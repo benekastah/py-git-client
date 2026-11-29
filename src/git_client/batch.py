@@ -27,6 +27,8 @@ from git_client.client import (
     encode,
     error_from,
     git_path_question,
+    git_process,
+    git_run_bytes,
     libgit2_read,
     location,
     object_header,
@@ -1018,7 +1020,7 @@ def merge_file(
                 f.write(content)
         args = ["merge-file", "--stdout", *options]
         args += [arg for label in labels for arg in ("-L", label)]
-        result = git.process(*args, *paths, capture_output=True)
+        result = git_process(git, *args, *paths, capture_output=True)
     if not 0 <= result.returncode <= _MOST_CONFLICTS:
         raise error_from(args, result)
     return result.stdout, result.returncode
@@ -1048,7 +1050,8 @@ def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = Non
             new = encode(revision_arg(update.new))
             commands.append(b"update " + encode(update.ref) + b"\0" + new + b"\0" + old + b"\0")
     if commands:
-        git.run_bytes(
+        git_run_bytes(
+            git,
             "update-ref",
             *(["-m", message] if message else []),
             "--stdin",

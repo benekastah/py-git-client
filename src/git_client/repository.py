@@ -4,7 +4,7 @@ form that makes many."""
 import os
 from typing import Literal
 
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, stdout_of
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, git_process, stdout_of
 
 
 def init(
@@ -37,7 +37,7 @@ def init(
     if separate_git_dir is not None:
         args.append(f"--separate-git-dir={os.fspath(separate_git_dir)}")
     args += ["--end-of-options", os.fspath(path)]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def clone(
@@ -64,4 +64,4 @@ def clone(
     if filter is not None:
         args.append(f"--filter={filter}")
     args += ["--end-of-options", source, os.fspath(path)]
-    stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))

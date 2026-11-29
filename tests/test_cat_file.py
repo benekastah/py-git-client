@@ -47,7 +47,7 @@ from git_client import (
     update_ref,
 )
 from git_client import cat_file as cat_file_module
-from git_client.client import FATAL, object_header
+from git_client.client import FATAL, git_popen, object_header
 from git_client.testing import real_git
 
 
@@ -616,7 +616,7 @@ def test_closing_output_whose_thread_waits_for_room_lets_git_exit(
 ) -> None:
     read_with_a_thread(monkeypatch)
     [blob] = hash_object(repo, [b"x" * (8 * 1024 * 1024)], write=True)
-    process = repo.popen("cat-file", "--batch")
+    process = git_popen(repo, "cat-file", "--batch")
     assert process.stdin is not None and process.stdout is not None
     try:
         process.stdin.write(blob.encode() + b"\n")

@@ -37,6 +37,7 @@ from git_client import (
     symbolic_ref,
     update_ref,
 )
+from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
 
 Changes = Callable[[Git], None]
@@ -491,7 +492,7 @@ def make_superproject(git: Git) -> None:
     sup = Git(top / "super")
     submodule_add(Git(sup.directory, config=ALLOW_FILE_PROTOCOL), "../repo", "sub")
     commit(sup, "add sub", quiet=True)
-    Git(top).run(*allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
+    git_run(Git(top), *allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
     Git(top / "clone").write_configs(ConfigSet("protocol.file.allow", "always"))
     commit(git, "new", quiet=True, allow_empty=True)
     update_ref(git, [RefUpdate("refs/ids/new", "HEAD")])

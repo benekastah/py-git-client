@@ -80,15 +80,14 @@ stopping:
 | Step | Work | Blocked by | Blocks |
 |---|---|---|---|
 | 1 | [Reads through libgit2](#1-reads-through-libgit2) | nothing | 5, 7 |
-| 2 | [Typed tests](#2-typed-tests) | nothing | 6 |
-| 3 | [Argument modes and the API audit](#3-argument-modes-and-the-api-audit) | 2 (stacked on it) | 4, 5, 6 |
-| 3b | Revision objects (see "Revisions are objects" above): built, every function takes them, and `parse_revision` reads git's syntax | 1, 3 | 4, 6 |
-| 3c | Typed results (see "Typed results" above) | 1, 4, 5 | 6 |
-| 4 | [Removing `env=`](#4-removing-env) | 3 (author and committer use its `Signature` modes) | 6 |
-| 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | 6 |
-| 6 | [Private raw runners](#6-private-raw-runners) | 2, 3, 4, 5 | 8 |
-| 7 | [The Plan](#7-the-plan) | 6 (the final API), 1 (which reads cost a process) | nothing |
-| 8 | [Release 0.1.0 and the tools' migration](#8-release-010-and-the-tools-migration) | 6 | nothing |
+| 2 | [Typed tests](#2-typed-tests) | nothing | nothing |
+| 3 | [Argument modes and the API audit](#3-argument-modes-and-the-api-audit) | 2 (stacked on it) | 4, 5 |
+| 3b | Revision objects (see "Revisions are objects" above): built, every function takes them, and `parse_revision` reads git's syntax | 1, 3 | 4 |
+| 3c | Typed results (see "Typed results" above) | 1, 4, 5 | nothing |
+| 4 | [Removing `env=`](#4-removing-env) | 3 (author and committer use its `Signature` modes) | nothing |
+| 5 | [Scoped objects](#5-scoped-objects) | 3 (sequence actions), 1 (`*_in_progress`) | nothing |
+| 7 | [The Plan](#7-the-plan) | 1 (which reads cost a process) | nothing |
+| 8 | [Release 0.1.0 and the tools' migration](#8-release-010-and-the-tools-migration) | nothing | nothing |
 
 Steps 2 and 3 are built already and wait on review, which can run while step 1 is built.
 Step 1 is built on step 3's branch, so it uses the renamed API rather than conflicting with
@@ -249,23 +248,6 @@ starts it) and is unchanged.
 **To finish:**
 - Step 1's per-operation reads return them: `rebase_in_progress(git)` gives
   `StoppedRebase(git)` or None (they need a `Git`, which a `ReadOnlyGit` read can't give).
-
-## 6. Private raw runners
-
-**Why:** no caller passes a command line: every operation is a typed function.
-
-**State:** every process starts in a client's private `_process` or `_popen` (FakeGit
-overrides them; `git_calls`, whose `GitCall` has the directory, and `PerformanceRecorder`
-see each); the runners' logic is in private functions (`git_process`, `git_run`, ...); `push`
-raises `PushRejectedError` (with the `PushResult`) or the `GitError` git's message names;
-in-process reads take the client's settings, not `environment()`; the tests use the private
-runners only to test the runners and error mapping, and `tests/oracle.py` as the oracle; the
-tests that only pinned a command line real git covers are gone. Branch `private-runners`.
-
-**To finish:** the rename itself, a script run on `private-runners-rename` once step 3b has
-landed: `Git`'s `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`,
-`command` and `environment` go, the library's calls move to the private functions, and the
-README, PROJECT_AGENTS.md and CHANGELOG say so.
 
 ## 7. The Plan
 

@@ -35,6 +35,7 @@ from git_client import (
     tag,
     update_ref,
 )
+from git_client.client import git_run
 from git_client.testing import FakeGit, GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -213,7 +214,7 @@ def test_a_name_starting_with_a_dash_is_given_in_full(graph: Git) -> None:
 
 
 def test_each_takes_revision_objects(graph: Git) -> None:
-    graph.run("branch", "--set-upstream-to=up", "topic")
+    git_run(graph, "branch", "--set-upstream-to=up", "topic")
 
     # b1 and a1, from main.
     assert merge_base(graph, Parent("p", 2), Ancestor("a", 1)) == [rev(graph, "main")]

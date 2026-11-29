@@ -41,6 +41,10 @@ from git_client.client import (
     encode,
     error_from,
     find_git,
+    git_process,
+    git_run,
+    git_run_bytes,
+    git_succeeds,
     refuse_if_stopping,
 )
 from git_client.performance import PerformanceRecorder
@@ -118,7 +122,7 @@ def real_git() -> str:
     Found once per process. The plugin runs it for its own git; a project points the tool it
     tests at it (see the README)."""
     found = find_git()
-    exec_path = Git(".", program=found).run_bytes("--exec-path")
+    exec_path = git_run_bytes(Git(".", program=found), "--exec-path")
     candidate = Path(os.fsdecode(exec_path.strip())) / (
         "git.exe" if sys.platform == "win32" else "git"
     )
@@ -318,11 +322,11 @@ def _remote_urls(root: Path) -> dict[Path, dict[str, list[str]]]:
     for git_dir in _repositories(root):
         args = (f"--git-dir={git_dir}", "config", "--local", "-z", "--get-regexp", _URL_KEYS)
         git = Git(root, program=real_git())
-        result = git.process(*args, capture_output=True)
+        result = git_process(git, *args, capture_output=True)
         if result.returncode == 1:
             continue  # no URL
         if result.returncode != 0:
-            if not git.succeeds(f"--git-dir={git_dir}", "rev-parse", "--git-dir"):
+            if not git_succeeds(git, f"--git-dir={git_dir}", "rev-parse", "--git-dir"):
                 # git can't read it (e.g. a bad config line, or no repository), so its copy
                 # can't run git either: it's left as it is, for git to say so there.
                 continue
@@ -355,11 +359,11 @@ def _repoint_remotes(urls: dict[Path, dict[str, list[str]]], source: Path, dest:
             if moved == values:
                 continue
             if len(moved) == 1:
-                git.run(*local, key, moved[0])
+                git_run(git, *local, key, moved[0])
             else:
-                git.run(*local, "--unset-all", key)
+                git_run(git, *local, "--unset-all", key)
                 for url in moved:
-                    git.run(*local, "--add", key, url)
+                    git_run(git, *local, "--add", key, url)
 
 
 def _moved(url: str, source: Path, dest: Path) -> str:
@@ -497,8 +501,8 @@ class FakeGit(Git):
     Git was beneath it: its methods, and its own `_process` (which calls
     `super()._process`), if it has one, run over FakeGit's, which stands in for every
     process the client starts (Git's `_process` and `_popen`). Its constructor's arguments
-    reach FakeGit's, Git's own, but FakeGit runs `program`, or "git" if that's None, without looking for one (`env_var` is
-    ignored).
+    reach FakeGit's, Git's own, but FakeGit runs `program`, or "git" if that's None, without
+    looking for one (`env_var` is ignored).
 
         class FakeMyGit(MyGit, FakeGit):
             pass

@@ -36,6 +36,7 @@ from git_client import (
     status,
 )
 from git_client import clone as clone_repo
+from git_client.client import git_ok, git_run
 from git_client.testing import FakeGit, GitCall, RepoTemplates, UnexpectedCommand, real_git
 
 pytest_plugins = ["pytester"]
@@ -340,11 +341,11 @@ def test_templates_build_under_the_sessions_config(
 def test_git_calls_records_each_git_process_and_lets_it_run(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    repo.run("commit", "--quiet", "--allow-empty", "-m", "second")
+    git_run(repo, "commit", "--quiet", "--allow-empty", "-m", "second")
     with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:
         cat_file.resolve("HEAD")
 
-    assert repo.run("log", "-1", "--format=%s") == "second"
+    assert git_run(repo, "log", "-1", "--format=%s") == "second"
     assert git_calls == [
         ["commit", "--quiet", "--allow-empty", "-m", "second"],
         ["cat-file", "--batch-command"],
@@ -368,7 +369,7 @@ def test_git_calls_records_no_process_a_stopping_client_doesnt_start(
 ) -> None:
     git = Git(repo.directory, stopping=lambda: True)
     with pytest.raises(NotStartedError):
-        git.run("log", "-1")
+        git_run(git, "log", "-1")
     with CatFile(git) as cat_file, pytest.raises(NotStartedError):
         cat_file.resolve("HEAD")
     with pytest.raises(NotStartedError):
@@ -385,7 +386,7 @@ def test_git_calls_records_the_git_each_process_ran(
     named = os.path.join(os.path.dirname(real_git()), ".", os.path.basename(real_git()))
     monkeypatch.setenv("MY_TOOL_GIT", named)
 
-    Git(repo.directory, env_var="MY_TOOL_GIT").run("log", "-1")
+    git_run(Git(repo.directory, env_var="MY_TOOL_GIT"), "log", "-1")
     with CatFile(Git(repo.directory, program=real_git(), backend=Backend.GIT)) as cat_file:
         cat_file.resolve("HEAD")
 
@@ -418,7 +419,7 @@ def new_clone(request: pytest.FixtureRequest, repo_templates: RepoTemplates, tmp
 def test_git_calls_leaves_out_a_template_set_up_after_it(
     git_calls: list[GitCall], new_clone: Git
 ) -> None:
-    new_clone.run("status", "--porcelain")
+    git_run(new_clone, "status", "--porcelain")
 
     assert git_calls == [["status", "--porcelain"]]
 
@@ -426,7 +427,7 @@ def test_git_calls_leaves_out_a_template_set_up_after_it(
 def test_git_calls_leaves_out_a_template_set_up_before_it(
     new_clone: Git, git_calls: list[GitCall]
 ) -> None:
-    new_clone.run("status", "--porcelain")
+    git_run(new_clone, "status", "--porcelain")
 
     assert git_calls == [["status", "--porcelain"]]
 
@@ -766,8 +767,8 @@ def test_fake_git_answers_from_its_responses_and_records_each_command() -> None:
     git.respond(["rev-parse", "--abbrev-ref"], stdout="main\n")
     git.respond(["merge-base", "--is-ancestor"], returncode=1)
 
-    assert git.run("rev-parse", "--abbrev-ref", "HEAD") == "main"
-    assert not git.ok("merge-base", "--is-ancestor", "a", "b")
+    assert git_run(git, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert not git_ok(git, "merge-base", "--is-ancestor", "a", "b")
     assert git.commands == [
         ["rev-parse", "--abbrev-ref", "HEAD"],
         ["merge-base", "--is-ancestor", "a", "b"],
@@ -779,15 +780,15 @@ def test_fake_git_answers_with_the_first_response_that_matches() -> None:
     git.respond(["rev-parse", "--verify"], stdout="first\n")
     git.respond(["rev-parse"], stdout="second\n")
 
-    assert git.run("rev-parse", "--verify", "HEAD") == "first"
-    assert git.run("rev-parse", "HEAD") == "second"
+    assert git_run(git, "rev-parse", "--verify", "HEAD") == "first"
+    assert git_run(git, "rev-parse", "HEAD") == "second"
 
 
 def test_fake_git_records_what_was_sent_on_stdin() -> None:
     git = FakeGit()
     git.respond(["update-ref"])
 
-    git.run("update-ref", "--stdin", input="delete refs/heads/old\n")
+    git_run(git, "update-ref", "--stdin", input="delete refs/heads/old\n")
 
     assert git.calls[-1].input == b"delete refs/heads/old\n"
 
@@ -813,7 +814,7 @@ def test_fake_git_starts_nothing_once_stopping() -> None:
     stop = threading.Event()
     git = FakeGit(stopping=stop.is_set)
     git.respond(["rev-parse"], stdout="main\n")
-    git.run("rev-parse", "HEAD")
+    git_run(git, "rev-parse", "HEAD")
     stop.set()
 
     with pytest.raises(NotStartedError):
@@ -827,7 +828,7 @@ def test_fake_git_fails_on_a_command_it_has_no_response_for() -> None:
     git = FakeGit()
 
     with pytest.raises(UnexpectedCommand, match="git push origin main"):
-        git.run("push", "origin", "main")
+        git_run(git, "push", "origin", "main")
 
 
 class StoppingGit(Git):

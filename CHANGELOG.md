@@ -129,8 +129,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   text (a path through `os.fsdecode`).
   Any other variable a tool set for git (e.g. GIT_TRACE, TERM) it sets in `os.environ`, which
   git gets as it is. The raw runners (`run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
-  `process`, `popen`) still take a command's `env`, and `Git.environment` is still public and
-  overridable, until they become private with the raw runners. What each tool changes:
+  `process`, `popen`), which took a command's `env`, and `Git.environment` are private now
+  (see the raw runners' entry below). What each tool changes:
   - move-forward passes no `env` (its `env_var=MOVE_FORWARD_GIT` stays): nothing.
   - git-stack makes no client with `env`, and passes it only to raw runners, which keep it
     for now. Before they go private: its `LITERAL_HISTORY_ENV` (core.py, `stale_trunk_fork`
@@ -203,8 +203,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `var`, `prefix()`, `cdup()` and `object_id_length()`, and `resolve`, `refs`, `config`,
   `git_paths`, `git_paths_and_head`, `git_dir`, `git_common_dir` and `CatFile`, which take one.
   `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`, `command` and
-  `environment` are `Git`'s alone: a tool that ran a command through a `ReadOnlyGit` (e.g.
-  `reader.run("log", ...)`) runs it through a `Git`. A type checker flags each such call (#70).
+  `environment` were `Git`'s alone, and are private now (see the raw runners' entry below): a
+  tool that ran a command through a `ReadOnlyGit` (e.g. `reader.run("log", ...)`) uses the
+  typed function for it. A type checker flags each such call (#70).
 - `ReadOnlyError` is gone, as nothing is refused: a tool drops its `except ReadOnlyError`. A
   `ReadOnlyGit` takes any `env`, as a `Git` does (#70).
 - A tool (or its tests) that patched `ReadOnlyGit.process` or `popen` to count or time git's
@@ -512,9 +513,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     (`git.py:123`) need not change.
 - Every process a client starts (its typed reads', writes', `CatFile`'s and
   `ref_transaction`'s, and its raw runners') starts in its private `_process` or `_popen`,
-  no longer in `Git.process` or `Git.popen`, which are left for the raw commands a tool runs
-  itself: an override or patch of `process` or `popen` no longer sees the library's own
-  processes. To count or time them, give the client a `PerformanceRecorder`, or in tests use
+  no longer in `Git.process` or `Git.popen`, which are gone (see the raw runners' entry
+  below): an override or patch of them no longer sees anything. To count or time them, give the client a `PerformanceRecorder`, or in tests use
   the testing plugin's `git_calls` fixture, which sees every process, a `ReadOnlyGit`'s too.
   The tools' tests that patch `Git.process` change so: git-stack's `git_calls` fixture
   (`tests/conftest.py:211`) gives way to the plugin's (which it overrides), and
@@ -550,6 +550,88 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   f"refs/heads/{branch}")], set_upstream=...)` raises a `GitError` for any failure, as `run`
   did (`PushRejectedError` for a rejection), which it catches already. git-recommit doesn't
   push.
+- The raw runners are gone from `Git`: `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
+  `process` and `popen` are private (the library's own `git_run`, `git_process` and so on, in
+  `git_client.client`), and so are `command` and `environment` (`_command`, `_environment`).
+  No tool runs a command line through a client: each operation is a typed function. A tool's
+  subclass that overrides one of them (git-recommit's `GitClient.run` and `run_bytes`,
+  `git_recommit/git.py:63` and `:82`, and git-stack's `PatchGit.run`,
+  `git_stack/git_command.py:65`, whose `super().run` no longer exists; git-stack's
+  `StackGit.environment`, never called now: see `env`'s entry above, GIT_STACK_LOCK_HELD
+  moving into the lock file) moves to the typed functions. A test that patches
+  `Git.process` or `Git.popen` (git-stack's `tests/conftest.py`, `tests/operations.py`,
+  `tests/test_branch_names.py`, `tests/test_git.py`; move-forward's
+  `tests/plugins/test_git_local.py`) fails at `monkeypatch.setattr`: there's no public
+  process seam, so it uses a `FakeGit` (to answer commands) or the plugin's `git_calls` (to
+  see them, with each one's `directory`; see the entry on `_process` above). A test that runs
+  git through a client to set up a repository or read one back uses the typed functions
+  (`init`, `clone`, `switch`, `branch`, `add`, `commit`, `push`, `fetch`, `tag`,
+  `remote_add`, `worktree_add`, `update_ref`, `write_configs`, `merge`, `rebase`), and for
+  git's own answer to check against, or a command with no typed form (`checkout`, `gc`,
+  `version`, an alias through `-c`), a subprocess helper of its own, as py-git-client's
+  `tests/oracle.py` is: move-forward's tests do so throughout (e.g.
+  `tests/plugins/test_actions.py:67`, `:185`, `:207`, `:290` and `:319`, `Git(...).run("push",
+  ...)`, become `push`; also `tests/test_init.py`, `tests/test_git.py` and, in
+  `tests/plugins/`, `test_git_changes.py`, `test_git_watch.py`, `test_git_stack.py`,
+  `test_git_local.py` and `test_github_derive.py`), git-recommit's `tests/helpers.py:69`
+  (`process("show", ...)`, an oracle) and git-stack's `tests/test_locking.py:109` (an alias
+  through `-c`); their tests that call their own client's methods follow those methods. What each raw call becomes, by command, for the calls that name their
+  command (all three tools' `run`, `ok`, `succeeds`, `passthrough`, `run_bytes` and
+  `process`; git-stack's `GitClient.run(*args)` and the like pass on their callers'):
+  - `rev-parse`: `rev_parse(git, *names)` for `--verify` and plain names (git-stack's `HEAD`
+    and `refs/heads/<b>`, move-forward's `--verify`); `--abbrev-ref HEAD`, `--symbolic-full-name`
+    and `branch --show-current`: `rev_parse(git, "HEAD", symbolic_full_name=True)`;
+    `--show-toplevel`: `show_toplevel=True`; `--absolute-git-dir`: `git_dir=True`.
+  - `merge-base`: `merge_base(git, a, b)` (and `all=True`); `--is-ancestor` (git-stack's `ok`,
+    move-forward's `ok`, git-recommit's `succeeds`, which also took a name that names nothing
+    for no: catch `UnknownRevisionError`): `merge_base(git, is_ancestor=IsAncestor(a, b))`;
+    `--independent`: `independent=True`; `--fork-point`: `fork_point=ForkPoint(...)`.
+  - `rev-list` (`--max-count`, `--merges`, `--no-merges`, `--reverse`, `--parents`,
+    `--cherry-pick`, git-recommit's `--no-commit-header --format=%h %s`), `log --format=...`
+    (`%s`, `%ae`, `%h %s`, `%an <%ae> %ad %s`) and git-stack's `show -s --format=%P` and
+    `%B`: `rev_list(git, Revisions(...), max_count=, reverse=, messages=, short_ids=)`, whose
+    `Commit`s have the parents, author, committer, dates, message and short id; `log
+    --walk-reflogs`: `reflog`. git-stack's `rev-list --cherry-pick --right-only` of `a...b`
+    (`git_stack/adapters/github.py:940`) has no typed form yet (see `docs/roadmap.md`).
+  - Branches: `branch` (create, `--move`, `-D` (move-forward), `--unset-upstream`:
+    `branch(git, set_upstream=SetUpstream(name, None))`), `switch`, `reset`, `merge`
+    (`--ff-only`, `--no-ff`: `ff=`), `cherry-pick -x` (`record_origin=True`) and `--skip`
+    (`skip`), `revert --no-edit` through `passthrough` (`revert(..., inherit_output=True)`),
+    `commit --all` (move-forward: `commit(git, message, all=True)`), `symbolic-ref`
+    (`symbolic_ref`), `update-ref` and `update-ref --stdin` (`update_ref`, or
+    `ref_transaction` for git-stack's prepare-then-abort check), `show-ref --verify`
+    (move-forward: `rev_parse`), `for-each-ref` (`for_each_ref`, `track=True` for
+    `%(upstream:track)`).
+  - Worktrees and the index: `worktree list`, `add`, `remove`, `prune` (`worktree_list`,
+    `worktree_add`, `worktree_remove`, `worktree_prune`), `status --porcelain` (`status`),
+    git-stack's `diff --name-only --diff-filter=U` and `ls-files -u` for the unmerged paths
+    (`status`'s `Unmerged` entries), `ls-files -z` (move-forward: `ls_files`), git-recommit's
+    `add --all` and `--intent-to-add` (`add(all=, intent_to_add=)`), `read-tree`,
+    `write-tree`, `update-index -z` (`read_tree`, `write_tree`, `update_index`, or a
+    `TemporaryIndex`). git-recommit's `ls-files --unmerged`, for the stages' blob ids, has no
+    typed form yet (see `docs/roadmap.md`).
+  - Diffs: git-stack's `diff` of two commits (`--quiet`, `--name-only -z`, and patches, in
+    `git_stack/adapters/git.py`): `diff_tree(git, [(old, new)], output=...)` (an empty
+    result for `--quiet`'s no difference, "name-status" for the paths, `Patch()` for
+    patches); `diff --cached --quiet HEAD` (`git_stack/integrations.py:897`): `status`'s
+    entries staged in the index.
+  - Objects and trees: `cat-file blob` (`CatFile.read`), `ls-tree` (`ls_tree`), `mktree`,
+    `commit-tree` (`mktree`, `commit_tree`), `merge-tree --write-tree` (`merge_tree`).
+  - Config and variables: `config --get`, `--type=bool`, `--type=int`, `--type=bool-or-str`
+    and git-recommit's `config core.commentChar` and `commit.cleanup` (`config_get(git,
+    *keys, type=...)`), `config --get-colorbool` (`config_get_colorbool`), move-forward's
+    `config` (`config_list`), `var` (`git.var(name)`), git-recommit's `-c
+    core.commentChar=... stripspace` (`stripspace(git, text, strip_comments=,
+    comment_char=)`).
+  - Remotes: `fetch` (`fetch`), `push` (`push`, see the entry on `PushRejectedError` above),
+    `remote` and `remote get-url` (`remote`), `ls-remote --heads` and `--symref`
+    (`ls_remote(heads=, symrefs=)`).
+  - move-forward's `git stack ...` (`src/move_forward/plugins/git_stack/client.py:17` and
+    `actions.py:85`) isn't git's: it runs git-stack. A plain subprocess of `git stack` would
+    lose what the client gave it (the timeout, stopping git's process group past it, the
+    `stopping` check, and the `GitError`/`NoAnswerError` it raises), so move-forward runs
+    git-stack's own entry point or calls its Python API, with a timeout and stopping of its
+    own.
 
 ### Added
 

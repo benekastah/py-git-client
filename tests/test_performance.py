@@ -19,6 +19,7 @@ from git_client import (
     config_list,
     rev_parse,
 )
+from git_client.client import git_popen, git_run
 from git_client.testing import FakeGit
 
 
@@ -82,13 +83,13 @@ def test_records_process_failures_and_observes_exit_only_once(repo: Git, tmp_pat
     recorder = PerformanceRecorder()
     git = Git(repo.directory, performance=recorder)
     with pytest.raises(GitError):
-        git.run("rev-parse", "--verify", "missing")
-    with git.popen("version") as process:
+        git_run(git, "rev-parse", "--verify", "missing")
+    with git_popen(git, "version") as process:
         process.communicate()
         assert process.poll() == process.wait() == 0
     broken = Git(repo.directory, program=str(tmp_path / "missing"), performance=recorder)
     with pytest.raises(FileNotFoundError):
-        broken.run("version")
+        git_run(broken, "version")
     failed, exited, unstarted = recorder.events
     assert failed.pid is not None and failed.returncode != 0
     assert exited.pid is not None and exited.returncode == 0

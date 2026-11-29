@@ -66,7 +66,7 @@ _SEVERAL_VALUES = re.compile(r"^warning: .* has multiple values$", re.MULTILINE)
 # git takes its messages' language from its environment alone, and passes that on to what it
 # runs, so no variable could reach git and not its hooks.
 # git itself keeps the user's LC_CTYPE (from 2.39), which its regex matching follows (see
-# Git.process).
+# git_process).
 _ENGLISH = {"GIT_TEXTDOMAINDIR": os.devnull}
 
 # What `git var` says when no identity is set for the name or email it's asked for.
@@ -182,7 +182,7 @@ _NOT_A_BYTE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
 
 
 def printable(text: str) -> str:
-    """Text from decode (as `run`, `config_list` and `for_each_ref` give it) with each byte that isn't
+    """Text from decode (as `config_list` and `for_each_ref` give it) with each byte that isn't
     UTF-8 replaced by U+FFFD, and any other surrogate too (`\\ud800`), as a tool that stores
     or shows text needs: decode keeps such bytes as surrogates, which can't be written as
     UTF-8 (to a file, a web page, JSON). Only for what's shown or stored: what printable
@@ -361,7 +361,7 @@ _MOST_ENVIRONMENTS = 64
 
 
 class _Environments:
-    """The environments built for git (see ReadOnlyGit.environment), per what was added to
+    """The environments built for git (see Git._environment), per what was added to
     ours: copying os.environ for every command costs about 50 µs, much of what starting git
     costs. They're dropped once os.environ changes, which comparing it with a copy of what it
     was then tells in about a microsecond."""
@@ -414,7 +414,7 @@ _NO_FSMONITOR = ("-c", "core.fsmonitor=false")
 
 
 def command_line(git: ReadOnlyGit, args: Sequence[Arg]) -> list[str] | list[bytes]:
-    """git's command line for `args` (see Git.command)."""
+    """git's command line for `args` (see Git._command)."""
     if sys.platform == "win32":
         return [git.program, "-C", git.directory, *map(os.fsdecode, args)]
     return [
@@ -428,7 +428,7 @@ def command_line(git: ReadOnlyGit, args: Sequence[Arg]) -> list[str] | list[byte
 def environment_for(
     git: ReadOnlyGit, env: Mapping[str, EnvValue] | None, *, english: bool, read_only: bool
 ) -> dict[str, str]:
-    """git's environment (see Git.environment), and, if `read_only`, _READ_ONLY_ENVIRONMENT
+    """git's environment (see Git._environment), and, if `read_only`, _READ_ONLY_ENVIRONMENT
     last. What it builds is kept, for the next command given the same, until os.environ
     changes."""
     added = {**git._variables, **(env or {})}  # pyright: ignore[reportPrivateUsage]
@@ -547,7 +547,7 @@ def start_process(
     stdout: int | IO[bytes] | IO[str] | None,
     timeout: Timeout,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run `command` (git's, for `args`) to its end, as Git.process says: where every git
+    """Run `command` (git's, for `args`) to its end, as git_process says: where every git
     process but a long-lived one starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
     seconds = git.timeout if timeout is CLIENT_TIMEOUT else timeout
@@ -585,7 +585,7 @@ def start_popen(
     environment: dict[str, str],
     stderr: int | IO[bytes],
 ) -> subprocess.Popen[bytes]:
-    """Start `command` (git's, for `args`) as Git.popen says: where every long-lived git
+    """Start `command` (git's, for `args`) as git_popen says: where every long-lived git
     process starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
     return open_git_process(
@@ -970,12 +970,12 @@ class ReadOnlyGit:
     `config_list`, `config_get`, `config_get_colorbool`, `rev_list`, `reflog`, `merge_base`,
     `diff_tree`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
     `in_progress`, the `*_in_progress` of each operation, `stripspace` and `CatFile`).
-    It has no public way to run a command of the caller's (no `run`, `process` and the like),
-    so a tool that only reads can show that it does by making one: what it doesn't offer, it
-    can't be asked to run (the library's private helpers can, as anything private can be
-    misused). Git extends it with those, so a function that only reads takes a ReadOnlyGit, and
-    is given either; a Git's `read_only()` gives a ReadOnlyGit of its own. A tool that reads
-    with other commands (`log`, `diff`, ...) runs them through a Git.
+    Neither it nor a Git runs a command line of the caller's: every operation is a typed
+    function. A function that only reads takes a ReadOnlyGit, and is given either; one that
+    writes takes a Git. So a tool that only reads can show that it does by making a
+    ReadOnlyGit: what it isn't given, it can't be asked to run (the library's private helpers
+    can, as anything private can be misused). A Git's `read_only()` gives a ReadOnlyGit of its
+    own.
 
     Its git gets GIT_NO_LAZY_FETCH=1, so in a partial clone a missing object isn't fetched (git
     2.45 and newer, and 2.39.4 to 2.44.1; older git fetches it): `rev_parse` and CatFile take it
@@ -1241,14 +1241,14 @@ class ReadOnlyGit:
 
 
 class Git(ReadOnlyGit):
-    """Runs any git command in `directory`, as `git -C <directory>` does: a ReadOnlyGit, with
-    the commands of the caller's (`run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
-    `process` and `popen`) and writes, and without the variables and `-c` a ReadOnlyGit gives
-    git. How it finds git, and stops one past its timeout, is ReadOnlyGit's (see there).
+    """Runs git in `directory`, as `git -C <directory>` does: a ReadOnlyGit that the
+    functions that write take too, without the variables and `-c` a ReadOnlyGit gives git.
+    How it finds git, and stops one past its timeout, is ReadOnlyGit's (see there).
 
     Every process it starts, its reads' too (`rev_parse`, `for_each_ref`, `config_list`,
-    `CatFile`, ...), its writes' and its runners', starts through its private `_process` or
-    `_popen`, which FakeGit overrides; but not those of the ReadOnlyGit its `read_only()`
+    `CatFile`, ...) and its writes', starts through its private `_process` or `_popen` (the
+    private runners in this module, `git_process` and the rest, call them), which FakeGit
+    overrides; but not those of the ReadOnlyGit its `read_only()`
     gives, a client of its own. Reads libgit2 answers in-process (see `backend`) start no
     process. A tool times them with a PerformanceRecorder."""
 
@@ -1270,24 +1270,22 @@ class Git(ReadOnlyGit):
         reader._share_settings(self)
         return reader
 
-    def command(self, *args: Arg) -> list[str] | list[bytes]:
+    def _command(self, *args: Arg) -> list[str] | list[bytes]:
         """git's command line. On Windows, as str, as the OS keeps it. Elsewhere, as bytes:
         text as git wrote it (whatever the locale's encoding, which in the C locale can't hold
         a name that isn't ASCII), and paths in the filesystem's encoding."""
         return command_line(self, args)
 
-    def environment(
+    def _environment(
         self, env: Mapping[str, EnvValue] | None = None, *, english: bool = False
     ) -> dict[str, str]:
         """The environment for a command: ours, then (if `english`) _ENGLISH, so git's
         messages are in English for the library to read (what git runs keeps the user's
         locale), then the variables this client's settings give git (`git_dir`, ...), then
-        `env` (a command's own, from the library's functions, e.g. `hook_run`'s, or a raw
-        runner's caller), then `config`'s entries, after any GIT_CONFIG_COUNT those gave.
-        It's public, and a subclass may override it, until the raw runners become private:
-        a tool's variables for every command are the client's settings instead (see
-        ReadOnlyGit). Off Windows, git gets each value as
-        bytes, like `command`: text as UTF-8 (whatever the locale's encoding), and a path
+        `env` (a command's own, from the library's functions, e.g. `hook_run`'s), then
+        `config`'s entries, after any GIT_CONFIG_COUNT those gave. A tool's variables for
+        every command are the client's settings (see ReadOnlyGit). Off Windows, git gets each
+        value as bytes, like `_command`: text as UTF-8 (whatever the locale's encoding), and a path
         given as bytes as it is. Each is given here as the str that os.fsdecode makes of
         those bytes, which Python turns back into them as it starts git. What it builds is
         kept, for the next command given the same, until os.environ changes."""
@@ -1308,8 +1306,8 @@ class Git(ReadOnlyGit):
         return start_process(
             self,
             args,
-            self.command(*args),
-            self.environment(env, english=capture_output),
+            self._command(*args),
+            self._environment(env, english=capture_output),
             capture_output=capture_output,
             input=input,
             stdout=stdout,
@@ -1326,89 +1324,8 @@ class Git(ReadOnlyGit):
         too (CatFile's), starts here. A subclass that overrides it must take `stderr` and pass
         it on to `super()._popen`: CatFile reads git's reasons there."""
         return start_popen(
-            self, args, self.command(*args), self.environment(env, english=True), stderr
+            self, args, self._command(*args), self._environment(env, english=True), stderr
         )
-
-    def process(
-        self,
-        *args: Arg,
-        capture_output: bool = False,
-        input: bytes | None = None,
-        stdout: int | IO[bytes] | IO[str] | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> subprocess.CompletedProcess[bytes]:
-        """Run git and return the finished process, whatever its exit status (see
-        git_process)."""
-        return git_process(
-            self,
-            *args,
-            capture_output=capture_output,
-            input=input,
-            stdout=stdout,
-            env=env,
-            timeout=timeout,
-        )
-
-    def popen(
-        self,
-        *args: Arg,
-        env: Mapping[str, EnvValue] | None = None,
-        stderr: int | IO[bytes] = subprocess.DEVNULL,
-    ) -> subprocess.Popen[bytes]:
-        """Start git with pipes for its stdin and stdout (see git_popen)."""
-        return git_popen(self, *args, env=env, stderr=stderr)
-
-    def run_bytes(
-        self,
-        *args: Arg,
-        input: bytes | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> bytes:
-        """Run git and return its stdout as it is (see git_run_bytes)."""
-        return git_run_bytes(self, *args, input=input, env=env, timeout=timeout)
-
-    def run(
-        self,
-        *args: Arg,
-        input: str | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-        strip: bool = True,
-    ) -> str:
-        """Run git and return its stdout as text (see git_run)."""
-        return git_run(self, *args, input=input, env=env, timeout=timeout, strip=strip)
-
-    def ok(
-        self,
-        *args: Arg,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> bool:
-        """Run a git command whose exit status is a yes-or-no answer (see git_ok)."""
-        return git_ok(self, *args, env=env, timeout=timeout)
-
-    def succeeds(
-        self,
-        *args: Arg,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> bool:
-        """Run git, discarding its output, and say whether it succeeded (see
-        git_succeeds)."""
-        return git_succeeds(self, *args, env=env, timeout=timeout)
-
-    def passthrough(
-        self,
-        *args: Arg,
-        stdout: int | IO[bytes] | IO[str] | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> bool:
-        """Run git with its input and output ours, and say whether it succeeded (see
-        git_passthrough)."""
-        return git_passthrough(self, *args, stdout=stdout, env=env, timeout=timeout)
 
     def write_configs(
         self,
@@ -1516,7 +1433,7 @@ def git_process(
     (see ReadOnlyGit). With `capture_output`, its stderr is captured, and its stdout too
     unless `stdout` says where it goes (e.g. subprocess.DEVNULL); git's messages are then in
     English whatever the user's language, while what git runs (hooks, filters, credential
-    helpers, gpg, ssh) keeps the user's locale (see Git.environment). git's own pattern
+    helpers, gpg, ssh) keeps the user's locale (see Git._environment). git's own pattern
     matching then follows the user's LC_CTYPE from git 2.39 (`log --grep`, `--author`, `-G`,
     `-i`, `git grep`), and C's before, and `-P` patterns are UTF-8 on every version.
     Otherwise its output is the user's to read, in theirs. Raises NotStartedError, starting
