@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from conftest import pushed, rev
+from conftest import rev
 
 from git_client import (
     CatFile,
@@ -34,6 +34,7 @@ from git_client import (
     fetch,
     ls_remote,
     ls_tree,
+    push,
     remote_add,
     rev_parse,
     status,
@@ -373,7 +374,7 @@ def fall_behind(repo: Git) -> None:
     clone(repo, repo.directory, str(origin), bare=True)
     clone(repo, str(origin), str(other))
     commit(Git(other), "theirs", quiet=True, allow_empty=True)
-    pushed(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
+    push(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
     remote_add(repo, "origin", str(origin))
     commit(repo, "ours", quiet=True, allow_empty=True)
 
@@ -385,15 +386,17 @@ def behind(repo_from: RepoFrom) -> Git:
 
 
 def test_a_push_that_needs_a_fetch_first(behind: Git) -> None:
-    with pytest.raises(PushRejectedError):
-        behind.run("push", "--dry-run", "--no-verify", "origin", "main")
+    with pytest.raises(PushRejectedError) as raised:
+        push(behind, "origin", [PushUpdate("refs/heads/main", "main")], dry_run=True)
+    assert "(fetch first)" in raised.value.stdout
 
 
 def test_a_push_that_isnt_a_fast_forward(behind: Git) -> None:
     fetch(behind, ["origin"])
 
-    with pytest.raises(PushRejectedError):
-        behind.run("push", "--quiet", "origin", "main")
+    with pytest.raises(PushRejectedError) as raised:
+        push(behind, "origin", [PushUpdate("refs/heads/main", "main")])
+    assert "non-fast-forward" in raised.value.stdout
 
 
 def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
@@ -402,8 +405,9 @@ def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
     clone(repo, repo.directory, other.directory)
     commit(other, "theirs", quiet=True, allow_empty=True)
 
-    with pytest.raises(PushRejectedError):
-        other.run("push", "--quiet", "origin", "main")
+    with pytest.raises(PushRejectedError) as raised:
+        push(other, "origin", [PushUpdate("refs/heads/main", "main")])
+    assert "[remote rejected]" in raised.value.stdout
 
 
 def diverge(repo: Git) -> None:

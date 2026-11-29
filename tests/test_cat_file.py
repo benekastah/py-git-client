@@ -274,13 +274,13 @@ class StartsKeepingGit(Git):
         super().__init__(directory, program=real_git(), backend=Backend.GIT)
         self.started: list[subprocess.Popen[bytes]] = []
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        self.started.append(super().popen(*args, env=env, stderr=stderr))
+        self.started.append(super()._popen(*args, env=env, stderr=stderr))
         return self.started[-1]
 
 
@@ -347,13 +347,13 @@ class InterruptedPipe(io.BufferedWriter):
 class InterruptibleGit(StartsKeepingGit):
     """A Git whose long-lived processes' stdin is an InterruptedPipe."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        process = super().popen(*args, env=env, stderr=stderr)
+        process = super()._popen(*args, env=env, stderr=stderr)
         assert process.stdin is not None
         pipe = io.FileIO(os.dup(process.stdin.fileno()), "w")
         process.stdin.close()
@@ -755,7 +755,7 @@ def test_stopping_leaves_no_pipe_open(repo: Git) -> None:
 class GitThatCantStart(Git):
     """A git whose long-lived process can't start (e.g. a tool's that's shutting down)."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -779,13 +779,13 @@ def test_a_process_that_cant_start_leaves_no_file_open(repo: Git) -> None:
 class GitThatDropsStderr(Git):
     """A git whose popen takes `stderr`, but doesn't pass it on."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
         stderr: int | IO[bytes] = subprocess.DEVNULL,
     ) -> subprocess.Popen[bytes]:
-        return super().popen(*args, env=env)
+        return super()._popen(*args, env=env)
 
 
 def test_verify_says_so_when_git_said_nothing_of_the_name(repo: Git) -> None:
@@ -805,7 +805,7 @@ def test_verify_says_so_when_git_said_nothing_of_the_name(repo: Git) -> None:
 class GitWithoutBatchCommand(Git):
     """A git older than 2.36, whose cat-file exits with a usage error at --batch-command."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -830,7 +830,7 @@ class GitThatDiesMidObject(Git):
     """A git whose cat-file answers the request CatFile sends first, then says an object has
     100 bytes, and stops after 10."""
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -865,7 +865,7 @@ class GitThatAnswersOnce(Git):
         self.then = then
         self.started: list[subprocess.Popen[bytes]] = []
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,

@@ -18,8 +18,8 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     decode,
-    libgit2_env,
     libgit2_read,
     read_output,
     refuse_if_stopping,
@@ -304,7 +304,7 @@ def repository_state(git: ReadOnlyGit) -> RepositoryState:
     state, the first of rebase, `git am`, merge, revert, cherry-pick and bisect: a merge
     stopped during a bisect is MERGE. See the README's "Operations in progress"."""
     refuse_if_stopping(git, ("repository_state",))
-    name = read_repository_state(git.directory, libgit2_env(git))
+    name = read_repository_state(git.directory, added_environment(git))
     if name is None:
         raise NotARepositoryError(
             (), None, "", message=f"not a git repository: {git.directory or '.'}"
@@ -435,7 +435,7 @@ _OPERATION_OF: dict[str, InProgress] = {
 def _libgit2_says(git: ReadOnlyGit, operation: InProgress) -> bool:
     """Whether `operation` is in progress, from libgit2 (see _LIBGIT2_ORDER). Raises
     Unanswerable where it can't tell as git would."""
-    state, sequencer = native.operation_state(git.directory, libgit2_env(git))
+    state, sequencer = native.operation_state(git.directory, added_environment(git))
     found = _OPERATION_OF.get(state)
     if found == operation:
         return True

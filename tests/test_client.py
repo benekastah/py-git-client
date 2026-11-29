@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
+from oracle import git_bytes, git_output, git_result
 
 import git_client
 from git_client import (
@@ -64,6 +65,7 @@ from git_client import (
     update_ref,
     worktree_add,
 )
+from git_client.client import added_environment
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 
@@ -217,8 +219,8 @@ def test_cdup_and_prefix_are_what_git_prints_wherever_the_client_is(
 ) -> None:
     copy = Path(repo_from("places", add_places).directory).parent
     # Outside a worktree whose top it knows, git prints no cdup at all, not an empty line.
-    cdup = Git(copy / where).run_bytes("rev-parse", "--show-cdup").removesuffix(b"\n")
-    prefix = Git(copy / where).run_bytes("rev-parse", "--show-prefix").removesuffix(b"\n")
+    cdup = git_bytes(copy / where, "rev-parse", "--show-cdup").removesuffix(b"\n")
+    prefix = git_bytes(copy / where, "rev-parse", "--show-prefix").removesuffix(b"\n")
     git = Git(copy / where, cache=GitCache())
     started = len(git_calls)
 
@@ -445,7 +447,7 @@ def test_stopping_starts_no_cat_file_but_leaves_a_running_one(repo: Git) -> None
 def test_resolve_gives_what_each_name_names_or_none_in_order_from_one_process(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
+    head, blob = git_output(repo.directory, "rev-parse", "HEAD", "HEAD:a").split()
 
     reader = ReadOnlyGit(repo.directory, backend=Backend.GIT)
     found = rev_parse(reader, "no-such-branch", "main", TreePath("HEAD", "a"), "main")
@@ -476,7 +478,7 @@ def test_resolve_gives_none_for_a_name_git_exits_on_and_asks_again_for_the_rest(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     # main has no upstream: git cat-file exits rather than saying @{u} names nothing.
-    head, blob = repo.run("rev-parse", "HEAD", "HEAD:a").split()
+    head, blob = git_output(repo.directory, "rev-parse", "HEAD", "HEAD:a").split()
 
     upstream = Upstream("main")
     found = rev_parse(repo, "main", upstream, TreePath("HEAD", "a"), upstream, "nothing")
@@ -596,7 +598,10 @@ def test_var_gives_none_when_git_has_no_value_for_it(
     anonymous = Git(repo.directory, global_config=tmp_path / "config")
     if (
         not identity
-        and anonymous.process("var", "GIT_AUTHOR_IDENT", capture_output=True).returncode == 0
+        and git_result(
+            repo.directory, "var", "GIT_AUTHOR_IDENT", env=added_environment(anonymous)
+        ).returncode
+        == 0
     ):
         pytest.skip("git finds an email address from this machine's name")
 
@@ -682,7 +687,7 @@ def test_write_configs_tries_another_failure_once(repo: Git, git_calls: list[lis
         repo.write_configs(ConfigSet("no-section", "x"))
 
     assert raised.value.returncode == 2  # git config's for a key without a section
-    assert git_calls == [["config", "no-section", "x"]]
+    assert len(git_calls) == 1
 
 
 def test_write_configs_of_no_change_starts_no_process(
@@ -1096,7 +1101,7 @@ def test_text_reaches_git_as_utf8(repo: Git) -> None:
     author = Signature("Zoë 张", "z@example.com", datetime.now(UTC))
     commit(repo, "Zoë 张", quiet=True, allow_empty=True, author=author)
 
-    assert repo.run_bytes("log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
+    assert git_bytes(repo.directory, "log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows passes text to git as str")
@@ -1105,8 +1110,10 @@ def test_text_reaches_git_as_utf8_whatever_the_locales_encoding(repo: Git) -> No
     # in the C locale, when Python neither coerces it nor uses UTF-8 mode. (Its command line
     # is ASCII too, so the name is escaped there.)
     script = (
-        "import sys; from git_client import Git; Git(sys.argv[1]).run('commit', '--quiet',"
-        " '--allow-empty', '-m', 'Zo\\u00eb \\u5f20', env={'GIT_AUTHOR_NAME': 'Zo\\u00eb \\u5f20'})"
+        "import sys; from datetime import UTC, datetime;"
+        " from git_client import Git, Signature, commit;"
+        " author = Signature('Zo\\u00eb \\u5f20', 'z@example.com', datetime.now(UTC));"
+        " commit(Git(sys.argv[1]), 'Zo\\u00eb \\u5f20', quiet=True, allow_empty=True, author=author)"
     )
     subprocess.run(
         [sys.executable, "-c", script, repo.directory],
@@ -1114,7 +1121,7 @@ def test_text_reaches_git_as_utf8_whatever_the_locales_encoding(repo: Git) -> No
         check=True,
     )
 
-    assert repo.run_bytes("log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
+    assert git_bytes(repo.directory, "log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
 
 
 @pytest.fixture
@@ -1200,9 +1207,10 @@ def test_only_passthrough_reads_the_tools_stdin(repo: Git) -> None:
     # In a Python of its own, given stdin: on Windows, git inherits the process's standard
     # handle, not fd 0, so the tests' process can't stand in for it.
     script = (
-        "import sys; from git_client import Git; git = Git(sys.argv[1]);"
-        " print(git.run('hash-object', '--stdin'), flush=True);"
-        " git.passthrough('hash-object', '--stdin')"
+        "import sys; from git_client import Git;"
+        " from git_client.client import git_passthrough, git_run; git = Git(sys.argv[1]);"
+        " print(git_run(git, 'hash-object', '--stdin'), flush=True);"
+        " git_passthrough(git, 'hash-object', '--stdin')"
     )
     printed = subprocess.run(
         [sys.executable, "-c", script, repo.directory],
@@ -1371,12 +1379,12 @@ def test_object_id_length_asks_git_once_for_threads_asking_at_once(
         """Takes long enough to answer that the threads all ask before it does, and fails the
         first time."""
 
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             time.sleep(0.05)
             if failures:
                 failures.pop()
                 raise GitError(args, 1, "failed")
-            return super().process(*args, **kwargs)
+            return super()._process(*args, **kwargs)
 
     git = SlowGit(repo.directory, cache=GitCache())
 
@@ -1425,7 +1433,7 @@ def test_object_id_length_is_the_repositorys_whatever_ids_were_read(
             raise
         pytest.skip("this git can't keep SHA-1 ids beside SHA-256 ones (it's built without Rust)")
     git = Git(repo_templates.copy("sha256 with sha1 ids", tmp_path / "copy") / "repo")
-    sha1 = git.run("rev-parse", "--output-object-format=sha1", "HEAD")
+    sha1 = git_output(git.directory, "rev-parse", "--output-object-format=sha1", "HEAD")
 
     assert ask(git, sha1) == sha1  # git gives a SHA-1 id back for one
     assert git.object_id_length() == 64

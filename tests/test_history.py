@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from conftest import rev
+from oracle import git_output
 
 from git_client import (
     AllParents,
@@ -161,7 +162,7 @@ def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) ->
     merge, second = rev_list(history, tips, short_ids=True, messages=True)
 
     assert (merge.short_id, second.short_id) == tuple(
-        history.run("rev-parse", "--short", tip) for tip in ("main", "main~")
+        git_output(history.directory, "rev-parse", "--short", tip) for tip in ("main", "main~")
     )
     assert len(second.short_id or "") == 9
     assert second.message == "second\n\nbody ü\n"
@@ -383,13 +384,17 @@ def make_moves(git: Git) -> None:
     and, with a reflog each, a remote-tracking ref, origin/main, and a tag, t."""
     moved = commit_tree(git, Peel("main", "tree"), ["main"], "moved\n")
     update_ref(git, [RefUpdate("refs/heads/topic", "main")], message="made: here")
-    mover = {"GIT_COMMITTER_NAME": "Mover", "GIT_COMMITTER_EMAIL": "m@e"}
-    git.run("update-ref", "-m", "déplacé: on", "refs/heads/topic", moved, env=mover)
-    git.run("-c", "core.logAllRefUpdates=false", "update-ref", "refs/heads/quiet", "main")
+    mover = Git(git.directory, config={"user.name": "Mover", "user.email": "m@e"})
+    update_ref(mover, [RefUpdate("refs/heads/topic", moved)], message="déplacé: on")
+    git.write_configs(ConfigSet("core.logAllRefUpdates", "false"))
+    update_ref(git, [RefUpdate("refs/heads/quiet", "main")])
+    git.write_configs(ConfigSet("core.logAllRefUpdates", "true"))  # as `git init` set it
     update_ref(git, [RefUpdate("refs/heads/-x", "main")], message="dash")
     update_ref(git, [RefUpdate("refs/remotes/origin/main", "main")], message="fetched")
-    always = ("-c", "core.logAllRefUpdates=always")  # git logs no tag's moves by default
-    git.run(*always, "update-ref", "-m", "tagged", "refs/tags/t", "main")
+    # git logs no tag's moves by default.
+    git.write_configs(ConfigSet("core.logAllRefUpdates", "always"))
+    update_ref(git, [RefUpdate("refs/tags/t", "main")], message="tagged")
+    git.write_configs(ConfigSet("core.logAllRefUpdates", "true"))
 
 
 @pytest.fixture

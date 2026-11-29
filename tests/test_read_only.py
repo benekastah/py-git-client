@@ -79,20 +79,20 @@ def test_every_typed_read_takes_any_client(client: ReadOnlyGit, repo: Git) -> No
 
 
 class CountingGit(Git):
-    """A tool's own Git, whose `process` and `popen` note each command, as one that times
+    """A tool's own Git, whose `_process` and `_popen` note each command, as one that times
     them would."""
 
     def __init__(self, directory: str) -> None:
         super().__init__(directory, backend=Backend.GIT)
         self.started: list[list[str]] = []
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.started.append([os.fsdecode(arg) for arg in args])
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
-    def popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
+    def _popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
         self.started.append([os.fsdecode(arg) for arg in args])
-        return super().popen(*args, **kwargs)
+        return super()._popen(*args, **kwargs)
 
 
 def test_a_git_subclass_sees_every_process_its_typed_reads_start(

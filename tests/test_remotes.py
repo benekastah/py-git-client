@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import ANY
 
 import pytest
-from conftest import pushed, rev
+from conftest import ALLOW_FILE_PROTOCOL, rev
 
 from git_client import (
     Arg,
@@ -29,9 +29,11 @@ from git_client import (
     init,
     ls_remote,
     pull,
+    push,
     remote,
     remote_add,
     rev_parse,
+    submodule_add,
     symbolic_ref,
     update_ref,
 )
@@ -63,7 +65,7 @@ def make_remote(git: Git) -> None:
     branches = ("moved", "forced", "gone", "kept")
     updates = [PushUpdate(f"refs/ids/{name}", f"refs/ids/{name}") for name in ids]
     updates += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
-    pushed(git, "origin", updates)
+    push(git, "origin", updates)
     fetch(git, ["origin"], write_fetch_head=False)
     branch(git, create=CreateBranch("local", first))
     branch(git, create=CreateBranch("local-forced", first))
@@ -376,9 +378,9 @@ class Recording(Git):
 
     seen: list[object]
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.seen.append(kwargs.get("timeout"))
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -456,14 +458,22 @@ def test_an_inherited_fetchs_stdout_goes_where_its_told() -> None:
     seen: list[dict[str, Any]] = []
 
     class Recording(FakeGit):
-        def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
             seen.append(kwargs)
-            return git.process(*args, **kwargs)
+            return git._process(*args, **kwargs)  # pyright: ignore[reportPrivateUsage]
 
     fetch(Recording(), ["origin"], inherit_output=True, stdout=subprocess.DEVNULL)
 
     # Not captured: git's stdin and stderr are the tool's.
-    assert seen == [{"stdout": subprocess.DEVNULL, "timeout": ANY}]
+    assert seen == [
+        {
+            "capture_output": False,
+            "input": None,
+            "stdout": subprocess.DEVNULL,
+            "env": None,
+            "timeout": ANY,
+        }
+    ]
 
 
 def test_stdout_needs_inherit_output() -> None:
@@ -479,7 +489,7 @@ def make_superproject(git: Git) -> None:
     top = Path(git.directory).parent
     init(Git(top), "super")
     sup = Git(top / "super")
-    sup.run(*allow, "submodule", "--quiet", "add", "../repo", "sub")
+    submodule_add(Git(sup.directory, config=ALLOW_FILE_PROTOCOL), "../repo", "sub")
     commit(sup, "add sub", quiet=True)
     Git(top).run(*allow, "clone", "--quiet", "--recurse-submodules", "super", "clone")
     Git(top / "clone").write_configs(ConfigSet("protocol.file.allow", "always"))

@@ -334,9 +334,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   and `rev_parse`, as their entries below say (with this change alone, full SHA-1 ids, maybe
   with `^{<type>}`). What each tool must
   change, or check:
-  - git-stack: `StackGit` overrides `environment`, which in-process reads honor (one that
-    sets `GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME` and the like has git answer), so it needs no
-    change; `PatchGit` overrides `run`, which no in-process read calls, so it needs none
+  - git-stack: `StackGit` overrides `environment`, which in-process reads don't see: they
+    read the client's settings (one that sets `GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME` and the
+    like has git answer), and the override stops applying to git processes too once
+    `environment` is private (see `env`'s entry above: GIT_STACK_LOCK_HELD moves into the lock
+    file's contents); `PatchGit` overrides `run`, which no in-process read calls, so it needs none
     either. Its `PerformanceRecorder` records each in-process read as a read with no process:
     a report that counted git processes per read counts fewer.
   - git-recommit: `GitClient`'s `CatFile(self, weak=True)` answers full ids in-process until
@@ -508,6 +510,46 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     argument) is read with `parse_revision` or `parse_revisions`, as above, and its objects
     (or the ids they resolve to) go to the typed functions. git-stack's own `is_branch_name`
     (`git.py:123`) need not change.
+- Every process a client starts (its typed reads', writes', `CatFile`'s and
+  `ref_transaction`'s, and its raw runners') starts in its private `_process` or `_popen`,
+  no longer in `Git.process` or `Git.popen`, which are left for the raw commands a tool runs
+  itself: an override or patch of `process` or `popen` no longer sees the library's own
+  processes. To count or time them, give the client a `PerformanceRecorder`, or in tests use
+  the testing plugin's `git_calls` fixture, which sees every process, a `ReadOnlyGit`'s too.
+  The tools' tests that patch `Git.process` change so: git-stack's `git_calls` fixture
+  (`tests/conftest.py:211`) gives way to the plugin's (which it overrides), and
+  `tests/operations.py:127` (recording each git with its `-C` directory, now a `GitCall`'s
+  `directory`) and `tests/test_git.py:31` record with the plugin's `git_calls` too. A test
+  that checks what a process printed or makes one fail has no process seam of its own:
+  git-stack's `tests/test_branch_names.py:34`, which checks each process's stderr for
+  ambiguity warnings, runs the command on real git and checks the result (or the error it
+  raises), and move-forward's `_hangs` (`tests/plugins/test_git_local.py:450`), which makes
+  one command raise `GitTimeoutError`, which a `FakeGit`'s responses (output and an exit
+  status) can't, runs a fake git (`program=`, a script with a launcher) that hangs on that
+  command, under a short `timeout`. A `FakeGit` stands
+  in for `_process` and `_popen` too: a faked subclass's own `process` no longer runs for the
+  library's commands.
+- `push` raises when git fails, where it returned the report: `PushRejectedError` when git
+  rejects one or more of its updates (a ref whose status is `REJECTED`, in a dry run too),
+  with the report as the error's `result`; for any other failure, the `GitError` git's
+  message names (`RemoteError` for a destination it can't reach, a plain `GitError` where the
+  pre-push hook refused one), with no report. So a report it returns is of a push that
+  succeeded everywhere (`returncode` 0). The raw runners no longer raise
+  `PushRejectedError` for a `git push` whose stderr says ` ! [rejected]`: it's a plain
+  `GitError` there. What the tools change: git-stack's `GitClient.push_report`
+  (`git_stack/git.py:339`) runs `push` inside `git_errors()`, which would turn a rejection
+  into a `StackError`, so `Stack`'s report of a partial push (`git_stack/stack.py:3181`,
+  `describe_partial_push`) would no longer run for one: it catches `PushRejectedError` around
+  `push` and goes on with `error.result` as before (printing its `stdout` and `stderr`, and
+  returning it). For a push that failed otherwise (a hook's refusal at one push URL, an
+  unreachable one) there's no report to describe now: `git_errors()` turns it into a
+  `StackError` with git's stderr, which names the destination, so the `if result.returncode
+  == 0: return` in `publish_to_multiple_destinations` becomes unconditional after the call.
+  move-forward's `push_branch` (`src/move_forward/plugins/git/actions.py:222` and `:230`) runs
+  `git.run("push", ...)`; the typed `push(git, remote, [PushUpdate(ref,
+  f"refs/heads/{branch}")], set_upstream=...)` raises a `GitError` for any failure, as `run`
+  did (`PushRejectedError` for a rejection), which it catches already. git-recommit doesn't
+  push.
 
 ### Added
 
@@ -1159,6 +1201,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- A `GitCall` (from the testing plugin's `git_calls`) has `directory`, the client's, which
+  git ran in (`git -C <directory>`).
 - `ReadOnlyGit`, a client that runs only commands that read, refusing any other command,
   option or environment variable (`ReadOnlyError`) before git starts. `Git` extends it, and
   `CatFile`, `config`, `refs` and `patch_ids` take one (#19).

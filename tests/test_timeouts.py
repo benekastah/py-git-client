@@ -94,6 +94,7 @@ COMMIT = ("commit", "--quiet", "-a", "-m", "changed")
 TOOL = """\
 import signal, sys
 from git_client import Git, GitTimeoutError
+from git_client.client import git_run
 # As the README says a tool should, so that git is stopped on the way out.
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 # As a tool started from a shell gets it, even if pytest was started with SIGINT ignored.
@@ -104,7 +105,7 @@ if terminal == "terminal":
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # stdin's pty, as this session's terminal
 git = Git(directory, timeout=float(timeout), process_groups=groups == "groups")
 try:
-    print("ok:", git.run(*args), flush=True)
+    print("ok:", git_run(git, *args), flush=True)
 except GitTimeoutError:
     print("timed out", flush=True)
 except KeyboardInterrupt:

@@ -1,16 +1,16 @@
 import functools
 import os
 import re
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import cast
 
 import pytest
+from oracle import git_output
 
 from git_client import (
     CatFile,
     Git,
-    PushUpdate,
     ReadOnlyGit,
     add,
     commit,
@@ -19,7 +19,6 @@ from git_client import (
     find_git,
     init,
     parse_revision,
-    push,
     repack,
     rev_parse,
     verify_pack,
@@ -66,7 +65,7 @@ def pytest_report_to_serializable(
 @functools.cache
 def _git_version() -> tuple[int, int, int]:
     """The tests' git's version, e.g. (2, 56, 0): "git version 2.56.0.windows.4" too."""
-    found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", Git(".").run("version"))
+    found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", git_output(".", "version"))
     assert found, "git's version isn't one"
     return int(found[1]), int(found[2]), int(found[3])
 
@@ -184,15 +183,6 @@ def read_blob(git: ReadOnlyGit, object_id: str) -> bytes:
 def blob_text(git: ReadOnlyGit, name: str) -> str:
     """The text of the blob `name` names (e.g. "HEAD:a"), decoded as `decode` does."""
     return decode(read_blob(git, rev(git, name)))
-
-
-def pushed(
-    git: Git, remote: str, updates: Iterable[PushUpdate], *, set_upstream: bool = False
-) -> None:
-    """`push`, for setting up a test: fails the test unless git made every update (`push`
-    itself reports a rejection rather than raising)."""
-    result = push(git, remote, updates, set_upstream=set_upstream)
-    assert result.returncode == 0, result.stderr
 
 
 def object_type(git: ReadOnlyGit, name: str) -> str:

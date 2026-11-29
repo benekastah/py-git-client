@@ -11,7 +11,6 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import pushed
 
 import git_client
 import git_client.testing
@@ -23,6 +22,7 @@ from git_client import (
     clone,
     commit,
     init,
+    push,
     remote_add,
     rev_parse,
 )
@@ -50,7 +50,7 @@ def make_readme_repository(directory: Path) -> None:
     (directory / "path" / "to" / "repo" / "README.md").write_bytes(b"# A repository\n")
     add(repo, ["README.md"])
     commit(repo, "first", quiet=True)
-    pushed(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
+    push(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
     remote_add(repo, "upstream", "../../../origin.git")
     for name in ("a", "b", "old"):
         branch(repo, create=name)
@@ -58,7 +58,7 @@ def make_readme_repository(directory: Path) -> None:
 
 def publish(git: Git) -> None:
     """The README's example of a tool's code, for FakeGit to run."""
-    git.run("push", "origin", "main")
+    push(git, "origin", [PushUpdate("refs/heads/main", "main")])
 
 
 # The oldest git py-git-client supports, as the README says: CatFile needs it.
@@ -106,10 +106,10 @@ def test_the_readmes_python_examples_run(
 @pytest.mark.parametrize(
     ("block", "version", "runs"),
     [
-        ("# Needs git 2.38.\ngit.run('merge-tree')\n", (2, 37), False),
-        ("# Needs git 2.38.\ngit.run('merge-tree')\n", (2, 38), True),
-        ("# Needs git 2.38.\ngit.run('merge-tree')\n", (3, 0), True),
-        ("git.run('status')\n", (2, 36), True),
+        ("# Needs git 2.38.\nmerge_tree(git, [])\n", (2, 37), False),
+        ("# Needs git 2.38.\nmerge_tree(git, [])\n", (2, 38), True),
+        ("# Needs git 2.38.\nmerge_tree(git, [])\n", (3, 0), True),
+        ("status(git)\n", (2, 36), True),
     ],
 )
 def test_a_block_marked_for_a_newer_git_is_skipped(

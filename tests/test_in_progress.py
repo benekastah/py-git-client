@@ -6,6 +6,7 @@ import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import make_repo, rev
@@ -316,16 +317,16 @@ def test_repository_state_refuses_a_repository_the_environment_otherwise_names(
 
 
 @pytest.mark.parametrize(
-    "init",
+    "formats",
     [
-        pytest.param(["--object-format=sha256"], id="sha256"),
-        pytest.param(["--ref-format=reftable"], marks=pytest.mark.needs_git(2, 45), id="reftable"),
+        pytest.param({"object_format": "sha256"}, id="sha256"),
+        pytest.param({"ref_format": "reftable"}, marks=pytest.mark.needs_git(2, 45), id="reftable"),
     ],
 )
 def test_a_repository_libgit2_cannot_open_raises_a_git_error(
-    tmp_path: Path, init: list[str]
+    tmp_path: Path, formats: dict[str, Any]
 ) -> None:
-    Git(tmp_path).run("init", "--quiet", *init, "other")
+    init(Git(tmp_path), "other", **formats)
     git = ReadOnlyGit(tmp_path / "other")
     assert in_progress(git) == set()
     with pytest.raises(GitError, match="libgit2 can't read this repository") as raised:

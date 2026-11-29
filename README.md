@@ -859,7 +859,9 @@ reference-transaction hook, for ref changes.
 ### Push results
 
 `push` makes many changes to a remote's refs with one `git push`, and reads what git says
-it did at each destination (each push URL), even when some failed:
+it did at each destination (each push URL). Where git rejected an update, it raises
+`PushRejectedError`, with that report as its `result`, and where the push failed otherwise,
+the `GitError` git's message names (see below):
 
 ```python
 git = Git("path/to/repo")
@@ -875,7 +877,7 @@ result = push(
     ],
     atomic=True,  # all or none, at each destination; also set_upstream, no_verify, dry_run
 )
-result.returncode  # git's exit status; result.stdout and result.stderr, what it printed
+result.stdout, result.stderr  # what git printed (its exit status, 0, is result.returncode)
 for destination in result.destinations:  # in order, as git printed them
     destination.url  # as git printed it
     destination.done  # False: the push there failed outright (e.g. an unpacker error)
@@ -887,14 +889,29 @@ for destination in result.destinations:  # in order, as git printed them
 A `PushUpdate` whose source starts with `+` or is `""` raises ValueError: only `force`
 forces, and only None deletes.
 
+If git rejected one or more updates (a ref whose status is REJECTED: not a fast-forward, a
+lease that didn't hold, one the remote refused, or with `dry_run`, one git would reject),
+`push` raises `PushRejectedError`, a `GitError` whose `result` is the report it would have
+returned, so a tool still sees what git did at each destination:
+
+```python
+git = Git("path/to/repo")
+try:
+    result = push(git, "origin", [PushUpdate("refs/heads/a", "a")])
+except PushRejectedError as error:
+    result = error.result  # the same report: which updates were made, which rejected
+```
+
+A push that failed without rejecting an update raises the `GitError` git's message names,
+as any function does: `RemoteError` for a destination git can't reach (e.g. not a
+repository), which stops the push there, the push URLs after it untried; a plain `GitError`
+where the pre-push hook refused one, after git went on to the others. So a report `push`
+returns is of a push that succeeded at every destination.
+
 Without `atomic`, git makes the changes it can and rejects the others. A ref git didn't hear
-back about has status UNKNOWN. A destination whose push failed outright has `done` False,
-and git goes on to the next push URL. One whose push failed before git reported any ref
-(e.g. the pre-push hook refused it) has no report, and git goes on too: a nonzero
-`returncode` while every destination listed is done and accepted means an unlisted one
-failed, as `stderr` says. One git can't reach (e.g. not a repository) stops the push, so it
-and the push URLs after it have no report. Git's push config still applies (e.g.
-`push.followTags`, whose tags it reports too). Other switches (`--dry-run`, push options,
+back about has status UNKNOWN. A destination whose push failed outright (e.g. an unpacker
+error) has `done` False, and its refs rejected, and git goes on to the next push URL. Git's push config still applies (e.g.
+`push.followTags`, whose tags it reports too). Other switches (push options, `--mirror`,
 ...) aren't supported. `push` runs `git -c core.abbrev=no push --porcelain [options] --
 <remote> <refspecs>`, so a `FakeGit` test responds to `["-c", "core.abbrev=no", "push",
 "--porcelain"]` with porcelain output.
@@ -1501,10 +1518,10 @@ A tool with a `Git` for the commands that write gives the paths that only read i
 `read_only()`: a `ReadOnlyGit` (not a `Git`) with the client's settings as they are then,
 which shares what git told the client about where things are (`prefix()`, `cdup()`,
 `object_id_length()`, and `rev_parse`'s `git_path`, `git_dir` and `git_common_dir`; see
-"Caching"). A `Git` subclass that overrides `process` and
-`popen` (e.g. to time each) sees every process the client starts, the library's reads' too; but `read_only()` gives a plain
-`ReadOnlyGit`, not of the client's class, whose processes it doesn't see: a tool that times
-every process gives its reads the `Git` itself.
+"Caching"). To time or count every process a client starts, the library's reads' too, give
+it a `PerformanceRecorder` (see "Performance"), which its `read_only()` shares. A subclass's
+override of `process` or `popen` sees only the commands run through them, not the library's
+reads or writes.
 
 ```python
 git = Git("path/to/repo")
@@ -1561,8 +1578,7 @@ In-process answers aren't kept in a `GitCache`, but what one holds is used first
 exits. Each in-process read opens the repository afresh
 (once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
 process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
-client whose settings (or, for a `Git` subclass, whose `environment()`) set a
-variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
+client whose settings set a variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
 process whose `HOME` changed since, has git answer. The library notes `HOME` as its first
 in-process read starts: if the tool imported `pygit2` itself and changed `HOME` before that,
 the change goes unseen. A timeout bounds git processes only. A `Git` subclass that overrides
@@ -1625,7 +1641,7 @@ said and raises a subclass:
 | `ConfigLockedError` | Another process has the config file locked. `Git.write_configs` retries when Git gives `File exists` as the reason. |
 | `MissingObjectError` | A partial clone lacks an object git needs, and couldn't fetch it. The promisor remote couldn't be reached or lacks it (its `stderr` says why): where that raised `RemoteError` before, so catch both. From git 2.39: older git doesn't say which object it couldn't fetch, so its failure raises what it says instead (e.g. `RemoteError`). |
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
-| `PushRejectedError` | A push was (or, with `--dry-run`, would be) rejected, e.g. not a fast-forward. |
+| `PushRejectedError` | `push` had one or more updates rejected (or, with `dry_run`, would have), e.g. not a fast-forward: its `result` is the `PushResult`, the updates git made included. |
 | `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
@@ -1726,8 +1742,9 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
   either) starts during the test, while real git runs, to count a tool's processes or check
   the ones it starts. It leaves out the plugin's own, building and copying templates, whatever
   order the fixtures come in. Each is a `GitCall`: git's arguments as the client was given
-  them, as a list (equal to a plain list of them), and in `program` the git it ran, e.g. to
-  check that your tool's variable is honored:
+  them, as a list (equal to a plain list of them), in `directory` the client's directory,
+  which git ran in, and in `program` the git it ran, e.g. to check that your tool's variable
+  is honored:
 
   ```python
   def test_status_takes_one_process(clone: Git, git_calls: list[GitCall]) -> None:
@@ -1759,27 +1776,25 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
   ```python
   git = FakeGit()
-  git.respond(["rev-parse", "--abbrev-ref", "HEAD"], stdout="main\n")
-  git.respond(["push"])
-  publish(git)  # your code
-  assert git.commands[-1] == ["push", "origin", "main"]
+  git.respond(["-c", "core.abbrev=no", "push", "--porcelain"])  # what push runs
+  publish(git)  # your code: push(git, "origin", [PushUpdate("refs/heads/main", "main")])
+  assert git.commands[-1][-2:] == ["origin", "main:refs/heads/main"]
   ```
 
   For code that only reads, give it the fake's `read_only()`: a `ReadOnlyGit` that answers
   from the fake's responses and records in its `calls`, and offers no public way to run a
-  command of the caller's. As with a real `Git`, your subclass's own `process` (below) doesn't
-  see its reads.
+  command of the caller's.
 
   If your code takes your own subclass of `Git`, fake it with a class that puts yours first,
-  so `FakeGit` stands where `Git` was beneath it: your methods, and your own `process` (which
-  calls `super().process`), run over its fake processes. Your constructor's arguments reach
+  so `FakeGit` stands where `Git` was beneath it: your methods run over its fake processes,
+  which stand in for every process the client would start. Your constructor's arguments reach
   `FakeGit`'s, which are `Git`'s, but it runs `program`, or `"git"` if that's `None`,
   without looking for one (it ignores `env_var`):
 
   ```python
   class MyGit(Git):  # your tool's
-      def output(self, *args: str) -> str:
-          return self.run(*args)
+      def author(self) -> str | None:
+          return self.var("GIT_AUTHOR_IDENT")
 
 
   class FakeMyGit(MyGit, FakeGit):
@@ -1787,8 +1802,8 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
 
 
   git = FakeMyGit()
-  git.respond(["rev-parse"], stdout="main\n")
-  assert git.output("rev-parse", "--abbrev-ref", "HEAD") == "main"
+  git.respond(["var", "GIT_AUTHOR_IDENT"], stdout="A U Thor <a@example.com> 1 +0000\n")
+  assert git.author() == "A U Thor <a@example.com> 1 +0000"
   ```
 
 ## Development

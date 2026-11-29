@@ -7,6 +7,7 @@ from typing import Literal
 
 import pytest
 from conftest import read_blob, rev
+from oracle import git_bytes
 
 import git_client.diffs
 from git_client import (
@@ -65,6 +66,7 @@ from git_client import (
     worktree_add,
 )
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
+from git_client.client import added_environment
 from git_client.diffs import PATCH_CONFIG
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
@@ -1375,7 +1377,10 @@ def asked_alone(git: Git) -> tuple[str, str, Path, Path, list[Path], str | None]
     each asked of git alone."""
 
     def answer(*args: str) -> bytes:
-        return git.process("rev-parse", *args, capture_output=True).stdout.removesuffix(b"\n")
+        output = git_bytes(
+            git.directory, "rev-parse", *args, env=added_environment(git), no_is_an_answer=True
+        )
+        return output.removesuffix(b"\n")
 
     def path(*args: str) -> Path:
         return Path(os.fsdecode(answer("--path-format=absolute", *args)))

@@ -6,7 +6,8 @@ import subprocess
 from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass
 
-from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from
+from git_client.errors import PushRejectedError
 from git_client.revisions import Rev, revision_arg
 
 
@@ -176,7 +177,13 @@ def push(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> PushResult:
     """Make every update at `remote` (a remote's name or a URL) with one git push, and return
-    each destination's report, even if the push failed.
+    each destination's report. If git rejected any update (a `REJECTED` ref: e.g. not a
+    fast-forward, a lease that didn't hold, or one the remote refused), it raises
+    PushRejectedError, whose `result` is that report, the updates git made included. A push
+    that failed otherwise raises the GitError git's message names (e.g. RemoteError for a
+    destination it can't reach; a plain GitError where the pre-push hook refused one), the
+    destinations before it, or after it where git went on, pushed. So a report returned is of
+    a push that succeeded everywhere (`returncode` 0).
 
     With `dry_run`, git reports what it would do and changes nothing (`--dry-run`).
     Without `atomic`, git makes the updates it can and rejects the others; with it, each
@@ -194,15 +201,15 @@ def push(
     Fast-forwards and forced updates report the full old and new OIDs when Git
     supplies them. Other statuses may omit one or both OIDs. An unacknowledged
     update has UNKNOWN status. A destination whose push failed outright (e.g. an
-    unpacker error) has `done` False, and Git goes on to the next push URL. One whose
-    push failed before Git reported any ref (e.g. the pre-push hook refused it) has no
-    report, and Git goes on too: a nonzero `returncode` while every destination listed is
-    done and accepted means an unlisted one failed, as `stderr` says. One Git can't reach
-    (e.g. not a repository) stops the push: it and the push URLs after it have no report.
+    unpacker error) has `done` False, its refs rejected, and Git goes on to the next push
+    URL. One whose push failed before Git reported any ref (e.g. the pre-push hook refused
+    it) is left out, and Git goes on too, then fails. One Git can't reach (e.g. not a
+    repository) stops the push: the push URLs after it aren't tried.
 
     With `inherit_output`, git's input and stderr are the tool's, as `Git.passthrough` gives
     them, so the user sees its progress, its hints and the remote's messages, and can answer a
-    prompt (e.g. for a password); `stderr` is then None. Its stdout is still captured, for the
+    prompt (e.g. for a password); `stderr` is then None (and a GitError's "", so its kind
+    is a plain GitError, or PushRejectedError from the report). Its stdout is still captured, for the
     report: there is no `stdout` to send it elsewhere, as the porcelain writes have. A pre-push
     hook's stdout is git's, so what it prints is in `stdout` too (before the report), for the
     tool to print once git is done: unlike `Git.passthrough`, it doesn't show as the hook runs
@@ -239,4 +246,15 @@ def push(
         result = git.process(*args, capture_output=True, timeout=timeout)
         stderr = decode(result.stderr)
     stdout = decode(result.stdout)
-    return PushResult(result.returncode, stdout, stderr, _destinations(stdout))
+    reported = PushResult(result.returncode, stdout, stderr, _destinations(stdout))
+    if any(ref.status is PushStatus.REJECTED for d in reported.destinations for ref in d.refs):
+        raise PushRejectedError(args, result.returncode, stderr or "", stdout, result=reported)
+    if result.returncode != 0:
+        # An inherited stderr was the user's: there's none to read the error's kind from.
+        raise error_from(
+            args,
+            subprocess.CompletedProcess(
+                result.args, result.returncode, result.stdout, result.stderr or b""
+            ),
+        )
+    return reported

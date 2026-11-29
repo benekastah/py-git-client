@@ -12,7 +12,9 @@ the shape of the code or a rule here changes.
   a client's reads, and `libgit2_read`, where every in-process read applies it (libgit2's
   answer, `GIT_NEEDED` for git's, or `NeedsGitError`); `start_process` and
   `start_popen`, where every git process starts,
-  and `read_process`, `read_popen` and `read_output`, which the reads run through; and
+  and `read_process`, `read_popen` and `read_output`, which the reads run through, and the
+  private runners the writes run through (`git_process`, `git_popen`, `git_run`,
+  `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
   for every command (`git_dir`, `work_tree`, `config`, `literal_history`, ...) reach git as
   the variables it reads (`client_variables`, and `environment_for`, which builds each
@@ -255,14 +257,15 @@ the shape of the code or a rule here changes.
   raw runners are private, neither does a Git): it can't be asked
   to write because it takes no command line, not because the library judges one. A function that
   takes a ReadOnlyGit uses fixed libgit2 reads or runs only commands the library fixes,
-  through `read_process`, `read_popen` or `read_output` (a ReadOnlyGit's private `_process`
-  and `_popen`, which on a Git call its public `process` and `popen`, so a subclass's
-  override sees every process). Until then, a function that runs a command it's given takes a Git.
+  through `read_process`, `read_popen` or `read_output`, which call the client's private
+  `_process` and `_popen`. A function that runs any other command takes a Git, and runs it
+  through `git_process`, `git_popen` or the other `git_*` runners in `client.py`, which call
+  the same two, so an override of them (FakeGit's) sees every process.
 - **Every git process starts in `start_process`** (or `start_popen` for one that answers
-  requests), which `Git.process`, `Git.popen` and a ReadOnlyGit's reads call, so the way git
-  is started stays the quickest each system allows, a client whose `stopping` says so starts
-  nothing, and `git_calls` (which wraps both) sees every process (`FakeGit` replaces
-  `process` and `popen`, and asks `stopping` too). Launches close extra inheritable
+  requests), which the clients' `_process` and `_popen` call, so the way git is started
+  stays the quickest each system allows, a client whose `stopping` says so starts nothing,
+  and `git_calls` (which wraps both) and a `PerformanceRecorder` see every process
+  (`FakeGit` replaces `_process` and `_popen`, and asks `stopping` too). Launches close extra inheritable
   descriptors or handles. Never pass a working directory (`cwd=`): it keeps Python from
   using `posix_spawn`; use `-C`.
 - **Performance recording uses the launch boundary.** Count one Git process per successful

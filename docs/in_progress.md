@@ -254,20 +254,18 @@ starts it) and is unchanged.
 
 **Why:** no caller passes a command line: every operation is a typed function.
 
-**Blocked by:** steps 2, 3, 4 and 5, and the tools' needs met by typed functions.
+**State:** every process starts in a client's private `_process` or `_popen` (FakeGit
+overrides them; `git_calls`, whose `GitCall` has the directory, and `PerformanceRecorder`
+see each); the runners' logic is in private functions (`git_process`, `git_run`, ...); `push`
+raises `PushRejectedError` (with the `PushResult`) or the `GitError` git's message names;
+in-process reads take the client's settings, not `environment()`; the tests use the private
+runners only to test the runners and error mapping, and `tests/oracle.py` as the oracle; the
+tests that only pinned a command line real git covers are gone. Branch `private-runners`.
 
-**To finish:**
-- Tests of the runners (timeouts, encodings, process groups) through `start_process` and
-  `read_process`; oracle calls through `tests/real_git.py`; tests of error mapping through
-  the private runner or a typed function that fails the same way.
-- `PushRejectedError`: once the runners are private, nothing raises it (a typed `push`
-  reports rejections in `PushResult`). Drop it, or have `push` raise it.
-- `FakeGit` and `git_calls` at the typed level, and `PerformanceRecorder` as the observer
-  that replaces git-stack's `Git.process` override (the maintainer's choice).
-- `docs/issues.md`'s entry on tests that only pin a command line: audit them here.
-- Rename `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process` and `popen` private
-  (maybe `command` and `environment` too); `FakeGit` overrides the private `_process` and
-  `_popen`.
+**To finish:** the rename itself, a script run on `private-runners-rename` once step 3b has
+landed: `Git`'s `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`, `process`, `popen`,
+`command` and `environment` go, the library's calls move to the private functions, and the
+README, PROJECT_AGENTS.md and CHANGELOG say so.
 
 ## 7. The Plan
 

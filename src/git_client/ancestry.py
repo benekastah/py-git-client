@@ -13,9 +13,9 @@ from git_client.client import (
     EnvValue,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     decode,
     error_from,
-    libgit2_env,
     libgit2_read,
     read_process,
 )
@@ -152,8 +152,7 @@ def merge_base(
     fork = tuple(revision_arg(rev) for rev in fork if rev is not None)
 
     def where() -> tuple[str, dict[str, EnvValue]]:
-        # Asked only as libgit2 reads: libgit2_env calls a Git's environment().
-        return git.directory, libgit2_env(git)
+        return git.directory, added_environment(git)
 
     modes = [is_ancestor is not None, independent, fork_point is not None]
     if sum(modes) > 1 or (any(modes) and (all or octopus)):

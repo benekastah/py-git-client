@@ -6,7 +6,10 @@ import os
 import re
 import shlex
 from collections.abc import Iterator, Sequence
-from typing import ClassVar, Literal, Self, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast
+
+if TYPE_CHECKING:
+    from git_client.pushing import PushResult
 
 # How much of a command line a GitError's message shows: a long one (thousands of paths, say)
 # would bury what git said.
@@ -187,8 +190,26 @@ class RemoteError(GitError):
 
 
 class PushRejectedError(GitError):
-    """The remote rejected a push (e.g. not a fast-forward, or it has commits to fetch
-    first), or would have, in a dry run."""
+    """git rejected one or more of a `push`'s updates (e.g. not a fast-forward, a lease that
+    didn't hold, or the remote refused it), or would have, in a dry run. `result` is what
+    git reported at each destination (a PushResult), so a tool sees which updates it made
+    too; `stderr` is "" where the push left it to the user (`inherit_output`)."""
+
+    result: PushResult
+
+    def __init__(
+        self,
+        args: Sequence[str | bytes],
+        returncode: int | None,
+        stderr: str,
+        stdout: str = "",
+        *,
+        result: PushResult | None = None,
+    ) -> None:
+        super().__init__(args, returncode, stderr, stdout)
+        # None only as __reduce__ rebuilds one, whose __dict__ then restores it.
+        if result is not None:
+            self.result = result
 
 
 class ConflictError(GitError):
@@ -387,7 +408,6 @@ def _config_diagnostic(stderr: str, command: object) -> str:
 
 
 _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
-    (PushRejectedError, re.compile(r"^ ! \[(remote )?rejected\]", re.MULTILINE)),
     # Before RemoteError: what's missing is what the tool can act on (see MissingObjectError).
     (MissingObjectError, MISSING_OBJECT),
     (

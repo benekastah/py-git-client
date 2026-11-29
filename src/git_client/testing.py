@@ -410,12 +410,14 @@ def fresh_find_git() -> Iterator[None]:
 
 class GitCall(list[str]):
     """A git process git_calls recorded: git's arguments, as a list (equal to a plain list of
-    the same arguments), and `program`, the git it ran (the client's `program`: e.g. what a
-    project's variable named, through `find_git(env_var)`)."""
+    the same arguments), `program`, the git it ran (the client's `program`: e.g. what a
+    project's variable named, through `find_git(env_var)`), and `directory`, the client's,
+    which git ran in (`git -C <directory>`)."""
 
-    def __init__(self, args: Sequence[str], program: str) -> None:
+    def __init__(self, args: Sequence[str], program: str, directory: str = ".") -> None:
         super().__init__(args)
         self.program = program
+        self.directory = directory
 
 
 @pytest.fixture
@@ -432,7 +434,7 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[GitCall]:
     def record(git: ReadOnlyGit, args: Sequence[Arg]) -> None:
         refuse_if_stopping(git, args)  # which starts nothing
         if not _setting_up.get():
-            calls.append(GitCall([os.fsdecode(arg) for arg in args], git.program))
+            calls.append(GitCall([os.fsdecode(arg) for arg in args], git.program, git.directory))
 
     def recording_process(
         git: ReadOnlyGit, args: Sequence[Arg], *rest: Any, **kwargs: Any
@@ -485,16 +487,17 @@ class FakeGit(Git):
     `calls` also has what was sent on stdin, e.g. to `update-ref --stdin`); otherwise give
     realistic output and assert the result. Its backend is Backend.GIT, so every read is a
     command it answers (libgit2's in-process answers couldn't be faked). It can't start
-    long-lived processes (`popen`), so CatFile needs a real Git. Like Git, it raises
+    long-lived processes, so CatFile and `ref_transaction` need a real Git. Like Git, it raises
     NotStartedError, recording nothing, once its `stopping` says so. Its `read_only()` is a
     ReadOnlyGit (not a FakeGit) that answers from the fake's responses and records in its `calls`
-    (through FakeGit's own `process`, not a faked subclass's, as with a real Git): give that to code
-    that only reads, so it has no public way to run a command of its own.
+    (through FakeGit's own `_process`, not a faked subclass's, as with a real Git): give that to
+    code that only reads, so it has no public way to run a command of its own.
 
     To fake a project's own subclass of Git, put that class first, so FakeGit stands where
-    Git was beneath it: its methods, and its own `process` (which calls `super().process`),
-    run over FakeGit's. Its constructor's arguments reach FakeGit's, Git's own, but FakeGit
-    runs `program`, or "git" if that's None, without looking for one (`env_var` is
+    Git was beneath it: its methods, and its own `_process` (which calls
+    `super()._process`), if it has one, run over FakeGit's, which stands in for every
+    process the client starts (Git's `_process` and `_popen`). Its constructor's arguments
+    reach FakeGit's, Git's own, but FakeGit runs `program`, or "git" if that's None, without looking for one (`env_var` is
     ignored).
 
         class FakeMyGit(MyGit, FakeGit):
@@ -566,7 +569,7 @@ class FakeGit(Git):
         )
         self._responses.append((list(args), completed))
 
-    def process(
+    def _process(
         self,
         *args: Arg,
         capture_output: bool = False,
@@ -584,7 +587,7 @@ class FakeGit(Git):
                 return completed
         raise UnexpectedCommand(f"no response for git {' '.join(command)}")
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,
@@ -603,8 +606,8 @@ class FakeGit(Git):
 
 class _FakeReadOnlyGit(ReadOnlyGit):
     """A FakeGit's `read_only()`: a ReadOnlyGit with the fake's settings and memory (as
-    Git.read_only gives them) that answers each read through FakeGit's own `process` and
-    `popen`, recording it in the fake's `calls`, but not through a faked subclass's override
+    Git.read_only gives them) that answers each read through FakeGit's own `_process` and
+    `_popen`, recording it in the fake's `calls`, but not through a faked subclass's override
     of them, as a real Git's subclass doesn't see what its read_only() starts."""
 
     def __init__(self, fake: FakeGit) -> None:
@@ -633,7 +636,7 @@ class _FakeReadOnlyGit(ReadOnlyGit):
     ) -> subprocess.CompletedProcess[bytes]:
         # FakeGit's own, not a faked subclass's override, which a real Git's read_only() doesn't
         # reach either.
-        return FakeGit.process(
+        return FakeGit._process(  # pyright: ignore[reportPrivateUsage]
             self._fake,
             *args,
             capture_output=capture_output,
@@ -646,4 +649,4 @@ class _FakeReadOnlyGit(ReadOnlyGit):
     def _popen(
         self, *args: Arg, stderr: int | IO[bytes] = subprocess.DEVNULL
     ) -> subprocess.Popen[bytes]:
-        return FakeGit.popen(self._fake, *args, stderr=stderr)
+        return FakeGit._popen(self._fake, *args, stderr=stderr)  # pyright: ignore[reportPrivateUsage]

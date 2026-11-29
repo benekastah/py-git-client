@@ -199,7 +199,7 @@ class ScriptedGit(Git):
     script: str
     started: list[subprocess.Popen[bytes]]
 
-    def popen(
+    def _popen(
         self,
         *args: Arg,
         env: Mapping[str, EnvValue] | None = None,

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from conftest import rev
+from oracle import git_result
 
 import git_client.merging
 from git_client import (
@@ -136,10 +137,10 @@ def merges(repo_from: Callable[[str, Changes], Git]) -> tuple[Git, dict[str, str
 
 def merged_alone(git: Git, ours: str, theirs: str) -> MergeResult:
     """What `git merge-tree --write-tree` says of one pair, run alone."""
-    result = git.process(
-        "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs,
-        capture_output=True,
-    )  # fmt: skip
+    result = git_result(
+        git.directory,
+        *("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs),
+    )
     assert result.returncode in (0, 1), result.stderr
     tree, *paths, end = result.stdout.decode("utf-8", "surrogateescape").split("\0")
     assert end == ""

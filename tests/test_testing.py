@@ -2,22 +2,20 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 import pytest
-from conftest import config_value, pushed, rev
+from conftest import config_value, rev
+from oracle import git_output
 
 import git_client.testing
 from git_client import (
-    CLIENT_TIMEOUT,
     Arg,
     Backend,
     CatFile,
     ConfigAdd,
     ConfigSet,
-    EnvValue,
     Git,
     GitCache,
     GitError,
@@ -25,13 +23,13 @@ from git_client import (
     PushUpdate,
     ReadOnlyGit,
     Revisions,
-    Timeout,
     add,
     commit,
     config_list,
     find_git,
     hook_run,
     init,
+    push,
     remote_add,
     rev_list,
     rev_parse,
@@ -72,35 +70,59 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
     pytester.makepyfile(
         """
         import os
+        import subprocess
         from pathlib import Path
 
         import pytest
 
-        from git_client import Git, GitError, Revisions, rev_list
+        from git_client import (
+            Git,
+            GitError,
+            Revisions,
+            Untracked,
+            add,
+            init,
+            ls_remote,
+            rev_list,
+            status,
+        )
+        from git_client.testing import real_git
+
+
+        # git, as a project's test may run it without the library, in English.
+        def git(directory: Path, *args: str, input: bytes = b"") -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
+                [real_git(), "-C", str(directory), *args],
+                input=input,
+                capture_output=True,
+                env={**os.environ, "GIT_TEXTDOMAINDIR": os.devnull},
+            )
 
 
         def test_inside(tmp_path: Path) -> None:
-            git = Git(tmp_path)
-            git.run("init", "--quiet")
+            client = Git(tmp_path)
+            init(client, ".")
             (tmp_path / "ignored-by-user").write_text("x", encoding="utf-8")
-            assert git.run("status", "--porcelain") == "?? ignored-by-user"
-            assert git.run("check-attr", "diff", "--", "a") == "a: diff: unspecified"
-            git.run("add", "ignored-by-user")
+            assert status(client).entries == (Untracked("ignored-by-user"),)
+            assert git(tmp_path, "check-attr", "diff", "--", "a").stdout == b"a: diff: unspecified\\n"
+            add(client, ["ignored-by-user"])
             assert (tmp_path / ".git" / "index").is_file()
             assert not (tmp_path / ".git" / "from-the-users-template").exists()
-            assert git.run("rev-parse", "--show-object-format") == "sha1"
+            assert client.object_id_length() == 40
             assert not (tmp_path / ".git" / "reftable").exists()
             # An editor that leaves the message as it is.
-            git.run("commit", "--quiet", "--allow-empty", "--edit", "-m", "first")
-            [first] = rev_list(git, Revisions("HEAD"))
+            edited = git(tmp_path, "commit", "--quiet", "--allow-empty", "--edit", "-m", "first")
+            assert edited.returncode == 0, edited.stderr
+            [first] = rev_list(client, Revisions("HEAD"))
             assert (first.author.name, first.committer.name) == ("Test", "Test")
-            git.run("rebase", "--quiet", "--interactive", "HEAD")
+            rebased = git(tmp_path, "rebase", "--quiet", "--interactive", "HEAD")
+            assert rebased.returncode == 0, rebased.stderr
             # No network, and no asking for a password.
             with pytest.raises(GitError, match="transport 'https' not allowed"):
-                git.run("ls-remote", "https://example.invalid/repo.git")
+                ls_remote(client, "https://example.invalid/repo.git")
             assert os.environ["GIT_TERMINAL_PROMPT"] == "0"
-            with pytest.raises(GitError, match="terminal prompts disabled"):
-                git.run("credential", "fill", input="protocol=https\\nhost=example.invalid\\n\\n")
+            asked = git(tmp_path, "credential", "fill", input=b"protocol=https\\nhost=example.invalid\\n\\n")
+            assert b"terminal prompts disabled" in asked.stderr
         """
     )
     # Which the tests' config doesn't set: commits would fail.
@@ -165,13 +187,13 @@ def test_a_projects_own_git_config_fixture_keeps_the_isolation(
         import os
         from pathlib import Path
 
-        from git_client import Git
+        from git_client import Git, init
 
 
         def test_inside(tmp_path: Path, git_config: Path) -> None:
             assert "GIT_DIR" not in os.environ
             assert os.environ["GIT_CONFIG_GLOBAL"] == str(git_config)
-            Git(tmp_path).run("init", "--quiet")
+            init(Git(tmp_path), ".")
         """
     )
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere"))
@@ -200,15 +222,15 @@ def test_each_test_has_a_config_of_its_own_with_the_projects_entries(
         """
         from pathlib import Path
 
-        from git_client import Git, config_list
+        from git_client import ConfigSet, Git, config_list, init
 
 
         def test_first(tmp_path: Path) -> None:
-            Git(tmp_path).run("config", "--global", "leak.x", "1")
+            Git(tmp_path).write_configs(ConfigSet("leak.x", "1"), scope="global")
 
 
         def test_second(tmp_path: Path) -> None:
-            Git(tmp_path).run("init", "--quiet")
+            init(Git(tmp_path), ".")
             entries = config_list(Git(tmp_path))
             assert "leak.x" not in entries
             assert entries["commit.gpgsign"] == ["false"]
@@ -230,14 +252,14 @@ def test_outside_any_repository_runs_a_test_where_git_finds_none(
 
         import pytest
 
-        from git_client import Git, NotARepositoryError
+        from git_client import Git, NotARepositoryError, rev_parse
 
 
         @pytest.mark.usefixtures("outside_any_repository")
         def test_inside() -> None:
             assert list(Path.cwd().iterdir()) == []
             with pytest.raises(NotARepositoryError):
-                Git().run("rev-parse", "--git-dir")
+                rev_parse(Git(), git_dir=True)
         """
     )
     # Its temporary directories in a repository, as they are with --basetemp in a project.
@@ -264,22 +286,22 @@ def test_git_finds_no_repository_above_any_temporary_directory(
 
         import pytest
 
-        from git_client import Git, NotARepositoryError
+        from git_client import Git, NotARepositoryError, rev_parse
 
 
         def test_in_pytests_temporary_directory(tmp_path: Path) -> None:
             with pytest.raises(NotARepositoryError):
-                Git(tmp_path).run("rev-parse", "--git-dir")
+                rev_parse(Git(tmp_path), git_dir=True)
 
 
         def test_in_pythons_temporary_directory() -> None:
             with pytest.raises(NotARepositoryError):
-                Git(tempfile.mkdtemp()).run("rev-parse", "--git-dir")
+                rev_parse(Git(tempfile.mkdtemp()), git_dir=True)
 
 
         def test_below_the_users_own_ceiling() -> None:
             with pytest.raises(NotARepositoryError):
-                Git(Path("project", "elsewhere", "sub")).run("rev-parse", "--git-dir")
+                rev_parse(Git(Path("project", "elsewhere", "sub")), git_dir=True)
         """
     )
     # Both kinds of temporary directory in a repository, as a project's tooling may put them.
@@ -373,6 +395,17 @@ def test_git_calls_records_the_git_each_process_ran(
     ]
 
 
+def test_git_calls_records_the_directory_each_process_ran_in(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    sub = Path(repo.directory) / "sub"
+    sub.mkdir()
+    status(Git(sub))
+    status(ReadOnlyGit(repo.directory))
+
+    assert [call.directory for call in git_calls] == [str(sub), repo.directory]
+
+
 @pytest.fixture
 def new_clone(request: pytest.FixtureRequest, repo_templates: RepoTemplates, tmp_path: Path) -> Git:
     """A copy of make_origin_and_clone's clone, from a template built for this test alone, so
@@ -414,12 +447,12 @@ def test_real_git_is_the_git_on_path_if_gits_exec_path_has_none(
 
 
 def test_real_git_is_the_git_in_gits_exec_path() -> None:
-    exec_path = Path(Git(".", program=real_git()).run("--exec-path"))
+    exec_path = Path(git_output(".", "--exec-path"))
     beside = exec_path / ("git.exe" if sys.platform == "win32" else "git")
 
     if beside.exists():
         assert Path(real_git()) == beside
-    assert Git(".", program=real_git()).run("--version").startswith("git version")
+    assert git_output(".", "--version").startswith("git version")
 
 
 def make_origin_and_clone(directory: Path) -> None:
@@ -427,7 +460,7 @@ def make_origin_and_clone(directory: Path) -> None:
     clone_repo(Git(directory), str(directory / "origin.git"), str(directory / "clone"))
     clone = Git(directory / "clone")
     commit(clone, "first", quiet=True, allow_empty=True)
-    pushed(clone, "origin", [PushUpdate("refs/heads/main", "HEAD")])
+    push(clone, "origin", [PushUpdate("refs/heads/main", "HEAD")])
     clone.write_configs(ConfigSet("remote.origin.pushurl", str(directory / "origin.git")))
 
 
@@ -439,7 +472,7 @@ def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
     second = repo_templates.copy("origin-and-clone", tmp_path / "second")
 
     commit(Git(first / "clone"), "only in first", quiet=True, allow_empty=True)
-    pushed(Git(first / "clone"), "origin", [PushUpdate("refs/heads/main", "HEAD")])
+    push(Git(first / "clone"), "origin", [PushUpdate("refs/heads/main", "HEAD")])
 
     assert (
         rev_list(Git(first / "origin.git"), Revisions("main"), max_count=1)[0].subject
@@ -698,20 +731,20 @@ def test_a_fake_gits_read_only_one_answers_from_its_responses_and_records_in_its
 
 
 class FakeTimedGit(FakeGit):
-    """A faked tool's Git whose `process` and `popen` note each command, as one that times
+    """A faked tool's Git whose `_process` and `_popen` note each command, as one that times
     them would."""
 
     def __init__(self) -> None:
         super().__init__()
         self.timed: list[str] = []
 
-    def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
         self.timed.append(os.fsdecode(args[0]))
-        return super().process(*args, **kwargs)
+        return super()._process(*args, **kwargs)
 
-    def popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
+    def _popen(self, *args: Arg, **kwargs: Any) -> subprocess.Popen[bytes]:
         self.timed.append(os.fsdecode(args[0]))
-        return super().popen(*args, **kwargs)
+        return super()._popen(*args, **kwargs)
 
 
 def test_a_faked_subclass_doesnt_see_its_read_only_ones_reads() -> None:
@@ -799,38 +832,24 @@ def test_fake_git_fails_on_a_command_it_has_no_response_for() -> None:
 
 class StoppingGit(Git):
     """A project's own Git, as move-forward's: its own constructor, which names git through
-    its variable (or the program it's given, None if not), a method of its own, and a
-    `process`, with Git's signature, that refuses once stopped."""
+    its variable (or the program it's given, None if not) and asks its own `stopping`, and a
+    method of its own."""
 
     stopped = False
 
     def __init__(
         self, directory: Path, *, program: str | None = None, timeout: float | None = 5
     ) -> None:
-        super().__init__(directory, program=program, env_var="NO_SUCH_TOOL_GIT", timeout=timeout)
-
-    def output(self, *args: str) -> str:
-        return self.run(*args)
-
-    def process(
-        self,
-        *args: Arg,
-        capture_output: bool = False,
-        input: bytes | None = None,
-        stdout: int | IO[bytes] | IO[str] | None = None,
-        env: Mapping[str, EnvValue] | None = None,
-        timeout: Timeout = CLIENT_TIMEOUT,
-    ) -> subprocess.CompletedProcess[bytes]:
-        if self.stopped:
-            raise RuntimeError("stopped")
-        return super().process(
-            *args,
-            capture_output=capture_output,
-            input=input,
-            stdout=stdout,
-            env=env,
+        super().__init__(
+            directory,
+            program=program,
+            env_var="NO_SUCH_TOOL_GIT",
             timeout=timeout,
+            stopping=lambda: self.stopped,
         )
+
+    def author(self) -> str | None:
+        return self.var("GIT_AUTHOR_IDENT")
 
 
 class FakeStoppingGit(StoppingGit, FakeGit):
@@ -839,12 +858,12 @@ class FakeStoppingGit(StoppingGit, FakeGit):
 
 def test_fake_git_stands_in_for_a_projects_own_git(tmp_path: Path) -> None:
     git = FakeStoppingGit(tmp_path)
-    git.respond(["rev-parse"], stdout="main\n")
+    git.respond(["var"], stdout="A U Thor <a@example.com> 1 +0000\n")
 
-    assert git.output("rev-parse", "--abbrev-ref", "HEAD") == "main"
-    assert git.commands == [["rev-parse", "--abbrev-ref", "HEAD"]]
+    assert git.author() == "A U Thor <a@example.com> 1 +0000"
+    assert git.commands == [["var", "GIT_AUTHOR_IDENT"]]
     assert (git.directory, git.timeout) == (str(tmp_path), 5)
     assert git.program == "git"  # not looked for, though the subclass gave None
     git.stopped = True
-    with pytest.raises(RuntimeError, match="stopped"):
-        git.output("rev-parse", "HEAD")
+    with pytest.raises(NotStartedError):
+        git.author()
