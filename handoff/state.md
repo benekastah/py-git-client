@@ -49,6 +49,6 @@ file adds what isn't in the repo.
 ```sh
 git fetch origin
 git switch main && git pull --ff-only
-git show origin/laptop-handoff:state.md > state.md
-git show origin/laptop-handoff:src/git_client/plan.py > src/git_client/plan.py
+git show origin/laptop-handoff:handoff/state.md > state.md
+git show origin/laptop-handoff:handoff/plan.py.txt > src/git_client/plan.py
 ```
