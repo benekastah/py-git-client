@@ -283,6 +283,11 @@ def test_count_counts_without_listing(history: Git, git_calls: list[GitCall]) ->
     assert [call[:2] for call in git_calls] == [["rev-list", "--count"]] * 3
 
 
+def test_count_of_at_most_one_says_whether_there_are_any(history: Git) -> None:
+    assert rev_list(history, Revisions("main", exclude="first"), count=True, max_count=1) == 1
+    assert rev_list(history, Revisions("side", exclude="main"), count=True, max_count=1) == 0
+
+
 @pytest.mark.parametrize("option", ["messages", "short_ids", "reverse", "topo_order"])
 def test_count_takes_no_format_or_order(
     history: Git, option: str, git_calls: list[GitCall]

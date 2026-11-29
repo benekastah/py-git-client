@@ -75,10 +75,11 @@ the shape of the code or a rule here changes.
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,
   `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull`, `bisect_start`, `am`), one
   git each; `Message`, a message and its cleanup, which `commit`, `merge` and `tags.tag` take,
-  and `Amend`, `commit`'s `amend`; and `sequence`, which goes on with, aborts or skips a stopped operation through
-  its function's `action=` (`continue_`, `abort` and `skip` call it), their output
-  captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script `rebase(stop_at=)`
-  gives git as its sequence editor, which marks those commits "edit" in the todo list.
+  and `Amend`, `commit`'s `amend`; and `sequence`, which goes on with, aborts or skips a
+  stopped operation through its function's `action=` (`continue_`, `abort` and `skip` call it),
+  their output captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script
+  `rebase(stop_at=)` gives git as its sequence editor, which marks those commits "edit" in the
+  todo list.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
