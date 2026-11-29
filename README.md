@@ -257,11 +257,13 @@ own environment reaches git as it is, but where a setting is given.
   directory. With `git_dir` alone, the client's directory is the top, as for git.
 - `object_directory` is where git reads and writes objects (`GIT_OBJECT_DIRECTORY`).
 - `ceiling_directories`, absolute paths, stop git looking up for a repository
-  (`GIT_CEILING_DIRECTORIES`).
+  (`GIT_CEILING_DIRECTORIES`); a relative one, or one holding `os.pathsep`, raises
+  `ValueError`.
 - `config`, `{key: value}`, is config every command reads, as `git -c key=value` gives it,
   after every file git reads; given in the environment (`GIT_CONFIG_COUNT`,
   `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`, after any the tool's environment gives), so
-  command lines stay the same.
+  command lines stay the same. If the environment's `GIT_CONFIG_COUNT` is one git refuses,
+  each command raises `ValueError`, as git would fail.
 - `global_config` is the file git reads and writes as the global config
   (`GIT_CONFIG_GLOBAL`; `os.devnull` for none).
 - `literal_history=True` reads history as the commits record it: no replace refs, grafts or

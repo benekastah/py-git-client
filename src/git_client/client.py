@@ -407,12 +407,22 @@ def environment_for(
     return dict(_environments.get((english, read_only, tuple(added.items()), config), build))
 
 
+# A count git takes in GIT_CONFIG_COUNT: as strtoul reads it in base 10, all of it.
+_CONFIG_COUNT = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]+", re.ASCII)
+
+
 def _config_variables(inherited: str | None, config: tuple[tuple[str, str], ...]) -> dict[str, str]:
     """The variables that give git `config` (a client's), after the `inherited` count of
-    entries the environment already gives it (GIT_CONFIG_COUNT), which they keep."""
+    entries the environment already gives it (GIT_CONFIG_COUNT), which they keep. Raises
+    ValueError for a count git refuses, as git would die on it."""
     if not config:
         return {}
-    count = int(inherited) if inherited and inherited.isdecimal() else 0
+    if inherited and not _CONFIG_COUNT.fullmatch(inherited):
+        raise ValueError(
+            f"GIT_CONFIG_COUNT in the environment is {inherited!r}, which git refuses: it's"
+            " the number of config entries the environment gives (GIT_CONFIG_KEY_<n>)"
+        )
+    count = int(inherited) if inherited else 0  # git reads an empty count as none
     variables = {"GIT_CONFIG_COUNT": str(count + len(config))}
     for index, (key, value) in enumerate(config, count):
         variables[f"GIT_CONFIG_KEY_{index}"] = _environment_value(key)
@@ -454,6 +464,13 @@ def client_variables(
     ):
         if path is not None:
             variables[name] = _path_value(path)
+    for path in ceiling_directories:
+        if not os.path.isabs(path):
+            raise ValueError(f"a ceiling directory is an absolute path, not {path!r}")
+        if os.pathsep in os.fspath(path):
+            raise ValueError(
+                f"a ceiling directory holds no path separator ({os.pathsep!r}): {path!r}"
+            )
     if ceiling_directories:
         joined = os.pathsep.join(os.fspath(path) for path in ceiling_directories)
         variables["GIT_CEILING_DIRECTORIES"] = _path_value(joined)
@@ -904,11 +921,13 @@ class ReadOnlyGit:
       reads it after `-C`); with `git_dir` alone, `directory` is the top, as for git.
     - `object_directory` is where git reads and writes objects (GIT_OBJECT_DIRECTORY).
     - `ceiling_directories`, absolute paths, are where git stops looking up for a repository
-      (GIT_CEILING_DIRECTORIES): it doesn't look in them, or above them.
+      (GIT_CEILING_DIRECTORIES): it doesn't look in them, or above them. ValueError for a
+      relative one (git would ignore it), or one holding `os.pathsep` (it would split it).
     - `config` is config that every command reads, after all the files git reads: as `git -c
       key=value` gives it, but in the environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n> and
       GIT_CONFIG_VALUE_<n>, after the ones the tool's environment gives), so the command lines
-      stay the same. Taken as given at the client's making.
+      stay the same. Taken as given at the client's making. A command raises ValueError if
+      the environment's GIT_CONFIG_COUNT is one git refuses (git would fail).
     - `global_config` is the file git reads and writes as the user's global config
       (GIT_CONFIG_GLOBAL; `os.devnull` for none) in place of `~/.gitconfig` and the XDG one.
     - `literal_history` has git read history as the commits record it: no replace refs

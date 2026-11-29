@@ -446,11 +446,12 @@ class Call:
     """A command FakeGit was asked to run: git's arguments, what was sent on its stdin, and
     the environment it added to ours: the client's settings' (e.g. GIT_DIR for `git_dir`,
     GIT_CONFIG_COUNT and the like for `config`) and the command's own (e.g. a hook_run's
-    `env`)."""
+    `env`), each value text, as os.environ has it (a path given as bytes through
+    `os.fsdecode`)."""
 
     args: list[str]
     input: bytes | None
-    env: dict[str, EnvValue]
+    env: dict[str, str]
 
 
 class FakeGit(Git):
@@ -559,7 +560,7 @@ class FakeGit(Git):
         refuse_if_stopping(self, args)  # as a git process would
         command = [os.fsdecode(arg) for arg in args]
         added = {**added_environment(self), **(env or {})}
-        self.calls.append(Call(command, input, added))
+        self.calls.append(Call(command, input, {k: os.fsdecode(v) for k, v in added.items()}))
         for prefix, completed in self._responses:
             if command[: len(prefix)] == prefix:
                 return completed

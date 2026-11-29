@@ -26,7 +26,8 @@ stopping:
 - **The tools aren't changed here.** git-stack, git-recommit and move-forward move to 0.1.0
   later, on their own. So every change's CHANGELOG entry says, in enough detail to act on,
   what each tool must change: e.g. git-stack keeps its lock holder in the lock file's
-  contents instead of passing `GIT_STACK_LOCK_HELD` in `env=`, which step 4 removes.
+  contents instead of giving every git `GIT_STACK_LOCK_HELD` through its `Git.environment`
+  override, which step 6 makes private.
 - **Backend:** `Git(..., backend=Backend.SMART)`, with `Backend.GIT`, `Backend.LIBGIT2` and
   `Backend.SMART`, on `Git` and `ReadOnlyGit`, replacing `native=`. Under `LIBGIT2` a function
   with no libgit2 path at all (a hook-running write, `status`) still runs git, and its

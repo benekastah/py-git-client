@@ -764,7 +764,7 @@ def test_fake_git_records_what_each_command_added_to_the_environment() -> None:
     commit(git, "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
 
     assert git.calls[-1].env == {
-        "GIT_DIR": "elsewhere" if sys.platform == "win32" else b"elsewhere",
+        "GIT_DIR": "elsewhere",  # text, as it is in os.environ, whatever git is given
         "GIT_AUTHOR_DATE": "2000-01-01T00:00:00",
     }
 

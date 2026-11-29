@@ -123,6 +123,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   and `literal_history=True` (GIT_NO_REPLACE_OBJECTS=1 with an empty GIT_GRAFT_FILE and
   GIT_SHALLOW_FILE). They're fixed when the client is made (a tool that changed
   `git.env[...]` makes another client, sharing its `GitCache`), and `read_only()` keeps them.
+  A relative ceiling directory, or one holding `os.pathsep`, raises ValueError, and so does a
+  command of a client with `config` if the environment's GIT_CONFIG_COUNT is one git refuses.
+  `FakeGit`'s `Call.env` holds both the settings' variables and a command's own, each as
+  text (a path through `os.fsdecode`).
   Any other variable a tool set for git (e.g. GIT_TRACE, TERM) it sets in `os.environ`, which
   git gets as it is. The raw runners (`run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
   `process`, `popen`) still take a command's `env`, and `Git.environment` is still public and

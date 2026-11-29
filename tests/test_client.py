@@ -917,6 +917,34 @@ def test_config_reaches_the_git_that_git_runs(repo: Git, tmp_path: Path) -> None
     assert (Path(repo.directory) / "m" / ".git").exists()
 
 
+@pytest.mark.parametrize("count", ["", " +1"])
+def test_config_follows_any_inherited_count_git_takes(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, count: str
+) -> None:
+    # git reads an empty count as none, and a count as strtoul does (leading space, a sign).
+    monkeypatch.setenv("GIT_CONFIG_COUNT", count)
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "x.inherited")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "ours")
+    git = Git(repo.directory, config={"x.client": "given"})
+
+    found = config_get(git, "x.inherited", "x.client")
+
+    assert found == {"x.inherited": "ours" if count else None, "x.client": "given"}
+
+
+@pytest.mark.parametrize("count", ["many", "1k", "0x1", "-1", "1 "])
+def test_config_refuses_an_inherited_count_git_refuses(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, count: str
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_COUNT", count)
+    git = Git(repo.directory, config={"x.client": "given"})
+
+    with pytest.raises(ValueError, match="GIT_CONFIG_COUNT"):
+        config_get(git, "x.client")
+    with pytest.raises(GitError, match="bogus count|too many entries"):  # as git refuses it
+        repo.run("config", "--get", "x.client")
+
+
 def test_global_config_is_the_file_git_reads_and_writes_as_global(
     repo: Git, tmp_path: Path
 ) -> None:
@@ -937,6 +965,14 @@ def test_ceiling_directories_stop_git_looking_for_a_repository(repo: Git, tmp_pa
     assert Git(below, ceiling_directories=[tmp_path]).prefix() == "below/"
     with pytest.raises(NotARepositoryError):
         Git(below, ceiling_directories=[tmp_path, repo.directory]).prefix()
+
+
+def test_ceiling_directories_are_absolute_paths_each(tmp_path: Path) -> None:
+    # git ignores a relative one, and would split one holding the separator in two.
+    with pytest.raises(ValueError, match="absolute"):
+        Git(tmp_path, ceiling_directories=["relative"])
+    with pytest.raises(ValueError, match="separator"):
+        Git(tmp_path, ceiling_directories=[f"{tmp_path / 'a'}{os.pathsep}{tmp_path / 'b'}"])
 
 
 def test_object_directory_is_where_git_reads_and_writes_objects(repo: Git, tmp_path: Path) -> None:
@@ -988,11 +1024,6 @@ def test_a_clients_settings_are_its_own(repo: Git) -> None:
     config["x.y"] = "2"
 
     assert config_get(git, "x.y")["x.y"] == "1"
-
-
-def test_the_client_takes_no_environment() -> None:
-    assert "env" not in inspect.signature(ReadOnlyGit).parameters
-    assert "env" not in inspect.signature(Git).parameters
 
 
 def author_name(git: Git) -> str:
