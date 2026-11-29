@@ -16,9 +16,6 @@ file adds what isn't in the repo.
   2.36; `main`'s CI fails there, Linux/macOS/static/coverage pass).
 - The Plan prototype: PR #74, branch `plan-prototype`, worktree `../py-git-client-plan` (on
   this machine only). Its last fixes were never re-reviewed.
-- Your draft `src/git_client/plan.py` (untracked) vanished from the main checkout today, as did
-  this file; it was restored from a transcript of the session that read it (2026-11-27/28), so
-  edits after that read are lost. Both are on branch `laptop-handoff`.
 
 ## How we've been working (your choices today)
 
@@ -50,5 +47,4 @@ file adds what isn't in the repo.
 git fetch origin
 git switch main && git pull --ff-only
 git show origin/laptop-handoff:handoff/state.md > state.md
-git show origin/laptop-handoff:handoff/plan.py.txt > src/git_client/plan.py
 ```
