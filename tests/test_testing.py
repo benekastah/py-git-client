@@ -395,6 +395,17 @@ def test_git_calls_records_the_git_each_process_ran(
     ]
 
 
+def test_git_calls_records_the_directory_each_process_ran_in(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    sub = Path(repo.directory) / "sub"
+    sub.mkdir()
+    status(Git(sub))
+    status(ReadOnlyGit(repo.directory))
+
+    assert [call.directory for call in git_calls] == [str(sub), repo.directory]
+
+
 @pytest.fixture
 def new_clone(request: pytest.FixtureRequest, repo_templates: RepoTemplates, tmp_path: Path) -> Git:
     """A copy of make_origin_and_clone's clone, from a template built for this test alone, so

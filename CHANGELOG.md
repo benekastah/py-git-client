@@ -518,12 +518,15 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   the testing plugin's `git_calls` fixture, which sees every process, a `ReadOnlyGit`'s too.
   The tools' tests that patch `Git.process` change so: git-stack's `git_calls` fixture
   (`tests/conftest.py:211`) gives way to the plugin's (which it overrides), and
-  `tests/operations.py:127` (recording each git with its `-C` directory) and
-  `tests/test_git.py:31` record with the plugin's `git_calls` too (the directory isn't in a
-  `GitCall`: the tests that need it patch `Git._process`, private, which takes and returns
-  what `process` did); `tests/test_branch_names.py:34`, which checks each process's stderr
-  for ambiguity warnings, and move-forward's `_hangs` (`tests/plugins/test_git_local.py:450`),
-  which makes one command raise `GitTimeoutError`, patch `Git._process`. A `FakeGit` stands
+  `tests/operations.py:127` (recording each git with its `-C` directory, now a `GitCall`'s
+  `directory`) and `tests/test_git.py:31` record with the plugin's `git_calls` too. A test
+  that checks what a process printed or makes one fail has no process seam of its own:
+  git-stack's `tests/test_branch_names.py:34`, which checks each process's stderr for
+  ambiguity warnings, runs the command on real git and checks the result (or the error it
+  raises), and move-forward's `_hangs` (`tests/plugins/test_git_local.py:450`), which makes
+  one command raise `GitTimeoutError`, which a `FakeGit`'s responses (output and an exit
+  status) can't, runs a fake git (`program=`, a script with a launcher) that hangs on that
+  command, under a short `timeout`. A `FakeGit` stands
   in for `_process` and `_popen` too: a faked subclass's own `process` no longer runs for the
   library's commands.
 - `push` raises when git fails, where it returned the report: `PushRejectedError` when git
@@ -1198,6 +1201,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- A `GitCall` (from the testing plugin's `git_calls`) has `directory`, the client's, which
+  git ran in (`git -C <directory>`).
 - `ReadOnlyGit`, a client that runs only commands that read, refusing any other command,
   option or environment variable (`ReadOnlyError`) before git starts. `Git` extends it, and
   `CatFile`, `config`, `refs` and `patch_ids` take one (#19).

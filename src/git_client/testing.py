@@ -410,12 +410,14 @@ def fresh_find_git() -> Iterator[None]:
 
 class GitCall(list[str]):
     """A git process git_calls recorded: git's arguments, as a list (equal to a plain list of
-    the same arguments), and `program`, the git it ran (the client's `program`: e.g. what a
-    project's variable named, through `find_git(env_var)`)."""
+    the same arguments), `program`, the git it ran (the client's `program`: e.g. what a
+    project's variable named, through `find_git(env_var)`), and `directory`, the client's,
+    which git ran in (`git -C <directory>`)."""
 
-    def __init__(self, args: Sequence[str], program: str) -> None:
+    def __init__(self, args: Sequence[str], program: str, directory: str = ".") -> None:
         super().__init__(args)
         self.program = program
+        self.directory = directory
 
 
 @pytest.fixture
@@ -432,7 +434,7 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[GitCall]:
     def record(git: ReadOnlyGit, args: Sequence[Arg]) -> None:
         refuse_if_stopping(git, args)  # which starts nothing
         if not _setting_up.get():
-            calls.append(GitCall([os.fsdecode(arg) for arg in args], git.program))
+            calls.append(GitCall([os.fsdecode(arg) for arg in args], git.program, git.directory))
 
     def recording_process(
         git: ReadOnlyGit, args: Sequence[Arg], *rest: Any, **kwargs: Any

@@ -1742,8 +1742,9 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
   either) starts during the test, while real git runs, to count a tool's processes or check
   the ones it starts. It leaves out the plugin's own, building and copying templates, whatever
   order the fixtures come in. Each is a `GitCall`: git's arguments as the client was given
-  them, as a list (equal to a plain list of them), and in `program` the git it ran, e.g. to
-  check that your tool's variable is honored:
+  them, as a list (equal to a plain list of them), in `directory` the client's directory,
+  which git ran in, and in `program` the git it ran, e.g. to check that your tool's variable
+  is honored:
 
   ```python
   def test_status_takes_one_process(clone: Git, git_calls: list[GitCall]) -> None:
