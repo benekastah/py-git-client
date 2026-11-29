@@ -1244,6 +1244,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `update_ref` raises ValueError, starting no git, for a `RefUpdate` whose ref is empty or
+  holds a NUL, which ended the field in git's `-z` input: the rest was read as more commands
+  (e.g. creating another ref), as `ref_transaction` already refused.
 - `Git.write_configs` gives git each change's key (or sections) after `--end-of-options`:
   one starting with "-" was an option, so `ConfigSet("--unset", "a.b")` removed `a.b`; git
   now refuses it as a key (GitError). `Git.var` raises ValueError for a name starting with

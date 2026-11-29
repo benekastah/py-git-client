@@ -1060,9 +1060,13 @@ class RefUpdate:
 def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = None) -> None:
     """Make every update in one transaction (`git update-ref --stdin`): all of them, or, if
     any can't be made (e.g. a ref isn't at its `old`), none. `message` goes in the reflogs.
-    Raises GitError if they weren't made."""
+    Raises GitError if they weren't made, and ValueError, starting no git, for a field git
+    would read otherwise: an empty ref, or one holding a NUL, which ends a field in git's -z
+    input (as for `new` and `old`, which `revision_arg` checks)."""
     commands: list[bytes] = []
     for update in updates:
+        if not update.ref or "\0" in update.ref:
+            raise ValueError(f"not a ref update git reads as it is: {update!r}")
         old = b"" if update.old is None else encode(revision_arg(update.old))
         if update.new is None:
             commands.append(b"delete " + encode(update.ref) + b"\0" + old + b"\0")
