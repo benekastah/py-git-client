@@ -81,7 +81,7 @@ def _same(read: datetime | None, given: datetime | None) -> bool:
     return read == given and read.utcoffset() == given.utcoffset()
 
 
-def _identity(role: str, who: Signature) -> dict[str, str]:
+def identity_variables(role: str, who: Signature) -> dict[str, str]:
     """The variables that give git `who` as the commit's `role` ("AUTHOR" or "COMMITTER"),
     each set, so none of the user's environment's is used."""
     raw = who.raw_date
@@ -158,7 +158,7 @@ def commit_tree(
     env: dict[str, str] = {}
     for role, who in (("AUTHOR", author), ("COMMITTER", committer)):
         if who is not None:
-            env |= _identity(role, who)
+            env |= identity_variables(role, who)
     # git labels a message by i18n.commitEncoding: a str's bytes are UTF-8.
     args = ["-c", "i18n.commitEncoding=UTF-8"] if isinstance(message, str) else []
     args += ["commit-tree", tree, *(arg for parent in parents for arg in ("-p", parent))]

@@ -14,8 +14,9 @@ from git_client.porcelain import CommandOutput, SequenceOperation, Stdout, abort
 class _Stopped:
     """An operation stopped in `git`'s worktree, which goes on with `continue_` or is put back
     with `abort`. Each method is one git, as the function of its name, passing it the method's
-    arguments (not `env`, which the functions still take): it raises ConflictError if git stops
-    again, and a plain GitError if there's no such operation in progress."""
+    arguments (not `author` or `committer`, which only the functions take: git's own identity
+    makes the commits): it raises ConflictError if git stops again, and a plain GitError if
+    there's no such operation in progress."""
 
     git: Git
     _operation: ClassVar[SequenceOperation]

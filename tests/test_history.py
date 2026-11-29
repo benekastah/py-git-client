@@ -42,16 +42,22 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 EPOCH = 1_600_000_000
 
 
-def _at(when: int) -> dict[str, str]:
-    """git's environment for a commit at `when` seconds after EPOCH."""
-    return {"GIT_COMMITTER_DATE": f"{EPOCH + when} +0000"}
+def _at(when: int) -> Signature:
+    """The tests' committer (as their config names it) at `when` seconds after EPOCH."""
+    return Signature("Test", "test@example.com", datetime.fromtimestamp(EPOCH + when, UTC))
 
 
-def _commit(git: Git, message: bytes, when: int, **env: str) -> None:
-    """Commit what's staged with `message`, as it is, by git's committer at `when`."""
+def _authored(name: str, email: str, seconds: int, hours: float) -> Signature:
+    """An author at `seconds` since 1970, in a zone `hours` from UTC."""
+    zone = timezone(timedelta(hours=hours))
+    return Signature(name, email, datetime.fromtimestamp(seconds, zone))
+
+
+def _commit(git: Git, message: bytes, when: int, author: Signature | None = None) -> None:
+    """Commit what's staged with `message`, as it is, by the tests' committer at `when`."""
     commit(
-        git, Message(message, cleanup="verbatim"), quiet=True, env={**_at(when), **env},
-    )  # fmt: skip
+        git, Message(message, cleanup="verbatim"), quiet=True, author=author, committer=_at(when)
+    )
 
 
 def make_history(git: Git) -> None:
@@ -66,15 +72,16 @@ def make_history(git: Git) -> None:
     for when, name in ((1000, "c"), (3000, "d")):
         (Path(git.directory) / "src" / name).write_bytes(b"x\n")
         add(git, ["src"])
-        _commit(git, f"s{when // 1000}\n".encode(), when, GIT_AUTHOR_DATE="1700000000 -0730")
+        side = _authored("Test", "test@example.com", 1_700_000_000, -7.5)
+        _commit(git, f"s{when // 1000}\n".encode(), when, side)
     switch(git, "main", quiet=True)
     (Path(git.directory) / "b").write_bytes(b"b\n")
     add(git, ["b"])
-    author = {"GIT_AUTHOR_NAME": "Other", "GIT_AUTHOR_EMAIL": "o@e"}
-    _commit(git, "second\n\nbody ü\n".encode(), 2000, GIT_AUTHOR_DATE="1700000000 +0130", **author)
-    merge(git, "side", quiet=True, env=_at(4000))
+    other = _authored("Other", "o@e", 1_700_000_000, 1.5)
+    _commit(git, "second\n\nbody ü\n".encode(), 2000, other)
+    merge(git, "side", quiet=True, committer=_at(4000))
     switch(git, create=CreateBranch("copy", "first"), quiet=True)
-    cherry_pick(git, "side~", env=_at(5000))
+    cherry_pick(git, "side~", committer=_at(5000))
     switch(git, "main", quiet=True)
 
 

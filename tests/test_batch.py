@@ -27,6 +27,7 @@ from git_client import (
     RefUpdate,
     Revisions,
     SetUpstream,
+    Signature,
     Track,
     UnknownRevisionError,
     add,
@@ -194,8 +195,8 @@ def _branches_that_track(git: Git) -> None:
     `v1` (annotated, at main) and `tree` (at main's tree)."""
 
     def dated_commit(message: str, day: int) -> None:
-        env = {"GIT_COMMITTER_DATE": f"2020-01-0{day}T00:00:00+00:00"}
-        commit(git, message, quiet=True, allow_empty=True, env=env)
+        committer = Signature("Test", "test@example.com", datetime(2020, 1, day, tzinfo=UTC))
+        commit(git, message, quiet=True, allow_empty=True, committer=committer)
 
     branch(git, create="behind")
     branch(git, create="topic")

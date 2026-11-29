@@ -5,6 +5,7 @@ import io
 import shutil
 import subprocess
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from conftest import read_blob, rev
 from git_client import (
     Amend,
     CommandOutput,
+    Commit,
     ConfigSet,
     ConflictError,
     CreateBranch,
@@ -24,6 +26,7 @@ from git_client import (
     OperationInProgressError,
     Revisions,
     SequenceOperation,
+    Signature,
     UnknownRevisionError,
     Unmerged,
     UnmergedPathsError,
@@ -300,23 +303,19 @@ def test_merge_no_ff_makes_a_merge_commit_with_the_message(repo: Git) -> None:
     assert last_message(repo) == "Merge ahead"
 
 
-def test_merge_never_opens_an_editor_unless_asked(repo: Git, tmp_path: Path) -> None:
+def test_merge_never_opens_an_editor_unless_asked(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     edited = tmp_path / "edited"
-    editor = f'echo edited > "{edited.as_posix()}" #'
+    monkeypatch.setenv("GIT_EDITOR", f'echo edited > "{edited.as_posix()}" #')
+    monkeypatch.setenv("GIT_MERGE_AUTOEDIT", "yes")
 
-    merge(repo, "c", env={"GIT_EDITOR": editor, "GIT_MERGE_AUTOEDIT": "yes"})
+    merge(repo, "c")
     assert not edited.exists()
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "Merge branch 'c'"
 
     reset(repo, "HEAD^", mode="hard", quiet=True)
-    merge(
-        repo,
-        "c",
-        edit=True,
-        inherit_output=True,
-        stdout=subprocess.DEVNULL,
-        env={"GIT_EDITOR": editor},
-    )
+    merge(repo, "c", edit=True, inherit_output=True, stdout=subprocess.DEVNULL)
     assert edited.exists()
 
 
@@ -384,13 +383,13 @@ def test_cherry_pick_record_origin_adds_the_line(repo: Git) -> None:
 
 def test_cherry_pick_ff_fast_forwards(repo: Git) -> None:
     # A later date than the template's commits', or git would make the same commit again.
-    cherry_pick(repo, "ahead", ff=True, env={"GIT_COMMITTER_DATE": "@4000000000 +0000"})
+    cherry_pick(repo, "ahead", ff=True, committer=COMMITTER)
     assert rev(repo, "HEAD") == rev(repo, "ahead")
 
 
 def test_cherry_pick_without_ff_makes_a_new_commit(repo: Git) -> None:
     # A later date than the template's commits', or git would make the same commit again.
-    cherry_pick(repo, "ahead", env={"GIT_COMMITTER_DATE": "@4000000000 +0000"})
+    cherry_pick(repo, "ahead", committer=COMMITTER)
     assert rev(repo, "HEAD") != rev(repo, "ahead")
     assert rev(repo, "HEAD^") == rev(repo, "main@{1}")
 
@@ -658,24 +657,19 @@ def test_cherry_pick_and_revert_refuse_a_commit_like_an_option(
         write(repo)
 
 
-def test_revert_makes_the_reverting_commit_without_an_editor(repo: Git, tmp_path: Path) -> None:
+def test_revert_makes_the_reverting_commit_without_an_editor(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     edited = tmp_path / "edited"
-    editor = f'echo edited > "{edited.as_posix()}" #'
+    monkeypatch.setenv("GIT_EDITOR", f'echo edited > "{edited.as_posix()}" #')
 
-    revert(repo, "HEAD", env={"GIT_EDITOR": editor})
+    revert(repo, "HEAD")
 
     assert not edited.exists()
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == 'Revert "m"'
     assert text(repo, "a") == "a\n"
 
-    revert(
-        repo,
-        "HEAD",
-        edit=True,
-        inherit_output=True,
-        stdout=subprocess.DEVNULL,
-        env={"GIT_EDITOR": editor},
-    )
+    revert(repo, "HEAD", edit=True, inherit_output=True, stdout=subprocess.DEVNULL)
     assert edited.exists()
 
 
@@ -722,11 +716,14 @@ def test_commit_of_nothing_raises_unless_empty_allowed(repo: Git) -> None:
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "empty"
 
 
-def test_commit_amend_keeps_or_replaces_the_message(repo: Git) -> None:
+def test_commit_amend_keeps_or_replaces_the_message(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
     add(repo, ["a"])
+    monkeypatch.setenv("GIT_EDITOR", "false")  # which would fail it
 
-    commit(repo, amend=Amend(no_edit=True), env={"GIT_EDITOR": "false"})  # which would fail it
+    commit(repo, amend=Amend(no_edit=True))
     assert rev_list(repo, Revisions("HEAD"), max_count=1)[0].subject == "m"
     assert rev(repo, "HEAD^") == rev(repo, "main@{1}^")
 
@@ -1241,3 +1238,126 @@ def test_a_write_refused_for_staged_changes_in_another_operation_is_another_fail
         cherry_pick(repo, "c")
 
     assert type(raised.value) is GitError
+
+
+AUTHOR = Signature(
+    "Ann Author",
+    "ann@example.com",
+    datetime(2021, 3, 4, 5, 6, 7, tzinfo=timezone(timedelta(hours=5, minutes=30))),
+)
+COMMITTER = Signature("Cam Committer", "cam@example.com", datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC))
+
+
+def _head(git: Git) -> Commit:
+    return rev_list(git, Revisions("HEAD"), max_count=1)[0]
+
+
+def test_commit_takes_its_author_and_committer_whatever_the_environment_says(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_COMMITTER_DATE"):
+        monkeypatch.setenv(name, "@1000000000 +0000" if name.endswith("DATE") else "Env")
+
+    commit(repo, "given", allow_empty=True, author=AUTHOR, committer=COMMITTER)
+
+    head = _head(repo)
+    assert (head.author, head.committer) == (AUTHOR, COMMITTER)
+    assert head.author.date is not None and head.author.date.utcoffset() == timedelta(
+        hours=5, minutes=30
+    )
+
+
+def test_merge_and_revert_take_an_author_and_committer(repo: Git) -> None:
+    merge(repo, "c", ff="no", author=AUTHOR, committer=COMMITTER)
+    merged = _head(repo)
+    revert(repo, "HEAD^", author=AUTHOR, committer=COMMITTER)
+    reverted = _head(repo)
+
+    assert (merged.author, merged.committer) == (AUTHOR, COMMITTER)
+    assert (reverted.author, reverted.committer) == (AUTHOR, COMMITTER)
+
+
+def test_cherry_pick_rebase_and_am_take_a_committer_keeping_each_author(repo: Git) -> None:
+    c = _head_of(repo, "c")
+    cherry_pick(repo, "c", committer=COMMITTER)
+    picked = _head(repo)
+    reset(repo, "HEAD^", mode="hard", quiet=True)
+    am(repo, format_patch(repo, Revisions("c", "main")), committer=COMMITTER)
+    applied = _head(repo)
+    rebase(repo, "main", "c", committer=COMMITTER)
+    rebased = _head(repo)
+
+    for commit_ in (picked, applied, rebased):
+        assert (commit_.author, commit_.committer) == (c.author, COMMITTER)
+
+
+def test_continue_takes_an_author_and_committer(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        cherry_pick(repo, "b")
+    _resolve_a(repo)
+    continue_(repo, "cherry-pick", committer=COMMITTER)
+    picked = _head(repo)
+    with pytest.raises(ConflictError):
+        revert(repo, "HEAD^")
+    (Path(repo.directory) / "a").write_bytes(b"reverted\n")  # not what HEAD has
+    add(repo, ["a"])
+    continue_(repo, "revert", author=AUTHOR, committer=COMMITTER)
+    reverted = _head(repo)
+
+    assert (picked.author, picked.committer) == (_head_of(repo, "b").author, COMMITTER)
+    assert (reverted.author, reverted.committer) == (AUTHOR, COMMITTER)
+
+
+@pytest.mark.parametrize("operation", ["cherry-pick", "rebase", "am"])
+def test_only_a_merge_or_revert_takes_an_author_to_continue(
+    repo: Git, git_calls: list[GitCall], operation: SequenceOperation
+) -> None:
+    # Their commits keep the author they had.
+    with pytest.raises(ValueError, match="author"):
+        sequence(repo, operation, "continue", author=AUTHOR)
+    assert git_calls == []
+
+
+def test_skip_takes_an_author_and_committer_for_the_commits_going_on_makes(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        cherry_pick(repo, "b", "c")
+    skip(repo, "cherry-pick", committer=COMMITTER)
+    picked = _head(repo)
+    for content in ("x\n", "y\n"):  # reverting the first onto the second conflicts
+        (Path(repo.directory) / "a").write_text(content, encoding="utf-8")
+        commit(repo, content, all=True, quiet=True)
+    with pytest.raises(ConflictError):
+        revert(repo, "HEAD^", "HEAD")
+    skip(repo, "revert", author=AUTHOR, committer=COMMITTER)
+    reverted = _head(repo)
+
+    assert (picked.author, picked.committer) == (_head_of(repo, "c").author, COMMITTER)
+    assert (reverted.subject, reverted.author, reverted.committer) == (
+        'Revert "y"',
+        AUTHOR,
+        COMMITTER,
+    )
+
+
+@pytest.mark.parametrize("operation", ["merge", "cherry-pick", "revert", "rebase", "am"])
+def test_abort_takes_no_identity(
+    repo: Git, git_calls: list[GitCall], operation: SequenceOperation
+) -> None:
+    # An abort makes no commit, so an author or committer would mean nothing.
+    with pytest.raises(ValueError, match="makes no commit"):
+        sequence(repo, operation, "abort", committer=COMMITTER)
+    with pytest.raises(ValueError, match="makes no commit"):
+        merge(repo, action="abort", author=AUTHOR)
+    assert git_calls == []
+
+
+def test_an_identity_with_no_date_raises_before_git_starts(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(ValueError, match="no date"):
+        commit(repo, "x", allow_empty=True, author=Signature("A", "a@example.com", None))
+    assert git_calls == []
+
+
+def _head_of(git: Git, name: str) -> Commit:
+    return rev_list(git, Revisions(name), max_count=1)[0]

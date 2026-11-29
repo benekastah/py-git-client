@@ -153,6 +153,20 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `--date=raw` printed it; and its GIT_SEQUENCE_EDITOR for `rebase -i` (edit_commit.py)
     becomes `rebase(git, f"{sha}^", stop_at=[sha], inherit_output=True)` (or `root=True`),
     whose own sequence editor marks those commits "edit".
+- No typed function takes `env` but `hook_run` (a hook may rely on any variable): `commit`,
+  `merge`, `cherry_pick`, `revert`, `rebase`, `am`, `switch`, `reset`, `pull`, `sequence`,
+  `continue_`, `abort`, `skip`, `push`, `fetch` and `ls_remote` no longer take it. Who makes
+  a commit is an argument instead, a `Signature` with its date, as `commit_tree` takes it
+  (whole, whatever the environment says; ValueError for one with no date): `author` and
+  `committer` on `commit`, `merge`, `revert`, `pull`, `sequence`, `continue_` and `skip` (an
+  `author` only for a merge's or a revert's, and on `pull` for a merge commit: ValueError
+  with `rebase=True`), and `committer` on `cherry_pick`, `rebase` and `am`, whose commits
+  keep their authors. An abort makes no commit: one given either raises ValueError.
+  So `commit(git, m, env={"GIT_AUTHOR_NAME": n, "GIT_AUTHOR_EMAIL": e, "GIT_AUTHOR_DATE":
+  d})` becomes `commit(git, m, author=Signature(n, e, date))`; a config change in `env` (e.g. GIT_CONFIG_COUNT for a URL
+  rewrite, given to `fetch` or `ls_remote`) is a client made with `config={...}`; and any
+  other variable (GIT_EDITOR, GIT_SSH_COMMAND, ...) the tool sets in `os.environ`. git-stack,
+  git-recommit and move-forward pass `env` to none of these functions: nothing to change.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

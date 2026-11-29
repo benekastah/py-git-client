@@ -372,12 +372,12 @@ def test_gits_warning_among_the_porcelain_lines_is_skipped(
 
 
 class Recording(Git):
-    """A Git that records each process's `env` and `timeout`."""
+    """A Git that records each process's `timeout`."""
 
-    seen: list[tuple[object, object]]
+    seen: list[object]
 
     def process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
-        self.seen.append((kwargs.get("env"), kwargs.get("timeout")))
+        self.seen.append(kwargs.get("timeout"))
         return super().process(*args, **kwargs)
 
 
@@ -385,7 +385,7 @@ class Recording(Git):
     "porcelain",
     [pytest.param(True, marks=NEEDS_PORCELAIN, id="porcelain"), pytest.param(False, id="without")],
 )
-def test_fetch_runs_git_with_the_env_and_timeout_given(
+def test_fetch_runs_git_with_the_clients_config_and_the_timeout_given(
     origin_fetched: tuple[Git, dict[str, str]],
     monkeypatch: pytest.MonkeyPatch,
     git_version: tuple[int, int, int],
@@ -394,19 +394,17 @@ def test_fetch_runs_git_with_the_env_and_timeout_given(
     git, ids = origin_fetched
     if not porcelain and git_version >= (2, 41):
         monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
-    recording = Recording(git.directory)
-    recording.seen = []
-    # A remote named only by this env.
+    # A remote named only by the client's config.
     url = Path(origin(git).directory).as_posix()
-    env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{url}.insteadOf",
-           "GIT_CONFIG_VALUE_0": "probe"}  # fmt: skip
+    recording = Recording(git.directory, config={f"url.{url}.insteadOf": "probe"})
+    recording.seen = []
 
     result = fetch(recording, ["probe"], [FetchRefspec("refs/heads/new", "refs/heads/fetched")],
-                   env=env, timeout=30.0)  # fmt: skip
+                   timeout=30.0)  # fmt: skip
 
     assert result.returncode == 0
     assert for_each_ref(git, "refs/heads/fetched")["refs/heads/fetched"].object == ids["next"]
-    assert recording.seen == [(env, 30.0)] * (1 if porcelain else 2)
+    assert recording.seen == [30.0] * (1 if porcelain else 2)
 
 
 def test_an_inherited_fetch_leaves_its_output_to_the_tool(
@@ -465,7 +463,7 @@ def test_an_inherited_fetchs_stdout_goes_where_its_told() -> None:
     fetch(Recording(), ["origin"], inherit_output=True, stdout=subprocess.DEVNULL)
 
     # Not captured: git's stdin and stderr are the tool's.
-    assert seen == [{"stdout": subprocess.DEVNULL, "env": None, "timeout": ANY}]
+    assert seen == [{"stdout": subprocess.DEVNULL, "timeout": ANY}]
 
 
 def test_stdout_needs_inherit_output() -> None:
@@ -558,14 +556,15 @@ def test_remote_refs_takes_patterns_and_heads_only(
     assert found == RemoteRefs({"refs/heads/moved": ids["next"], "refs/heads/new": ids["next"]})
 
 
-def test_remote_refs_runs_with_the_env_given(origin_fetched: tuple[Git, dict[str, str]]) -> None:
+def test_remote_refs_runs_with_the_clients_config(
+    origin_fetched: tuple[Git, dict[str, str]],
+) -> None:
     git, ids = origin_fetched
-    # A URL rewritten from a name only this env gives.
+    # A URL rewritten from a name only the client's config gives.
     url = Path(origin(git).directory).as_posix()
-    env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{url}.insteadOf",
-           "GIT_CONFIG_VALUE_0": "probe"}  # fmt: skip
+    probing = Git(git.directory, config={f"url.{url}.insteadOf": "probe"})
 
-    found = ls_remote(git, "probe", ["refs/heads/kept"], env=env)
+    found = ls_remote(probing, "probe", ["refs/heads/kept"])
 
     assert found == RemoteRefs({"refs/heads/kept": ids["first"]})
 

@@ -7,12 +7,14 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
 
+import git_client
 from git_client import (
     Arg,
     CatFile,
@@ -35,6 +37,7 @@ from git_client import (
     ReadOnlyGit,
     RefUpdate,
     Revisions,
+    Signature,
     UnknownRevisionError,
     add,
     branch,
@@ -1026,6 +1029,21 @@ def test_a_clients_settings_are_its_own(repo: Git) -> None:
     assert config_get(git, "x.y")["x.y"] == "1"
 
 
+def test_no_typed_function_takes_an_environment_but_hook_run() -> None:
+    # A hook may rely on any variable; anything else git reads is a setting or an argument.
+    functions = [getattr(git_client, name) for name in git_client.__all__]
+    clients_and_functions = [
+        found for found in functions if inspect.isfunction(found) or found in (Git, ReadOnlyGit)
+    ]
+    takes = [
+        found.__name__
+        for found in clients_and_functions
+        if "env" in inspect.signature(found).parameters
+    ]
+
+    assert takes == ["hook_run"]
+
+
 def author_name(git: Git) -> str:
     """The author's name git would put in a commit now: fails the test if it has none."""
     ident = git.var("GIT_AUTHOR_IDENT")
@@ -1061,7 +1079,8 @@ def test_each_command_gets_the_environment_of_an_os_environ_put_in_its_place(
 
 
 def test_text_reaches_git_as_utf8(repo: Git) -> None:
-    commit(repo, "Zoë 张", quiet=True, allow_empty=True, env={"GIT_AUTHOR_NAME": "Zoë 张"})
+    author = Signature("Zoë 张", "z@example.com", datetime.now(UTC))
+    commit(repo, "Zoë 张", quiet=True, allow_empty=True, author=author)
 
     assert repo.run_bytes("log", "-1", "--format=%an %s") == "Zoë 张 Zoë 张\n".encode()
 

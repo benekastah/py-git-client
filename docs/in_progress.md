@@ -207,27 +207,23 @@ what it does, of the function it affects, or of `Git` and `ReadOnlyGit` for one 
 to every command a client runs. The one exception is `hook_run(env=)`: a hook is the user's
 own program and may rely on any variable, which the library can't model.
 
-**State:** `update_index`, `read_tree`, `write_tree` and `add` take `index=`, a
-`TemporaryIndex` (step 5). Branch `env-removal`: `Git` and `ReadOnlyGit` take `git_dir=`,
-`work_tree=`, `object_directory=`, `ceiling_directories=`, `config=`, `global_config=` and
-`literal_history=` in place of `env=` (the raw runners keep a command's `env` until step 6).
-`env=` remains on `commit`, `merge`, `cherry_pick`, `revert`, `rebase`, `am`, `switch`,
-`reset`, `sequence` and its actions, `push`, `fetch` and `ls_remote`.
+**State:** built, on branches `env-removal` (the client's settings) and `env-functions`
+(stacked on it: the typed functions). `Git` and `ReadOnlyGit` take `git_dir=`, `work_tree=`,
+`object_directory=`, `ceiling_directories=`, `config=`, `global_config=` and
+`literal_history=` in place of `env=`; the functions that make commits take `author=` and
+`committer=` (`Signature`s), and the index commands `index=` (a `TemporaryIndex`, step 5);
+no typed function takes `env=` but `hook_run`. What the tools pass (see CHANGELOG):
+git-stack and git-recommit only to raw runners, move-forward nothing.
+The raw runners keep a command's `env`, and `Git.environment` stays public and overridable
+(git-stack's `StackGit` overrides it for GIT_STACK_LOCK_HELD), till step 6. No network
+argument was needed: no tool passes one (tests set GIT_SSH_COMMAND and the like in
+`os.environ`), nor `system_config=` (the testing plugin sets GIT_CONFIG_NOSYSTEM itself).
 
 **To finish:**
-- Inventory what git-stack, git-recommit and move-forward pass in `env` (most pass a mapping
-  through, so trace what's in it), and what the tests pass.
-- Replace each with an argument. Seen so far: `git_dir=`, `work_tree=`, `index_file=`,
-  `object_directory=`, `ceiling_directories=` and `config={key: value}` (as
-  `GIT_CONFIG_COUNT`, `KEY`, `VALUE`, appended to any inherited) on the client;
-  `global_config=` and `system_config=` (a path, or None to read none); `author=` and
-  `committer=` as `Signature`s on the functions that make commits; and for the network
-  functions only what a tool uses (e.g. an SSH command, allowed protocols).
-- The testing plugin's isolation and `FakeGit` set the environment internally, through the
-  private seam.
+- Review and merge both branches.
 - git-stack's `GIT_STACK_LOCK_HELD` (passed to the hooks a nested git-stack runs) moves into
-  the lock file's contents: a git-stack change, agreed, which removes git-stack's need for
-  `env` on writes.
+  the lock file's contents: a git-stack change, agreed, before step 6 makes `environment`
+  private.
 
 ## 5. Scoped objects
 
