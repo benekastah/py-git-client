@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import rev
-from real_git import git_output
+from oracle import git_output
 
 from git_client import (
     Changed,

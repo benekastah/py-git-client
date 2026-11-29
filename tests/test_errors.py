@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from conftest import rev
+from conftest import pushed, rev
 
 from git_client import (
     CatFile,
@@ -29,7 +29,6 @@ from git_client import (
     commit,
     create_branch,
     fetch,
-    push,
     remote_refs,
     resolve,
     status,
@@ -370,7 +369,7 @@ def fall_behind(repo: Git) -> None:
     repo.run("clone", "--quiet", "--bare", repo.directory, str(origin))
     repo.run("clone", "--quiet", str(origin), str(other))
     commit(Git(other), "theirs", quiet=True, allow_empty=True)
-    push(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
+    pushed(Git(other), "origin", [PushUpdate("refs/heads/main", "main")])
     repo.run("remote", "add", "origin", str(origin))
     commit(repo, "ours", quiet=True, allow_empty=True)
 

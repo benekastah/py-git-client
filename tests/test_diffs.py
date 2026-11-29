@@ -336,9 +336,7 @@ def test_patches_answers_each_diff_in_order(diffs: Git) -> None:
 def test_patches_are_the_same_whatever_the_config_says(diffs: Git) -> None:
     # A blank line of context, and one that would start a file's part if it started a line.
     old, new = hash_blobs(diffs, [b"a\n\nb\ndiff --git a/x b/x\n", b"a\n\nB\ndiff --git a/x b/x\n"])
-    trees = [
-        write_trees(diffs, [[TreeEntry("100644", "blob", blob, "café")]])[0] for blob in (old, new)
-    ]
+    trees = write_trees(diffs, [[TreeEntry("100644", "blob", blob, "café")] for blob in (old, new)])
     diffs.write_configs(
         # " " before a blank line: none
         ConfigSet("diff.suppressBlankEmpty", "true"),

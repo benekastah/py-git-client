@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import ANY
 
 import pytest
-from conftest import rev
+from conftest import pushed, rev
 
 from git_client import (
     Arg,
@@ -23,7 +23,6 @@ from git_client import (
     commit,
     create_branch,
     fetch,
-    push,
     refs,
     remote_refs,
     remotes,
@@ -57,9 +56,9 @@ def make_remote(git: Git) -> None:
     # Relative, so a copy of the template fetches from its own copy of origin.
     git.run("remote", "add", "origin", "../origin.git")
     branches = ("moved", "forced", "gone", "kept")
-    pushed = [PushUpdate(f"refs/ids/{name}", f"refs/ids/{name}") for name in ids]
-    pushed += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
-    push(git, "origin", pushed)
+    updates = [PushUpdate(f"refs/ids/{name}", f"refs/ids/{name}") for name in ids]
+    updates += [PushUpdate(f"refs/heads/{name}", first) for name in branches]
+    pushed(git, "origin", updates)
     fetch(git, ["origin"], write_fetch_head=False)
     create_branch(git, "local", first)
     create_branch(git, "local-forced", first)

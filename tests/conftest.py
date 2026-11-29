@@ -1,7 +1,7 @@
 import functools
 import os
 import re
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 from typing import cast
 
@@ -10,11 +10,13 @@ import pytest
 from git_client import (
     CatFile,
     Git,
+    PushUpdate,
     ReadOnlyGit,
     commit,
     config_values,
     decode,
     find_git,
+    push,
     resolve,
 )
 from git_client.testing import RepoTemplates, real_git
@@ -176,6 +178,15 @@ def read_blob(git: ReadOnlyGit, object_id: str) -> bytes:
 def blob_text(git: ReadOnlyGit, name: str) -> str:
     """The text of the blob `name` names (e.g. "HEAD:a"), decoded as `decode` does."""
     return decode(read_blob(git, rev(git, name)))
+
+
+def pushed(
+    git: Git, remote: str, updates: Iterable[PushUpdate], *, set_upstream: bool = False
+) -> None:
+    """`push`, for setting up a test: fails the test unless git made every update (`push`
+    itself reports a rejection rather than raising)."""
+    result = push(git, remote, updates, set_upstream=set_upstream)
+    assert result.returncode == 0, result.stderr
 
 
 def object_type(git: ReadOnlyGit, name: str) -> str:

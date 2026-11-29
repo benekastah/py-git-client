@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import IO, Any
 
 import pytest
-from conftest import config_value, rev
+from conftest import config_value, pushed, rev
 
 import git_client.testing
 from git_client import (
@@ -28,7 +28,6 @@ from git_client import (
     commits,
     config,
     find_git,
-    push,
     resolve,
     status,
 )
@@ -418,7 +417,7 @@ def make_origin_and_clone(directory: Path) -> None:
     Git(directory).run("clone", "--quiet", str(directory / "origin.git"), str(directory / "clone"))
     clone = Git(directory / "clone")
     commit(clone, "first", quiet=True, allow_empty=True)
-    push(clone, "origin", [PushUpdate("refs/heads/main", "HEAD")])
+    pushed(clone, "origin", [PushUpdate("refs/heads/main", "HEAD")])
     clone.write_configs(ConfigSet("remote.origin.pushurl", str(directory / "origin.git")))
 
 
@@ -430,7 +429,7 @@ def test_a_copy_fetches_and_pushes_its_own_copy_of_each_remote(
     second = repo_templates.copy("origin-and-clone", tmp_path / "second")
 
     commit(Git(first / "clone"), "only in first", quiet=True, allow_empty=True)
-    push(Git(first / "clone"), "origin", [PushUpdate("refs/heads/main", "HEAD")])
+    pushed(Git(first / "clone"), "origin", [PushUpdate("refs/heads/main", "HEAD")])
 
     assert (
         commits(Git(first / "origin.git"), Revisions("main"), max_count=1)[0].subject
