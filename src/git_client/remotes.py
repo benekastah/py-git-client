@@ -43,7 +43,8 @@ class FetchRefspec:
 
     Raises ValueError for what git would read otherwise in the refspec `fetch` builds: a
     `source` that's empty, starts with `+` (it would force) or `^` (a negative refspec), or
-    holds a `:` (it would be read as the destination), or a `destination` of `""`.
+    holds a `:` (it would be read as the destination), or a `destination` of `""` or holding
+    a `:`.
     """
 
     source: str
@@ -62,6 +63,8 @@ class FetchRefspec:
             raise ValueError(f"source {self.source!r} holds ':', which ends a source")
         if self.destination == "":
             raise ValueError("an empty destination: give None to fetch only into FETCH_HEAD")
+        if self.destination is not None and ":" in self.destination:
+            raise ValueError(f"destination {self.destination!r} holds ':', which no ref does")
 
 
 class FetchStatus(enum.StrEnum):

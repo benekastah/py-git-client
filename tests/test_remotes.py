@@ -326,6 +326,7 @@ def test_a_fetch_that_fails_raises_the_error_git_names(repo: Git) -> None:
         ("^refs/heads/a", None, "negative"),
         ("refs/heads/a:refs/heads/b", None, "':'"),
         ("refs/heads/a", "", "empty destination"),
+        ("refs/heads/a", "refs/heads/b:refs/heads/c", "destination"),
     ],
 )
 def test_a_refspec_git_would_read_otherwise_is_refused(

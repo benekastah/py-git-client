@@ -890,8 +890,8 @@ for destination in result.destinations:  # in order, as git printed them
         ref.old_oid, ref.new_oid  # full object ids, for a fast-forward or forced update
 ```
 
-A `PushUpdate` whose source starts with `+` or is `""` raises ValueError: only `force`
-forces, and only None deletes.
+A `PushUpdate` whose source starts with `+` or is `""`, or whose target is `""` or holds a
+`:`, raises ValueError: only `force` forces, and only None deletes.
 
 If git rejected one or more updates (a ref whose status is REJECTED: not a fast-forward, a
 lease that didn't hold, one the remote refused, or with `dry_run`, one git would reject),
@@ -969,7 +969,7 @@ except RemoteError as error:
 ```
 
 A `FetchRefspec` whose source is empty, starts with `+` or `^`, or holds a `:`, or whose
-destination is `""`, raises ValueError: only `force` forces, and only None leaves out the
+destination is `""` or holds a `:`, raises ValueError: only `force` forces, and only None leaves out the
 destination. Fetching from a remote's name, git also updates (and reports) the remote-tracking
 refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain --jobs=1 [options]
 -- <remote> <refspecs>` (with `--multiple` and no refspecs for several remotes; `--jobs=1` as

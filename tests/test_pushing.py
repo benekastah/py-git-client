@@ -466,6 +466,14 @@ def test_push_refuses_a_source_its_refspec_would_misread(
     assert git_calls == []
 
 
+@pytest.mark.parametrize("target", ["", "refs/heads/a:refs/heads/b"])
+def test_push_refuses_a_target_its_refspec_would_misread(target: str) -> None:
+    # git would read "main:" as main to its own name, and a ":" as another refspec's part (or,
+    # in --force-with-lease=<target>:<lease>, the lease's start).
+    with pytest.raises(ValueError, match="target"):
+        PushUpdate(target, "main")
+
+
 def test_a_rejection_raises_with_what_git_said(repo: Git, tmp_path: Path) -> None:
     destination = tmp_path / "remote"
     diverge(repo, destination, "kept")

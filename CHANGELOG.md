@@ -1246,6 +1246,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `PushUpdate` raises ValueError for a `target` that's empty or holds a `:`, and
+  `FetchRefspec` for a `destination` holding a `:`, which git read as another part of the
+  refspec (or of `--force-with-lease`).
 - `verify_pack` takes an index whose path starts with "-" as a path (after `--`, and from
   "./", as verify-pack hands it on to `git index-pack` without `--`), where git read it as an
   option.
