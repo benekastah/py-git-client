@@ -100,18 +100,30 @@ the shape of the code or a rule here changes.
   opt-in native backend of `ReadOnlyGit`, and `repository_state`). It's imported where it's
   used, not at import time, which it would make about 65% slower; but nothing copes with it
   missing. The `pygit2` extra is empty, kept so `py-git-client[pygit2]` still installs.
-- **pygit2 where it behaves as git does; a git subprocess where it doesn't.** Use pygit2
-  (libgit2) only where its behavior is the same as git's, proven by differential tests
-  against real git: for reads, and for writes only where no difference is expected; native
-  reads are opt-in (`native=True`), so each keeps a git-process path. The exception, by the
-  maintainer's choice, is `repository_state`: libgit2's own answer, its differences from git
-  documented and tested, beside `operations_in_progress`, git's. Use a git
-  subprocess wherever it would differ: the network (push, fetch), hooks (libgit2 runs none,
-  and hooks are never skipped; checking in Python that none is installed would itself
-  reimplement git), signing, filters, merge strategy (libgit2's merge isn't merge-ort), and
-  anything that depends on git config semantics (`--fork-point`, `status`). So a write that
-  can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge, rebase,
-  cherry-pick, checkout, reset, worktree commands) is a git process, and so are config writes.
+- **pygit2 where it can; git where libgit2 would answer differently.** Use pygit2 (libgit2)
+  wherever possible: it answers in-process, with no git process. Where its behavior differs
+  from git's, detect whether the case at hand uses the difference (e.g. a repository with
+  replace refs, reftable or SHA-256, a partial clone), and send it to pygit2 if not and to
+  one git process if so. Where a difference is insignificant, or has a workaround, consider
+  pygit2 anyway: a workaround costs at most one git process, ideally none. Whether libgit2
+  behaves as git does is decided from their documentation, and their code where that's not
+  enough, not by testing libgit2 ourselves; each difference the library works around, and
+  how it's detected, is documented in the code, and the detection tested. Reads always go to
+  libgit2, so their cost is predictable; each read's docstring says what it costs (in-process,
+  and when it takes a git process). A client's backend chooses: git alone, libgit2 alone
+  (strict: it raises where a case needs a workaround or git), or libgit2 with workarounds and
+  fallbacks applied automatically (the default). That's being built (step 1 of
+  `docs/in_progress.md`): until then native reads are opt-in (`native=True`).
+  `repository_state` is libgit2's own answer by the maintainer's choice, beside
+  `operations_in_progress`, git's. Some differences can't be detected without
+  reimplementing git, so those stay git processes: the network (push, fetch), hooks (libgit2
+  runs none, hooks are never skipped, and finding out in Python whether one is installed
+  would itself reimplement git), signing, filters, merge strategy (libgit2's merge isn't
+  merge-ort), and what depends on git config semantics (`--fork-point`, `status`). So a
+  write that can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge,
+  rebase, cherry-pick, checkout, reset, worktree commands) is a git process, and so are
+  config writes; but where hooks are the only difference and the caller skips them
+  (`no_verify=True`), it's pygit2.
 - **A git client only: never reimplement git.** The library starts git (or asks libgit2
   where it's equivalent, above) and parses the answer. It never decides in Python what git
   decides: no walking objects, refs or worktrees, no reading or editing files in a git
