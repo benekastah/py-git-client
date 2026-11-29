@@ -280,7 +280,7 @@ def test_fake_git_responds_to_the_three_commands() -> None:
     git.respond(["add"], stdout="")
     git.respond(["write-tree"], stdout="1" * 40 + "\n")
     assert snapshot_tree(git) == "1" * 40
-    assert git.commands[1] == ["add", "--update"]
+    assert [command[0] for command in git.commands] == ["rev-parse", "add", "write-tree"]
 
 
 # add

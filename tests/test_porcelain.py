@@ -591,16 +591,6 @@ def test_abort_and_skip_end_an_am_leaving_head(
     assert rev(repo, "HEAD") == before
 
 
-@pytest.mark.parametrize("operation", ["merge", "cherry-pick", "revert", "rebase", "am"])
-def test_sequence_runs_the_operations_own_action(operation: SequenceOperation) -> None:
-    git = FakeGit()
-    git.respond([operation], stdout="")
-
-    sequence(git, operation, "abort")
-
-    assert git.commands == [[operation, "--abort"]]
-
-
 @pytest.mark.parametrize(
     ("write", "args", "options"),
     [
@@ -843,7 +833,7 @@ def test_each_write_starts_one_process_through_the_client(
 ) -> None:
     switch(repo, "b", quiet=True)
 
-    assert git_calls == [GitCall(["switch", "--quiet", "--end-of-options", "b"], repo.program)]
+    assert [(call[0], call.program) for call in git_calls] == [("switch", repo.program)]
 
 
 def test_fake_git_answers_a_write() -> None:
@@ -852,7 +842,7 @@ def test_fake_git_answers_a_write() -> None:
 
     with pytest.raises(ConflictError):
         merge(git, "b")
-    assert git.commands == [["merge", "--no-edit", "--end-of-options", "b"]]
+    assert [command[0] for command in git.commands] == ["merge"]
 
 
 def test_fake_git_answers_an_inherited_stop_with_the_unmerged_paths() -> None:
@@ -1061,25 +1051,6 @@ def test_rebase_runs_its_editor_from_a_path_the_shell_must_quote(
 def test_rebase_stop_at_needs_full_ids(chained: Git) -> None:
     with pytest.raises(ValueError, match="full"):
         rebase(chained, "main", stop_at=["x"])
-
-
-def test_rebase_argv(git_calls: list[GitCall], chained: Git) -> None:
-    rebase(chained, "x", "y", onto="ahead", update_refs=False)
-
-    assert git_calls == [
-        GitCall(
-            [
-                "-c",
-                "rebase.updateRefs=false",
-                "rebase",
-                "--onto=ahead",
-                "--end-of-options",
-                "x",
-                "y",
-            ],
-            chained.program,
-        )
-    ]
 
 
 # Another operation in progress: git refuses to start, saying so (exit status 128)

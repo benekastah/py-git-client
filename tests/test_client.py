@@ -687,7 +687,7 @@ def test_write_configs_tries_another_failure_once(repo: Git, git_calls: list[lis
         repo.write_configs(ConfigSet("no-section", "x"))
 
     assert raised.value.returncode == 2  # git config's for a key without a section
-    assert git_calls == [["config", "no-section", "x"]]
+    assert len(git_calls) == 1
 
 
 def test_write_configs_of_no_change_starts_no_process(

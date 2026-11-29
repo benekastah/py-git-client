@@ -245,15 +245,13 @@ def test_write_commit_takes_a_new_date_over_the_one_read(repo: Git) -> None:
     assert headers(repo, copy)[0][1] == "author A <a@example.com> 1700000000 +0000"
 
 
-@pytest.mark.parametrize(
-    ("sign", "switch"), [(False, []), (True, ["-S"]), ("ABC123", ["-SABC123"])]
-)
-def test_write_commit_signs_when_asked(sign: bool | str, switch: list[str]) -> None:
+def test_write_commit_signs_with_the_default_key_when_asked() -> None:
+    # A key's id, and no signing, are real git's tests below; the default key needs a key.
     git = FakeGit()
     git.respond(["commit-tree"], f"{'2' * 40}\n")
 
-    assert commit_tree(git, EMPTY_TREE, ["p"], b"m", sign=sign) == "2" * 40
-    assert git.commands == [["commit-tree", EMPTY_TREE, "-p", "p", *switch, "-F", "-"]]
+    assert commit_tree(git, EMPTY_TREE, ["p"], b"m", sign=True) == "2" * 40
+    assert "-S" in git.commands[0]
 
 
 def test_write_commit_gives_git_a_str_message_as_utf8() -> None:

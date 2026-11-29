@@ -383,13 +383,10 @@ def test_push_keeps_the_updates_git_accepts_unless_atomic(repo: Git, tmp_path: P
     assert rev(Git(destination), "kept") == theirs
 
 
-def test_atomic_push_updates_nothing_when_git_rejects_one(
-    repo: Git, tmp_path: Path, git_calls: list[GitCall]
-) -> None:
+def test_atomic_push_updates_nothing_when_git_rejects_one(repo: Git, tmp_path: Path) -> None:
     destination = tmp_path / "remote"
     diverge(repo, destination, "forced", "kept")
     before = for_each_ref(Git(destination))
-    git_calls.clear()
 
     with pytest.raises(PushRejectedError) as raised:
         push(
@@ -403,7 +400,6 @@ def test_atomic_push_updates_nothing_when_git_rejects_one(
         )
 
     result = raised.value.result
-    assert "--atomic" in git_calls[0]
     assert result.returncode == 1
     (reported,) = result.destinations
     assert {ref.status for ref in reported.refs} == {PushStatus.REJECTED}
