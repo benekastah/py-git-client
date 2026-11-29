@@ -1246,6 +1246,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- A `NeedsGitError` unpickled (e.g. from a worker process) has its message once, where its
+  prefix ("libgit2 can't answer as git would: ") came twice.
 - `CatFile.read` from a `Backend.LIBGIT2` client raises NeedsGitError for a SHA-256 id, which
   libgit2 can't read, where it ran git, though that backend never falls back.
 - `skip` (and `sequence(..., "skip")`, and each operation's `action="skip"`) opens no editor

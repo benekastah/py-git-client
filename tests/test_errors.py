@@ -2,6 +2,7 @@
 fails."""
 
 import http.server
+import pickle
 import socket
 import sys
 import threading
@@ -21,6 +22,7 @@ from git_client import (
     Git,
     GitError,
     MissingObjectError,
+    NeedsGitError,
     NotARepositoryError,
     PushRejectedError,
     PushUpdate,
@@ -497,3 +499,11 @@ def test_a_read_only_client_takes_a_blob_a_partial_clone_lacks_as_naming_nothing
         assert cat_file.info(TreePath("HEAD", "a")) is None
         with pytest.raises(UnknownRevisionError):
             cat_file.read(blob)
+
+
+def test_needs_git_error_crosses_a_process_as_it_is() -> None:
+    error = NeedsGitError("it's a shallow clone")
+
+    copy = pickle.loads(pickle.dumps(error))
+
+    assert (type(copy), copy.reason, str(copy)) == (NeedsGitError, error.reason, str(error))

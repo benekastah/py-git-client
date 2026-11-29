@@ -118,6 +118,10 @@ class NeedsGitError(RuntimeError):
         super().__init__(f"libgit2 can't answer as git would: {reason}")
         self.reason = reason
 
+    def __reduce__(self) -> tuple[type[Self], tuple[str], dict[str, object]]:
+        # The default would call __init__ with the message, prefixing it again.
+        return (type(self), (self.reason,), self.__dict__)
+
 
 class NotARepositoryError(GitError):
     """There's no repository at the client's directory (or above it), or no such directory."""
