@@ -1162,8 +1162,9 @@ The writes that make commits take who makes them, each a `Signature` with its da
 `commit_tree` takes it (whole, whatever the environment says; ValueError for one with no
 date), or git's own if None: `commit`, `merge` and `revert` an `author` and a `committer`;
 `cherry_pick`, `rebase` and `am` a `committer`, as each commit keeps its author (or takes its
-patch's); and `sequence`, `continue_` and `skip` both, for the commits going on makes (an
-`author` only for a merge or a revert). They reach hooks as git's variables for them
+patch's); `pull` a `committer`, and an `author` for a merge commit (not with `rebase=True`);
+and `sequence`, `continue_` and `skip` both, for the commits going on makes (an `author` only
+for a merge or a revert; an abort, which makes none, takes neither). They reach hooks as git's variables for them
 (`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann", "ann@example.com",
 datetime.now().astimezone()))`.
 
@@ -1227,7 +1228,7 @@ A `FakeGit` test responds to the command's name (e.g. `["merge"]`; `["-c",
 "rebase.updateRefs=false", "rebase"]` for `update_refs=False`), and to an `inherit_output` stop
 of a merge, cherry-pick, revert, rebase or skip (exit status 1) also to `["ls-files",
 "--unmerged", "-z", "--", ":/"]`, whose stdout, empty or not, says whether it was a conflict.
-Not supported: `commit`'s author, committer, signing and paths, `reset`'s paths, `merge`'s
+Not supported: `commit`'s signing and paths, `reset`'s paths, `merge`'s
 `--squash` and several commits, `rebase`'s `--exec` and other interactive edits, and the
 operations' `--continue`.
 

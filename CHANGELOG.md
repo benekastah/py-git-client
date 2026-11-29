@@ -158,9 +158,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `continue_`, `abort`, `skip`, `push`, `fetch` and `ls_remote` no longer take it. Who makes
   a commit is an argument instead, a `Signature` with its date, as `commit_tree` takes it
   (whole, whatever the environment says; ValueError for one with no date): `author` and
-  `committer` on `commit`, `merge`, `revert`, `sequence`, `continue_` and `skip` (an `author`
-  only for a merge's or a revert's), and `committer` on `cherry_pick`, `rebase` and `am`,
-  whose commits keep their authors. So `commit(git, m, env={"GIT_AUTHOR_NAME": n,
+  `committer` on `commit`, `merge`, `revert`, `pull`, `sequence`, `continue_` and `skip` (an
+  `author` only for a merge's or a revert's, and on `pull` for a merge commit: ValueError
+  with `rebase=True`), and `committer` on `cherry_pick`, `rebase` and `am`, whose commits
+  keep their authors. An abort makes no commit: one given either raises ValueError. So `commit(git, m, env={"GIT_AUTHOR_NAME": n,
   "GIT_AUTHOR_EMAIL": e, "GIT_AUTHOR_DATE": d})` becomes `commit(git, m,
   author=Signature(n, e, date))`; a config change in `env` (e.g. GIT_CONFIG_COUNT for a URL
   rewrite, given to `fetch` or `ls_remote`) is a client made with `config={...}`; and any

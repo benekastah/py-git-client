@@ -2,6 +2,7 @@
 format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
 against real git."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +20,7 @@ from git_client import (
     PushUpdate,
     RepositoryState,
     Revisions,
+    Signature,
     Untracked,
     add,
     am,
@@ -512,6 +514,35 @@ def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool) -> None
         assert (last.subject, last.parents) == ("local", (rev(repo, "HEAD"),))
     else:
         assert len(last.parents) == 2
+
+
+AUTHOR = Signature("Ann Author", "ann@example.com", datetime(2021, 3, 4, 5, 6, 7, tzinfo=UTC))
+COMMITTER = Signature("Cam Committer", "cam@example.com", datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC))
+
+
+@pytest.mark.parametrize("rebase", [True, False])
+def test_pull_takes_a_committer_and_a_merge_pull_an_author(
+    repo: Git, tmp_path: Path, rebase: bool
+) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    commit(repo, "upstream", allow_empty=True, quiet=True)
+    commit(cloned, "local", allow_empty=True, quiet=True)
+    [local] = rev_list(cloned, Revisions("HEAD"), max_count=1)
+
+    pull(cloned, "origin", ["main"], rebase=rebase, quiet=True,
+         author=None if rebase else AUTHOR, committer=COMMITTER)  # fmt: skip
+
+    [last] = rev_list(cloned, Revisions("HEAD"), max_count=1)
+    # A rebased commit keeps its author; a merge commit is the given author's.
+    assert (last.author, last.committer) == (local.author if rebase else AUTHOR, COMMITTER)
+
+
+def test_a_rebasing_pull_takes_no_author(repo: Git, git_calls: list[GitCall]) -> None:
+    # Its commits keep the author they had.
+    with pytest.raises(ValueError, match="author"):
+        pull(repo, rebase=True, author=AUTHOR)
+    assert git_calls == []
 
 
 def test_pull_takes_branches_only_from_a_remote(repo: Git) -> None:

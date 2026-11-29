@@ -96,13 +96,13 @@ def _write(
     *,
     inherit_output: bool,
     stdout: Stdout,
-    env: Mapping[str, EnvValue] | None,
     timeout: Timeout,
+    env: Mapping[str, EnvValue] | None = None,
     can_conflict: bool = False,
     input: bytes | None = None,
 ) -> CommandOutput:
     """Run a write through the client's `process`, so a subclass and `git_calls` see it, with
-    `input` on git's stdin, if given."""
+    `env` added to git's environment and `input` on git's stdin, if given."""
     if not inherit_output:
         if stdout is not None:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
@@ -205,9 +205,7 @@ def switch(
         assert target is not None
         names = ("--end-of-options", target)
     args = ("switch", *(switch for switch, on in switches.items() if on), *names)
-    return _write(
-        git, args, inherit_output=inherit_output, stdout=stdout, env=None, timeout=timeout
-    )
+    return _write(git, args, inherit_output=inherit_output, stdout=stdout, timeout=timeout)
 
 
 def reset(
@@ -235,9 +233,7 @@ def reset(
         *(("--quiet",) if quiet else ()),
         *(() if commit is None else (commit, "--")),
     )
-    return _write(
-        git, args, inherit_output=inherit_output, stdout=stdout, env=None, timeout=timeout
-    )
+    return _write(git, args, inherit_output=inherit_output, stdout=stdout, timeout=timeout)
 
 
 type SequenceOperation = Literal["merge", "cherry-pick", "revert", "rebase", "am"]
@@ -255,14 +251,18 @@ def _act(
     edit: bool,
     inherit_output: bool,
     stdout: Stdout,
-    env: Mapping[str, EnvValue] | None,
+    identities: dict[str, str] | None,
     timeout: Timeout,
 ) -> CommandOutput:
-    """`git <operation> --<action>`, for a general function given `action` (see `sequence`)."""
+    """`git <operation> --<action>`, for a general function given `action` (see `sequence`),
+    with `identities` (`_identities`'), for the commits it makes."""
     if action == "skip" and operation == "merge":
         raise ValueError("git merge has no --skip")
     if action != "continue" and edit:
         raise ValueError(f"edit opens the editor for a commit, which --{action} doesn't make")
+    if action == "abort" and identities:
+        raise ValueError("--abort makes no commit: give no author or committer")
+    env = identities
     _refuse_edit(edit, inherit_output)
     if action == "continue" and not edit:
         env = {**(env or {}), "GIT_EDITOR": ":"}
@@ -342,7 +342,7 @@ def merge(
     env = _identities(author, committer)
     if action is not None:
         return _act(git, "merge", action, edit=edit, inherit_output=inherit_output,
-                    stdout=stdout, env=env, timeout=timeout)  # fmt: skip
+                    stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
     if commit is None:
         raise ValueError("merge needs a commit, or an action")
     _refuse_edit(edit, inherit_output)
@@ -408,7 +408,7 @@ def cherry_pick(
     env = _identities(None, committer)
     if action is not None:
         return _act(git, "cherry-pick", action, edit=False, inherit_output=inherit_output,
-                    stdout=stdout, env=env, timeout=timeout)  # fmt: skip
+                    stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
     _refuse_options("cherry_pick", commits)
     switches = {"--ff": ff, "-x": record_origin, "--allow-empty": allow_empty}
     args = ("cherry-pick", *(switch for switch, on in switches.items() if on), *commits)
@@ -448,7 +448,7 @@ def revert(
     env = _identities(author, committer)
     if action is not None:
         return _act(git, "revert", action, edit=edit, inherit_output=inherit_output,
-                    stdout=stdout, env=env, timeout=timeout)  # fmt: skip
+                    stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
     _refuse_options("revert", commits)
     _refuse_edit(edit, inherit_output)
     args = ("revert", "--edit" if edit else "--no-edit", *commits)
@@ -515,7 +515,7 @@ def rebase(
     env = _identities(None, committer)
     if action is not None:
         return _act(git, "rebase", action, edit=False, inherit_output=inherit_output,
-                    stdout=stdout, env=env, timeout=timeout)  # fmt: skip
+                    stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
     if root and upstream is not None:
         raise ValueError("a rebase from the root takes no upstream")
     for commit in stop_at:
@@ -642,7 +642,8 @@ def sequence(
     in progress, or unmerged paths left).
 
     `committer` is each commit's that going on makes (see `merge`), and `author` too, for a
-    merge's or a revert's (ValueError for another's, whose commits keep their author)."""
+    merge's or a revert's (ValueError for another's, whose commits keep their author, and for
+    an abort, which makes none)."""
     if edit and operation not in ("merge", "revert"):
         raise ValueError(f"edit isn't for continuing a {operation}")
     if author is not None and operation not in ("merge", "revert"):
@@ -773,7 +774,7 @@ def am(
     env = _identities(None, committer)
     if action is not None:
         return _act(git, "am", action, edit=False, inherit_output=inherit_output,
-                    stdout=stdout, env=env, timeout=timeout)  # fmt: skip
+                    stdout=stdout, identities=env, timeout=timeout)  # fmt: skip
     if mailbox is None:
         raise ValueError("am needs a mailbox, or an action")
     return _write(git, ("am",), inherit_output=inherit_output, stdout=stdout, env=env,
@@ -819,9 +820,7 @@ def restore(
         "--pathspec-file-nul",
     )
     specs = b"".join(b":(top,literal)" + encode(path) + b"\0" for path in paths)
-    return _write(
-        git, args, inherit_output=False, stdout=None, env=None, timeout=timeout, input=specs
-    )
+    return _write(git, args, inherit_output=False, stdout=None, timeout=timeout, input=specs)
 
 
 def pull(
@@ -834,6 +833,8 @@ def pull(
     quiet: bool = False,
     inherit_output: bool = False,
     stdout: Stdout = None,
+    author: Signature | None = None,
+    committer: Signature | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Fetch from `remote` (the branch's upstream remote if None) and integrate `branches` (its
@@ -841,9 +842,16 @@ def pull(
     True, `--rebase`), merging (False, `--no-rebase`), or as pull.rebase says (None); `ff` as
     `merge`'s. A merge or rebase that stops raises ConflictError, as `merge` and `rebase` do;
     see `merge` for `inherit_output` and `stdout`. Raises GitError if git fails (e.g. a
-    RemoteError, or no upstream to pull)."""
+    RemoteError, or no upstream to pull).
+
+    `committer` is each commit's that pulling makes (see `merge`), and `author` a merge
+    commit's (a rebase's commits keep their author: ValueError with `rebase` True; with None,
+    it's used only if git merges)."""
     if branches and remote is None:
         raise ValueError("pull takes branches only from a remote it's given")
+    if author is not None and rebase is True:
+        raise ValueError("a rebase's commits keep their author: give no author")
+    env = _identities(author, committer)
     switches = {
         "--quiet": quiet,
         "--rebase": rebase is True,
@@ -858,6 +866,6 @@ def pull(
         *(() if remote is None else ("--end-of-options", remote, *branches)),
     )
     return _write(
-        git, args, inherit_output=inherit_output, stdout=stdout, env=None, timeout=timeout,
+        git, args, inherit_output=inherit_output, stdout=stdout, env=env, timeout=timeout,
         can_conflict=True,
     )  # fmt: skip

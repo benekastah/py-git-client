@@ -1318,6 +1318,39 @@ def test_only_a_merge_or_revert_takes_an_author_to_continue(
     assert git_calls == []
 
 
+def test_skip_takes_an_author_and_committer_for_the_commits_going_on_makes(repo: Git) -> None:
+    with pytest.raises(ConflictError):
+        cherry_pick(repo, "b", "c")
+    skip(repo, "cherry-pick", committer=COMMITTER)
+    picked = _head(repo)
+    for content in ("x\n", "y\n"):  # reverting the first onto the second conflicts
+        (Path(repo.directory) / "a").write_text(content, encoding="utf-8")
+        commit(repo, content, all=True, quiet=True)
+    with pytest.raises(ConflictError):
+        revert(repo, "HEAD^", "HEAD")
+    skip(repo, "revert", author=AUTHOR, committer=COMMITTER)
+    reverted = _head(repo)
+
+    assert (picked.author, picked.committer) == (_head_of(repo, "c").author, COMMITTER)
+    assert (reverted.subject, reverted.author, reverted.committer) == (
+        'Revert "y"',
+        AUTHOR,
+        COMMITTER,
+    )
+
+
+@pytest.mark.parametrize("operation", ["merge", "cherry-pick", "revert", "rebase", "am"])
+def test_abort_takes_no_identity(
+    repo: Git, git_calls: list[GitCall], operation: SequenceOperation
+) -> None:
+    # An abort makes no commit, so an author or committer would mean nothing.
+    with pytest.raises(ValueError, match="makes no commit"):
+        sequence(repo, operation, "abort", committer=COMMITTER)
+    with pytest.raises(ValueError, match="makes no commit"):
+        merge(repo, action="abort", author=AUTHOR)
+    assert git_calls == []
+
+
 def test_an_identity_with_no_date_raises_before_git_starts(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
