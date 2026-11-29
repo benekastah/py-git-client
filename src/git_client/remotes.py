@@ -3,14 +3,13 @@
 import enum
 import re
 import subprocess
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 
 from git_client.client import (
     CLIENT_TIMEOUT,
     OBJECT_ID,
     Arg,
-    EnvValue,
     Git,
     ReadOnlyGit,
     Timeout,
@@ -111,7 +110,6 @@ def fetch(
     write_fetch_head: bool = True,
     inherit_output: bool = False,
     stdout: Stdout = None,
-    env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> FetchResult:
     """Fetch from each of `remotes` with one `git fetch`: from one remote (a remote's name, a
@@ -187,14 +185,14 @@ def fetch(
     # As --porcelain does: so whatever the git, fetch fetches no submodules.
     plain: tuple[Arg, ...] = ("fetch", "--no-recurse-submodules", *options, "--", *remotes, *specs)
     if inherit_output:
-        inherited = git.process(*plain, stdout=stdout, env=env, timeout=timeout)
+        inherited = git.process(*plain, stdout=stdout, timeout=timeout)
         return FetchResult(inherited.returncode, None, None, None)
     # One child fetch at a time: in parallel (fetch.parallel), git prints theirs on stderr.
     args: tuple[Arg, ...] = ("fetch", _PORCELAIN, "--jobs=1", *options, "--", *remotes, *specs)
-    result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+    result = git.process(*args, capture_output=True, timeout=timeout)
     reported: tuple[FetchRef, ...] | None
     if result.returncode == _USAGE:
-        result = git.process(*plain, capture_output=True, env=env, timeout=timeout)
+        result = git.process(*plain, capture_output=True, timeout=timeout)
         reported = None
     else:
         reported = _fetched(args, result)
@@ -249,7 +247,6 @@ def ls_remote(
     *,
     heads: bool = False,
     symrefs: bool = False,
-    env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> RemoteRefs:
     """The refs `remote` (a remote's name, a URL or a path) has, from one `git ls-remote`, which
@@ -257,15 +254,15 @@ def ls_remote(
     `patterns` (as ls-remote matches them: a pattern matches a ref whose name ends with it, at
     a `/`, so `main` matches refs/heads/main and refs/remotes/origin/main), only branches
     with `heads`, and each symbolic ref's target with `symrefs` (e.g. what HEAD points at).
-    `env` is added to the environment git runs with (e.g. a config change by
-    `GIT_CONFIG_COUNT`). A remote each: git asks one per process.
+    A remote each: git asks one per process. Config for this alone (e.g. a URL rewrite) goes
+    in a client's `config`.
 
     Raises GitError if git fails (e.g. no such remote, or one it can't reach), or for output
     git doesn't document. A `FakeGit` test responds to `["ls-remote"]`."""
     switches = {"--heads": heads, "--symref": symrefs}
     args = ("ls-remote", *(switch for switch, on in switches.items() if on), "--", remote)
     args += tuple(patterns)
-    output = decode(read_output(git, *args, env=env, timeout=timeout))
+    output = decode(read_output(git, *args, timeout=timeout))
     found = RemoteRefs({})
     for line in _lines(output):
         value, tab, name = line.partition("\t")

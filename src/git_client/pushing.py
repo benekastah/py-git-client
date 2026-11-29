@@ -3,10 +3,10 @@
 import enum
 import re
 import subprocess
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass
 
-from git_client.client import CLIENT_TIMEOUT, EnvValue, Git, Timeout, decode
+from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode
 
 
 @dataclass(frozen=True)
@@ -171,7 +171,6 @@ def push(
     set_upstream: bool = False,
     no_verify: bool = False,
     inherit_output: bool = False,
-    env: Mapping[str, EnvValue] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> PushResult:
     """Make every update at `remote` (a remote's name or a URL) with one git push, and return
@@ -231,10 +230,10 @@ def push(
         ),
     )
     if inherit_output:
-        result = git.process(*args, stdout=subprocess.PIPE, env=env, timeout=timeout)
+        result = git.process(*args, stdout=subprocess.PIPE, timeout=timeout)
         stderr = None
     else:
-        result = git.process(*args, capture_output=True, env=env, timeout=timeout)
+        result = git.process(*args, capture_output=True, timeout=timeout)
         stderr = decode(result.stderr)
     stdout = decode(result.stdout)
     return PushResult(result.returncode, stdout, stderr, _destinations(stdout))

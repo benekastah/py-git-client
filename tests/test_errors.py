@@ -304,16 +304,13 @@ def test_a_remote_that_isnt_a_repository(repo: Git, tmp_path: Path) -> None:
         ls_remote(repo, str(tmp_path / "plain"))
 
 
-def test_a_remote_that_cant_be_read_from(repo: Git) -> None:
+def test_a_remote_that_cant_be_read_from(repo: Git, monkeypatch: pytest.MonkeyPatch) -> None:
     # An ssh that fails, as one that can't connect does: git says only that it couldn't read.
     ssh = f'"{Path(sys.executable).as_posix()}" -c "import sys; sys.exit(255)"'
+    _setenv(monkeypatch, {"GIT_SSH_COMMAND": ssh, "GIT_ALLOW_PROTOCOL": "ssh"})
 
     with pytest.raises(RemoteError):
-        ls_remote(
-            repo,
-            "ssh://example.invalid/repo.git",
-            env={"GIT_SSH_COMMAND": ssh, "GIT_ALLOW_PROTOCOL": "ssh"},
-        )
+        ls_remote(repo, "ssh://example.invalid/repo.git")
 
 
 @pytest.fixture
@@ -343,18 +340,22 @@ def not_found() -> Iterator[str]:
 LOCAL_HTTP = {"GIT_ALLOW_PROTOCOL": "http", "no_proxy": "*", "NO_PROXY": "*"}
 
 
-def test_a_remote_with_no_such_repository(repo: Git, not_found: str) -> None:
+def test_a_remote_with_no_such_repository(
+    repo: Git, not_found: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _setenv(monkeypatch, LOCAL_HTTP)
     with pytest.raises(RemoteError):
-        ls_remote(repo, not_found, env=LOCAL_HTTP)
+        ls_remote(repo, not_found)
 
 
-def test_a_remote_that_cant_be_reached(repo: Git) -> None:
+def test_a_remote_that_cant_be_reached(repo: Git, monkeypatch: pytest.MonkeyPatch) -> None:
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
         port = closed.getsockname()[1]
 
+    _setenv(monkeypatch, LOCAL_HTTP)
     with pytest.raises(RemoteError):
-        ls_remote(repo, f"http://127.0.0.1:{port}/repo.git", env=LOCAL_HTTP)
+        ls_remote(repo, f"http://127.0.0.1:{port}/repo.git")
 
 
 # The repo_from fixture's type (see conftest.py).

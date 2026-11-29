@@ -905,8 +905,8 @@ found.symrefs  # {"HEAD": "refs/heads/main"}
 ls_remote(git, "origin", ["refs/heads/main", "refs/heads/gone"], heads=True).refs
 ```
 
-`env` (e.g. a `GIT_CONFIG_COUNT` config change) is added to git's environment. A `FakeGit`
-test responds to `["ls-remote"]`.
+Config for it alone (e.g. a URL rewrite, `url.<base>.insteadOf`) goes in a client's `config`
+(see "A client's settings"). A `FakeGit` test responds to `["ls-remote"]`.
 
 `remote` gives the URLs git fetches each remote from and pushes it to, as git rewrites them
 (`url.<base>.insteadOf`, and for pushes `pushInsteadOf`), from `git remote get-url --all`
@@ -1157,6 +1157,15 @@ message git prepared (GIT_EDITOR=":"); `commit` takes
 its message, or, amending, keeps the commit's. Without `inherit_output`, git reads nothing,
 so `edit=True` raises ValueError: an editor given no terminal (e.g. vim) would wait for one,
 forever without a timeout.
+
+The writes that make commits take who makes them, each a `Signature` with its date, as
+`commit_tree` takes it (whole, whatever the environment says; ValueError for one with no
+date), or git's own if None: `commit`, `merge` and `revert` an `author` and a `committer`;
+`cherry_pick`, `rebase` and `am` a `committer`, as each commit keeps its author (or takes its
+patch's); and `sequence`, `continue_` and `skip` both, for the commits going on makes (an
+`author` only for a merge or a revert). They reach hooks as git's variables for them
+(`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann", "ann@example.com",
+datetime.now().astimezone()))`.
 
 `switch` passes its arguments to git as they are, and git decides what they mean: a target
 that names no branch but a remote's (`origin/feat` for `"feat"`) makes git create that branch

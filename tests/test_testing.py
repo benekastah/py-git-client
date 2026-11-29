@@ -29,6 +29,7 @@ from git_client import (
     commit,
     config_list,
     find_git,
+    hook_run,
     init,
     remote_add,
     resolve,
@@ -759,13 +760,13 @@ def test_fake_git_records_what_was_sent_on_stdin() -> None:
 
 def test_fake_git_records_what_each_command_added_to_the_environment() -> None:
     git = FakeGit(git_dir="elsewhere")
-    git.respond(["commit"])
+    git.respond(["hook", "run"])
 
-    commit(git, "x", env={"GIT_AUTHOR_DATE": "2000-01-01T00:00:00"})
+    hook_run(git, "pre-commit", env={"MY_VALUE": "given"})
 
     assert git.calls[-1].env == {
         "GIT_DIR": "elsewhere",  # text, as it is in os.environ, whatever git is given
-        "GIT_AUTHOR_DATE": "2000-01-01T00:00:00",
+        "MY_VALUE": "given",
     }
 
 
