@@ -3,6 +3,7 @@ bisect_start; format_patch and am; pack_refs, repack and verify_pack; and worktr
 against real git."""
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from conftest import ALLOW_FILE_PROTOCOL, rev
@@ -445,7 +446,10 @@ def test_merge_takes_no_bytes_message(repo: Git) -> None:
         merge(repo, "main", message=Message(b"m"))
 
 
-def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
+@pytest.mark.parametrize(("side", "content"), [("ours", b"main\n"), ("theirs", b"topic\n")])
+def test_restore_takes_a_side_of_a_conflict(
+    repo: Git, side: Literal["ours", "theirs"], content: bytes
+) -> None:
     switch(repo, create="topic", quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
@@ -455,9 +459,9 @@ def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
     with pytest.raises(ConflictError):
         merge(repo, "topic")
 
-    restore(repo, ["a"], ours=True)
+    restore(repo, ["a"], side=side)
 
-    assert (Path(repo.directory) / "a").read_bytes() == b"main\n"
+    assert (Path(repo.directory) / "a").read_bytes() == content
 
 
 def test_restore_staged_alone_leaves_the_worktree(repo: Git) -> None:
@@ -501,9 +505,9 @@ def test_restore_refuses_neither_the_index_nor_the_worktree(repo: Git) -> None:
         restore(repo, ["a"], worktree=False)
 
 
-def test_restore_refuses_ours_and_theirs(repo: Git) -> None:
+def test_restore_refuses_another_side(repo: Git) -> None:
     with pytest.raises(ValueError, match="ours or theirs"):
-        restore(repo, ["a"], ours=True, theirs=True)
+        restore(repo, ["a"], side="base")  # pyright: ignore[reportArgumentType]
 
 
 def test_pull_merges_the_remotes_branch(repo: Git, tmp_path: Path) -> None:

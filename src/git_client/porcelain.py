@@ -756,19 +756,18 @@ def restore(
     source: str | None = None,
     staged: bool = False,
     worktree: bool | None = None,
-    ours: bool = False,
-    theirs: bool = False,
+    side: Literal["ours", "theirs"] | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> CommandOutput:
     """Restore files with one `git restore` for all `paths` (each from the top of the worktree,
     exactly, not a pattern; none starts no process): in the worktree (`worktree`) and/or the
     index (`staged`), from `source` (a revision; else the index for the worktree, HEAD for the
     index). `worktree` None, as git: the worktree unless `staged`, so `staged` alone leaves
-    the worktree as it is. For an unmerged path, `ours` or `theirs` takes that side
-    (`--ours`, `--theirs`). Raises ValueError for both ours and theirs, or neither staged nor
+    the worktree as it is. For an unmerged path, `side` takes that side, "ours" or "theirs"
+    (`--ours`, `--theirs`). Raises ValueError for another side, or neither staged nor
     worktree; GitError for what git refuses (e.g. a path it doesn't know)."""
-    if ours and theirs:
-        raise ValueError("restore takes ours or theirs, not both")
+    if side not in (None, "ours", "theirs"):
+        raise ValueError(f"restore's side is ours or theirs, not {side!r}")
     if worktree is None:
         worktree = not staged
     if not (staged or worktree):
@@ -778,8 +777,8 @@ def restore(
     switches = {
         "--staged": staged,
         "--worktree": worktree and staged,  # git's default alone; both need saying
-        "--ours": ours,
-        "--theirs": theirs,
+        "--ours": side == "ours",
+        "--theirs": side == "theirs",
     }
     args = (
         "restore",

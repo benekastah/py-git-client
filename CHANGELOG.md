@@ -75,6 +75,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `remote_set_head`'s `branch` is `head`, and it takes `auto=True` (with `head` None), which
   points the remote's HEAD where the remote says (`git remote set-head --auto`, asking the
   remote). A tool that passed `branch=` by name passes `head=`.
+- `restore`'s `ours=True` and `theirs=True` are `side="ours"` and `side="theirs"`, one
+  option, as git takes one side or the other.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

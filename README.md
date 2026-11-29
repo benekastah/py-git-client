@@ -1091,6 +1091,7 @@ except OperationInProgressError as error:
 abort(git, "rebase")
 restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
 restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
+# side="ours" or "theirs": an unmerged path's side
 ```
 
 Hooks run as they would from a shell (pre-commit, commit-msg, post-checkout, ...): only

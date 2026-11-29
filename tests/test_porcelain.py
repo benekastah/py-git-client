@@ -428,7 +428,7 @@ def test_commit_of_a_conflict_resolved_to_nothing_in_a_pick_of_several_is_empty(
     # `git commit` in a stopped pick of several commits, not cherry-pick itself.
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")
-    restore(repo, ["a"], ours=True)
+    restore(repo, ["a"], side="ours")
     add(repo, ["a"])
 
     with pytest.raises(EmptyCherryPickError):
