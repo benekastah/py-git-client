@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import sys
 from collections.abc import Callable
@@ -395,11 +396,23 @@ def test_worktree_add_creates_a_branch(repo: Git, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("commit", "create", "detach"),
-    [("HEAD", "x", False), (None, "x", True), (None, CreateBranch("x", track="inherit"), False)],
+    ("commit", "create", "detach", "message"),
+    [
+        ("HEAD", "x", False, "no commit"),
+        (None, "x", True, "no detach"),
+        (None, CreateBranch("x", track="inherit"), False, "track='inherit'"),
+        (None, None, False, "a commit to check out"),
+    ],
 )
-def test_worktree_add_refuses_create_with_a_commit_detach_or_inherit(
-    repo: Git, tmp_path: Path, commit: str | None, create: str | CreateBranch, detach: bool
+def test_worktree_add_refuses_create_with_a_commit_detach_or_inherit_and_neither(
+    repo: Git,
+    tmp_path: Path,
+    commit: str | None,
+    create: str | CreateBranch | None,
+    detach: bool,
+    message: str,
+    git_calls: list[GitCall],
 ) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=re.escape(message)):
         worktree_add(repo, tmp_path / "w", commit, create=create, detach=detach)
+    assert git_calls == []

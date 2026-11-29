@@ -56,22 +56,28 @@ class CreateBranch:
     force: bool = False
     track: bool | Literal["inherit"] | None = None
 
-    def track_options(self) -> list[str]:
-        """The command line's switches for `track`."""
-        if self.track is None:
-            return []
-        if self.track == "inherit":
-            return ["--track=inherit"]
-        return ["--track" if self.track else "--no-track"]
+
+def track_options(track: bool | Literal["inherit"] | None) -> list[str]:
+    """The command line's switches for a `CreateBranch`'s `track`, which `git branch`, `git
+    switch` and `git worktree add` all take."""
+    if track is None:
+        return []
+    if track == "inherit":
+        return ["--track=inherit"]
+    return ["--track" if track else "--no-track"]
 
 
 @dataclass(frozen=True)
 class DeleteBranches:
-    """`branch(delete=...)`'s branches, by name; with `force`, even those not merged into
-    their upstream or HEAD (`-D`)."""
+    """`branch(delete=...)`'s branches: `names`, a name or names (a str is one name, not its
+    characters); with `force`, even those not merged into their upstream or HEAD (`-D`)."""
 
-    names: Sequence[str]
+    names: str | Sequence[str]
     force: bool = False
+
+    def __post_init__(self) -> None:
+        if isinstance(self.names, str):
+            object.__setattr__(self, "names", (self.names,))
 
 
 @dataclass(frozen=True)
@@ -143,7 +149,7 @@ def branch(
             "branch",
             "--quiet",
             *(["--force"] if new.force else []),
-            *new.track_options(),
+            *track_options(new.track),
             "--end-of-options",
             new.name,
             *([] if new.start_point is None else [new.start_point]),
@@ -167,9 +173,7 @@ def _delete(
     git: Git, delete: str | Sequence[str] | DeleteBranches, timeout: Timeout
 ) -> DeletedBranches:
     """`branch(delete=...)`."""
-    if isinstance(delete, str):
-        delete = DeleteBranches([delete])
-    elif not isinstance(delete, DeleteBranches):
+    if not isinstance(delete, DeleteBranches):
         delete = DeleteBranches(delete)
     names = list(delete.names)
     if not names:

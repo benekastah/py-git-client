@@ -232,3 +232,10 @@ def test_branch_delete_takes_one_name_too(branches: Git) -> None:
     branch(branches, create="gone")
 
     assert set(branch(branches, delete="gone").deleted) == {"gone"}
+
+
+def test_delete_branches_takes_a_name_as_one_name(branches: Git) -> None:
+    result = branch(branches, delete=DeleteBranches("merged"))
+
+    assert set(result.deleted) == {"merged"}
+    assert result.returncode == 0

@@ -10,7 +10,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Literal
 
-from git_client.branches import CreateBranch
+from git_client.branches import CreateBranch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
     Git,
@@ -430,8 +430,9 @@ def worktree_add(
     another worktree), unless `detach`, which detaches HEAD at its commit, as any other
     revision does. With `create` (a name, or a `CreateBranch`: `-b`, `-B` with its `force`),
     a new branch is created and checked out there instead, at its start point (HEAD if
-    None); it takes no `commit` or `detach`, and a `track` of "inherit" git's worktree add
-    doesn't take (ValueError). Without `create`, `commit` is required. One `git worktree add`,
+    None). ValueError for `create` with a `commit` (its start point is the `CreateBranch`'s),
+    with `detach`, or with a `track` of "inherit", which `git worktree add` doesn't take; and
+    for neither `create` nor `commit`. One `git worktree add`,
     which runs the post-checkout hook. Raises UnknownRevisionError if `commit` names nothing,
     and GitError for what else git refuses (e.g. a path that exists and isn't empty). If the
     post-checkout hook fails, it raises GitError (with the hook's exit status) though git has
@@ -439,12 +440,16 @@ def worktree_add(
     (`worktree_remove(..., force=True)`)."""
     if create is not None:
         new = CreateBranch(create) if isinstance(create, str) else create
-        if commit is not None or detach or new.track == "inherit":
-            raise ValueError("worktree_add creates a branch with no commit, detach or inherit")
-        options = ["-B" if new.force else "-b", new.name, *new.track_options()]
+        if commit is not None:
+            raise ValueError("worktree_add with create takes no commit: give a start_point")
+        if detach:
+            raise ValueError("worktree_add with create takes no detach")
+        if new.track == "inherit":
+            raise ValueError("git worktree add doesn't take a CreateBranch's track='inherit'")
+        options = ["-B" if new.force else "-b", new.name, *track_options(new.track)]
         start = [] if new.start_point is None else [new.start_point]
     elif commit is None:
-        raise ValueError("worktree_add takes a commit or create")
+        raise ValueError("worktree_add takes a commit to check out, or a branch to create")
     else:
         options = ["--detach"] if detach else []
         start = [commit]

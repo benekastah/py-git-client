@@ -145,6 +145,33 @@ def test_switch_track_sets_the_new_branchs_upstream(
     assert (config_get(repo, "branch.new.merge")["branch.new.merge"] or "") == upstream
 
 
+def test_switch_creates_a_branch_at_head(repo: Git) -> None:
+    switch(repo, create="new")
+
+    assert head(repo) == "refs/heads/new"
+    assert rev(repo, "new") == rev(repo, "main")
+
+
+def test_switch_force_create_moves_an_existing_branch(repo: Git) -> None:
+    with pytest.raises(GitError, match="already exists"):
+        switch(repo, create=CreateBranch("b", "c"))
+
+    switch(repo, create=CreateBranch("b", "c", force=True))
+
+    assert head(repo) == "refs/heads/b"
+    assert rev(repo, "b") == rev(repo, "c")
+
+
+def test_switch_create_inherits_the_start_points_upstream(repo: Git) -> None:
+    repo.write_configs(
+        ConfigSet("branch.c.remote", "."), ConfigSet("branch.c.merge", "refs/heads/b")
+    )
+
+    switch(repo, create=CreateBranch("new", "c", track="inherit"))
+
+    assert config_get(repo, "branch.new.merge")["branch.new.merge"] == "refs/heads/b"
+
+
 def test_switch_reads_a_name_like_an_option_as_a_name(repo: Git) -> None:
     with pytest.raises(UnknownRevisionError):
         switch(repo, "--orphan=x")

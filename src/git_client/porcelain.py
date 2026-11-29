@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
-from git_client.branches import CreateBranch
+from git_client.branches import CreateBranch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
     Arg,
@@ -137,7 +137,7 @@ def switch(
         new = CreateBranch(create) if isinstance(create, str) else create
         option = "--force-create" if new.force else "--create"
         names = (
-            *new.track_options(),
+            *track_options(new.track),
             f"{option}={new.name}",
             "--end-of-options",
             *(() if new.start_point is None else (new.start_point,)),
