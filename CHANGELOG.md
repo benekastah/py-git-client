@@ -1254,6 +1254,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `rev_parse(..., symbolic_full_name=True)` of an `Upstream` or `Push` that names nothing
+  (e.g. a branch with no upstream) gives None on git before 2.41 too, where it raised
+  `GitError`: that git exits 128 there, though asked to be quiet, where newer git exits 1.
 - `CatFile` no longer splits what git said at U+0085, U+2028 or U+2029, which a ref name can
   hold: a warning in `ObjectInfo.warnings` that quotes such a name is one warning, and
   `UnknownRevisionError.reason` keeps the name whole.
