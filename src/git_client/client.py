@@ -407,7 +407,7 @@ _READ_ONLY_ENVIRONMENT = {"GIT_NO_LAZY_FETCH": "1"}
 
 # What a ReadOnlyGit gives git before each command but `config --list` (whose entries it would
 # join): no core.fsmonitor hook, a program the repository's config names, which git runs as it
-# reads the index for a name such as `:path` (in `resolve`, CatFile and check_names_nothing).
+# reads the index for a name such as `:path` (in `rev_parse`, CatFile and check_names_nothing).
 _NO_FSMONITOR = ("-c", "core.fsmonitor=false")
 
 
@@ -615,7 +615,7 @@ def read_process(
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> subprocess.CompletedProcess[bytes]:
     """Run one of the library's reads, a command it fixes, through `git`: the way every typed
-    read (e.g. `for_each_ref`, `config_list`, `resolve`) starts a process. A Git's goes through its own
+    read (e.g. `for_each_ref`, `config_list`, `rev_parse`) starts a process. A Git's goes through its own
     `process`, which a subclass may override; a ReadOnlyGit offers no such method. `env` is
     added to the client's environment, as Git.process adds it."""
     return git._process(  # pyright: ignore[reportPrivateUsage]
@@ -764,7 +764,7 @@ class GitCache:
 
 def git_path_question(name: str) -> str:
     """What `GitCache` keeps `--git-path name`'s answer under: a name holds no line ending (see
-    `git_paths`), so nothing else is kept under it."""
+    `rev_parse`'s git_path), so nothing else is kept under it."""
     return f"--git-path\n{name}"
 
 
@@ -795,7 +795,7 @@ def remember_where(
 # "true" or "false" after it tells the two apart (see read_where).
 TOP_QUESTIONS = ("--show-prefix", "--show-cdup", "--is-inside-work-tree")
 _INSIDE_WORK_TREE = (b"true", b"false")
-# What asks for git_dir and git_common_dir, absolute paths (see where_command).
+# What asks for rev_parse's git_dir and git_common_dir, absolute paths (see where_command).
 DIR_QUESTIONS = ("--git-dir", "--git-common-dir")
 _FORMAT_QUESTION = "--show-object-format"
 
@@ -813,7 +813,7 @@ def where_questions(git: ReadOnlyGit, where: Location, needed: Sequence[str] = (
     wants answered whatever is known), in this order: `--show-prefix` and `--show-cdup` (with
     `--is-inside-work-tree`) for `prefix()` and `cdup()`, `--show-object-format` for
     `object_id_length()` (unless the client was given it), and `--git-dir` and
-    `--git-common-dir` for `git_dir` and `git_common_dir`. A function that runs `rev-parse`
+    `--git-common-dir` for rev_parse's `git_dir` and `git_common_dir`. A function that runs `rev-parse`
     anyway runs `where_command(questions)`, then its own options, so they cost no process of
     their own, then reads the lines git printed with `read_where`."""
     cache = git.cache
@@ -978,10 +978,9 @@ def local_objects(
 class ReadOnlyGit:
     """Reads a repository with git in `directory`, as `git -C <directory>` does, offering the
     library's reads alone, each a command the library fixes: `var`, `prefix`, `cdup` and
-    `object_id_length`, and the functions that take a ReadOnlyGit (`resolve`, `for_each_ref`,
-    `config_list`, `config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`,
-    `git_dir`, `git_common_dir`, `toplevel`, `rev_list`, `reflog`, `merge_base`, `diff_tree`,
-    `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
+    `object_id_length`, and the functions that take a ReadOnlyGit (`rev_parse`, `for_each_ref`,
+    `config_list`, `config_get`, `config_get_colorbool`, `rev_list`, `reflog`, `merge_base`,
+    `diff_tree`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
     `operations_in_progress`, `stripspace` and `CatFile`).
     It has no public way to run a command of the caller's (no `run`, `process` and the like),
     so a tool that only reads can show that it does by making one: what it doesn't offer, it
@@ -991,7 +990,7 @@ class ReadOnlyGit:
     with other commands (`log`, `diff`, ...) runs them through a Git.
 
     Its git gets GIT_NO_LAZY_FETCH=1, so in a partial clone a missing object isn't fetched (git
-    2.45 and newer, and 2.39.4 to 2.44.1; older git fetches it): `resolve` and CatFile take it
+    2.45 and newer, and 2.39.4 to 2.44.1; older git fetches it): `rev_parse` and CatFile take it
     as a name that names nothing. Each command but `config --list` gets `-c
     core.fsmonitor=false`, so no core.fsmonitor hook runs as git reads the index for a name
     such as `:path`. They keep its reads from writing; they're not a promise that git writes
@@ -1258,7 +1257,7 @@ class Git(ReadOnlyGit):
     `process` and `popen`) and writes, and without the variables and `-c` a ReadOnlyGit gives
     git. How it finds git, and stops one past its timeout, is ReadOnlyGit's (see there).
 
-    Every process it starts, its reads' too (`resolve`, `for_each_ref`, `config_list`, `CatFile`, ...),
+    Every process it starts, its reads' too (`rev_parse`, `for_each_ref`, `config_list`, `CatFile`, ...),
     starts through its `process` or `popen`, so a subclass that overrides them (e.g. to time
     each) sees them all; but not those of the ReadOnlyGit its `read_only()` gives, a client of
     its own. Reads libgit2 answers in-process (see `backend`) start no process for it to see:

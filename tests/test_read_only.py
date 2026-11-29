@@ -18,11 +18,7 @@ from git_client import (
     config_get,
     config_list,
     for_each_ref,
-    git_common_dir,
-    git_dir,
-    git_paths,
-    git_paths_and_head,
-    resolve,
+    rev_parse,
 )
 from git_client import clone as clone_repo
 from git_client.testing import FakeGit, GitCall
@@ -60,13 +56,16 @@ def client(request: pytest.FixtureRequest, repo: Git) -> ReadOnlyGit:
 def typed_reads(git: ReadOnlyGit, repo: Git) -> None:
     """Every read a ReadOnlyGit offers, through `git`, each as `repo`'s git answers it."""
     head = rev(repo, "HEAD")
-    assert resolve(git, "HEAD")[0] == head
+    assert rev_parse(git, "HEAD")[0] == head
     ident = git_output(repo.directory, "var", "GIT_AUTHOR_IDENT").rsplit(" ", 2)[0]  # but its time
     assert (git.var("GIT_AUTHOR_IDENT") or "").rsplit(" ", 2)[0] == ident
     assert (git.prefix(), git.cdup(), git.object_id_length()) == ("", "", 40)
-    assert (git_dir(git), git_common_dir(git)) == (git_dir(repo), git_common_dir(repo))
-    assert git_paths(git, "HEAD") == git_paths(repo, "HEAD")
-    assert git_paths_and_head(git, "index")[1].branch == "refs/heads/main"
+    assert (rev_parse(git, git_dir=True), rev_parse(git, git_common_dir=True)) == (
+        rev_parse(repo, git_dir=True),
+        rev_parse(repo, git_common_dir=True),
+    )
+    assert rev_parse(git, git_path=["HEAD"]) == rev_parse(repo, git_path=["HEAD"])
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/main"]
     assert for_each_ref(git)["refs/heads/main"].object == head
     assert config_list(git) == config_list(repo)
     with CatFile(git) as cat_file:
@@ -99,12 +98,12 @@ def test_a_git_subclass_sees_every_process_its_typed_reads_start(
 ) -> None:
     git = CountingGit(repo.directory)
 
-    resolve(git, "HEAD")
+    rev_parse(git, "HEAD")
     git.var("GIT_AUTHOR_IDENT")
     git.prefix()
-    git_dir(git)
-    git_paths(git, "HEAD")
-    git_paths_and_head(git, "index")
+    rev_parse(git, git_dir=True)
+    rev_parse(git, git_path=["HEAD"])
+    rev_parse(git, "HEAD", symbolic_full_name=True)
     for_each_ref(git)
     config_list(git)
     with CatFile(git) as cat_file:
@@ -124,7 +123,7 @@ def test_a_subclass_read_only_one_is_a_plain_read_only_git(repo: Git) -> None:
     git = CountingGit(repo.directory)
 
     reader = git.read_only()
-    resolve(reader, "HEAD")
+    rev_parse(reader, "HEAD")
 
     assert type(reader) is ReadOnlyGit
     assert git.started == []  # a client of its own
@@ -197,12 +196,12 @@ def test_a_read_only_clients_names_from_the_index_run_no_fsmonitor(
     blob = rev(repo, ":a")
     fsmonitor.unlink()
 
-    assert resolve(reader, ":a")[0] == blob
+    assert rev_parse(reader, ":a")[0] == blob
     with CatFile(reader) as cat_file:
         assert cat_file.resolve(":a") == blob
     assert not fsmonitor.exists()
 
-    resolve(Git(repo.directory), ":a")
+    rev_parse(Git(repo.directory), ":a")
     assert fsmonitor.exists()
 
 
@@ -217,7 +216,7 @@ def test_in_a_partial_clone_a_read_only_client_fetches_no_missing_object(repo: G
     clone_repo(Git(origin.parent), url, "clone", no_checkout=True, filter="blob:none")
     before = files(clone)
 
-    assert resolve(ReadOnlyGit(clone), blob)[0] is None
+    assert rev_parse(ReadOnlyGit(clone), blob)[0] is None
 
     assert files(clone) == before
-    assert resolve(Git(clone), blob)[0] == blob  # which a Git fetches
+    assert rev_parse(Git(clone), blob)[0] == blob  # which a Git fetches

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import git_client.client
-from git_client import Arg, Git, GitCache, ReadOnlyGit, git_dir, git_paths, init
+from git_client import Arg, Git, GitCache, ReadOnlyGit, init, rev_parse
 from git_client.testing import FakeGit, GitCall
 
 
@@ -22,7 +22,7 @@ def test_metadata_is_read_fresh_without_a_cache(repo: Git, git_calls: list[GitCa
     assert len(git_calls) == 2
 
     git_calls.clear()
-    assert git_paths(git, "HEAD") == git_paths(git, "HEAD")
+    assert rev_parse(git, git_path=["HEAD"]) == rev_parse(git, git_path=["HEAD"])
     assert git_calls == [["rev-parse", "--path-format=absolute", "--git-path", "HEAD"]] * 2
 
 
@@ -31,16 +31,16 @@ def test_discarding_a_cache_reads_a_replaced_repository_afresh(
 ) -> None:
     directory = Path(repo.directory)
     cache = GitCache()
-    assert git_dir(Git(directory, cache=cache)) == directory / ".git"
+    assert rev_parse(Git(directory, cache=cache), git_dir=True) == directory / ".git"
 
     # Replace the checkout with a bare repository at the same pathname.
     directory.rename(tmp_path / "old")
     init(Git(tmp_path), str(directory), bare=True)
     git_calls.clear()
 
-    assert git_dir(Git(directory, cache=cache)) == directory / ".git"
-    assert git_dir(Git(directory, cache=GitCache())) == directory
-    assert git_dir(Git(directory)) == directory
+    assert rev_parse(Git(directory, cache=cache), git_dir=True) == directory / ".git"
+    assert rev_parse(Git(directory, cache=GitCache()), git_dir=True) == directory
+    assert rev_parse(Git(directory), git_dir=True) == directory
     assert len(git_calls) == 2
 
 
@@ -50,7 +50,7 @@ def test_shared_cache_reuses_answers_across_fresh_clients(
     cache = GitCache()
     first = Git(repo.directory, cache=cache)
     second = ReadOnlyGit(repo.directory, cache=cache)
-    assert git_paths(first, "HEAD") == git_paths(second, "HEAD")
+    assert rev_parse(first, git_path=["HEAD"]) == rev_parse(second, git_path=["HEAD"])
     assert second.prefix() == "" and second.object_id_length() == 40
     assert len(git_calls) == 1
     cache.clear()
@@ -105,11 +105,11 @@ def test_shared_cache_distinguishes_symlink_parent_traversal(repo: Git) -> None:
 
 def test_forget_drops_every_answer(repo: Git, git_calls: list[GitCall]) -> None:
     git = Git(repo.directory, cache=GitCache())
-    git_paths(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     git.object_id_length()
     git.forget()
 
-    git_paths(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     assert len(git_calls) == 2
     assert "--show-prefix" in git_calls[-1]
     assert "--show-object-format" in git_calls[-1]
@@ -162,7 +162,7 @@ def test_threads_get_gits_answers_while_another_forgets(
 
     def ask() -> list[tuple[str, str, Path]]:
         asking.wait()
-        return [(git.prefix(), git.cdup(), git_dir(git)) for _ in range(3)]
+        return [(git.prefix(), git.cdup(), rev_parse(git, git_dir=True)) for _ in range(3)]
 
     with ThreadPoolExecutor(4) as pool:
         forgetting = pool.submit(forget)
@@ -203,7 +203,7 @@ def test_a_pickled_client_comes_back_remembering_nothing(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
     git = Git(repo.directory, cache=GitCache())
-    git_paths(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     back = pickle.loads(pickle.dumps(git))
 
     assert isinstance(back, Git) and isinstance(back.cache, GitCache)
@@ -246,7 +246,11 @@ def test_threads_asking_object_id_length_at_once_take_one_gits_answer(
     assert git_calls == [["rev-parse", "--show-object-format"]]
 
 
-@pytest.mark.parametrize("ask", [git_dir, Git.prefix])
+def own_dir(git: ReadOnlyGit) -> Path:
+    return rev_parse(git, git_dir=True)
+
+
+@pytest.mark.parametrize("ask", [own_dir, Git.prefix])
 def test_what_another_thread_learns_mid_call_still_answers_the_caller(
     repo: Git, monkeypatch: pytest.MonkeyPatch, ask: Callable[[Git], object]
 ) -> None:
@@ -256,12 +260,14 @@ def test_what_another_thread_learns_mid_call_still_answers_the_caller(
     def others_learn_it_meanwhile(client: ReadOnlyGit) -> int:
         """As another thread would, between the caller's look at memory and its question."""
         asked = asking(client)
-        git_paths(git.read_only(), "HEAD")  # which asks everything (batch's own `asking`)
+        rev_parse(
+            git.read_only(), git_path=["HEAD"]
+        )  # which asks everything (batch's own `asking`)
         return asked
 
     monkeypatch.setattr("git_client.client.asking", others_learn_it_meanwhile)
 
-    assert ask(git) == (Path(repo.directory) / ".git" if ask is git_dir else "")
+    assert ask(git) == (Path(repo.directory) / ".git" if ask is own_dir else "")
 
 
 def test_clearing_cache_does_not_block_new_reads_on_an_earlier_query(

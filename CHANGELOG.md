@@ -349,6 +349,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `UnknownRevisionError` from `verify` and `read`, as git gives). `FakeGit` uses
   `Backend.GIT`, so its responses still answer every read. The testing plugin points libgit2's
   XDG and ProgramData config search at an empty directory, as it gives git a config of its own.
+- `rev_parse` replaces `resolve`, `git_paths`, `git_dir`, `git_common_dir`, `toplevel` and
+  `git_paths_and_head` (and `Head`), one mode per call (git's `rev-parse` options):
+  `resolve(git, *names)` is `rev_parse(git, *names)`; `git_paths(git, *names)` is
+  `rev_parse(git, git_path=[*names])`; `git_dir(git)`, `git_common_dir(git)` and
+  `toplevel(git)` are `rev_parse(git, git_dir=True)`, `rev_parse(git, git_common_dir=True)`
+  and `rev_parse(git, show_toplevel=True)`; and `git_paths_and_head(git, *names)` is two
+  calls, `rev_parse(git, git_path=[*names])` and `rev_parse(git, "HEAD",
+  symbolic_full_name=True)`, whose `[name]` is `Head.branch` ("refs/heads/main"), "HEAD" for
+  `Head(detached=True)`, or None for `Head()`. That's a process more where the paths were
+  asked with HEAD (git-recommit's and git-stack's `git_paths` calls don't ask for HEAD, so
+  they don't change otherwise). `PerformanceRecorder` names those reads "rev_parse".
 
 ### Added
 

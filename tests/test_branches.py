@@ -17,7 +17,7 @@ from git_client import (
     commit_tree,
     config_get,
     remote_add,
-    resolve,
+    rev_parse,
     switch,
     update_ref,
 )
@@ -47,7 +47,7 @@ def branches(repo_from: RepoFrom) -> Git:
 
 
 def tip(git: Git, branch: str) -> str | None:
-    return resolve(git, f"refs/heads/{branch}")[0]
+    return rev_parse(git, f"refs/heads/{branch}")[0]
 
 
 def upstream(git: Git, branch: str) -> list[str]:

@@ -24,7 +24,7 @@ from git_client import (
     commit,
     init,
     remote_add,
-    resolve,
+    rev_parse,
 )
 from git_client.testing import RepoTemplates
 
@@ -100,7 +100,7 @@ def test_the_readmes_python_examples_run(
         signal.signal(signal.SIGTERM, on_sigterm)
 
     # The last thing "Using it" does.
-    assert resolve(Git(Path("path", "to", "repo")), "refs/heads/old")[0] is None
+    assert rev_parse(Git(Path("path", "to", "repo")), "refs/heads/old")[0] is None
 
 
 @pytest.mark.parametrize(

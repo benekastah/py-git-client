@@ -30,8 +30,9 @@ the shape of the code or a rule here changes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
-- `src/git_client/batch.py`: reads and writes that each take one git process, but `resolve`,
-  which takes one more after each name cat-file exits on, and `patch_id`, which takes one `git
+- `src/git_client/batch.py`: reads and writes that each take one git process, but
+  `rev_parse`, whose names take one more `git cat-file --batch-check` after each name cat-file
+  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one `git
   patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
   diff-tree -p --stdin` for the diffs).
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`

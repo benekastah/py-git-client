@@ -21,7 +21,6 @@ from git_client import (
     commit,
     fetch,
     for_each_ref,
-    git_dir,
     hash_object,
     init,
     ls_tree,
@@ -31,7 +30,7 @@ from git_client import (
     remote,
     remote_add,
     remote_set_head,
-    resolve,
+    rev_parse,
     status,
     switch,
     symbolic_ref,
@@ -52,7 +51,7 @@ def test_init_makes_a_repository_relative_to_the_client(tmp_path: Path) -> None:
     init(Git(tmp_path), "new", initial_branch="trunk")
 
     made = Git(tmp_path / "new")
-    assert git_dir(made) == (tmp_path / "new" / ".git").resolve()
+    assert rev_parse(made, git_dir=True) == (tmp_path / "new" / ".git").resolve()
     branch = status(made, branch=True).branch
     assert branch is not None
     assert (branch.commit, branch.head) == (None, "trunk")  # unborn
@@ -62,14 +61,14 @@ def test_init_bare_and_of_another_object_format(tmp_path: Path) -> None:
     init(Git(tmp_path), "bare.git", bare=True, object_format="sha256")
 
     made = Git(tmp_path / "bare.git")
-    assert git_dir(made) == (tmp_path / "bare.git").resolve()
+    assert rev_parse(made, git_dir=True) == (tmp_path / "bare.git").resolve()
     assert made.object_id_length() == 64
 
 
 def test_init_with_a_separate_git_dir(tmp_path: Path) -> None:
     init(Git(tmp_path), "work", separate_git_dir=tmp_path / "elsewhere.git")
 
-    assert git_dir(Git(tmp_path / "work")) == (tmp_path / "elsewhere.git").resolve()
+    assert rev_parse(Git(tmp_path / "work"), git_dir=True) == (tmp_path / "elsewhere.git").resolve()
 
 
 def test_init_takes_a_path_that_looks_like_an_option(tmp_path: Path) -> None:
@@ -83,11 +82,11 @@ def test_clone_copies_a_repository(repo: Git, tmp_path: Path) -> None:
     clone(repo, repo.directory, tmp_path / "bare.git", bare=True)
     clone(repo, repo.directory, tmp_path / "empty", no_checkout=True)
 
-    head = resolve(repo, "HEAD")
-    assert resolve(Git(tmp_path / "cloned"), "HEAD") == head
+    head = rev_parse(repo, "HEAD")
+    assert rev_parse(Git(tmp_path / "cloned"), "HEAD") == head
     assert (tmp_path / "cloned" / "a").read_bytes() == b"a\n"
-    assert git_dir(Git(tmp_path / "bare.git")) == (tmp_path / "bare.git").resolve()
-    assert resolve(Git(tmp_path / "empty"), "HEAD") == head
+    assert rev_parse(Git(tmp_path / "bare.git"), git_dir=True) == (tmp_path / "bare.git").resolve()
+    assert rev_parse(Git(tmp_path / "empty"), "HEAD") == head
     assert not (tmp_path / "empty" / "a").exists()
 
 
@@ -97,7 +96,7 @@ def test_clone_with_a_filter_is_a_partial_clone(repo: Git, tmp_path: Path) -> No
     clone(repo, Path(repo.directory).as_uri(), tmp_path / "partial", filter="blob:none")
 
     partial = Git(tmp_path / "partial").read_only()  # which fetches no missing object
-    assert resolve(partial, "HEAD") == resolve(repo, "HEAD")
+    assert rev_parse(partial, "HEAD") == rev_parse(repo, "HEAD")
 
 
 def test_clone_takes_a_source_and_path_that_look_like_options(repo: Git, tmp_path: Path) -> None:
@@ -105,7 +104,7 @@ def test_clone_takes_a_source_and_path_that_look_like_options(repo: Git, tmp_pat
 
     clone(Git(tmp_path), "-src.git", "-cloned")
 
-    assert resolve(Git(tmp_path / "-cloned"), "HEAD") == resolve(repo, "HEAD")
+    assert rev_parse(Git(tmp_path / "-cloned"), "HEAD") == rev_parse(repo, "HEAD")
 
 
 def test_clone_of_nothing_raises(repo: Git, tmp_path: Path) -> None:
@@ -117,7 +116,7 @@ def test_clone_of_nothing_raises(repo: Git, tmp_path: Path) -> None:
 
 
 def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
-    head = resolve(repo, "HEAD")[0]
+    head = rev_parse(repo, "HEAD")[0]
 
     tag(repo, "light")
     tag(repo, "annotated", "main", annotate="Release\n# a comment, which git strips")
@@ -130,14 +129,14 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
         kind, content = cat_file.read(annotated)
     assert kind == "tag"
     assert content.endswith(b"\n\nRelease\n")
-    assert resolve(repo, "annotated^{commit}") == [head]
+    assert rev_parse(repo, "annotated^{commit}") == [head]
 
 
 def test_tag_takes_a_message_with_its_cleanup(repo: Git) -> None:
     tag(repo, "verbatim", annotate=Message("Release\n# kept", cleanup="verbatim"))
     tag(repo, "bytes", annotate=Message(b"caf\xc3\xa9\n"))
 
-    verbatim, as_bytes = resolve(repo, "refs/tags/verbatim", "refs/tags/bytes")
+    verbatim, as_bytes = rev_parse(repo, "refs/tags/verbatim", "refs/tags/bytes")
     assert verbatim is not None and as_bytes is not None
     with CatFile(repo) as cat_file:
         assert cat_file.read(verbatim, "tag")[1].endswith(b"\n\nRelease\n# kept")
@@ -157,7 +156,7 @@ def test_create_tag_of_a_tree(repo: Git) -> None:
 
     assert (
         for_each_ref(repo, "refs/tags/tree")["refs/tags/tree"].object
-        == resolve(repo, "main^{tree}")[0]
+        == rev_parse(repo, "main^{tree}")[0]
     )
 
 
@@ -320,7 +319,7 @@ def test_read_tree_and_write_tree_in_a_temporary_index(repo: Git, tmp_path: Path
     assert sorted(e.path for e in ls_tree(repo, tree)) == ["a", "b"]
     assert write_tree(repo, index=index) == "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     # The real index is as it was.
-    assert write_tree(repo) == resolve(repo, "HEAD^{tree}")[0]
+    assert write_tree(repo) == rev_parse(repo, "HEAD^{tree}")[0]
     assert status(repo).entries == ()
 
 

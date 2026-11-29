@@ -14,9 +14,9 @@ what git-stack, git-recommit and move-forward share for that:
 - **Batched reads and writes**, each one process: every config entry (`config_list`), refs with
   their upstreams, symbolic refs, HEAD and typed tracking fields (`for_each_ref`), patch ids for many
   walks and diffs (`patch_id`, one `git patch-id` for all), where git keeps many files in the
-  git directory (`git_paths`), the git directory and the common one (`git_dir`,
-  `git_common_dir`), objects (`hash_object`), and ref updates in one transaction
-  (`update_ref`; `ref_transaction` to prepare them, then commit or abort).
+  git directory, the git directory and the common one (`rev_parse`), objects
+  (`hash_object`), and ref updates in one transaction (`update_ref`; `ref_transaction` to
+  prepare them, then commit or abort).
 - **Remotes**: a fetch, and what it did to each ref (`fetch`), the refs a remote has
   (`ls_remote`), and the URLs git fetches each from and pushes it to (`remote`).
 - **Other writes and merges**, each one process: a three-way merge of contents
@@ -55,14 +55,9 @@ from git_client import (
     config_get_colorbool,
     config_list,
     for_each_ref,
-    git_common_dir,
-    git_dir,
-    git_paths,
-    git_paths_and_head,
     hash_object,
     merge_file,
-    resolve,
-    toplevel,
+    rev_parse,
     update_ref,
 )
 
@@ -90,7 +85,7 @@ git.succeeds("merge-base", "--is-ancestor", "a", "b")  # the same, but False als
 # names nothing: True for exit 0, False for any other
 # An object id for each name, in order, or None for one that names nothing, from one git
 # (one more after each name git exits on, e.g. a branch's @{upstream} when it has none).
-head, upstream = resolve(git, "HEAD", "main@{upstream}")
+head, upstream = rev_parse(git, "HEAD", "main@{upstream}")
 git.var("GIT_AUTHOR_IDENT")  # git's value, or None if no identity is set
 git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at the top;
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
@@ -151,17 +146,17 @@ update_ref(git, [RefUpdate("refs/heads/old", None, old=old)])  # all or none; on
 
 # Absolute Paths, where git itself looks: in a linked worktree, HEAD is its own and refs the
 # main repository's; config such as core.hooksPath moves hooks.
-head_file, hooks = git_paths(git, "HEAD", "hooks")
-# The same, and what HEAD points at, from the same one git: Head(branch="refs/heads/main"),
-# Head(detached=True), or Head() when git can't say (a branch with no commits yet).
-(head_file, hooks), head = git_paths_and_head(git, "HEAD", "hooks")
+head_file, hooks = rev_parse(git, git_path=["HEAD", "hooks"])
+# What HEAD points at: "refs/heads/main", "HEAD" when detached, or None when git can't say (a
+# branch with no commits yet). A ref's full name for any name that is one, None for others.
+[head] = rev_parse(git, "HEAD", symbolic_full_name=True)
 # The client's git directory (in a linked worktree, its own: its HEAD, index and rebase state),
 # and the common one, with the refs, objects and config. Both can be cached (see "Caching").
 # NotARepositoryError if there's no repository.
-own, common = git_dir(git), git_common_dir(git)
+own, common = rev_parse(git, git_dir=True), rev_parse(git, git_common_dir=True)
 # The worktree's top, as git names it (absolute, symlinks resolved); None in a bare repository
 # or a git directory. A process of its own (cached).
-top = toplevel(git)
+top = rev_parse(git, show_toplevel=True)
 
 # Blobs: as they are (no filters or line-ending conversion), written, with one process...
 [raw] = hash_object(git, [b"one\r\n"], write=True)
@@ -630,7 +625,7 @@ from git_client import (
     Signature,
     TreeEntry,
     hash_object,
-    resolve,
+    rev_parse,
     update_ref,
 )
 from git_client import commit_tree, mktree
@@ -644,7 +639,7 @@ git = Git("path/to/repo")
 # id: one call for each depth, each writing that depth's trees for any number of commits.
 [src] = mktree(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
 [top, empty] = mktree(git, [[TreeEntry("040000", "tree", src, "src")], []])
-[head] = resolve(git, "HEAD")
+[head] = rev_parse(git, "HEAD")
 assert head is not None
 commit = commit_tree(
     git,
@@ -1351,9 +1346,9 @@ option.
 ### Caching
 
 By default, a client asks Git for repository metadata on each call. Pass `cache=GitCache()`
-to reuse `prefix()`, `cdup()`, `object_id_length()`, `git_paths`, `git_dir`,
-`git_common_dir` and `toplevel`. A cache miss can fill in other metadata in the same `git
-rev-parse`. `git_paths_and_head` can fill the cache and always reads HEAD afresh.
+to reuse `prefix()`, `cdup()`, `object_id_length()`, and `rev_parse`'s `git_path`, `git_dir`,
+`git_common_dir` and `show_toplevel`. A cache miss can fill in other metadata in the same `git
+rev-parse`.
 
 ```python
 from git_client import (
@@ -1382,10 +1377,9 @@ takes precedence over cached data.
 
 A tool that only reads can show that it does with a `ReadOnlyGit`, which takes the same
 arguments as `Git` and offers the library's fixed read operations: `var`, `prefix()`, `cdup()`
-and `object_id_length()`, and the functions that take one: `resolve`, `for_each_ref`, `config_list`,
-`config_get`, `config_get_colorbool`, `git_paths`, `git_paths_and_head`, `git_dir`, `stripspace`,
-`git_common_dir`, `toplevel`, `rev_list`, `reflog`, `diff_tree`,
-`patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
+and `object_id_length()`, and the functions that take one: `rev_parse`, `for_each_ref`,
+`config_list`, `config_get`, `config_get_colorbool`, `stripspace`, `rev_list`, `reflog`,
+`diff_tree`, `patch_id`, `ls_tree`, `status`, `worktree_list`, `repository_state`,
 `operations_in_progress` and `CatFile`. It has no public way
 to run a command of the caller's: no `run`, `run_bytes`, `ok`, `succeeds`, `passthrough`,
 `process` or `popen`, which are `Git`'s. So it can't be asked to write: the
@@ -1397,7 +1391,7 @@ of `run` on one. A tool that reads with other commands (`log`, `diff`, ...) runs
 
 ```python
 reader = ReadOnlyGit("path/to/repo", env_var="MY_TOOL_GIT")
-resolve(reader, "HEAD")
+rev_parse(reader, "HEAD")
 for_each_ref(reader, "refs/heads/")
 with CatFile(reader) as cat_file:
     cat_file.resolve("main@{upstream}")
@@ -1406,7 +1400,8 @@ with CatFile(reader) as cat_file:
 A tool with a `Git` for the commands that write gives the paths that only read its
 `read_only()`: a `ReadOnlyGit` (not a `Git`) with the client's settings as they are then,
 which shares what git told the client about where things are (`prefix()`, `cdup()`,
-`object_id_length()`, `git_paths`, `git_dir` and `git_common_dir`; see "Caching"). A `Git` subclass that overrides `process` and
+`object_id_length()`, and `rev_parse`'s `git_path`, `git_dir` and `git_common_dir`; see
+"Caching"). A `Git` subclass that overrides `process` and
 `popen` (e.g. to time each) sees every process the client starts, the library's reads' too; but `read_only()` gives a plain
 `ReadOnlyGit`, not of the client's class, whose processes it doesn't see: a tool that times
 every process gives its reads the `Git` itself.
@@ -1418,7 +1413,7 @@ for_each_ref(git.read_only(), "refs/heads/")
 
 A `ReadOnlyGit`'s git gets `GIT_NO_LAZY_FETCH=1`, so in a partial clone a missing object isn't
 fetched (git before 2.45 ignores it, but for the security releases 2.39.4 to 2.44.1):
-`resolve` and `CatFile` take it as a name that names nothing (None, and `verify` and `read`
+`rev_parse` and `CatFile` take it as a name that names nothing (None, and `verify` and `read`
 raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before each command but
 `config --list`, so no `core.fsmonitor` hook runs as git reads the index for a name such as `:path`.
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
@@ -1439,17 +1434,17 @@ Writes are git processes whatever it says.
 from git_client import Backend, NeedsGitError
 
 git = Git("path/to/repo")  # Backend.SMART
-head = resolve(git, "HEAD")[0]
+head = rev_parse(git, "HEAD")[0]
 assert head is not None
-resolve(git, head)  # a full id: in-process
+rev_parse(git, head)  # a full id: in-process
 strict = Git("path/to/repo", backend=Backend.LIBGIT2)
 try:
-    resolve(strict, head)
+    rev_parse(strict, head)
 except NeedsGitError as error:
     print(error.reason)  # e.g. "the repository has replace refs, which libgit2 doesn't apply"
 ```
 
-So far libgit2 answers full SHA-1 ids, maybe peeled (`<id>^{tree}`), in `resolve` and
+So far libgit2 answers full SHA-1 ids, maybe peeled (`<id>^{tree}`), in `rev_parse` and
 `CatFile`; other names are git's. Once a `CatFile` starts its process, that answers every
 request after it, until it closes or exits. Each in-process read opens the repository afresh
 (once for all of a `resolve`'s names), so it sees what git wrote before it. libgit2 reads
@@ -1477,7 +1472,7 @@ from git_client import (
 recording = PerformanceRecorder()
 git = Git("path/to/repo", performance=recording)
 reader = git.read_only()
-resolve(reader, "HEAD")
+rev_parse(reader, "HEAD")
 git.run("status", "--short")
 
 for event in recording.events:

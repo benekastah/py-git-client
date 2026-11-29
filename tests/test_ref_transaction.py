@@ -19,7 +19,7 @@ from git_client import (
     commit_tree,
     ref_transaction,
     reflog,
-    resolve,
+    rev_parse,
     symbolic_ref,
     update_ref,
 )
@@ -45,7 +45,7 @@ def refs(repo_from: RepoFrom) -> Git:
 
 
 def tip(git: Git, branch: str) -> str | None:
-    return resolve(git, f"refs/heads/{branch}")[0]
+    return rev_parse(git, f"refs/heads/{branch}")[0]
 
 
 def test_commit_makes_every_change_with_one_process(refs: Git, git_calls: list[GitCall]) -> None:

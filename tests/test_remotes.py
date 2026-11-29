@@ -31,7 +31,7 @@ from git_client import (
     pull,
     remote,
     remote_add,
-    resolve,
+    rev_parse,
     symbolic_ref,
     update_ref,
 )
@@ -158,7 +158,7 @@ def test_tags_and_no_fetch_head(origin_fetched: tuple[Git, dict[str, str]]) -> N
         FetchRef("refs/remotes/origin/moved", FetchStatus.FAST_FORWARD, ids["first"], ids["next"]),
         FetchRef("refs/tags/late", FetchStatus.NEW, None, ids["other"]),
     }
-    assert resolve(git, "FETCH_HEAD")[0] is None
+    assert rev_parse(git, "FETCH_HEAD")[0] is None
     assert tracking(git)["refs/tags/late"] == ids["other"]
 
 
@@ -513,7 +513,7 @@ def test_fetch_fetches_no_submodules_on_any_git(
 
     assert result.returncode == 0
     # `git fetch` would have fetched it, by fetch.recurseSubmodules' on-demand.
-    assert resolve(Git(clone / "sub"), new)[0] is None
+    assert rev_parse(Git(clone / "sub"), new)[0] is None
 
 
 def origin(git: Git) -> Git:

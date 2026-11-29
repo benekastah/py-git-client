@@ -12,7 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
-from git_client.batch import git_paths
+from git_client.batch import rev_parse
 from git_client.client import (
     CLIENT_TIMEOUT,
     EnvValue,
@@ -130,7 +130,7 @@ def snapshot_tree(
     repository, which has no worktree. A FakeGit test responds to `["rev-parse",
     "--path-format=absolute", "--git-path", "index"]` with a path, `["add"]` and
     `["write-tree"]` with an id."""
-    [real] = git_paths(git, "index", timeout=timeout)
+    [real] = rev_parse(git, git_path=["index"], timeout=timeout)
     with TemporaryIndex(git) as index:
         with contextlib.suppress(FileNotFoundError):  # No index is an empty one, as git reads it.
             # copy2, which keeps the index's mtime: git trusts an entry's stat data only where

@@ -10,6 +10,7 @@ from conftest import read_blob, rev
 
 import git_client.diffs
 from git_client import (
+    Backend,
     CatFile,
     CommitPatches,
     ConfigAdd,
@@ -19,7 +20,6 @@ from git_client import (
     Git,
     GitCache,
     GitError,
-    Head,
     IndexEntry,
     NotARepositoryError,
     ReadOnlyGit,
@@ -39,10 +39,6 @@ from git_client import (
     decode,
     fetch,
     for_each_ref,
-    git_common_dir,
-    git_dir,
-    git_paths,
-    git_paths_and_head,
     hash_object,
     init,
     merge,
@@ -53,13 +49,12 @@ from git_client import (
     reflog,
     remote_add,
     remote_set_head,
-    resolve,
     rev_list,
+    rev_parse,
     revert,
     switch,
     symbolic_ref,
     tag,
-    toplevel,
     update_index,
     update_ref,
     worktree_add,
@@ -869,10 +864,10 @@ def test_git_paths_finds_each_name_where_git_keeps_it_with_one_git(
     worktree_add(repo, str(linked), "HEAD")
     hooks = tmp_path / "hooks"
     repo.write_configs(ConfigSet("core.hooksPath", str(hooks)))
-    own = git_dir(Git(linked))
+    own = rev_parse(Git(linked), git_dir=True)
     started = len(git_calls)
 
-    found = git_paths(Git(linked), "HEAD", "refs/heads", "hooks")
+    found = rev_parse(Git(linked), git_path=["HEAD", "refs/heads", "hooks"])
 
     # HEAD is the linked worktree's own; refs are the main repository's.
     main = Path(repo.directory) / ".git"
@@ -887,13 +882,13 @@ def test_git_paths_finds_each_name_where_git_keeps_it_with_one_git(
 
 def test_git_paths_asks_git_once_per_name(repo: Git, git_calls: list[list[str]]) -> None:
     git = Git(repo.directory, cache=GitCache())
-    first = git_paths(git, "HEAD", "index")
-    assert git_paths(git, "index", "HEAD", "refs") == [
+    first = rev_parse(git, git_path=["HEAD", "index"])
+    assert rev_parse(git, git_path=["index", "HEAD", "refs"]) == [
         first[1],
         first[0],
         first[1].parent / "refs",
     ]
-    git_paths(git, "HEAD", "refs")
+    rev_parse(git, git_path=["HEAD", "refs"])
 
     assert [call[-2:] for call in git_calls] == [
         ["--git-path", "index"],
@@ -906,12 +901,12 @@ def test_git_paths_follows_a_change_of_directory_or_environment(repo: Git, tmp_p
     linked = tmp_path / "linked"
     worktree_add(repo, str(linked), "HEAD")
     git = Git(repo.directory, cache=GitCache())
-    [main] = git_paths(git, "HEAD")
+    [main] = rev_parse(git, git_path=["HEAD"])
 
     git.directory = str(linked)
-    [own] = git_paths(git, "HEAD")
-    [forced] = git_paths(
-        Git(linked, git_dir=Path(repo.directory) / ".git", cache=git.cache), "HEAD"
+    [own] = rev_parse(git, git_path=["HEAD"])
+    [forced] = rev_parse(
+        Git(linked, git_dir=Path(repo.directory) / ".git", cache=git.cache), git_path=["HEAD"]
     )
 
     assert own != main
@@ -920,17 +915,17 @@ def test_git_paths_follows_a_change_of_directory_or_environment(repo: Git, tmp_p
 
 def test_git_paths_asks_again_for_hooks_which_a_config_change_moves(repo: Git) -> None:
     git = Git(repo.directory, cache=GitCache())
-    [before] = git_paths(git, "hooks")
-    [hook_before] = git_paths(git, "hooks/pre-commit")
+    [before] = rev_parse(git, git_path=["hooks"])
+    [hook_before] = rev_parse(git, git_path=["hooks/pre-commit"])
     repo.write_configs(ConfigSet("core.hooksPath", str(Path(repo.directory) / "my-hooks")))
 
-    assert git_paths(git, "hooks") != [before]
-    assert git_paths(git, "hooks/pre-commit") != [hook_before]
+    assert rev_parse(git, git_path=["hooks"]) != [before]
+    assert rev_parse(git, git_path=["hooks/pre-commit"]) != [hook_before]
 
 
 def test_git_paths_refuses_a_name_with_a_line_ending(repo: Git) -> None:
     with pytest.raises(ValueError, match="line ending"):
-        git_paths(repo, "HEAD", "a\nb")
+        rev_parse(repo, git_path=["HEAD", "a\nb"])
 
 
 def blob_id(git: Git, content: bytes) -> str:
@@ -940,7 +935,7 @@ def blob_id(git: Git, content: bytes) -> str:
 
 
 def has_object(git: Git, object_id: str) -> bool:
-    return resolve(git, object_id)[0] is not None
+    return rev_parse(git, object_id)[0] is not None
 
 
 def test_hash_object_at_a_path_hashes_content_through_its_paths_filters(repo: Git) -> None:
@@ -1113,7 +1108,7 @@ def test_merge_file_raises_if_git_cant_merge(repo: Git) -> None:
 
 
 def test_nothing_to_do_starts_no_git(repo: Git, git_calls: list[list[str]]) -> None:
-    assert git_paths(repo) == []
+    assert rev_parse(repo, git_path=[]) == []
     assert hash_object(repo, [], write=True) == []
     assert patch_id(repo, []) == []
     update_ref(repo, [])
@@ -1161,20 +1156,19 @@ def test_git_paths_learns_the_prefix_in_the_same_process(
 ) -> None:
     (Path(repo.directory) / where).mkdir(parents=True, exist_ok=True)
     git = Git(Path(repo.directory) / where, cache=GitCache())
-    git_paths(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     assert git.prefix() == prefix
     assert git.cdup() == "../" * prefix.count("/")
     assert len(git_calls) == 1
 
 
-@pytest.mark.parametrize("ask", [git_paths, git_paths_and_head])
 def test_git_paths_learns_the_object_id_length_in_the_same_process(
-    ask: Callable[[Git, str], object], tmp_path: Path, git_calls: list[list[str]]
+    tmp_path: Path, git_calls: list[list[str]]
 ) -> None:
     init(Git(tmp_path), "sha256", object_format="sha256")
     git = Git(tmp_path / "sha256", cache=GitCache())
     started = len(git_calls)
-    ask(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     assert git.object_id_length() == 64
     assert len(git_calls) == started + 1
 
@@ -1182,14 +1176,14 @@ def test_git_paths_learns_the_object_id_length_in_the_same_process(
 def test_git_paths_asks_no_object_id_length_it_knows(repo: Git, git_calls: list[list[str]]) -> None:
     git = Git(repo.directory, cache=GitCache())
     git.object_id_length()
-    git_paths(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     assert "--show-object-format" not in git_calls[-1]
 
 
 def test_git_paths_asks_no_prefix_it_knows(repo: Git, git_calls: list[list[str]]) -> None:
     git = Git(repo.directory, cache=GitCache())
     git.prefix()
-    git_paths(git, "HEAD")
+    rev_parse(git, git_path=["HEAD"])
     assert "--show-prefix" not in git_calls[-1]
 
 
@@ -1197,150 +1191,126 @@ def test_git_paths_refuses_an_answer_a_line_short() -> None:
     git = FakeGit()
     git.respond(["rev-parse"], stdout="/repo/.git/HEAD\n")  # no index line
     with pytest.raises(ValueError):
-        git_paths(git, "HEAD", "index")
+        rev_parse(git, git_path=["HEAD", "index"])
 
 
 def test_git_paths_refuses_an_empty_answer() -> None:
     git = FakeGit()
     git.respond(["rev-parse"])
     with pytest.raises(ValueError):
-        git_paths(git, "HEAD")
+        rev_parse(git, git_path=["HEAD"])
 
 
-def test_git_paths_and_head_gives_the_paths_and_the_branch_in_one_git(
-    repo: Git, git_calls: list[list[str]]
-) -> None:
-    paths, head = git_paths_and_head(repo, "HEAD", "index")
-
-    assert paths == [Path(repo.directory) / ".git" / name for name in ("HEAD", "index")]
-    assert head == Head(branch="refs/heads/main")
-    assert len(git_calls) == 1
-
-
-def test_git_paths_and_head_runs_under_a_read_only_client(repo: Git) -> None:
-    assert git_paths_and_head(repo.read_only(), "HEAD")[1].branch == "refs/heads/main"
+def test_symbolic_full_name_gives_the_ref_each_name_is(repo: Git) -> None:
+    head = rev(repo, "HEAD")
+    assert rev_parse(repo, "HEAD", "main", head, symbolic_full_name=True) == [
+        "refs/heads/main",
+        "refs/heads/main",
+        None,  # no ref
+    ]
+    assert rev_parse(repo.read_only(), "HEAD", symbolic_full_name=True) == ["refs/heads/main"]
 
 
-def test_git_paths_and_head_follows_a_detached_head(repo: Git) -> None:
+def test_symbolic_full_name_takes_a_process_per_name(repo: Git, git_calls: list[list[str]]) -> None:
+    rev_parse(Git(repo.directory, backend=Backend.GIT), "HEAD", "main", symbolic_full_name=True)
+    assert len(git_calls) == 2
+
+
+def test_symbolic_full_name_of_a_detached_head_is_head(repo: Git) -> None:
     switch(repo, "HEAD", detach=True, quiet=True)
 
-    assert git_paths_and_head(repo, "HEAD")[1] == Head(detached=True)
+    assert rev_parse(repo, "HEAD", symbolic_full_name=True) == ["HEAD"]
 
 
-def test_git_paths_and_head_asks_git_each_time_since_head_moves(
-    repo: Git, git_calls: list[list[str]]
-) -> None:
+def test_symbolic_full_name_follows_head_as_it_moves(repo: Git) -> None:
     git = Git(repo.directory, cache=GitCache())
-    assert git_paths_and_head(git, "HEAD")[1].branch == "refs/heads/main"
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/main"]
     switch(repo, create="other", quiet=True)
-    del git_calls[:]
 
-    assert git_paths_and_head(git, "HEAD")[1].branch == "refs/heads/other"
-    assert len(git_calls) == 1
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/other"]
 
 
-def test_git_paths_and_head_does_not_know_an_unborn_branch(tmp_path: Path) -> None:
-    init(Git(tmp_path), "new", initial_branch="main")
-    git = Git(tmp_path / "new")
-
-    paths, head = git_paths_and_head(git, "HEAD")
-
-    assert paths == git_paths(git, "HEAD")
-    assert head == Head()
-
-
-def test_git_paths_and_head_gives_a_linked_worktrees_own_paths(repo: Git, tmp_path: Path) -> None:
-    linked = Git(tmp_path / "linked")
-    branch(repo, create="feature")
-    worktree_add(repo, str(tmp_path / "linked"), "feature")
-
-    paths, head = git_paths_and_head(linked, "HEAD", "refs")
-
-    assert paths == git_paths(linked, "HEAD", "refs")
-    assert paths[0] != git_paths(repo, "HEAD")[0]
-    assert head.branch == "refs/heads/feature"
-
-
-def test_git_paths_and_head_fills_what_git_paths_remembers(
-    repo: Git, git_calls: list[list[str]]
-) -> None:
-    git = Git(repo.directory, cache=GitCache())
-    git_paths_and_head(git, "HEAD", "refs")
-    del git_calls[:]
-
-    git_paths(git, "HEAD", "refs")
-    git.prefix()
-
-    assert git_calls == []
-
-
-def test_git_paths_and_head_raises_when_git_fails_before_the_paths(tmp_path: Path) -> None:
+def test_symbolic_full_name_raises_outside_a_repository(tmp_path: Path) -> None:
     with pytest.raises(NotARepositoryError):
-        git_paths_and_head(Git(tmp_path), "HEAD")
-
-
-def test_git_paths_and_head_refuses_a_name_with_a_line_ending(repo: Git) -> None:
-    with pytest.raises(ValueError, match="line ending"):
-        git_paths_and_head(repo, "a\nb")
-
-
-def test_git_paths_and_head_without_names_still_gives_the_head(repo: Git) -> None:
-    assert git_paths_and_head(repo) == ([], Head(branch="refs/heads/main"))
+        rev_parse(Git(tmp_path), "HEAD", symbolic_full_name=True)
 
 
 @pytest.mark.parametrize(
-    ("stdout", "head"),
-    [
-        ("/g/HEAD\nrefs/heads/main\n", Head(branch="refs/heads/main")),
-        ("/g/HEAD\nHEAD\n", Head(detached=True)),
-    ],
+    ("returncode", "stdout", "found"),
+    [(0, "refs/heads/main\n", "refs/heads/main"), (0, "", None), (1, "", None)],
 )
-def test_git_paths_and_head_reads_a_fakes_answer(stdout: str, head: Head) -> None:
-    git = FakeGit(object_id_length=40, cache=GitCache())
-    # The prefix, cdup, inside and git directories first.
-    git.respond(["rev-parse"], stdout=f"\n\ntrue\n/g\n/g\n{stdout}")
+def test_symbolic_full_name_reads_a_fakes_answer(
+    returncode: int, stdout: str, found: str | None
+) -> None:
+    git = FakeGit()
+    git.respond(["rev-parse"], stdout=stdout, returncode=returncode)
 
-    assert git_paths_and_head(git, "HEAD") == ([Path("/g/HEAD")], head)
-    assert git.prefix() == ""
+    assert rev_parse(git, "HEAD", symbolic_full_name=True) == [found]
+    assert git.commands == [["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD"]]
 
 
-def test_git_paths_and_head_does_not_know_an_unborn_branch_wherever_it_is(tmp_path: Path) -> None:
+def test_symbolic_full_name_raises_for_another_failure() -> None:
+    git = FakeGit()
+    git.respond(["rev-parse"], stderr="fatal: bad config\n", returncode=128)
+
+    with pytest.raises(GitError):
+        rev_parse(git, "HEAD", symbolic_full_name=True)
+
+
+def test_symbolic_full_name_of_names_git_would_take_for_more_is_none(repo: Git) -> None:
+    assert rev_parse(repo, "a\nb", "--all", symbolic_full_name=True) == [None, None]
+
+
+def test_symbolic_full_name_does_not_know_an_unborn_branch_wherever_it_is(tmp_path: Path) -> None:
     git = Git(tmp_path)
     init(git, "bare", initial_branch="main", bare=True)
     init(git, "checkout", initial_branch="main")
     (tmp_path / "checkout" / "HEAD").write_bytes(b"")  # a file git could take for the ref
 
     for directory in ("bare", "checkout", "checkout/.git"):
-        assert git_paths_and_head(Git(tmp_path / directory), "HEAD")[1] == Head(), directory
+        found = rev_parse(Git(tmp_path / directory), "HEAD", symbolic_full_name=True)
+        assert found == [None], directory
 
 
-def test_git_paths_and_head_raises_when_git_fails_with_no_names_to_print(repo: Git) -> None:
-    repo.prefix()  # known, so only the head is asked for
-    (Path(repo.directory) / ".git" / "HEAD").unlink()  # no longer a repository
+def test_symbolic_full_name_takes_an_unborn_branch_whatever_git_warns(tmp_path: Path) -> None:
+    init(Git(tmp_path), "repo")
+    repo = Git(tmp_path / "repo")
+    # git warns of this ("core.bare and core.worktree do not make sense"), and answers.
+    repo.write_configs(ConfigSet("core.bare", "true"))
+    repo.write_configs(ConfigSet("core.worktree", str(tmp_path / "repo")))
 
-    with pytest.raises(NotARepositoryError):
-        git_paths_and_head(repo)
-
-
-def test_git_paths_and_head_follows_hooks_wherever_config_puts_them(repo: Git) -> None:
-    git_paths_and_head(repo, "hooks")
-    repo.write_configs(ConfigSet("core.hooksPath", "elsewhere"))
-
-    assert git_paths(repo, "hooks") == [Path(repo.directory) / "elsewhere"]
-    assert git_paths_and_head(repo, "hooks")[0] == [Path(repo.directory) / "elsewhere"]
+    assert rev_parse(repo, "HEAD", symbolic_full_name=True) == [None]
 
 
-def test_git_paths_and_head_names_any_ref_head_points_at(repo: Git) -> None:
+def test_symbolic_full_name_names_any_ref_head_points_at(repo: Git) -> None:
     update_ref(repo, [RefUpdate("refs/remotes/origin/x", "HEAD")])
     symbolic_ref(repo, "HEAD", "refs/remotes/origin/x")
 
-    assert git_paths_and_head(repo, "HEAD")[1] == Head(branch="refs/remotes/origin/x")
+    assert rev_parse(repo, "HEAD", symbolic_full_name=True) == ["refs/remotes/origin/x"]
 
 
-def test_git_paths_and_head_does_not_know_head_when_a_branch_is_named_head(repo: Git) -> None:
+def test_symbolic_full_name_does_not_know_head_when_a_branch_is_named_head(repo: Git) -> None:
     update_ref(repo, [RefUpdate("refs/heads/HEAD", "HEAD")])  # which makes "HEAD" ambiguous
 
-    assert git_paths_and_head(repo, "HEAD")[1] == Head()
+    assert rev_parse(repo, "HEAD", symbolic_full_name=True) == [None]
+
+
+@pytest.mark.parametrize(
+    "modes",
+    [
+        {"git_dir": True, "git_common_dir": True},
+        {"git_path": ["HEAD"], "show_toplevel": True},
+        {"symbolic_full_name": True, "git_dir": True},
+    ],
+)
+def test_rev_parse_takes_one_mode_at_a_time(repo: Git, modes: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="one mode"):
+        rev_parse(repo, **modes)  # pyright: ignore[reportCallIssue, reportArgumentType]
+
+
+def test_rev_parse_takes_no_names_with_a_mode_of_the_repository(repo: Git) -> None:
+    with pytest.raises(ValueError, match="no names with git_dir"):
+        rev_parse(repo, "HEAD", git_dir=True)  # pyright: ignore[reportCallIssue]
 
 
 # Names whose newline makes a path's lines look like other answers: one newline, before a
@@ -1372,7 +1342,7 @@ def make_adversarial_repositories(directory: Path) -> None:
                     update_ref(Git(bare), [RefUpdate("refs/heads/HEAD", "HEAD")])
 
 
-def asked_alone(git: Git) -> tuple[str, str, Path, Path, list[Path], Head]:
+def asked_alone(git: Git) -> tuple[str, str, Path, Path, list[Path], str | None]:
     """The prefix, cdup, git directory, common directory, paths of HEAD and config, and HEAD,
     each asked of git alone."""
 
@@ -1384,7 +1354,7 @@ def asked_alone(git: Git) -> tuple[str, str, Path, Path, list[Path], Head]:
 
     paths = [path("--git-path", name) for name in ("HEAD", "config")]
     named = decode(answer("--verify", "--quiet", "--symbolic-full-name", "HEAD"))
-    head = Head() if not named else Head(detached=True) if named == "HEAD" else Head(branch=named)
+    head = named or None
     prefix, cdup = decode(answer("--show-prefix")), decode(answer("--show-cdup"))
     return prefix, cdup, path("--git-dir"), path("--git-common-dir"), paths, head
 
@@ -1392,7 +1362,7 @@ def asked_alone(git: Git) -> tuple[str, str, Path, Path, list[Path], Head]:
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows' file names can't hold a newline")
 @pytest.mark.parametrize("state", HEAD_STATES)
 @pytest.mark.parametrize("layout", LAYOUTS)
-def test_git_paths_and_head_tells_lines_apart_as_git_asked_alone_does(
+def test_rev_parse_tells_lines_apart_as_git_asked_alone_does(
     state: str, layout: str, repo_templates: RepoTemplates, tmp_path: Path
 ) -> None:
     root = repo_templates.build("adversarial", make_adversarial_repositories) / state
@@ -1416,16 +1386,23 @@ def test_git_paths_and_head_tells_lines_apart_as_git_asked_alone_does(
     git = Git(directory, git_dir=repository, work_tree=worktree)
     # Each case's first question differs, so each function's fallback is run.
     if LAYOUTS.index(layout) % 2:
-        git_dir(git)
-    paths, head = git_paths_and_head(git, "HEAD", "config")
+        rev_parse(git, git_dir=True)
+    paths = rev_parse(git, git_path=["HEAD", "config"])
+    [head] = rev_parse(git, "HEAD", symbolic_full_name=True)
 
-    assert (git.prefix(), git.cdup(), git_dir(git), git_common_dir(git), paths, head) == expected
+    assert (
+        git.prefix(),
+        git.cdup(),
+        rev_parse(git, git_dir=True),
+        rev_parse(git, git_common_dir=True),
+        paths,
+        head,
+    ) == expected
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows' file names can't hold a newline")
-@pytest.mark.parametrize("ask", [git_paths, git_paths_and_head])
 def test_a_bare_repositorys_marker_after_no_cdup_isnt_taken_for_one_line_each(
-    ask: Callable[[Git, str], object], tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     # No cdup, then "false", then as many lines as asked for: the one path with a newline (the
     # objects', which the git directories' don't hold) adds one.
@@ -1434,60 +1411,14 @@ def test_a_bare_repositorys_marker_after_no_cdup_isnt_taken_for_one_line_each(
     objects.mkdir()
     git = Git(tmp_path / "bare", object_directory=objects)
 
-    ask(git, "objects")
-    assert git_paths(git, "objects") == [objects]
-    assert (git.prefix(), git.cdup(), git_dir(git)) == ("", "", tmp_path / "bare")
-
-
-def test_git_paths_and_head_takes_an_unborn_branch_whatever_git_warns(tmp_path: Path) -> None:
-    git = Git(tmp_path)
-    init(git, "repo")
-    repo = Git(tmp_path / "repo")
-    # git warns of this ("core.bare and core.worktree do not make sense"), and answers.
-    repo.write_configs(
-        ConfigSet("core.bare", "true"),
-        ConfigSet("core.worktree", str(tmp_path / "repo")),
-    )
-
-    assert git_paths_and_head(repo, "HEAD") == ([tmp_path / "repo" / ".git" / "HEAD"], Head())
-
-
-def test_git_paths_and_head_refuses_an_answer_a_line_short() -> None:
-    git = FakeGit()
-    git.respond(["rev-parse"], stdout="/g/HEAD\nrefs/heads/main\n")  # a path too few for two
-
-    with pytest.raises(ValueError):
-        git_paths_and_head(git, "HEAD", "index")
-
-
-def test_git_paths_and_head_takes_a_quiet_exit_1_with_the_paths_for_an_unborn_head() -> None:
-    git = FakeGit()
-    git.respond(["rev-parse"], stdout="/g/HEAD\n", returncode=1)
-
-    assert git_paths_and_head(git, "HEAD") == ([Path("/g/HEAD")], Head())
-
-
-@pytest.mark.parametrize(
-    ("stderr", "returncode", "stdout"),
-    [
-        ("", 2, "\n\ntrue\n/g\n/g\n/g/HEAD\n"),  # another exit status
-        ("", 1, "\n\ntrue\n/g\n/g\n/g/HEAD\nextra\n"),  # more than the paths
-        ("", 1, "\n\ntrue\n/g\n/g\n"),  # fewer than the paths
-    ],
-)
-def test_git_paths_and_head_raises_for_a_failure_that_is_not_an_unborn_head(
-    stderr: str, returncode: int, stdout: str
-) -> None:
-    git = FakeGit(object_id_length=40)
-    git.respond(["rev-parse"], stdout=stdout, stderr=stderr, returncode=returncode)
-
-    with pytest.raises(GitError):
-        git_paths_and_head(git, "HEAD")
+    assert rev_parse(git, git_path=["objects"]) == [objects]
+    assert (git.prefix(), git.cdup(), rev_parse(git, git_dir=True)) == ("", "", tmp_path / "bare")
 
 
 def resolved_toplevel(git: ReadOnlyGit) -> Path | None:
-    """toplevel(git), resolved (Windows' temporary directory can have short names)."""
-    found = toplevel(git)
+    """`rev_parse(git, show_toplevel=True)`, resolved (Windows' temporary directory can have
+    short names)."""
+    found = rev_parse(git, show_toplevel=True)
     return None if found is None else found.resolve()
 
 
@@ -1503,22 +1434,26 @@ def test_toplevel_is_the_worktrees_top_wherever_git_knows_one(tmp_path: Path) ->
     outside = Git(tmp_path / "bare", git_dir=top / ".git", work_tree=top)
     assert resolved_toplevel(outside) == top  # outside it
     # None where git knows no worktree: a bare repository, or a git directory.
-    assert toplevel(Git(tmp_path / "bare")) is None
-    assert toplevel(Git(top / ".git")) is None
+    assert rev_parse(Git(tmp_path / "bare"), show_toplevel=True) is None
+    assert rev_parse(Git(top / ".git"), show_toplevel=True) is None
 
 
 def test_toplevel_raises_where_git_fails(tmp_path: Path) -> None:
     (tmp_path / "plain").mkdir()
     with pytest.raises(NotARepositoryError):
-        toplevel(Git(tmp_path / "plain", ceiling_directories=[tmp_path]))
+        rev_parse(Git(tmp_path / "plain", ceiling_directories=[tmp_path]), show_toplevel=True)
     git = FakeGit()
     git.respond(["rev-parse"], stderr="fatal: bad config line 1\n", returncode=128)
     with pytest.raises(GitError, match="bad config"):
-        toplevel(git)
+        rev_parse(git, show_toplevel=True)
 
 
 def test_toplevel_is_kept_in_a_cache(repo: Git, git_calls: list[GitCall]) -> None:
     git = Git(repo.directory, cache=GitCache())
 
-    assert toplevel(git) == toplevel(git.read_only()) == toplevel(Git(repo.directory))
+    assert (
+        rev_parse(git, show_toplevel=True)
+        == rev_parse(git.read_only(), show_toplevel=True)
+        == rev_parse(Git(repo.directory), show_toplevel=True)
+    )
     assert len(git_calls) == 2  # the cached client's once, and the other's
