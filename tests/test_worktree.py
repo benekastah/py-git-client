@@ -175,7 +175,7 @@ def test_status_reports_the_branch_its_upstream_and_counts(repo: Git) -> None:
 
     assert status(repo, branch=True).branch == StatusBranch(head, None, None, None)
 
-    repo.run("switch", "--quiet", "--orphan", "new")
+    switch(repo, "new", orphan=True, quiet=True)
 
     assert status(repo, branch=True).branch == StatusBranch(None, "new", None, None)
 

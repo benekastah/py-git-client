@@ -52,7 +52,14 @@ from git_client.client import (
     find_git,
     printable,
 )
-from git_client.config_file import ConfigChange, ConfigResult, ConfigSet, ConfigUnset
+from git_client.config_file import (
+    ConfigAdd,
+    ConfigChange,
+    ConfigRenameSection,
+    ConfigResult,
+    ConfigSet,
+    ConfigUnset,
+)
 from git_client.diffs import (
     ChangeStatus,
     Diff,
@@ -99,6 +106,7 @@ from git_client.hooks import HookResult, run_hook, stripspace
 from git_client.index import (
     IndexEntry,
     add,
+    ls_files,
     mv,
     read_tree,
     snapshot_tree,
@@ -108,6 +116,7 @@ from git_client.index import (
 from git_client.maintenance import PackedObject, pack_refs, repack, verify_pack
 from git_client.merging import Merge, MergeResult, merge_trees
 from git_client.objects import (
+    hash_object,
     replace,
     replace_delete,
     write_commit,
@@ -116,15 +125,21 @@ from git_client.objects import (
 from git_client.performance import PerformanceEvent, PerformanceRecorder
 from git_client.porcelain import (
     CommandOutput,
+    SequenceAction,
+    SequenceOperation,
     abort,
     am,
     bisect_start,
     cherry_pick,
     commit,
+    continue_,
     merge,
+    pull,
     rebase,
     reset,
+    restore,
     revert,
+    sequence,
     skip,
     switch,
 )
@@ -189,8 +204,10 @@ __all__ = [
     "CommandOutput",
     "Commit",
     "CommitPatches",
+    "ConfigAdd",
     "ConfigChange",
     "ConfigLockedError",
+    "ConfigRenameSection",
     "ConfigResult",
     "ConfigSet",
     "ConfigType",
@@ -248,6 +265,8 @@ __all__ = [
     "Renamed",
     "RepositoryState",
     "Revisions",
+    "SequenceAction",
+    "SequenceOperation",
     "Signature",
     "SortKey",
     "Status",
@@ -279,6 +298,7 @@ __all__ = [
     "commits",
     "config",
     "config_values",
+    "continue_",
     "count",
     "create_branch",
     "decode",
@@ -294,10 +314,12 @@ __all__ = [
     "git_paths_and_head",
     "hash_blob_at",
     "hash_blobs",
+    "hash_object",
     "independent",
     "init",
     "is_ancestor",
     "line_changes",
+    "ls_files",
     "merge",
     "merge_bases",
     "merge_file",
@@ -310,6 +332,7 @@ __all__ = [
     "patches",
     "printable",
     "prune_worktrees",
+    "pull",
     "push",
     "read_tree",
     "rebase",
@@ -328,8 +351,10 @@ __all__ = [
     "repository_state",
     "reset",
     "resolve",
+    "restore",
     "revert",
     "run_hook",
+    "sequence",
     "set_upstream",
     "skip",
     "snapshot_tree",

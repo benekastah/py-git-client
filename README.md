@@ -85,7 +85,8 @@ git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at 
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
 # git config, tried again while locked, for each change; what each did: an unset that removes
 # nothing is NOT_FOUND, or SEVERAL_VALUES (for a key with several values: give the one to
-# remove), not an error. Other config writes (--add, ...): git.run("config", ...).
+# remove), not an error. ConfigAdd(key, value) adds a value (--add), ConfigRenameSection(old,
+# new) renames a section; file=path writes that file (--file), scope="global" that scope's.
 # ConfigUnset(key, value) removes only that value, or a key with no value whatever value
 # says (as git from 2.46.1; older git crashes on it).
 git.write_configs(ConfigSet("branch.a.base", "main"), ConfigUnset("branch.a.old"))
@@ -542,6 +543,9 @@ from git_client import write_commit, write_trees
 
 git = Git("path/to/repo")
 [blob] = hash_blobs(git, [b"print('hello')\n"])
+# hash_object(git, contents, type="commit", literally=False, write=True, path=None): any
+# type of object, through a path's filters (from the top with paths_from_top=True), or as it
+# is (git hash-object)
 # Each entry is one name, in any order (git sorts them). A tree that holds another needs its
 # id: one call for each depth, each writing that depth's trees for any number of commits.
 [src] = write_trees(git, [[TreeEntry("100644", "blob", blob, "main.py")]])
@@ -593,6 +597,7 @@ git = Git("path/to/repo")
 Path(git.directory, "src").mkdir(exist_ok=True)
 Path(git.directory, "src", "new.py").write_text("print('hi')\n", encoding="utf-8")
 Path(git.directory, "a[1].txt").write_text("x\n", encoding="utf-8")
+paths = ls_files(git)  # the index's paths, from the top (git ls-files)
 tree = snapshot_tree(git)  # tracked files (and what's staged), as on disk; HEAD's tree if clean
 with_new = snapshot_tree(git, include_untracked=True)  # `git stash -u`: not ignored files
 add(git, ["src/new.py", "a[1].txt"], intent_to_add=True)  # from the top, exact (not patterns)
@@ -671,7 +676,7 @@ result = push(
         PushUpdate("refs/heads/main", "main", lease=git.run("rev-parse", "origin/main")),
         # PushUpdate("refs/heads/old", None) would delete origin's old.
     ],
-    atomic=True,  # all or none, at each destination; also set_upstream=True, no_verify=True
+    atomic=True,  # all or none, at each destination; also set_upstream, no_verify, dry_run
 )
 result.returncode  # git's exit status; result.stdout and result.stderr, what it printed
 for destination in result.destinations:  # in order, as git printed them
@@ -969,23 +974,26 @@ the message). It reads nothing, so a `ReadOnlyGit` offers it.
 
 ### Porcelain writes
 
-`switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase` and `commit` each run one git
-of that name, taking a `Git`, with typed switches, and return what it printed (a
+`switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull` and
+`am` each run one git of that name, taking a `Git`, with typed switches, and return what it printed (a
 `CommandOutput`):
 
 ```python
 git = Git("path/to/repo")
-# Also detach=True, force=True (throw away changes in the way) and track=True or False.
+# Also detach=True, orphan=True (a branch with no commits), force=True (throw away changes
+# in the way) and track=True or False.
 switch(git, "topic", create=True, start_point="main", track=False)
 (Path("path/to/repo") / "README.md").write_text("# Changed\n", encoding="utf-8")
-commit(git, "Change the README", all=True)  # also amend, allow_empty and no_verify
+commit(git, "Change the README", all=True)  # also amend, allow_empty, no_verify, cleanup;
+# a bytes message goes on stdin as it is; no_edit takes the message git prepared
 switch(git, "main", quiet=True)  # quiet: git prints nothing (switch, reset, merge, commit)
 try:
     cherry_pick(git, "topic", record_origin=True)  # -x; several commits; ff, allow_empty
 except ConflictError:  # it stopped: resolved by the user, or given up with abort()
     abort(git, "cherry-pick")  # or skip(git, "cherry-pick"): on to the next commit
 reset(git, "HEAD~1", mode="hard")  # or "soft", "mixed" (the default), "keep" or "merge"
-merge(git, "topic", ff="no", message="Merge topic")  # ff="only": fast-forward, or fail
+merge(git, "topic", ff="no", message="Merge topic")  # ff="only": fast-forward, or fail;
+# no_commit=True stops before committing; rebase(..., apply=True) uses the apply backend
 revert(git, "topic")  # with git's message; edit=True (with inherit_output) opens the editor
 # git's input and output the tool's (its stdout to sys.stderr, here), for git to show its
 # progress and ask the user, as passthrough gives them: then nothing is captured.
@@ -994,18 +1002,26 @@ merge(git, "topic", inherit_output=True, stdout=sys.stderr)
 # update_refs=True moves the branches in between too (git 2.38), False never, None: the config.
 rebase(git, "main", "topic", onto="main~1", update_refs=False)
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's
-# sequence editor marking it "edit". None for upstream: from the root (--root).
-rebase(git, None, stop_at=[git.run("rev-list", "--max-parents=0", "HEAD")])
+# sequence editor marking it "edit". root=True: from the root (--root).
+root_commit = commits(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
+rebase(git, root=True, stop_at=[root_commit])
 try:
     switch(git, "topic")  # which git refuses: the rebase hasn't finished
 except OperationInProgressError as error:
     assert error.operation == "rebase"  # or "merge", "cherry-pick", "revert" or "am"
-git.run("rebase", "--abort")
+# Each stopped operation goes on, is aborted or skipped through its own function, given an
+# action: rebase(git, action="abort"), or sequence(git, "rebase", "abort"), which calls it;
+# continue_(git, op), abort(git, op) and skip(git, op) are sequence with each action.
+abort(git, "rebase")
+restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
+restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
 ```
 
 Hooks run as they would from a shell (pre-commit, commit-msg, post-checkout, ...): only
 `commit(no_verify=True)` skips pre-commit and commit-msg. No editor opens unless asked
-(`merge` and `revert`'s `edit=True`), whatever git's default for a terminal; `commit` takes
+(`merge` and `revert`'s `edit=True`, which for `action="continue"` edits the commit it
+makes), whatever git's default for a terminal: going on with a stopped operation keeps the
+message git prepared (GIT_EDITOR=":"); `commit` takes
 its message, or, amending, keeps the commit's. Without `inherit_output`, git reads nothing,
 so `edit=True` raises ValueError: an editor given no terminal (e.g. vim) would wait for one,
 forever without a timeout.

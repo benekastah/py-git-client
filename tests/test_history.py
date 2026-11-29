@@ -20,8 +20,10 @@ from git_client import (
     add,
     any_commit,
     cherry_pick,
+    commit,
     commits,
     count,
+    hash_object,
     merge,
     reflogs,
     switch,
@@ -47,9 +49,8 @@ def _at(when: int) -> dict[str, str]:
 
 def _commit(git: Git, message: bytes, when: int, **env: str) -> None:
     """Commit what's staged with `message`, as it is, by git's committer at `when`."""
-    git.run_bytes(
-        "commit", "--quiet", "--cleanup=verbatim", "-F", "-", input=message,
-        env={**_at(when), **env},
+    commit(
+        git, message, cleanup="verbatim", quiet=True, env={**_at(when), **env},
     )  # fmt: skip
 
 
@@ -125,7 +126,7 @@ def test_a_date_a_datetime_cant_hold_is_none(history: Git, date: str) -> None:
     tree, first = rev(history, "first^{tree}"), rev(history, "first")
     ident = f"A <a@e> {date}".rstrip()
     content = f"tree {tree}\nparent {first}\nauthor {ident}\ncommitter C <c@e> {EPOCH} +0000\n\nx\n"
-    made = history.run("hash-object", "-t", "commit", "--literally", "-w", "--stdin", input=content)
+    [made] = hash_object(history, [content.encode()], type="commit", literally=True, write=True)
 
     [commit] = commits(history, Revisions(made, exclude="first"))
 
@@ -398,7 +399,7 @@ def test_reflogs_prints_no_signature_whatever_the_config(moves: Git) -> None:
     tree = rev(moves, "main^{tree}")
     signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n"
     content = f"tree {tree}\nauthor A <a@e> 1 +0000\ncommitter A <a@e> 1 +0000\n{signature}\ns\n"
-    signed = moves.run("hash-object", "-t", "commit", "-w", "--stdin", input=content)
+    [signed] = hash_object(moves, [content.encode()], type="commit", write=True)
     update_refs(moves, [RefUpdate("refs/heads/signed", signed)], message="signed")
     moves.write_configs(
         ConfigSet("log.showSignature", "true"),

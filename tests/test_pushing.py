@@ -6,6 +6,7 @@ import pytest
 from conftest import config_value, rev
 
 from git_client import (
+    ConfigAdd,
     ConfigSet,
     FetchRefspec,
     Git,
@@ -36,7 +37,7 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
     remote_add(repo, "mirrors", str(first))
     for destination in (first, second):
         clone(repo, ".", str(destination), bare=True)
-        repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
+        repo.write_configs(ConfigAdd("remote.mirrors.pushurl", str(destination)))
     update_refs(Git(second), [RefUpdate("refs/heads/main", earlier, old)])
     commit(repo, "publish", allow_empty=True, quiet=True)
     published = rev(repo, "HEAD")
@@ -104,7 +105,7 @@ def test_push_reports_a_destination_that_failed_outright(repo: Git, tmp_path: Pa
     remote_add(repo, "mirrors", str(first))
     for destination in (first, small, last):
         clone(repo, ".", str(destination), bare=True)
-        repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
+        repo.write_configs(ConfigAdd("remote.mirrors.pushurl", str(destination)))
     Git(small).write_configs(ConfigSet("receive.maxInputSize", "1"))
     commit(repo, "publish", allow_empty=True, quiet=True)
 
@@ -130,7 +131,7 @@ def test_push_leaves_out_a_destination_refused_before_any_ref(repo: Git, tmp_pat
     remote_add(repo, "mirrors", str(first))
     for destination in (first, middle, last):
         clone(repo, ".", str(destination), bare=True)
-        repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
+        repo.write_configs(ConfigAdd("remote.mirrors.pushurl", str(destination)))
     hook = Path(repo.directory) / ".git" / "hooks" / "pre-push"
     hook.write_text('#!/bin/sh\ncase "$2" in *middle) exit 1;; esac\n', encoding="utf-8")
     hook.chmod(0o755)
@@ -152,7 +153,7 @@ def test_push_stops_at_a_destination_it_cannot_reach(repo: Git, tmp_path: Path) 
     first, last = tmp_path / "first", tmp_path / "last"
     remote_add(repo, "mirrors", str(first))
     for destination in (first, tmp_path / "missing", last):
-        repo.run("config", "--add", "remote.mirrors.pushurl", str(destination))
+        repo.write_configs(ConfigAdd("remote.mirrors.pushurl", str(destination)))
     for destination in (first, last):
         clone(repo, ".", str(destination), bare=True)
     commit(repo, "publish", allow_empty=True, quiet=True)

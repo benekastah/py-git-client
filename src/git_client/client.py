@@ -14,7 +14,14 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import IO, Final, Literal
 
-from git_client.config_file import ConfigChange, ConfigResult, ConfigSet, ConfigUnset
+from git_client.config_file import (
+    ConfigAdd,
+    ConfigChange,
+    ConfigRenameSection,
+    ConfigResult,
+    ConfigSet,
+    ConfigUnset,
+)
 from git_client.errors import (
     ConfigLockedError,
     GitError,
@@ -1241,17 +1248,25 @@ class Git(ReadOnlyGit):
         than say no, if it runs past its timeout."""
         return self.process(*args, stdout=stdout, env=env, timeout=timeout).returncode == 0
 
-    def write_configs(self, *changes: ConfigChange, wait: float = 5.0) -> list[ConfigResult]:
-        """Make each change (a ConfigSet or ConfigUnset) to the config file `git config`
-        writes, in order, with one `git config` each, and say what each did. An unset that
+    def write_configs(
+        self,
+        *changes: ConfigChange,
+        file: str | os.PathLike[str] | None = None,
+        scope: Literal["local", "global", "system", "worktree"] | None = None,
+        wait: float = 5.0,
+    ) -> list[ConfigResult]:
+        """Make each change (a ConfigSet, ConfigUnset, ConfigAdd or ConfigRenameSection) to the
+        config file `git config` writes, in order, with one `git config` each, and say what
+        each did: the repository's, or `file` (`--file`; a relative one is from the client's
+        directory, as git reads it), or the one of a `scope` (`--global`, `--system`,
+        `--local`, `--worktree`; give one or the other). An unset that
         removes nothing doesn't fail: it's NOT_FOUND, or SEVERAL_VALUES for a key with several
         values unset without the one to remove (git config's exit status 5). Anything else git
         rejects (e.g. a set of a key with several values, or a key that isn't valid) raises
         GitError, the changes before it made: they're made one at a time, not all or nothing.
         Called with no changes, it starts no process. Raises TypeError, making no change, if
-        an argument isn't a ConfigSet or ConfigUnset. Other config writes (e.g. `--add`,
-        `--rename-section`, `--worktree`) go through `run("config", ...)`, which doesn't try
-        again while locked.
+        an argument isn't one of those changes, and ValueError for both a file and a scope,
+        or a scope that isn't one of those.
 
         While another process has the config file locked, each change is tried again,
         starting no try after `wait` seconds, then raises ConfigLockedError (a write is made
@@ -1260,16 +1275,26 @@ class Git(ReadOnlyGit):
         core.configLockTimeout (a second by default; -1: for as long as it's locked) on each
         try, so a change can run that much past `wait`. Older git fails at once, so without
         this, any write racing another process's (e.g. an editor's git) would fail."""
+        if file is not None and scope is not None:
+            raise ValueError("write_configs takes a file or a scope, not both")
+        if scope not in (None, "local", "global", "system", "worktree"):
+            raise ValueError(f"write_configs takes no scope {scope!r}")
+        kinds = (ConfigSet, ConfigUnset, ConfigAdd, ConfigRenameSection)
         for change in changes:
             # Before any is made: git config's own arguments come here too.
-            wrong = not isinstance(change, (ConfigSet, ConfigUnset))  # pyright: ignore[reportUnnecessaryIsInstance]
+            wrong = not isinstance(change, kinds)  # pyright: ignore[reportUnnecessaryIsInstance]
             if wrong:
                 raise TypeError(
-                    f"write_configs takes a ConfigSet or ConfigUnset for each change, not"
-                    f' {change!r}: write_configs(ConfigSet("k", "v")) sets a key,'
-                    ' and git config\'s other writes (e.g. --add) go through run("config", ...)'
+                    "write_configs takes a ConfigSet, ConfigUnset, ConfigAdd or"
+                    f" ConfigRenameSection for each change, not {change!r}:"
+                    ' write_configs(ConfigSet("k", "v")) sets a key'
                 )
-        return [self._write_config_change(change, wait) for change in changes]
+        where: list[str] = []
+        if file is not None:
+            where = ["--file", os.fspath(file)]
+        elif scope is not None:
+            where = [f"--{scope}"]
+        return [self._write_config_change(change, where, wait) for change in changes]
 
     def _config_write(self, *args: Arg, wait: float) -> None:
         """Run `git config <args>`, a write, trying it again while the file is locked (see
@@ -1287,16 +1312,24 @@ class Git(ReadOnlyGit):
                 time.sleep(min(delay, remaining))
                 delay = min(delay * 2, 0.5)
 
-    def _write_config_change(self, change: ConfigChange, wait: float) -> ConfigResult:
+    def _write_config_change(
+        self, change: ConfigChange, where: list[str], wait: float
+    ) -> ConfigResult:
         if isinstance(change, ConfigSet):
-            self._config_write(change.key, change.value, wait=wait)
+            self._config_write(*where, change.key, change.value, wait=wait)
+            return ConfigResult.CHANGED
+        if isinstance(change, ConfigAdd):
+            self._config_write(*where, "--add", change.key, change.value, wait=wait)
+            return ConfigResult.CHANGED
+        if isinstance(change, ConfigRenameSection):
+            self._config_write(*where, "--rename-section", change.old, change.new, wait=wait)
             return ConfigResult.CHANGED
         if change.value is None:
             args = ["--unset", change.key]
         else:
             args = ["--unset", "--fixed-value", change.key, change.value]
         try:
-            self._config_write(*args, wait=wait)
+            self._config_write(*where, *args, wait=wait)
         except GitError as error:
             if error.returncode != _NOTHING_SET:
                 raise

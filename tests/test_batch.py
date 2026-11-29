@@ -12,6 +12,7 @@ import git_client.diffs
 from git_client import (
     CatFile,
     CommitPatches,
+    ConfigAdd,
     ConfigSet,
     DiffPatch,
     Git,
@@ -42,6 +43,7 @@ from git_client import (
     git_paths_and_head,
     hash_blob_at,
     hash_blobs,
+    hash_object,
     init,
     merge,
     merge_file,
@@ -70,8 +72,8 @@ ZEROS = "0" * 40
 
 
 def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
-    repo.run("config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
-    repo.run("config", "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*")
+    repo.write_configs(ConfigAdd("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"))
+    repo.write_configs(ConfigAdd("remote.origin.fetch", "+refs/tags/*:refs/tags/*"))
     repo.write_configs(ConfigSet("branch.main.description", "line one\nline two"))
 
     entries = config(repo)
@@ -769,17 +771,8 @@ def test_patch_ids_checks_no_signature(repo: Git, tmp_path: Path) -> None:
         unsigned = cat_file.read(rev(repo, "HEAD"), "commit")[1]
     headers, message = unsigned.split(b"\n\n", 1)
     signature = b"gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----"
-    signed = (
-        repo.run_bytes(
-            "hash-object",
-            "-t",
-            "commit",
-            "-w",
-            "--stdin",
-            input=headers + b"\n" + signature + b"\n\n" + message,
-        )
-        .decode()
-        .strip()
+    [signed] = hash_object(
+        repo, [headers + b"\n" + signature + b"\n\n" + message], type="commit", write=True
     )
     repo.write_configs(
         ConfigSet("log.showSignature", "true"),
@@ -932,7 +925,8 @@ def test_git_paths_refuses_a_name_with_a_line_ending(repo: Git) -> None:
 
 def blob_id(git: Git, content: bytes) -> str:
     """The id of content as a blob, as it is."""
-    return git.run_bytes("hash-object", "--stdin", "--no-filters", input=content).decode().strip()
+    [found] = hash_object(git, [content])
+    return found
 
 
 def has_object(git: Git, object_id: str) -> bool:

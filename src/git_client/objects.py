@@ -1,10 +1,20 @@
 """Objects written from what they hold: trees with one `git mktree --batch`, and commits with
 `git commit-tree`."""
 
+import os
 from collections.abc import Sequence
 from datetime import datetime
 
-from git_client.client import CLIENT_TIMEOUT, OBJECT_ID, Git, Timeout, decode, encode, stdout_of
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    OBJECT_ID,
+    Arg,
+    Git,
+    Timeout,
+    decode,
+    encode,
+    stdout_of,
+)
 from git_client.diffs import TreeEntry
 from git_client.errors import GitError
 from git_client.history import Signature, raw_datetime
@@ -188,3 +198,68 @@ def replace_delete(
         return
     args = ["replace", "-d", "--", *originals]
     stdout_of(args, git.process(*args, capture_output=True, timeout=timeout))
+
+
+def hash_object(
+    git: Git,
+    contents: Sequence[bytes],
+    *,
+    type: str = "blob",
+    literally: bool = False,
+    write: bool = False,
+    path: Arg | None = None,
+    paths_from_top: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[str]:
+    """The id of each of `contents` as an object of `type` ("blob", "commit", "tree" or
+    "tag"), in order, with one `git hash-object` for them all (none for no contents); with
+    `write`, each is written to the object database too (`-w`). git checks a commit, tree or
+    tag's content, refusing one that isn't one (GitError), unless `literally`
+    (`--literally`), which takes any type name and content, for an object git would refuse;
+    git takes it only from stdin, so that's one process for each content.
+
+    Content is hashed as it is (`--no-filters`), unless `path` (`--path`): then as `git add`
+    would store it there, whether or not a file is, through the filters that path's
+    attributes and the config give it (a clean filter, such as git-lfs's, or line-ending
+    conversion), running the filter's program, if any. `path` is relative to the client's
+    directory and takes no pathspec magic; with `paths_from_top`, it's from the top of the
+    worktree, as git reports paths, reached through `git.cdup()`. Raises ValueError for
+    `literally` with a `path`, whose filters git can't run on a literal object, and for
+    `paths_from_top` without a `path`."""
+    if literally and path is not None:
+        raise ValueError("hash_object takes literally or a path, not both")
+    if paths_from_top and path is None:
+        raise ValueError("hash_object takes paths_from_top only with a path")
+    if not contents:
+        return []
+    args: list[Arg] = ["hash-object", "-t", type, *(["-w"] if write else [])]
+    if literally:
+        # git takes --literally only with --stdin: one process for each.
+        args += ["--literally", "--stdin"]
+        return [
+            decode(stdout_of(args, git.process(*args, capture_output=True, input=content,
+                                               timeout=timeout))).strip()
+            for content in contents
+        ]  # fmt: skip
+    import tempfile  # here: at the top, it slows every tool's start
+
+    with tempfile.TemporaryDirectory() as scratch:
+        files: list[str] = []
+        for i, content in enumerate(contents):
+            files.append(os.path.join(scratch, str(i)))
+            with open(files[-1], "wb") as file:
+                file.write(content)
+        if path is None:
+            args += ["--no-filters", "--stdin-paths"]
+            listed = b"".join(os.fsencode(written) + b"\n" for written in files)
+            result = git.process(*args, capture_output=True, input=listed, timeout=timeout)
+        else:
+            # git takes --path only with files named on its command line.
+            if paths_from_top:
+                path = os.path.join(encode(git.cdup()), os.fsencode(path))
+            args += ["--path", path, "--", *files]
+            result = git.process(*args, capture_output=True, timeout=timeout)
+        found = decode(stdout_of(args, result)).split()
+    if len(found) != len(contents):
+        raise GitError(args, 0, "", message=f"hash-object printed {len(found)} ids")
+    return found

@@ -54,7 +54,7 @@ the shape of the code or a rule here changes.
 - `src/git_client/tags.py`: `tag`, one `git tag` each.
 - `src/git_client/objects.py`: `write_trees` (one `git mktree --batch` for many trees) and
   `write_commit` (`git commit-tree`, one process each); `replace`, and `replace_delete` (one
-  `git replace -d` for many).
+  `git replace -d` for many); and `hash_object` (`git hash-object`).
 - `src/git_client/stash.py`: `stash_push`, `stash_pop` and `stash_create`, a `git stash`
   subcommand each.
 - `src/git_client/maintenance.py`: `pack_refs`, `repack`, and `verify_pack` (one `git
@@ -64,19 +64,21 @@ the shape of the code or a rule here changes.
   of the real index: the one place the library copies a file in a git directory); `add`
   (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`), `mv`
   (`git mv`) and `update_index` (`--index-info`), each one process for many; and
-  `read_tree` and `write_tree`.
+  `read_tree`, `write_tree` and `ls_files`.
 - `src/git_client/branches.py`: `Git`'s typed branch writes, each one `git branch`
   (`delete_branches`, `create_branch`, `rename_branch`, `set_upstream`), `symbolic_ref`
   (`git symbolic-ref`), and `valid_branch_name`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,
-  `cherry_pick`, `revert`, `rebase`, `commit`, `abort`, `skip`, `bisect_start`, `am`), one git
-  each, their output
+  `cherry_pick`, `revert`, `rebase`, `commit`, `restore`, `pull`, `bisect_start`, `am`), one
+  git each, and `sequence`, which goes on with, aborts or skips a stopped operation through
+  its function's `action=` (`continue_`, `abort` and `skip` call it), their output
   captured or the tool's (`inherit_output`); `_sequence_editor.py`, the script `rebase(stop_at=)`
   gives git as its sequence editor, which marks those commits "edit" in the todo list.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
-  (`ConfigSet`, `ConfigUnset`), and what each did (`ConfigResult`).
+  (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
+  (`ConfigResult`).
 - `src/git_client/testing.py`: a pytest plugin for projects that use the library: the tests'
   git config and isolation, the real git, repository templates, fixtures (`git_calls`,
   `fresh_find_git`, `outside_any_repository`), and `FakeGit`. It may import pytest; nothing

@@ -23,7 +23,26 @@ class ConfigUnset:
     value: str | None = None
 
 
-type ConfigChange = ConfigSet | ConfigUnset
+@dataclass(frozen=True)
+class ConfigAdd:
+    """For `Git.write_configs`: add `value` to `key`'s, whatever it has, as `git config --add
+    <key> <value>` (for a key that takes several, e.g. remote.<name>.fetch)."""
+
+    key: str
+    value: str
+
+
+@dataclass(frozen=True)
+class ConfigRenameSection:
+    """For `Git.write_configs`: rename the section `old` (e.g. "branch.topic") to `new`, its
+    keys with it, as `git config --rename-section <old> <new>`. A section that isn't there
+    raises GitError."""
+
+    old: str
+    new: str
+
+
+type ConfigChange = ConfigSet | ConfigUnset | ConfigAdd | ConfigRenameSection
 
 
 class ConfigResult(enum.Enum):

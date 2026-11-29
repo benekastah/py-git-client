@@ -167,6 +167,7 @@ def push(
     updates: Iterable[PushUpdate],
     *,
     atomic: bool = False,
+    dry_run: bool = False,
     set_upstream: bool = False,
     no_verify: bool = False,
     inherit_output: bool = False,
@@ -176,6 +177,7 @@ def push(
     """Make every update at `remote` (a remote's name or a URL) with one git push, and return
     each destination's report, even if the push failed.
 
+    With `dry_run`, git reports what it would do and changes nothing (`--dry-run`).
     Without `atomic`, git makes the updates it can and rejects the others; with it, each
     destination gets all of them or none. `set_upstream` sets the upstream of each local
     branch pushed (as `--set-upstream`); `no_verify` skips the pre-push hook. A remote with
@@ -208,7 +210,12 @@ def push(
     updates = list(updates)
     if not updates:
         raise ValueError("push was given no updates")
-    switches = {"--atomic": atomic, "--set-upstream": set_upstream, "--no-verify": no_verify}
+    switches = {
+        "--atomic": atomic,
+        "--dry-run": dry_run,
+        "--set-upstream": set_upstream,
+        "--no-verify": no_verify,
+    }
     args = (
         "-c",
         "core.abbrev=no",

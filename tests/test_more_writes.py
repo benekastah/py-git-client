@@ -8,28 +8,42 @@ import pytest
 from conftest import ALLOW_FILE_PROTOCOL, rev
 
 from git_client import (
+    CatFile,
     Changed,
     ConfigSet,
+    ConflictError,
     Git,
     GitError,
+    PushUpdate,
+    RepositoryState,
     Revisions,
     Untracked,
     add,
     add_worktree,
     am,
     bisect_start,
+    cherry_pick,
+    clone,
     commit,
     commits,
     format_patch,
     git_paths,
     hash_blobs,
+    init,
+    ls_files,
+    merge,
     operations_in_progress,
     pack_refs,
+    pull,
+    push,
+    rebase,
     refs,
     repack,
     replace,
     replace_delete,
+    repository_state,
     resolve,
+    restore,
     stash_create,
     stash_pop,
     stash_push,
@@ -353,3 +367,205 @@ def test_worktree_lock_of_one_locked_raises(repo: Git, tmp_path: Path) -> None:
 
     with pytest.raises(GitError, match="already locked"):
         worktree_lock(repo, tmp_path / "one")
+
+
+# Options of existing writes, and pull, restore and ls_files
+
+
+def test_switch_orphan_starts_a_branch_with_no_commits(repo: Git) -> None:
+    switch(repo, "unborn", orphan=True, quiet=True)
+
+    branch = status(repo, branch=True).branch
+    assert branch is not None
+    assert (branch.commit, branch.head) == (None, "unborn")
+    assert ls_files(repo) == []
+
+
+def test_switch_orphan_takes_no_start_point(repo: Git) -> None:
+    with pytest.raises(ValueError, match="orphan"):
+        switch(repo, "unborn", orphan=True, start_point="main")
+
+
+def test_merge_no_commit_leaves_the_merge_in_progress(repo: Git) -> None:
+    switch(repo, "topic", create=True, quiet=True)
+    _write(repo, "b", "b\n")
+    add(repo, ["b"])
+    commit(repo, "b", quiet=True)
+    switch(repo, "main", quiet=True)
+    commit(repo, "main", allow_empty=True, quiet=True)
+
+    merge(repo, "topic", no_commit=True, ff="no")
+
+    assert operations_in_progress(repo) == {"merge"}
+    assert _entries(repo) == {("b", "A", ".")}
+
+
+def test_rebase_apply_uses_the_apply_backend(repo: Git) -> None:
+    switch(repo, "topic", create=True, quiet=True)
+    _write(repo, "a", "topic\n")
+    commit(repo, "topic", all=True, quiet=True)
+    switch(repo, "main", quiet=True)
+    _write(repo, "a", "main\n")
+    commit(repo, "main", all=True, quiet=True)
+
+    with pytest.raises(ConflictError):
+        rebase(repo, "main", "topic", apply=True)
+
+    assert repository_state(repo) == RepositoryState.REBASE  # the apply backend's state
+
+
+def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
+    commit(repo, "café\n\n# kept\n".encode(), allow_empty=True, cleanup="verbatim", quiet=True)
+
+    with CatFile(repo) as cat_file:
+        [head] = resolve(repo, "HEAD")
+        assert head is not None
+        # The comment line kept, as default cleanup would strip it.
+        assert cat_file.read(head, "commit")[1].endswith("\n\ncafé\n\n# kept\n".encode())
+
+
+def test_commit_no_edit_takes_the_message_git_prepared(repo: Git) -> None:
+    switch(repo, "topic", create=True, quiet=True)
+    _write(repo, "a", "topic\n")
+    commit(repo, "from topic", all=True, quiet=True)
+    switch(repo, "main", quiet=True)
+    _write(repo, "a", "main\n")
+    commit(repo, "main", all=True, quiet=True)
+    with pytest.raises(ConflictError):
+        cherry_pick(repo, "topic")
+    _write(repo, "a", "resolved\n")
+
+    commit(repo, all=True, no_edit=True, quiet=True)
+
+    assert commits(repo, Revisions("HEAD"), max_count=1)[0].subject == "from topic"
+
+
+def test_restore_takes_our_side_of_a_conflict(repo: Git) -> None:
+    switch(repo, "topic", create=True, quiet=True)
+    _write(repo, "a", "topic\n")
+    commit(repo, "topic", all=True, quiet=True)
+    switch(repo, "main", quiet=True)
+    _write(repo, "a", "main\n")
+    commit(repo, "main", all=True, quiet=True)
+    with pytest.raises(ConflictError):
+        merge(repo, "topic")
+
+    restore(repo, ["a"], ours=True)
+
+    assert (Path(repo.directory) / "a").read_bytes() == b"main\n"
+
+
+def test_restore_staged_alone_leaves_the_worktree(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    add(repo, ["a"])
+
+    restore(repo, ["a"], staged=True)
+
+    assert _entries(repo) == {("a", ".", "M")}
+    assert (Path(repo.directory) / "a").read_bytes() == b"changed\n"
+    restore(repo, ["a"])
+    assert _entries(repo) == set()
+
+
+def test_restore_staged_and_worktree_restores_both(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    add(repo, ["a"])
+
+    restore(repo, ["a"], staged=True, worktree=True)
+
+    assert _entries(repo) == set()
+
+
+def test_restore_from_a_source(repo: Git) -> None:
+    _write(repo, "a", "changed\n")
+    commit(repo, "changed", all=True, quiet=True)
+
+    restore(repo, ["a"], source="HEAD~1")
+
+    assert (Path(repo.directory) / "a").read_bytes() == b"a\n"
+    assert _entries(repo) == {("a", ".", "M")}  # the index still has HEAD's
+
+
+def test_restore_of_no_paths_starts_no_process(repo: Git, git_calls: list[GitCall]) -> None:
+    restore(repo, [])
+    assert git_calls == []
+
+
+def test_restore_refuses_neither_the_index_nor_the_worktree(repo: Git) -> None:
+    with pytest.raises(ValueError, match="the index"):
+        restore(repo, ["a"], worktree=False)
+
+
+def test_restore_refuses_ours_and_theirs(repo: Git) -> None:
+    with pytest.raises(ValueError, match="ours or theirs"):
+        restore(repo, ["a"], ours=True, theirs=True)
+
+
+def test_pull_merges_the_remotes_branch(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    commit(repo, "upstream", allow_empty=True, quiet=True)
+
+    pull(cloned, "origin", ["main"], ff="only", quiet=True)
+
+    assert resolve(cloned, "HEAD") == resolve(repo, "HEAD")
+
+
+@pytest.mark.parametrize("rebase", [True, False])
+def test_pull_rebases_or_merges(repo: Git, tmp_path: Path, rebase: bool) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    commit(repo, "upstream", allow_empty=True, quiet=True)
+    commit(cloned, "local", allow_empty=True, quiet=True)
+
+    pull(cloned, "origin", ["main"], rebase=rebase, quiet=True)
+
+    [last] = commits(cloned, Revisions("HEAD"), max_count=1)
+    if rebase:
+        assert (last.subject, last.parents) == ("local", (rev(repo, "HEAD"),))
+    else:
+        assert len(last.parents) == 2
+
+
+def test_pull_takes_branches_only_from_a_remote(repo: Git) -> None:
+    with pytest.raises(ValueError, match="only from a remote"):
+        pull(repo, None, ["main"])
+
+
+def test_push_dry_run_changes_nothing(repo: Git, tmp_path: Path) -> None:
+    clone(repo, repo.directory, tmp_path / "remote.git", bare=True)
+    commit(repo, "local", allow_empty=True, quiet=True)
+    before = resolve(Git(tmp_path / "remote.git"), "main")
+
+    result = push(repo, str(tmp_path / "remote.git"), [PushUpdate("refs/heads/main", "main")],
+                  dry_run=True)  # fmt: skip
+
+    assert result.returncode == 0
+    assert resolve(Git(tmp_path / "remote.git"), "main") == before
+
+
+@pytest.mark.needs_git(2, 45, reason="for --ref-format")
+def test_init_with_reftable(tmp_path: Path) -> None:
+    init(Git(tmp_path), "new", ref_format="reftable")
+
+    assert not (tmp_path / "new" / ".git" / "refs" / "heads" / "main").exists()
+    assert (tmp_path / "new" / ".git" / "reftable").is_dir()
+
+
+def test_ls_files_lists_the_index(repo: Git) -> None:
+    _write(repo, "new\nline", "x\n")
+    _write(repo, "untracked", "u\n")
+    add(repo, ["new\nline"])
+    (Path(repo.directory) / "sub").mkdir()
+    _write(repo, "sub/b", "b\n")
+    add(repo, ["sub/b"], intent_to_add=True)
+
+    assert ls_files(repo) == ["a", "new\nline", "sub/b"]
+    assert ls_files(Git(Path(repo.directory) / "sub")) == ["a", "new\nline", "sub/b"]
+    assert ls_files(repo, ["sub"]) == ["sub/b"]
+
+
+@pytest.mark.parametrize("path", ["", "a\0b"])
+def test_ls_files_refuses_a_path_git_cant_take(repo: Git, path: str) -> None:
+    with pytest.raises(ValueError, match="empty or holds a NUL"):
+        ls_files(repo, [path])
