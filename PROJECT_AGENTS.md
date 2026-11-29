@@ -30,8 +30,8 @@ the shape of the code or a rule here changes.
   the commits a `Revisions` describes, parsed into `Commit`s; and `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
-- `src/git_client/ancestry.py`: `is_ancestor`, `merge_bases`, `independent` and
-  `fork_point`, each one `git merge-base`.
+- `src/git_client/ancestry.py`: `merge_base`, one `git merge-base`, in its modes too
+  (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `changed_paths`, `line_changes` and `patches`, one `git diff-tree
   --stdin` for many diffs, after a CatFile resolves their names; and `ls_tree`, a `git
   ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and `_Output`'s

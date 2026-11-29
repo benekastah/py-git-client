@@ -40,6 +40,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   track=True))`. `worktree_add(git, path, create=...)` creates a branch there (`-b`, or `-B`
   with `force`; a `track` of "inherit" raises ValueError, as `git worktree add` doesn't take
   it), its `commit` required only without `create`. This section's entries below use the old forms.
+- `git merge-base`'s modes are one function too, `merge_base(git, *commits, all=,
+  octopus=)`: `merge_bases(git, a, b, *more, all=, octopus=)` becomes `merge_base(git, a, b,
+  *more, all=, octopus=)` (with `octopus`, one commit will do; fewer raise ValueError);
+  `is_ancestor(git, ancestor, descendant)` becomes `merge_base(git,
+  is_ancestor=IsAncestor(ancestor, descendant))`; `independent(git, *commits)` becomes
+  `merge_base(git, *commits, independent=True)`; and `fork_point(git, upstream, commit)`
+  becomes `merge_base(git, fork_point=ForkPoint(upstream, commit))`, whose `commit` may be
+  left out for HEAD's. Each returns what it did.
 - `rebase`'s `upstream` defaults to None, which is now the branch's upstream, as `git rebase`
   takes it: a rebase from the root is `rebase(git, root=True)`, where it was `rebase(git,
   None)`.

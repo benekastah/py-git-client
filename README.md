@@ -368,28 +368,29 @@ email and message, each ended by a NUL.
 
 ### Ancestry
 
-How commits are related, as `git merge-base` answers, each a typed function:
+How commits are related, as `git merge-base` answers: `merge_base` gives the merge bases of
+commits, or, in one of git's modes, `is_ancestor`, `independent` or `fork_point`, its answer:
 
 ```python
 from git_client import (
+    ForkPoint,
     Git,
-    fork_point,
-    independent,
-    is_ancestor,
-    merge_bases,
+    IsAncestor,
+    merge_base,
 )
 
 git = Git("path/to/repo")
-is_ancestor(git, "main", "a")  # whether main is in a's history (or is a)
-merge_bases(git, "main", "a")  # [a best common ancestor's id], or [] with no history in common
-merge_bases(git, "main", "a", all=True)  # all of them (several after criss-cross merges)
+merge_base(git, "main", "a")  # [a best common ancestor's id], or [] with no history in common
+merge_base(git, "main", "a", all=True)  # all of them (several after criss-cross merges)
 # One answer for more commits: main's against a merge of a and b, as git merge-base takes
 # them, or with octopus=True, what all three have in common.
-merge_bases(git, "main", "a", "b", octopus=True)
-independent(git, "main", "a", "b")  # the ids of those none of the others reaches
+merge_base(git, "main", "a", "b", octopus=True)
+merge_base(git, is_ancestor=IsAncestor("main", "a"))  # whether main is in a's history (or is a)
+merge_base(git, "main", "a", "b", independent=True)  # the ids of those no other reaches
 # Where a forked from main, looking in main's reflog too, for a commit main was rewritten
-# from; None if git finds none. main must be a ref: a name that names none raises.
-fork_point(git, "refs/heads/main", "a")
+# from; None if git finds none. main must be a ref: a name that names none raises. Without
+# a commit, HEAD's.
+merge_base(git, fork_point=ForkPoint("refs/heads/main", "a"))
 ```
 
 Each runs one `git merge-base`, so `is_ancestor` takes one process a pair: git has no form for
@@ -397,9 +398,10 @@ many pairs (to test many refs against one commit, `for_each_ref(git, merged=...)
 `independent` takes as many commits as fit on a command line. A name that names nothing
 raises `UnknownRevisionError`, and one that names no commit (e.g. a tree) `WrongTypeError`.
 `fork_point` gives None for a full id the repository lacks, as git says nothing of it, as when
-it finds no fork point.
+it finds no fork point. A mode given arguments it doesn't take (commits with `is_ancestor` or
+`fork_point`, `all` or `octopus` with any mode), or two modes, raise ValueError.
 In a `FakeGit` test, respond to `["merge-base", "--is-ancestor"]` (or `--all`, `--octopus`,
-`--independent`, `--fork-point`; `["merge-base", "--end-of-options"]` for `merge_bases`
+`--independent`, `--fork-point`; `["merge-base", "--end-of-options"]` for merge bases
 without `all` or `octopus`) with exit status 0 and the ids, one a line, or 1 for git's no.
 
 ### Diffs and trees

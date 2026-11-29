@@ -1,7 +1,10 @@
-"""How commits are related, as `git merge-base` answers: whether one is an ancestor of another,
-their merge bases, which of many no other reaches, and where a branch forked from a ref."""
+"""How commits are related, as `git merge-base` answers in its modes: their merge bases,
+whether one is an ancestor of another, which of many no other reaches, and where a branch
+forked from a ref."""
 
 import re
+from dataclasses import dataclass
+from typing import Literal, overload
 
 from git_client.client import CLIENT_TIMEOUT, ReadOnlyGit, Timeout, decode, error_from, read_process
 from git_client.errors import GitError
@@ -39,73 +42,115 @@ def _one(args: tuple[str, ...], lines: list[str] | None) -> str | None:
     return None if lines is None else lines[0]
 
 
-@record_read("git")
-def is_ancestor(
-    git: ReadOnlyGit, ancestor: str, descendant: str, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> bool:
-    """Whether the commit `ancestor` names is in the history of the one `descendant` names (or
-    is it), as git sees that history (with its replace refs, grafts and shallow boundary).
+@dataclass(frozen=True)
+class IsAncestor:
+    """`merge_base(is_ancestor=...)`: whether the commit `ancestor` names is in the history of
+    the one `descendant` names (`--is-ancestor`)."""
 
-    One `git merge-base --is-ancestor` per pair, as git has no form for many pairs (for many
-    refs against one commit, `for_each_ref(merged=...)` asks it once). Raises UnknownRevisionError for
-    a name that names nothing, WrongTypeError for one that names no commit (e.g. a tree), and
-    ValueError for one that holds a NUL."""
-    _, lines = _merge_base(git, "--is-ancestor", revisions=(ancestor, descendant), timeout=timeout)
-    return lines is not None
+    ancestor: str
+    descendant: str
 
 
-@record_read("git")
-def merge_bases(
+@dataclass(frozen=True)
+class ForkPoint:
+    """`merge_base(fork_point=...)`: where the history of `commit` (HEAD if None) forked from
+    the ref `upstream` (`--fork-point`)."""
+
+    upstream: str
+    commit: str | None = None
+
+
+@overload
+def merge_base(
+    git: ReadOnlyGit, *, is_ancestor: IsAncestor, timeout: Timeout = CLIENT_TIMEOUT
+) -> bool: ...
+@overload
+def merge_base(
+    git: ReadOnlyGit, *commits: str, independent: Literal[True], timeout: Timeout = CLIENT_TIMEOUT
+) -> list[str]: ...
+@overload
+def merge_base(
+    git: ReadOnlyGit, *, fork_point: ForkPoint, timeout: Timeout = CLIENT_TIMEOUT
+) -> str | None: ...
+@overload
+def merge_base(
     git: ReadOnlyGit,
-    a: str,
-    b: str,
-    *more: str,
+    *commits: str,
     all: bool = False,
     octopus: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
-) -> list[str]:
-    """The best common ancestors of the commits named, from one `git merge-base`: one, as git
-    picks it where there are several (after criss-cross merges), or with `all`, every one
-    (`--all`); [] if they have no history in common. With `more`, it's one answer, not one
-    per pair: as git takes them, the best common ancestors of `a` and a merge of all the others
-    (made up, not made), or with `octopus` (`--octopus`), those all of them have in common, as
-    for a merge of them all. Raises as `is_ancestor` does."""
+) -> list[str]: ...
+@record_read("git")
+def merge_base(
+    git: ReadOnlyGit,
+    *commits: str,
+    all: bool = False,
+    octopus: bool = False,
+    is_ancestor: IsAncestor | None = None,
+    independent: bool = False,
+    fork_point: ForkPoint | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> list[str] | bool | str | None:
+    """One `git merge-base`, in the mode it's given, if any (ValueError for more than one, or
+    for arguments the mode doesn't take):
+
+    - With none: the best common ancestors of the `commits`: one, as git picks it where there
+      are several (after criss-cross merges), or with `all`, every one (`--all`); [] if they
+      have no history in common. With more than two, it's one answer, not one per pair: as
+      git takes them, the best common ancestors of the first and a merge of all the others
+      (made up, not made), or with `octopus` (`--octopus`), those all of them have in common,
+      as for a merge of them all. It takes two commits or more (one or more with `octopus`).
+    - `is_ancestor` (an `IsAncestor`, and no `commits`): whether its `ancestor` is in the
+      history of its `descendant` (or is it), as git sees that history (with its replace
+      refs, grafts and shallow boundary). One process per pair, as git has no form for many
+      pairs (for many refs against one commit, `for_each_ref(merged=...)` asks it once).
+    - `independent`: the ids of the `commits` that none of the others can reach
+      (`--independent`), each once, in the order git gives them; [] for none (and no
+      process). One process for all of them.
+    - `fork_point` (a `ForkPoint`, and no `commits`): where the history of its `commit`
+      forked from the ref `upstream`, or None if git finds no such point: not only their
+      merge base, as git looks in upstream's reflog too, for a commit upstream once pointed
+      at, before it was rewritten, that the history of `commit` was built on. `upstream` is a
+      ref ("refs/heads/main", or a name git expands to one): one that names no ref (an object
+      id too) raises UnknownRevisionError, and one that names no commit (an annotated tag
+      with no reflog) GitError. For a full id the repository lacks as `commit`, git says
+      nothing, as when it finds no fork point: None. An error git reports as it reads
+      upstream's reflog (e.g. an entry whose commit is missing, or is a tree) raises when git
+      finds no fork point, as git then says it failed, though not when it finds one, as git
+      then answers.
+
+    Raises UnknownRevisionError for a name that names nothing, WrongTypeError for one that
+    names no commit (e.g. a tree), and ValueError for one that holds a NUL."""
+    modes = [is_ancestor is not None, independent, fork_point is not None]
+    if sum(modes) > 1 or (any(modes) and (all or octopus)):
+        raise ValueError("merge_base takes one mode, and all and octopus only with none")
+    if is_ancestor is not None or fork_point is not None:
+        if commits:
+            raise ValueError("merge_base takes no commits with is_ancestor or fork_point")
+        if is_ancestor is not None:
+            revisions = (is_ancestor.ancestor, is_ancestor.descendant)
+            _, lines = _merge_base(git, "--is-ancestor", revisions=revisions, timeout=timeout)
+            return lines is not None
+        assert fork_point is not None
+        revisions = (
+            fork_point.upstream,
+            *([] if fork_point.commit is None else [fork_point.commit]),
+        )
+        return _one(*_merge_base(git, "--fork-point", revisions=revisions, timeout=timeout))
+    if independent:
+        if not commits:
+            return []
+        args, lines = _merge_base(git, "--independent", revisions=commits, timeout=timeout)
+        if not lines:  # nor exit 1, git's no, which it has none of for --independent
+            status = _NO if lines is None else 0
+            raise GitError(args, status, "merge-base printed no commit, of some")
+        return lines
+    if len(commits) < (1 if octopus else 2):
+        raise ValueError("merge_base takes two commits or more (one or more with octopus)")
     options = [option for option, on in (("--all", all), ("--octopus", octopus)) if on]
-    args, lines = _merge_base(git, *options, revisions=(a, b, *more), timeout=timeout)
+    args, lines = _merge_base(git, *options, revisions=commits, timeout=timeout)
     if lines is None:
         return []
     if not lines or (not all and len(lines) != 1):
         raise GitError(args, 0, f"merge-base printed {len(lines)} commits, not one: {lines!r}")
     return lines
-
-
-@record_read("git")
-def independent(git: ReadOnlyGit, *commits: str, timeout: Timeout = CLIENT_TIMEOUT) -> list[str]:
-    """The ids of the commits named that none of the others can reach (`git merge-base
-    --independent`), each once, in the order git gives them; [] for none (and no process).
-    One process for all of them. Raises as `is_ancestor` does."""
-    if not commits:
-        return []
-    args, lines = _merge_base(git, "--independent", revisions=commits, timeout=timeout)
-    if not lines:  # nor exit 1, git's no, which it has none of for --independent
-        status = _NO if lines is None else 0
-        raise GitError(args, status, "merge-base printed no commit, of some")
-    return lines
-
-
-@record_read("git")
-def fork_point(
-    git: ReadOnlyGit, upstream: str, commit: str, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> str | None:
-    """Where the history of `commit` forked from the ref `upstream` (`git merge-base
-    --fork-point`), or None if git finds no such point: not only their merge base, as git
-    looks in upstream's reflog too, for a commit upstream once pointed at, before it was
-    rewritten, that the history of `commit` was built on. `upstream` is a ref
-    ("refs/heads/main", or a name git expands to one): one that names no ref (an object id
-    too) raises UnknownRevisionError, and one that names no commit (an annotated tag with no
-    reflog) GitError. Raises as `is_ancestor` does for `commit`, but for a full id the
-    repository lacks, of which git says nothing, as when it finds no fork point: None. An error
-    git reports as it reads upstream's reflog (e.g. an entry whose commit is missing, or is a
-    tree) raises when git finds no fork point, as git then says it failed, though not when it
-    finds one, as git then answers."""
-    return _one(*_merge_base(git, "--fork-point", revisions=(upstream, commit), timeout=timeout))

@@ -1,7 +1,7 @@
 """Run git from Python with as few processes as possible: one way to start git, a long-lived
 cat-file, and batched reads and writes."""
 
-from git_client.ancestry import fork_point, independent, is_ancestor, merge_bases
+from git_client.ancestry import ForkPoint, IsAncestor, merge_base
 from git_client.batch import (
     CommitPatches,
     ConfigType,
@@ -228,6 +228,7 @@ __all__ = [
     "FetchResult",
     "FetchStatus",
     "FilePatch",
+    "ForkPoint",
     "Git",
     "GitCache",
     "GitError",
@@ -237,6 +238,7 @@ __all__ = [
     "Ignored",
     "InProgress",
     "IndexEntry",
+    "IsAncestor",
     "LineChange",
     "Merge",
     "MergeResult",
@@ -311,7 +313,6 @@ __all__ = [
     "fetch",
     "find_git",
     "for_each_ref",
-    "fork_point",
     "format_patch",
     "git_common_dir",
     "git_dir",
@@ -321,15 +322,13 @@ __all__ = [
     "hash_blobs",
     "hash_object",
     "hook_run",
-    "independent",
     "init",
-    "is_ancestor",
     "line_changes",
     "ls_files",
     "ls_remote",
     "ls_tree",
     "merge",
-    "merge_bases",
+    "merge_base",
     "merge_file",
     "merge_tree",
     "mktree",
