@@ -752,9 +752,10 @@ def rebase(
     the user to change it and `git rebase --continue`. A commit that isn't replayed makes git
     stop the rebase before it starts, raising GitError. Raises ValueError for a stop that
     isn't a full id, and TypeError for a `stop_at` that isn't a sequence (see
-    `check_sequence`: it's read twice, to check the ids and to tell the editor). git runs with `-c core.abbrev=no`, so the todo list gives each commit's
-    full id, which the editor matches exactly; git passes that setting on to what it runs
-    (hooks), whose own git commands then print full ids too.
+    `check_sequence`: it's read twice, to check the ids and to tell the editor). git runs
+    with `-c core.abbrev=no`, so the todo list gives each commit's full id, which the editor
+    matches exactly; git passes that setting on to what it runs (hooks), whose own git
+    commands then print full ids too.
 
     A conflict stops the rebase, the rest left for the user: see `merge` for the ConflictError
     that raises, and for `inherit_output`, `stdout` and what else is raised. With
