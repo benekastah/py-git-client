@@ -347,17 +347,20 @@ class Plan:
         fails, waits, and nothing after it in program order is chosen, until every node
         before it has finished, as in program order; then it fails, and the plan halts."""
         may_run: list[Node[object]] = []
+        running: set[Node[object]] = set()  # may_run's
         before: list[Node[object]] = []  # the nodes left before this one
         for node in left:
             if all(input.done for input in node.inputs()):
                 self._ask(node)
                 if node not in self._failing and not any(
-                    self.conflicts(earlier, node) for earlier in before
+                    self.conflicts(earlier, node) and not self._joins(earlier, node, running)
+                    for earlier in before
                 ):
                     if self._settle(node):
                         continue  # given its outcome: finished
                     if node not in self._failing:
                         may_run.append(node)
+                        running.add(node)
                 if node in self._failing:
                     if not before:  # every node before it has finished: it fails now
                         set_outcome(node, done=False, error=self._failing.pop(node))
@@ -367,11 +370,24 @@ class Plan:
             may_run = may_run[:1]
         reads = [node for node in may_run if (access := self._access[node]) and not access.writes]
         groups: dict[Hashable, list[Node[object]]] = {}
-        # The nodes that may run don't conflict with each other: only to let the writes wait
-        # for later ones to share their groups do the reads go first, unless nothing is later.
+        # The nodes that may run don't conflict with each other, but for those that joined an
+        # earlier one's group (_joins), which runs them in program order: only to let the
+        # writes wait for later ones to share their groups do the reads go first, unless
+        # nothing is later.
         for node in reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
         return list(groups.values())
+
+    def _joins(self, earlier: Node[object], node: Node[object], running: set[Node[object]]) -> bool:
+        """Whether `node` may share the group of `earlier`, which may run this round, though
+        they conflict: their class runs a group in program order (Node.batches_in_order), and
+        they have one batch key."""
+        return (
+            type(node).batches_in_order
+            and type(earlier) is type(node)
+            and earlier in running
+            and self._key.get(earlier) == self._key.get(node)
+        )
 
     def _settle(self, node: Node[object]) -> bool:
         """Ask settle() for the node's outcome: whether it gave one, and the node succeeded.

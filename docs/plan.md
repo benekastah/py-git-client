@@ -14,7 +14,8 @@ and trees); the porcelain and worktree writes and the reads of a worktree (`Swit
 `Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
 `WorktreeList`; see Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`,
 `BranchDelete`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see
-Ref writes); and planned, a family of nodes for each of the library's other typed functions.
+Ref writes); the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes); and planned, a family
+of nodes for each of the library's other typed functions.
 Its fields are nodes too (`lift` wraps a plain value),
 read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
 not done yet. A node's operation is the library's typed functions, called with the plan's client
@@ -66,13 +67,17 @@ inputs haven't run (its resources aren't known yet).
   a `TrackingRef` that may be under it. `REPLACE_REFS` (`RefPattern("refs/replace/")`): the
   replace refs, which a read past a name (a parent, a peel, a path, a walk, a diff) declares.
 - `OBJECTS`: which objects the repository has, read by a name that may be an id (full or
-  abbreviated), written by what adds objects whose ids a caller may know beforehand (no node
-  does yet; see Assumptions for `MergeTree`).
+  abbreviated), and by a fetch that follows tags; written by what adds objects whose ids a
+  caller may know beforehand (a fetch; see Assumptions for `MergeTree`).
 - `WORKTREE`: the plan's client's worktree: its files (its `.gitattributes`, which diffs, patch
   ids and merges read), its index, and the state of an operation stopped in it.
 - `WORKTREES`: the repository's record of its other worktrees: where each is, whether it's
   locked, and its HEAD (which branch it has checked out, which git refuses to check out in
   another). The plan's own worktree's HEAD is `LocalRef("HEAD")`.
+- `RemoteRepository(remote)`: every ref at a remote (a name, a URL or a path), which a read of
+  what it has declares (`LsRemote`, `Fetch`). It overlaps every `RemoteRef` and
+  `RemoteRepository`, at any remote (a name and a URL, or two names, may be one repository):
+  so a push to any remote orders it, and nothing else writes it.
 - `Map` and `Value` read and write nothing.
 
 ## History and trees
@@ -181,6 +186,57 @@ inputs haven't run (its resources aren't known yet).
   `safe_hooks=False` it commutes with pushes, as they do among themselves.
 - **`Node.probes`** is the engine's: `order()` places a node's probes after its inputs, just
   before it, and `ran_before` covers them (Values aside).
+
+## Remotes
+
+- **`Fetch(remote, refspecs=(), prune=, tags=, write_fetch_head=False)`**: `fetch` from one
+  remote (a name, URL, path or group). A round's fetches with no refspecs and the same options
+  (`prune`, `tags`) are one `fetch` of all their remotes (`--multiple`, which fetches them one
+  after another, in the order given: program order); a remote fetched again right after
+  itself is fetched once (the second would bring nothing new), and one fetched again after
+  another starts another `fetch` after it, so it follows the tags the other's fetch made
+  reachable (`_runs`: git's `--multiple` fetches a remote named twice twice, but the library
+  doesn't rely on it of every git it supports), a git each such run. Once a run's fetch
+  fails, the runs after it don't start: their fetches are left (`Plan.leave`), not run, as a
+  halt in program order would leave them, and a retry runs them. Each
+  fetch may change what a later one does: it follows a remote's tags whose objects are here
+  once it has fetched (so a tag of one remote at a commit only another remote's branch
+  brings is followed only after that fetch), it prunes, and it writes refs another fetch's
+  refspecs may write too, which the plan doesn't read. So fetches conflict among themselves,
+  and keep program order; fetches alike still share a git, as the class `batches_in_order`
+  (see the rules), and fetches with other options are other groups, in turn. A fetch with
+  refspecs is a git of its own (git takes refspecs for one remote only), as is one that
+  writes FETCH_HEAD, and one of a remote that may be a URL or a path (`.`, or holding `/`,
+  `:` or `\`), which `--multiple` refuses; a name that's no remote or group fails the
+  group's git, then fetches alone. Where the group's git fails (a ref rejected, a remote it
+  can't reach), each member fetches again alone, in program order (`run_isolated`: a second
+  fetch brings only what's left), so only the remote that fails fails, with its own error (a
+  `FetchRejectedError` with its own report), at a git each, only on failure. Its result is
+  None (see `docs/issues.md`); a tool reads what a fetch left with the reads. It reads
+  `CONFIG`, HEAD, `RemoteRepository(remote)` (so it waits for an earlier push to any remote),
+  every ref under refs/ (git reads a ref it writes, to tell a fast-forward), and `OBJECTS`
+  unless `tags=False`; it writes every ref under refs/ (where its configured refspecs map the
+  remote's refs, its tags, what it prunes), each refspec's destination (any ref for one that
+  isn't a full name, which git expands), `OBJECTS`, and with `write_fetch_head`,
+  `LocalRef("FETCH_HEAD")`. A read of FETCH_HEAD needs a fetch with `write_fetch_head=True`
+  before it. **FETCH_HEAD is off by default**, unlike the typed `fetch`: a `--multiple`
+  leaves every remote's entries in it, where fetches one after another leave the last's. It
+  runs the reference-transaction hook, and commutes with other fetches (`commute_class`), as
+  a batched fetch runs it for each remote's transaction as fetches one at a time would. A
+  remote that is this repository by name (`.`) reads every local ref besides. Where the
+  remotes' refspecs would tell what a fetch writes (as `RemoteRefspecs` does for pushes),
+  fetches would still conflict through their tags, and the reads they'd let hoist past a
+  fetch would batch with those after it anyway; so no fetch has a probe.
+- **`LsRemote(remote, patterns=(), heads=, symrefs=)`**: `ls_remote`, a git each remote, as
+  git asks one remote a process; a round's of one remote and the same arguments share it. It
+  reads `CONFIG`, HEAD and `RemoteRepository(remote)`: it waits for an earlier push to any
+  remote, but hoists past fetches, which change nothing at a remote. A finer bound (a
+  pattern's refs, `heads`) would port ls-remote's matching.
+- **`Remote(*names, fetch_urls=, push_urls=)`**: `remote`, the named remotes' URLs (or every
+  remote's, with no names). A round's with names and the same kinds of URL are one `remote`
+  of all their names, each asked once (git asks a remote a process, for each kind), each node
+  given its own; those with no names share one. A name git doesn't know fails its node alone
+  (`run_isolated`). It reads `CONFIG` and HEAD.
 
 ## Refs
 
@@ -353,6 +409,11 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   Nodes of one class and batch key that run in a round are one group, run by one call
   (`execute_group`): one call of a typed function, so one git process where git has a batch
   form, and none where libgit2 answers a read in-process.
+- **Groups in program order.** Where a class's group runs its members one after another in
+  program order, as running them each alone would (`Node.batches_in_order`: `Fetch`'s
+  `--multiple`), a node joins an earlier one of its class and batch key that may run in its
+  round though they conflict: it's judged against every other earlier node as before. Else
+  it waits for it, as for any conflict, so it never passes it.
 - **Failures.** A batched group fails as a whole, unless its class isolates its members'
   failures (the history and tree reads and the batched ref writes do: see History and trees,
   and Ref writes). A write group that isolates them stops at its first failure, in program
@@ -530,10 +591,12 @@ backend; of porcelain writes (switches, commits, resets, cherry-picks, merges, r
 some stopping on a conflict) among reads of HEAD, branches, ids, the status, config, diffs and
 the worktrees, with hooks that log each run: the logs, the refs and each node's outcome must
 agree, but for a read program order didn't reach after a failure, which may have run before
-the failing write; and of ref and branch writes (each made to succeed, from a model of what
+the failing write; of ref and branch writes (each made to succeed, from a model of what
 program order has made so far) among reads of refs, reflogs, config and ancestry, comparing
-each node's outcome and the refs, the branches' config and the symbolic refs after. They
-check `optimized <= initial` for each, on
+each node's outcome and the refs, the branches' config and the symbolic refs after; and of
+fetches (of either remote, with refspecs, prune, tags or FETCH_HEAD at times), ls-remotes and
+remote reads among pushes, moves of the remotes' branches and refspec changes, under each
+backend, with reads of the refs fetches write. They check `optimized <= initial` for each, on
 every cost profile, running the plans once more per profile. `tests/plan_helpers.py` names the
 profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
 a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
@@ -556,10 +619,11 @@ threshold says why.
   node whose operation can run a hook (`Node.runs_hooks`) is a barrier, conflicting with
   every node but those of its own commute class (`Node.commute_class`). As githooks lists
   them and git 2.56 runs them: commit, merge, cherry-pick, revert, rebase, switch, reset,
-  worktree add, push and every ref write (`update_ref`, `ref_transaction`, branch writes,
-  through the reference-transaction hook), all nodes now, and fetch run hooks. A batched ref
+  worktree add, push, fetch and every ref write (`update_ref`, `ref_transaction`, branch
+  writes, through the reference-transaction hook) run hooks, all nodes now. A batched ref
   write runs the reference-transaction hook once for the group's transaction (and once a node
-  where that failed): the same updates committed, in fewer transactions.
+  where that failed): the same updates committed, in fewer transactions; a batched fetch, once
+  for each remote's, as fetches one at a time would.
 - **No concurrent writers.** The caller holds a lock (git-stack does) and retries promptly,
   so nobody else writes during `execute()` or between a failure and its retry: hoisted
   reads, a known answer, and a retry that skips what its run reported done all presume it.
@@ -583,8 +647,17 @@ threshold says why.
   digits in a SHA-1 repository, 64 in a SHA-256 one, though the plan takes either length as an
   id in both.
 - **Object writes among themselves.** Two writes of `OBJECTS` conflict, as any two writes of
-  a resource do, though adding objects commutes; a writer family that should batch (fetch)
-  will need a resource that lets writes commute while reads wait.
+  a resource do, though adding objects commutes. Fetches don't need them to commute: they
+  conflict among themselves anyway (see Remotes) and batch in program order
+  (`batches_in_order`). A family of object writers that should batch (`mktree`,
+  `hash_object`) can do the same, or a resource whose writes commute while reads wait.
+- **Fetches' tags.** No two remotes a plan fetches from have a tag of one name at different
+  objects (git keeps the first a fetch brings). Fetches keep program order, so the plan gives
+  what program order does even then; the assumption is kept so a later relaxation (fetches of
+  other options reordered) stays sound.
+- **Remotes are other repositories**, but `.`: a remote configured, or a URL given, that is
+  this repository isn't seen as one, so a fetch or ls-remote of it doesn't declare that it
+  reads the local refs (nor a push to it that it writes them).
 
 ## Before export
 

@@ -89,6 +89,7 @@ from git_client.plan.refs import (
     Var,
     rev_reads,
 )
+from git_client.plan.remotes import Fetch, LsRemote, Remote
 from git_client.plan.resources import (
     CONFIG,
     CONFIG_BESIDES_BRANCHES,
@@ -104,6 +105,7 @@ from git_client.plan.resources import (
     Objects,
     RefPattern,
     RemoteRef,
+    RemoteRepository,
     Resource,
     TrackingRef,
     WorkingTree,
@@ -140,6 +142,7 @@ __all__ = [
     "DiffTree",
     "Effect",
     "ExecutionException",
+    "Fetch",
     "ForEachRef",
     "ForkPoint",
     "HistoryRead",
@@ -149,6 +152,7 @@ __all__ = [
     "Independent",
     "IsAncestor",
     "LocalRef",
+    "LsRemote",
     "LsTree",
     "Map",
     "Merge",
@@ -171,8 +175,10 @@ __all__ = [
     "RefPattern",
     "RefWrite",
     "Reflog",
+    "Remote",
     "RemoteRef",
     "RemoteRefspecs",
+    "RemoteRepository",
     "RepositoryPath",
     "RepositoryState",
     "Reset",

@@ -147,12 +147,12 @@ the shape of the code or a rule here changes.
   (`history`: ancestry, walks, reflogs, patch ids) and tree and object reads (`trees`:
   merges, diffs, `ls_tree`, CatFile reads), and the porcelain and worktree writes and the
   reads of a worktree (`porcelain`: a node given `git=` runs in that client's worktree,
-  declaring nothing; an operation git stops fails its node with `OperationStopped`), and ref
+  declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
-  `symbolic_ref`'s write, a `ref_transaction` prepared then aborted). Not
-  exported from `git_client`, whose names some of its nodes share (`ConfigValue`, `Push`,
-  `Reflog`, `IsAncestor`, `ForkPoint`, `Merge`, `Commit`, `Status`, `InProgress`,
-  `RepositoryState`).
+  `symbolic_ref`'s write, a `ref_transaction` prepared then aborted), and remotes
+  (`remotes`: fetches, `ls_remote`, `remote`). Not exported from `git_client`, whose names
+  some of its nodes share (`ConfigValue`, `Push`, `Reflog`, `IsAncestor`, `ForkPoint`,
+  `Merge`, `Commit`, `Status`, `InProgress`, `RepositoryState`).
   `docs/plan.md` has its design and rules.
 - `src/git_client/testing.py`: a pytest plugin for projects that use the library: the tests'
   git config and isolation, the real git, repository templates, fixtures (`git_calls`,

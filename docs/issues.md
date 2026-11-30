@@ -15,6 +15,14 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   ssh remote), a credential helper or a `remote-<scheme>` helper, from any config the
   repository's included. Fix, if a tool reads untrusted repositories: take URLs, not remote
   names, and override those keys, or refuse a repository whose config sets them.
+- **The plan's `Fetch` returns None, not what it did** (against "writes return what they
+  did"). git's report (`fetch --porcelain`) names the local refs a fetch wrote, not the
+  remote each came from, so a `--multiple` fetch's report can't be split among its nodes
+  without porting git's refspec matching (and the tags it follows can't be told apart at
+  all); giving each node the whole report would make its result depend on batching. A fix:
+  each node reads the refs its remote's configured refspecs map to (as git expands them,
+  e.g. a typed read of a remote's refspecs and `for_each_ref` of their destinations) before
+  and after the group, a read each side; git-stack needs none of it today.
 
 - **`patch_id` ids change with the repository's attributes.** git reads them from the
   worktree's `.gitattributes` (uncommitted edits too, not the diffed commits') and

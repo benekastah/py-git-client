@@ -113,7 +113,7 @@ class RefPattern(Resource):
 class Objects(Resource):
     """Which objects the repository has: OBJECTS. A read of a name that may be an object's id,
     full or abbreviated, depends on it (an id of no object names nothing; an abbreviation may
-    become ambiguous); what adds objects (fetch, `write_trees`, `write_commit`) writes it.
+    become ambiguous); what adds objects (a fetch, `write_trees`, `write_commit`) writes it.
     Objects never change, so a read of one by what names it reads nothing else of them."""
 
 
@@ -223,6 +223,21 @@ class TrackingRef(Resource):
             other.ref.startswith("refs/")  # not HEAD, which a fetch refspec can't name
             and not other.ref.startswith(("refs/heads/", "refs/tags/"))
         )
+
+
+@dataclass(frozen=True)
+class RemoteRepository(Resource):
+    """Every ref at `remote` (a name, a URL or a path): what a read of what a remote has
+    declares (`ls-remote`, a fetch). It overlaps every RemoteRef and RemoteRepository, at any
+    remote: a name and a URL, or two names, may be one repository, which only git (or the
+    server) could say. Only pushes write a remote, as RemoteRefs. A remote that is this
+    repository (`.`) has its refs: a node that reads it declares them too."""
+
+    remote: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return isinstance(other, RemoteRef | RemoteRepository)
 
 
 def overlap(these: Iterable[Resource], those: Iterable[Resource]) -> bool:
