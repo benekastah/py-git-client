@@ -23,6 +23,7 @@ from git_client.client import (
     Git,
     Timeout,
     added_environment,
+    check_sequence,
     encode,
     error_from,
     git_process,
@@ -750,7 +751,8 @@ def rebase(
     each of those commits "edit": it returns once git stops at the first, the rebase left for
     the user to change it and `git rebase --continue`. A commit that isn't replayed makes git
     stop the rebase before it starts, raising GitError. Raises ValueError for a stop that
-    isn't a full id. git runs with `-c core.abbrev=no`, so the todo list gives each commit's
+    isn't a full id, and TypeError for a `stop_at` that isn't a sequence (see
+    `check_sequence`: it's read twice, to check the ids and to tell the editor). git runs with `-c core.abbrev=no`, so the todo list gives each commit's
     full id, which the editor matches exactly; git passes that setting on to what it runs
     (hooks), whose own git commands then print full ids too.
 
@@ -775,6 +777,8 @@ def rebase(
     `sequence`), taking none of the arguments above. Going on returns a `RebaseResult`, read
     as above (the branches always, as whether the rebase moves them isn't known), and "abort"
     None, reading nothing."""
+    # Read twice below: each id checked, then the editor's arguments built from them.
+    check_sequence(stop_at, "rebase's stop_at")
     _refuse_with_action(
         action, upstream=upstream, branch=branch, root=root, onto=onto,
         update_refs=update_refs is not None, stop_at=stop_at, apply=apply,

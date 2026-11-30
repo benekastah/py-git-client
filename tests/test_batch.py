@@ -440,6 +440,15 @@ def test_refs_refuses_a_count_below_one(repo: Git, count: int) -> None:
         for_each_ref(repo, count=count)
 
 
+def test_refs_sort_is_a_sequence(repo: Git, git_calls: list[GitCall]) -> None:
+    # The keys are read in reverse (git's last key decides), which an iterator can't be: it
+    # raises "not reversible", saying nothing about what to pass instead.
+    with pytest.raises(TypeError, match="sequence"):
+        for_each_ref(repo, sort=(key for key in ["refname"]))  # pyright: ignore[reportArgumentType]
+
+    assert git_calls == []
+
+
 def command_name(call: list[str]) -> str:
     """The command a call of git ran, after any `-c <setting>`."""
     while call[0] == "-c":

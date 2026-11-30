@@ -431,7 +431,8 @@ def for_each_ref(
     `Rev`, one or several), as git's options of those names filter them, given once for each
     revision: a ref is kept if it matches any of `contains`', `merged`'s or `points_at`'s, and
     only if it matches none of `no_contains`' or `no_merged`'s. `sort` orders them by each key in
-    turn, the first deciding (git's `--sort`, whose last decides), and `count` keeps the first
+    turn, the first deciding (git's `--sort`, whose last decides; a sequence, as it's read in
+    reverse: TypeError otherwise, see `check_sequence`), and `count` keeps the first
     so many (at least 1: ValueError otherwise, as git would take 0 for all).
 
     `remotes`, `track`, `push_track`, `dates`, `short_names` and `ahead_behind` (a base: a
@@ -444,6 +445,8 @@ def for_each_ref(
 
     Give git full ref names or object ids rather than short names, which can be ambiguous
     (e.g. a tag named like a branch)."""
+    # Read in reverse below, which an iterator can't be.
+    check_sequence(sort, "for_each_ref's sort")
     if count is not None and count < 1:
         raise ValueError(f"refs can't keep fewer than 1 ref: count={count}")
     if ahead_behind is not None:

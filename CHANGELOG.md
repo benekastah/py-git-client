@@ -1336,16 +1336,18 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   raise the library's own ValueError for a path holding a NUL, which git's command line can't
   hold, where subprocess raised its "embedded null byte" instead, and later: after a `cdup()`
   for `blame`, and after a CatFile had resolved every name for `diff_tree`.
-- A sequence parameter the library reads more than once raises TypeError, before starting
-  git, for an iterable that isn't a sequence (a generator, a set): `diff_tree`'s `diffs`,
-  `paths` and `pathspecs`, a `Revisions`' `include`, `exclude` and `paths`, `for_each_ref`'s
-  `contains`, `no_contains`, `merged`, `no_merged` and `points_at`, `rev_parse`'s `git_path`,
-  `patch_id`'s `specs`, `blame`'s `requests`, `mktree`'s `trees`, `hash_object`'s `contents`,
-  `mv`'s `sources`, `verify_pack`'s `indexes` and `fetch`'s `remotes`. A tool that passed a
-  generator got an answer read from an emptied iterator (`blame` of a generator of requests
-  gave [], `fetch` of one fetched the default remote), or an unclear TypeError from `len()`;
-  it passes `list(...)` of it. A parameter read once (`push`'s `updates`, `update_index`'s
-  `entries`, `add`'s `paths`, ...) still takes any iterable.
+- Every parameter typed `Sequence` that the library reads more than once raises TypeError,
+  before starting git, for an iterable that isn't a sequence (a generator, a set), naming the
+  parameter and saying to pass `list(...)` of it. A tool that passed an iterator got an answer
+  read from one already emptied, with no error: `blame` gave [], `fetch` fetched the default
+  remote (the very thing its "no remote" ValueError refuses), `rebase` stopped at none of its
+  `stop_at` commits and ran through to the tip, a client's `ceiling_directories` left git no
+  ceiling, and `diff_tree`'s `paths` filtered nothing; others reached a `len()` of the
+  iterator and raised TypeError's "object of type 'generator' has no len()" once git had
+  written the objects. Which parameters the library reads twice is its own business and
+  changes with it, so a tool that holds an iterator passes `list(...)` of it to any
+  `Sequence` parameter. A parameter typed `Iterable` (`push`'s and `update_ref`'s `updates`,
+  `fetch`'s `refspecs`) is read once and still takes any iterable.
 
 ## 0.0.2 (2026-11-17)
 

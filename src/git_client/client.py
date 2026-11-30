@@ -520,6 +520,8 @@ def client_variables(
     literal_history: bool,
 ) -> dict[str, EnvValue]:
     """The variables a client's settings give git (see ReadOnlyGit)."""
+    # Read twice below: each path checked, then all of them joined.
+    check_sequence(ceiling_directories, "a client's ceiling_directories")
     variables: dict[str, EnvValue] = {}
     for name, path in (
         ("GIT_DIR", git_dir),
@@ -1016,7 +1018,8 @@ class ReadOnlyGit:
     - `object_directory` is where git reads and writes objects (GIT_OBJECT_DIRECTORY).
     - `ceiling_directories`, absolute paths, are where git stops looking up for a repository
       (GIT_CEILING_DIRECTORIES): it doesn't look in them, or above them. ValueError for a
-      relative one (git would ignore it), or one holding `os.pathsep` (it would split it).
+      relative one (git would ignore it), or one holding `os.pathsep` (it would split it);
+      TypeError for an iterable that isn't a sequence (see `check_sequence`).
     - `config` is config that every command reads, after all the files git reads: as `git -c
       key=value` gives it, but in the environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n> and
       GIT_CONFIG_VALUE_<n>, after the ones the tool's environment gives), so the command lines

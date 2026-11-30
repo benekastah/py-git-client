@@ -1723,12 +1723,17 @@ It has a `GitError`'s attributes, its `returncode` None. An error's message star
 without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStartedError` and
 `no exit status` otherwise (e.g. a tool's own `GitError` for a command it refused).
 
-A parameter typed as a sequence that the library reads more than once (`diff_tree`'s `diffs`,
-`paths` and `pathspecs`, a `Revisions`' `include`, `exclude` and `paths`, `for_each_ref`'s
-filters, `rev_parse`'s `git_path`, `patch_id`'s `specs`, `blame`'s `requests`, `mktree`'s
-`trees`, `hash_object`'s `contents`, `mv`'s `sources`, `verify_pack`'s `indexes` and
-`fetch`'s `remotes`) raises `TypeError`, before starting git, for an iterable that isn't a
-sequence, such as a generator: a second read would find it empty. Pass `list(...)` of one.
+A parameter typed `Sequence` takes a sequence: a list, a tuple, or anything else that can be
+read again. Where the library reads one more than once — to check it and then to give it to
+git, or to count git's answers against it — an iterable that isn't a sequence (a generator,
+a set, a `map` object) raises `TypeError` before git starts, naming the parameter and saying
+to pass `list(...)` of it. A second read would find such an iterable empty, and the call
+would quietly do less than it was asked: `rebase` would stop at none of its `stop_at`
+commits, `blame` would give no lines and `fetch` would fetch the default remote. Which
+parameters the library happens to read twice is its own business and changes with it, so a
+tool that holds an iterator passes `list(...)` of it to any `Sequence` parameter. A parameter
+typed `Iterable` (`push`'s `updates`, `update_ref`'s, `fetch`'s `refspecs`) is read once and
+takes any iterable.
 
 ## Testing a tool that uses it
 
