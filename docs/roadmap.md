@@ -4,25 +4,40 @@ What's left to build in py-git-client. Only what's still to do lives here: when 
 is done, remove it in the same change. What's wrong with what's built is in
 [issues.md](issues.md).
 
-- **Drop `quiet`, and let a client stop suppressing output instead.** `quiet` is on five
-  functions (`switch`, `reset`, `merge`, `commit`, `pull`, all in `porcelain.py`) and asks git
-  to print less. But the library captures git's output and reads or discards it, so by default
-  there is nothing for `--quiet` to spare the caller: it can only matter where output isn't
-  captured, which is `inherit_output`. So the useful option is the other one — a client-level
-  "don't suppress", for a tool that wants git's output to show as it would from a shell, in
-  place of passing `inherit_output` to each call. `push` already takes no `quiet` and its
-  docstring says why (there, `--quiet` would make a `PushResult` wrong, not just terser).
+- **`quiet` becomes the client's, and never reaches git** (the maintainer, 2026-11-30).
+  `Git(..., quiet=True)`, the default, with each typed function's `quiet` defaulting to its
+  client's, and **the `--quiet` flag never passed to git at all**. It says one thing only:
+  whether the library writes git's output to the tool's stdout and stderr. That inverts
+  today's five `quiet` parameters (`switch`, `reset`, `merge`, `commit`, `pull`, all in
+  `porcelain.py`), which ask git to print less — pointless by itself, since the library
+  captures git's output and reads or discards it, so there is nothing for the flag to spare
+  the caller. Not passing the flag is also what keeps parsed output trustworthy: `push`
+  already refuses a `quiet` because `--quiet` would make a `PushResult` wrong rather than
+  merely terser, and that reasoning holds for any command whose output is read.
 
-  Three things to settle when doing it, none of them assumed here:
-  - **`inherit_output` inherits stderr but still captures stdout**, so whether `quiet` can
-    ever matter depends on which stream each command's chatter uses. Measure it per command
-    against real git rather than reasoning about it; an attempt to measure it while writing
-    this entry gave results too inconsistent to record.
-  - **`--quiet` isn't uniformly about output in git.** `git diff --quiet` means "exit 1 if
-    there are differences" — a different operation. So a typed function must never map a
-    `quiet` parameter straight onto `--quiet`; check each command's own meaning.
-  - Removing a parameter from five public functions is a breaking change, so it goes in a
-    breaking release.
+  It replaces a lot: `inherit_output` is on about 52 functions (40 in `porcelain.py`, 10 in
+  `stopped.py`, and one each in `remotes.py` and `pushing.py`), and `quiet=False` is what it
+  means. One client-level default with per-call overrides would take that parameter out of
+  all of them, which is most of the value.
+
+  Four things to settle when doing it, none of them assumed here:
+  - **It governs stderr freely, stdout only where the library doesn't consume it.** Where
+    stdout is parsed (`push --porcelain`) or is the protocol (`CatFile`'s batch stream), it
+    can't be handed to the terminal; `quiet=False` there means capture, then print, which
+    loses the interleaving with stderr and any progress as it happens. `inherit_output`
+    already splits the streams for exactly this reason. Say so per function rather than
+    promising one behavior.
+  - **It does not cover stdin, and `inherit_output` does.** `git_passthrough` gives git the
+    tool's input as well as its output, which is what lets a user answer a password prompt or
+    use an editor. Quietness and interactivity are different questions, so either a separate
+    option keeps the stdin half, or `quiet=False` implies inheriting stdin too — decide
+    deliberately, because collapsing them silently would take away prompts.
+  - **A client-level `quiet=False` reaches the library's own reads too** (`rev-parse`,
+    `cat-file`, `for-each-ref`, ...), which is either exactly what a tool debugging git wants
+    or far too noisy. Decide whether it applies to every command a client runs or only to the
+    operations a caller named.
+  - Taking `quiet` and `inherit_output` out of that many public functions is breaking, so it
+    goes in a breaking release.
 - **Declared costs, checked by tests (after the Plan).** Each typed function declares what it
   costs, as a model rather than a number, since cost depends on the backend, the number of
   items and whether a repository needs a fallback: e.g. `@cost(git=Processes(1))` for a git
