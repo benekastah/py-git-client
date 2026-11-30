@@ -9,10 +9,12 @@ from typing import Any, Self, override
 import pytest
 
 import git_client.plan.cost
-from git_client import Git
+from git_client import Git, switch
 from git_client.plan import (
+    ConfigValue,
     Effect,
     ExecutionException,
+    LocalRef,
     Map,
     Node,
     NotExecuted,
@@ -34,11 +36,14 @@ COST_REDUCTIONS = {
     "nothing to batch": 0.0,  # a write, a read it needs: 2 processes either way
     # 5 in-process reads, which share their disk read: 1 against 5, with no process saved
     "in-process reads": 0.7,
+    # 5 config reads, libgit2's (Backend.SMART): one read of the config files, against 5
+    "config reads in one read": 0.7,
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
     # A disk read as cheap as a node's own work: sharing it saves less (0.4 of the plan).
     ("in-process reads", "spawn:io 10000:1"): 0.3,
+    ("config reads in one read", "spawn:io 10000:1"): 0.5,  # 0.6 of the plan
 }
 
 # The weights the tests use: each system's, and two extremes of a process start against a
@@ -300,6 +305,29 @@ class FailingWrite(Effect[None]):
         raise ZeroDivisionError
 
 
+class SwitchHead(Effect[None]):
+    """Switches to another branch (`switch`): declares that it writes HEAD."""
+
+    def __init__(self, branch: str) -> None:
+        super().__init__()
+        self.branch = branch
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef("HEAD"),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            switch(plan.git, node.branch, quiet=True)
+            plan.set_result(node, None)
+
+
 def cell_of(number: int) -> str:
     return "xy"[number % 2]
 
@@ -379,7 +407,7 @@ def assert_cost_reduced(plan: Plan, at_least: float) -> None:
 
 
 def cost_scenario(name: str, git: Git) -> Plan:
-    """The plan of a COST_REDUCTIONS scenario, of fake nodes."""
+    """The plan of a COST_REDUCTIONS scenario: of fake nodes, or of real ones, on `git`."""
     cells: dict[str, int] = {}
     plan = Plan(git)
     if name == "reads in one process":
@@ -392,6 +420,9 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "in-process reads":
         for cell in "abcde":
             plan.add(Peek(cells, cell))
+    elif name == "config reads in one read":
+        for key in "abcde":
+            plan.add(ConfigValue(f"example.{key}"))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan

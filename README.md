@@ -1749,6 +1749,33 @@ union of intervals so overlapping processes or a read and its subprocess count t
 time once. Copies of a client within a process share its recorder. Unpickling one starts
 with an empty recorder.
 
+### Plans
+
+`git_client.plan` (not exported from `git_client` yet: import it as `git_client.plan`)
+collects typed operations as nodes, then runs them as if one at a time in the order they were
+added, but in as few git processes as git's batch forms allow: reads run as early as the
+writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
+rules. Its nodes so far read and write config:
+
+```python
+from git_client import ConfigSet, Git
+from git_client.plan import ConfigValue, Plan, WriteConfig
+
+plan = Plan(Git("path/to/repo"))
+# Keys as config_list() gives them. Every ConfigValue of a round is one config_list: in-process
+# under Backend.SMART, one git under Backend.GIT. None if the key isn't set.
+remote = plan.add(ConfigValue("branch.main.remote"))
+# Read by git as a type (as config_get(type=...)): one git for each type, whatever the backend.
+sign = plan.add(ConfigValue("commit.gpgsign").as_bool())
+# A write (one git config each), then a read that sees it: the reads above run first.
+plan.add(WriteConfig(ConfigSet("example.key", "value")))
+written = plan.add(ConfigValue("example.key"))
+# A read to make whether or not anything reads its result: the plan never drops it.
+plan.add(ConfigValue("core.bare", pure=False))
+plan.execute()  # ExecutionException, saying what ran, if a node fails
+print(remote.get(), sign.get(), written.get())  # origin False value
+```
+
 ### Errors
 
 A function raises a `GitError` when git fails, with its `command`, `returncode`, `stderr`

@@ -1,0 +1,338 @@
+from pathlib import Path
+
+import pytest
+
+import git_client
+import git_client.batch
+import git_client.plan
+from git_client import (
+    Backend,
+    ConfigAdd,
+    ConfigResult,
+    ConfigSet,
+    ConfigUnset,
+    Git,
+    GitError,
+    branch,
+)
+from git_client.plan import (
+    ConfigValue,
+    ExecutionException,
+    Map,
+    NotExecuted,
+    Plan,
+    TypedConfig,
+    Value,
+    WriteConfig,
+)
+from git_client.testing import GitCall
+from tests.plan_helpers import SwitchHead
+
+CONFIG_LIST = ["config", "--list", "-z"]
+
+
+@pytest.fixture(params=[Backend.SMART, Backend.GIT])
+def client(request: pytest.FixtureRequest, repo: Git) -> Git:
+    """`repo`'s client under each backend: libgit2's reads in-process, or git's."""
+    backend: Backend = request.param
+    return Git(repo.directory, backend=backend)
+
+
+def processes(git: Git, *gits: list[str]) -> list[list[str]]:
+    """The processes a plan of `git`'s that reads config with `gits` starts: none where
+    libgit2 answers config_list in-process."""
+    return [] if git.backend is not Backend.GIT else [*gits]
+
+
+def test_config_values_are_read_by_one_config_list(client: Git, git_calls: list[GitCall]) -> None:
+    client.write_configs(ConfigSet("example.key", "first"), ConfigAdd("example.key", "last"))
+    client.write_configs(ConfigSet("example.empty", ""))
+    git_calls.clear()
+    plan = Plan(client)
+    one, again = plan.add(ConfigValue("example.key")), plan.add(ConfigValue("example.key"))
+    unset, empty = plan.add(ConfigValue("example.unset")), plan.add(ConfigValue("example.empty"))
+
+    plan.execute()
+
+    assert git_calls == processes(client, CONFIG_LIST)
+    assert (one.get(), again.get(), unset.get(), empty.get()) == ("last", "last", None, "")
+
+
+def test_a_key_can_be_a_nodes_value(repo: Git) -> None:
+    repo.write_configs(ConfigSet("example.key", "v"))
+    plan = Plan(repo)
+    named = plan.add(ConfigValue(Map(str.lower, Value("Example.Key"))))
+
+    plan.execute()
+
+    assert named.get() == "v"
+
+
+def test_a_key_with_no_value_reads_empty_as_config_get_gives_it(repo: Git) -> None:
+    config = Path(repo.directory) / ".git" / "config"
+    with config.open("a", encoding="utf-8") as file:
+        file.write("[example]\n\tbare\n")
+    plan = Plan(repo)
+    bare = plan.add(ConfigValue("example.bare"))
+
+    plan.execute()
+
+    assert bare.get() == git_client.config_get(repo, "example.bare")["example.bare"] == ""
+
+
+def test_as_bool_is_a_node_that_reads_when_the_plan_runs(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    repo.write_configs(ConfigSet("example.flag", "yes"))
+    git_calls.clear()
+    flag = ConfigValue("example.flag").as_bool()
+
+    assert git_calls == []
+    with pytest.raises(NotExecuted):
+        flag.get()
+    plan = Plan(repo)
+    plan.add(flag)
+    plan.execute()
+    assert flag.get() is True
+
+
+def test_git_reads_typed_config_with_one_process_per_type(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    client.write_configs(
+        *(
+            ConfigSet(f"example.{name}", value)
+            for name, value in [("yes", "yes"), ("on", "on"), ("one", "1"), ("true", "true")]
+        ),
+        ConfigSet("example.off", "off"),
+        ConfigSet("example.size", "1k"),
+    )
+    git_calls.clear()
+    plan = Plan(client)
+    truths = [
+        plan.add(ConfigValue(f"example.{name}").as_bool())
+        for name in ("yes", "on", "one", "true", "yes")
+    ]
+    off = plan.add(ConfigValue("example.off").as_bool(default=True))
+    unset = plan.add(ConfigValue("example.unset").as_bool(default=True))
+    size = plan.add(ConfigValue("example.size").as_int())
+
+    plan.execute()
+
+    # git reads values as a type, whatever the backend: a process for each type.
+    assert [truth.get() for truth in truths] == [True] * 5
+    assert (off.get(), unset.get(), size.get()) == (False, True, 1024)
+    bools, ints = sorted(git_calls, key=lambda call: call[2])
+    assert bools[:4] == ["config", "-z", "--type=bool", "--get-regexp"]
+    assert bools[4].count(r"example\.yes") == 1
+    assert ints == ["config", "-z", "--type=int", "--get-regexp", r"^.{0}(example\.size).{0}$"]
+
+
+def test_config_reads_as_every_type_git_reads(repo: Git) -> None:
+    repo.write_configs(
+        *(
+            ConfigSet(f"example.{key}", value)
+            for key, value in [("size", "1k"), ("when", "never"), ("both", "7"), ("dir", "~/x")]
+        )
+    )
+    plan = Plan(repo)
+    size = plan.add(ConfigValue("example.size").as_type("int"))
+    when = plan.add(ConfigValue("example.when").as_type("expiry-date"))
+    both = plan.add(ConfigValue("example.both").as_type("bool-or-int"))
+    path = plan.add(ConfigValue("example.dir").as_type("path"))
+    unset = plan.add(ConfigValue("example.unset").as_type("bool-or-str"))
+    text = plan.add(ConfigValue("example.unset").or_default("none"))
+
+    plan.execute()
+
+    assert (size.get(), when.get(), both.get(), unset.get()) == (1024, 0, 7, None)
+    assert path.get() == git_client.config_get(repo, "example.dir", type="path")["example.dir"]
+    assert text.get() == "none"
+
+
+def test_typed_config_reads_the_last_value_of_a_key(repo: Git) -> None:
+    repo.write_configs(ConfigSet("example.flag", "false"), ConfigAdd("example.flag", "true"))
+    plan = Plan(repo)
+    flag = plan.add(ConfigValue("example.flag").as_bool())
+
+    plan.execute()
+
+    assert flag.get() is True
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_read_sees_the_writes_added_before_it_and_none_after(
+    client: Git, git_calls: list[GitCall], reorder: bool
+) -> None:
+    client.write_configs(ConfigSet("example.k", "old"))
+    git_calls.clear()
+    plan = Plan(client, reorder=reorder)
+    before = plan.add(ConfigValue("example.k"))
+    typed = plan.add(ConfigValue("example.k").as_type("bool-or-str"))
+    wrote = plan.add(WriteConfig(ConfigSet("example.k", "new")))
+    after = plan.add(ConfigValue("example.k"))
+    unset = plan.add(WriteConfig(ConfigUnset("example.unset")))
+
+    plan.execute()
+
+    assert (before.get(), typed.get(), after.get()) == ("old", "old", "new")
+    assert (wrote.get(), unset.get()) == (ConfigResult.CHANGED, ConfigResult.NOT_FOUND)
+    lists = [call for call in git_calls if call == CONFIG_LIST]
+    assert lists == processes(client, CONFIG_LIST, CONFIG_LIST)
+
+
+def test_reads_between_two_writes_share_one_read(client: Git, git_calls: list[GitCall]) -> None:
+    plan = Plan(client)
+    plan.add(WriteConfig(ConfigSet("example.a", "1")))
+    a, b = plan.add(ConfigValue("example.a")), plan.add(ConfigValue("example.b"))
+    plan.add(WriteConfig(ConfigSet("example.b", "2")))
+    later = plan.add(ConfigValue("example.b"))
+    git_calls.clear()
+
+    plan.execute()
+
+    assert (a.get(), b.get(), later.get()) == ("1", None, "2")
+    # A write each (git config writes one change a process), and a read before the second.
+    assert len([call for call in git_calls if call != CONFIG_LIST]) == 2
+    lists = [call for call in git_calls if call == CONFIG_LIST]
+    assert lists == processes(client, CONFIG_LIST, CONFIG_LIST)
+
+
+def test_a_write_to_another_scope_is_read_too(repo: Git) -> None:
+    plan = Plan(repo)
+    plan.add(WriteConfig(ConfigSet("example.global", "g"), scope="global"))
+    read = plan.add(ConfigValue("example.global"))
+
+    plan.execute()
+
+    assert read.get() == "g"
+    assert git_client.config_get(repo, "example.global")["example.global"] == "g"
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_read_after_the_plans_own_write_asks_git(
+    client: Git, tmp_path: Path, git_calls: list[GitCall], reorder: bool
+) -> None:
+    # The key the plan sets is set again by a file the plan then includes: git reads that,
+    # and so does libgit2's backend, which leaves a config with includes to git.
+    included = tmp_path / "included"
+    included.write_text("[x]\n\ty = included\n", encoding="utf-8")
+    git_calls.clear()
+    plan = Plan(client, reorder=reorder)
+    plan.add(WriteConfig(ConfigSet("x.y", "set")))
+    plan.add(WriteConfig(ConfigSet("include.path", included.as_posix())))
+    read = plan.add(ConfigValue("x.y"))
+
+    plan.execute()
+
+    assert read.get() == "included"
+    assert CONFIG_LIST in git_calls
+
+
+def test_a_write_under_an_include_is_read_as_git_reads_it(repo: Git, tmp_path: Path) -> None:
+    # The repository includes, after its own x.y, a file that sets x.y: a write of x.y
+    # changes the first, and git reads the included one.
+    included = tmp_path / "included"
+    included.write_text("[x]\n\ty = included\n", encoding="utf-8")
+    repo.write_configs(ConfigSet("x.y", "old"), ConfigSet("include.path", included.as_posix()))
+    plan = Plan(repo)
+    plan.add(WriteConfig(ConfigSet("x.y", "new")))
+    read = plan.add(ConfigValue("x.y"))
+
+    plan.execute()
+
+    assert read.get() == "included"
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
+    client: Git, tmp_path: Path, reorder: bool
+) -> None:
+    included = tmp_path / "on-other"
+    included.write_text("[x]\n\ty = other\n", encoding="utf-8")
+    client.write_configs(
+        ConfigSet("x.y", "main"), ConfigSet("includeIf.onbranch:other.path", included.as_posix())
+    )
+    branch(client, create="other")
+    plan = Plan(client, reorder=reorder)
+    plan.add(SwitchHead("other"))
+    read = plan.add(ConfigValue("x.y"))
+    flag = plan.add(ConfigValue("x.y").as_type("bool-or-str"))
+
+    plan.execute()
+
+    assert (read.get(), flag.get()) == ("other", "other")
+
+
+def test_a_value_git_cant_type_fails_its_group(repo: Git) -> None:
+    # By design: a batched group fails as a whole, where reads one at a time (reorder=False)
+    # would fail the bad one alone.
+    repo.write_configs(ConfigSet("example.bad", "maybe"), ConfigSet("example.good", "yes"))
+    plan = Plan(repo)
+    bad = plan.add(ConfigValue("example.bad").as_bool())
+    good = plan.add(ConfigValue("example.good").as_bool())
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert set(raised.value.failures) == {bad, good}
+    assert isinstance(raised.value.__cause__, GitError)
+
+
+def test_a_write_git_refuses_fails_and_halts_the_plan(repo: Git) -> None:
+    plan = Plan(repo)
+    refused = plan.add(WriteConfig(ConfigSet("nosection", "x")))
+    later = plan.add(WriteConfig(ConfigSet("example.later", "x")))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is refused
+    assert isinstance(raised.value.__cause__, GitError)
+    assert raised.value.state.not_run == (later,)
+    assert git_client.config_get(repo, "example.later")["example.later"] is None
+
+
+def test_a_read_that_must_run_shares_its_group(client: Git, git_calls: list[GitCall]) -> None:
+    # pure=False only keeps the read from being dropped: it still groups with the others,
+    # so the group's one read answers both.
+    client.write_configs(ConfigSet("example.k", "v"))
+    git_calls.clear()
+    plan = Plan(client)
+    wanted = plan.add(ConfigValue("example.k"))
+    performed = plan.add(ConfigValue("example.other", pure=False))
+    typed = plan.add(performed.as_bool(default=True))
+
+    plan.execute()
+
+    assert (wanted.pure, performed.pure, typed.pure) == (True, False, False)
+    assert (wanted.get(), performed.get(), typed.get()) == ("v", None, True)
+    assert [call for call in git_calls if call == CONFIG_LIST] == processes(client, CONFIG_LIST)
+
+
+@pytest.mark.parametrize("backend", list(Backend))
+def test_config_reads_weigh_a_process_only_where_git_answers(repo: Git, backend: Backend) -> None:
+    plan = Plan(Git(repo.directory, backend=backend))
+    reads = [ConfigValue("example.a"), ConfigValue("example.b")]
+    typed = ConfigValue("example.a").as_bool()
+
+    in_process = backend is not Backend.GIT
+    assert ConfigValue.starts_process(plan) is not in_process
+    assert TypedConfig.starts_process(plan)  # git reads values as a type
+    assert WriteConfig.starts_process(plan)
+    # One read of the config files for the whole group, in-process.
+    assert ConfigValue.disk_reads(reads, plan) == ConfigValue.disk_reads(reads[:1], plan)
+    assert bool(ConfigValue.disk_reads(reads, plan)) is in_process
+    assert TypedConfig.disk_reads([typed], plan) == 0
+    assert ConfigValue.group_cost(reads, plan) < 2 * reads[0].weight(plan)
+
+
+def test_the_plans_config_nodes_dont_shadow_git_clients_names() -> None:
+    # git_client.ConfigValue is a type of value, git_client.plan.ConfigValue a node: the plan
+    # isn't exported, and importing it adds nothing to git_client's namespace but `plan`.
+    assert git_client.ConfigValue is git_client.batch.ConfigValue
+    assert git_client.plan.ConfigValue is not git_client.ConfigValue
+    for name in ("ConfigValue", "TypedConfig", "WriteConfig", "ConfigRead", "CONFIG"):
+        assert name in git_client.plan.__all__
+        assert name not in git_client.__all__ or name == "ConfigValue"
+    assert not hasattr(git_client, "WriteConfig")
