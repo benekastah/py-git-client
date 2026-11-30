@@ -44,17 +44,23 @@ is done, remove it in the same change. What's wrong with what's built is in
     file never fills, so git is never blocked by a reader that hasn't drained it and there is
     no deadlock to avoid between two streams, which is the whole reason `communicate()`
     exists. Cost: two temporary files to make and clean up, outside any git directory.
-  - **Forwarding can't look like a shell, measured: git asks whether its output is a
-    terminal.** With stderr going to a file and no `--progress`, `git clone` printed **no
-    progress at all** (0 "Counting"/"Receiving" lines, against 12 with `--progress`), and
-    `git log --oneline --decorate` wrote **no colour** (0 escape sequences, against 1 under
-    `color.ui=always`). A pipe is no better: both are non-terminals. So a forwarding scheme
-    shows *less* than a shell does unless each command is also given `--progress` and colour
-    is forced — and not every command takes `--progress`. Giving git the real terminal is the
-    only way to get git's terminal behavior, which is what inheriting stderr already does.
-    So: inherit stderr for "let me watch git work", and keep the file-forwarding scheme for
-    where the same output must also be captured, passing `--progress` and forcing colour for
-    the commands that accept them.
+  - **Plain output is wanted, not a loss; only progress has to be asked for.** git asks
+    whether its output is a terminal, and to a file or a pipe it writes no colour and no
+    progress: measured, `git clone` printed 0 "Counting"/"Receiving" lines without
+    `--progress` (12 with it), and `git log --oneline --decorate` 0 escape sequences (1 under
+    `color.ui=always`). The colour half is the behavior we want — escapes in output the
+    library parses would only make it harder, and forwarding it is for the user to read, not
+    for us to re-parse. So **don't force colour on**, and when forwarding, **pass
+    `--progress` ourselves**, for the commands that take it. `--progress` stays out of the
+    public API (the maintainer): a caller asks for output with `quiet=False`, and which flags
+    make that work is the library's business, as the rest of a command line already is.
+    Checked while writing this: nothing leaks escapes into a parsed read even with
+    `color.ui`, `color.diff`, `color.status` and `color.branch` all set to `always` —
+    `rev_list`, `reflog`, `for_each_ref`, `status`, `ls_tree`, `diff_tree` and `config_list`
+    all gave byte-identical results to a client without them. `for_each_ref` passes
+    `--no-color` outright (`batch.py`); the others ask for formats git doesn't colour. Worth
+    keeping a test on that, since it's config-dependent and currently holds by construction
+    rather than by anything that would fail if it stopped.
   - **It does not cover stdin, and `inherit_output` does.** `git_passthrough` gives git the
     tool's input as well as its output, which is what lets a user answer a password prompt or
     use an editor. Quietness and interactivity are different questions, so either a separate
