@@ -164,6 +164,27 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
     result.assert_outcomes(passed=1)
 
 
+def test_the_variables_git_names_local_to_a_repository_dont_reach_the_tests(
+    pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each variable git says is the repository's, as a hook running the tests would pass on.
+    local = git_output(tmp_path, "rev-parse", "--local-env-vars").split()
+    pytester.makepyfile(
+        f"""
+        import os
+
+        def test_inside() -> None:
+            assert [name for name in {local!r} if name in os.environ] == []
+        """
+    )
+    for name in local:
+        monkeypatch.setenv(name, str(tmp_path / "from-a-hook"))
+
+    result = pytester.runpytest_subprocess("-p", "git_client.testing", "-p", "no:xdist")
+
+    result.assert_outcomes(passed=1)
+
+
 def test_a_projects_own_git_config_fixture_keeps_the_isolation(
     pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

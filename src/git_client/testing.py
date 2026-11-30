@@ -69,14 +69,7 @@ global ignore or attributes file (`~/.config/git/ignore` and `attributes` would 
 still apply)."""
 
 GIT_ENVIRONMENT_VARIABLES = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
-    "GIT_PREFIX",
     "GIT_QUARANTINE_PATH",
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -84,15 +77,7 @@ GIT_ENVIRONMENT_VARIABLES = (
     "GIT_COMMITTER_NAME",
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
     "GIT_REFLOG_ACTION",
-    "GIT_IMPLICIT_WORK_TREE",
-    "GIT_GRAFT_FILE",
-    "GIT_NO_REPLACE_OBJECTS",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_SHALLOW_FILE",
     "GIT_TEMPLATE_DIR",
     "GIT_DEFAULT_HASH",
     "GIT_DEFAULT_REF_FORMAT",
@@ -101,11 +86,13 @@ GIT_ENVIRONMENT_VARIABLES = (
     "SSH_ASKPASS",
 )
 """git's variables that the tests' git mustn't inherit (e.g. from a git hook that runs the
-tests), since they win over any config: which repository to use and what's in it (those `git
-rev-parse --local-env-vars` lists), who's committing, extra config, GIT_TEMPLATE_DIR, which
-would copy a user's hooks into each new repository, the object and ref formats of a new
-repository (GIT_DEFAULT_HASH, GIT_DEFAULT_REF_FORMAT: e.g. sha256 ids), the user's editor for
-`rebase -i`, and the programs git runs to ask for a username or password (GIT_ASKPASS, then
+tests), since they win over any config, beyond those `git rev-parse --local-env-vars` lists
+(which repository to use and what's in it, and extra config: GIT_DIR, GIT_INDEX_FILE,
+GIT_CONFIG_PARAMETERS, ...), which the plugin asks git for: the namespace and quarantine a
+hook runs in, who's committing, the reflog's message, GIT_TEMPLATE_DIR, which would copy a
+user's hooks into each new repository, the object and ref formats of a new repository
+(GIT_DEFAULT_HASH, GIT_DEFAULT_REF_FORMAT: e.g. sha256 ids), the user's editor for `rebase
+-i`, and the programs git runs to ask for a username or password (GIT_ASKPASS, then
 SSH_ASKPASS, which a desktop may set), even with GIT_TERMINAL_PROMPT=0."""
 
 GIT_SETTINGS = {"GIT_EDITOR": "true", "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"}
@@ -159,7 +146,8 @@ def git_client_isolation(
     """Cuts git off from the user's setup for the whole session, session fixtures included:
     its global config is the tests' own (git_config_text, in a file of the session's, which
     each test then swaps for its own: see git_config), with no system config, GIT_SETTINGS,
-    and none of GIT_ENVIRONMENT_VARIABLES, nor any GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n.
+    and none of the variables `git rev-parse --local-env-vars` lists (asked once per session),
+    GIT_ENVIRONMENT_VARIABLES, or any GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n.
     And it finds no repository above a temporary directory (see _temporary_roots), even if
     they're in one. libgit2, which reads GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM as git does,
     but finds the XDG and ProgramData config files where HOME and the system said as it
@@ -173,8 +161,10 @@ def git_client_isolation(
     searched = {level: search_path[level] for level in levels}
     nowhere = os.fspath(tmp_path_factory.mktemp("libgit2-config"))
     counted = [n for n in os.environ if n.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]
+    # It needs no repository, and none of those variables keeps it from answering.
+    local = git_run(Git(".", program=real_git()), "rev-parse", "--local-env-vars").split()
     with pytest.MonkeyPatch.context() as patch:
-        for name in [*GIT_ENVIRONMENT_VARIABLES, *counted]:
+        for name in [*local, *GIT_ENVIRONMENT_VARIABLES, *counted]:
             patch.delenv(name, raising=False)
         patch.setenv("GIT_CONFIG_GLOBAL", str(config))
         patch.setenv("GIT_CONFIG_NOSYSTEM", "1")

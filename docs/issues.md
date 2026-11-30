@@ -38,10 +38,6 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   a `sequencer` directory exists, against the rule that the library never reads files in a
   git directory. Fix: ask libgit2 for the sequencer state, once pygit2 offers it, or leave
   those cases to git.
-- **The testing plugin lists git's environment variables itself.** `GIT_ENVIRONMENT_VARIABLES`
-  hard-codes the variables `git rev-parse --local-env-vars` lists (among others it must
-  clear), so one a later git adds isn't cleared, and leaks from a hook into the tests. Fix:
-  clear what that command prints, and list only the rest (identity, editor, askpass, ...).
 - **The testing plugin finds repositories by their layout.** `_repositories` decides in
   Python that a directory is one (a `.git` directory, or `HEAD`, `config` and `objects` for a
   bare one), which `PROJECT_AGENTS.md` says not to do (git decides). Fix: keep the walk (git

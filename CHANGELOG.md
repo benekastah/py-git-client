@@ -1288,6 +1288,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - Starting git costs less, a command with a timeout most: the environment built for git is
   kept until `os.environ` changes, and whether the tool has a terminal is asked once per
   process and session (#52).
+- Testing: the plugin clears what `git rev-parse --local-env-vars` lists, which
+  `GIT_ENVIRONMENT_VARIABLES` no longer repeats.
 
 ### Fixed
 
