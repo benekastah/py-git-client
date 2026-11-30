@@ -3,6 +3,7 @@
 import os
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, get_args, override
 
 from git_client.plan import cost as plan_cost
@@ -317,8 +318,10 @@ def shown(value: object, text: Callable[[Any], str] | None = None) -> str:
             return value
         case bytes():
             return value.decode(errors="replace")
+        case PurePath():  # with "/" on every system, so a description reads the same
+            return value.as_posix()
         case os.PathLike():
-            return os.fspath(cast(os.PathLike[str], value))
+            return os.fsdecode(cast(os.PathLike[str], value))
         case tuple() | list():
             return " ".join(shown(item) for item in cast(Iterable[object], value))
         case AllParents() | SymmetricDifference():

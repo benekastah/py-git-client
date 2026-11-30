@@ -17,7 +17,15 @@ from tests.plan_helpers import (
 
 
 @pytest.mark.parametrize("profile", COST_PROFILES)
-@pytest.mark.parametrize("scenario", COST_REDUCTIONS)
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(name, marks=pytest.mark.needs_git(2, 39, reason="for merge-tree --stdin"))
+        if name == "merge trees in one git"
+        else name
+        for name in COST_REDUCTIONS
+    ],
+)
 def test_the_optimizer_keeps_its_cost_reductions(
     remotes: Git, monkeypatch: pytest.MonkeyPatch, scenario: str, profile: str
 ) -> None:

@@ -84,6 +84,7 @@ GIT_ENVIRONMENT_VARIABLES = (
     "GIT_SEQUENCE_EDITOR",
     "GIT_ASKPASS",
     "SSH_ASKPASS",
+    "GIT_INTERNAL_SUPER_PREFIX",
 )
 """git's variables that the tests' git mustn't inherit (e.g. from a git hook that runs the
 tests), since they win over any config, beyond those `git rev-parse --local-env-vars` lists
@@ -93,7 +94,10 @@ hook runs in, who's committing, the reflog's message, GIT_TEMPLATE_DIR, which wo
 user's hooks into each new repository, the object and ref formats of a new repository
 (GIT_DEFAULT_HASH, GIT_DEFAULT_REF_FORMAT: e.g. sha256 ids), the user's editor for `rebase
 -i`, and the programs git runs to ask for a username or password (GIT_ASKPASS, then
-SSH_ASKPASS, which a desktop may set), even with GIT_TERMINAL_PROMPT=0."""
+SSH_ASKPASS, which a desktop may set), even with GIT_TERMINAL_PROMPT=0. And
+GIT_INTERNAL_SUPER_PREFIX, the path git before 2.40 gives a submodule's commands, which it
+lists among them but with which it runs almost no command, `rev-parse` included: so it's
+gone before the plugin asks."""
 
 GIT_SETTINGS = {"GIT_EDITOR": "true", "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"}
 """What the tests' git gets in its environment: an editor that leaves a message (or `rebase
@@ -161,10 +165,13 @@ def git_client_isolation(
     searched = {level: search_path[level] for level in levels}
     nowhere = os.fspath(tmp_path_factory.mktemp("libgit2-config"))
     counted = [n for n in os.environ if n.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]
-    # It needs no repository, and none of those variables keeps it from answering.
-    local = git_run(Git(".", program=real_git()), "rev-parse", "--local-env-vars").split()
     with pytest.MonkeyPatch.context() as patch:
-        for name in [*local, *GIT_ENVIRONMENT_VARIABLES, *counted]:
+        for name in [*GIT_ENVIRONMENT_VARIABLES, *counted]:
+            patch.delenv(name, raising=False)
+        # It needs no repository, and once those are gone, none of the variables it lists
+        # keeps it from answering.
+        local = git_run(Git(".", program=real_git()), "rev-parse", "--local-env-vars").split()
+        for name in local:
             patch.delenv(name, raising=False)
         patch.setenv("GIT_CONFIG_GLOBAL", str(config))
         patch.setenv("GIT_CONFIG_NOSYSTEM", "1")

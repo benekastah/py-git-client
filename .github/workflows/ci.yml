@@ -124,7 +124,9 @@ jobs:
         include:
           - {os: ubuntu-latest, python: "3.15", shard: 1, shards: 1}
           - {os: macos-latest, python: "3.15", shard: 1, shards: 1}
-          - {os: windows-latest, python: "3.15", shard: 1, shards: 1}
+          - {os: windows-latest, python: "3.15", shard: 1, shards: 3}
+          - {os: windows-latest, python: "3.15", shard: 2, shards: 3}
+          - {os: windows-latest, python: "3.15", shard: 3, shards: 3}
     # "windows-latest, Python 3.11", and " (2/3)" after it for the second of three shards.
     name: >-
       ${{ matrix.os }}, Python ${{ matrix.python }}${{ matrix.shards > 1 &&
@@ -149,7 +151,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 2  # this project's: see PROJECT_AGENTS.md
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

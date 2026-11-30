@@ -1,6 +1,7 @@
 import functools
 import re
 import time
+from pathlib import PureWindowsPath
 
 import pytest
 
@@ -45,6 +46,7 @@ from git_client.plan import (
     WorktreeRemove,
     WriteConfig,
 )
+from git_client.plan.nodes import shown
 from git_client.testing import GitCall
 from tests.plan_helpers import (
     PUSH,
@@ -293,6 +295,12 @@ HEAD = RevParse("HEAD")
 )
 def test_a_node_says_what_it_does_in_gits_terms(node: Node[object], text: str) -> None:
     assert str(node) == text
+
+
+def test_a_path_is_described_with_slashes_on_every_system() -> None:
+    # As Windows' paths would show otherwise: the description reads the same everywhere.
+    assert shown(PureWindowsPath(r"..\wt")) == "../wt"
+    assert str(WorktreeRemove(PureWindowsPath(r"..\wt"))) == "WorktreeRemove ../wt"
 
 
 @pytest.mark.parametrize(

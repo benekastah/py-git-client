@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Self, override
 
 import pytest
-from conftest import make_repo, rev, with_remotes
+from conftest import git_version_of_tests, make_repo, rev, with_remotes
 
 import git_client.plan.cost
 import git_client.plan.remotes
@@ -15,6 +15,7 @@ from git_client import (
     FetchRefspec,
     FetchRejectedError,
     Git,
+    GitError,
     PushUpdate,
     RefUpdate,
     RemoteError,
@@ -53,9 +54,18 @@ from tests.plan_helpers import (
 )
 
 
+def fetch_calls(calls: list[GitCall]) -> list[GitCall]:
+    """The fetches among git_calls': each `fetch` once, though git before 2.41 refuses its
+    --porcelain, and it runs again without (the refused call left out)."""
+    found = [call for call in calls if call[:1] == ["fetch"]]
+    if git_version_of_tests() < (2, 41):
+        return [call for call in found if "--porcelain" not in call]
+    return found
+
+
 def fetches(calls: list[GitCall]) -> list[list[str]]:
-    """The remotes of each fetch among git_calls'."""
-    return [call[call.index("--") + 1 :] for call in calls if call[:1] == ["fetch"]]
+    """The remotes of each fetch among git_calls' (see fetch_calls)."""
+    return [call[call.index("--") + 1 :] for call in fetch_calls(calls)]
 
 
 def ls_remotes(calls: list[GitCall]) -> list[GitCall]:
@@ -134,7 +144,7 @@ def test_options_are_passed_and_set_their_group(remotes: Git, git_calls: list[Gi
 
     plan.execute()
 
-    calls = [call for call in git_calls if call[:1] == ["fetch"]]
+    calls = fetch_calls(git_calls)
     assert len(calls) == 2
     assert {"--prune", "--no-tags", "--no-write-fetch-head"} <= set(calls[0])
     assert {"--tags", "--no-write-fetch-head"} <= set(calls[1])
@@ -158,7 +168,11 @@ def test_a_remote_that_fails_a_batched_fetch_fails_alone(
             ConfigSet("remote.mirror.fetch", "refs/heads/*:refs/remotes/mirror/*")
         )
         rewind(remotes, "mirror", "b")
-        culprit, error = "mirror", FetchRejectedError
+        # git before 2.41 reports no refs (fetch --porcelain's), so no rejection, but fails.
+        culprit, error = (
+            "mirror",
+            FetchRejectedError if git_version_of_tests() >= (2, 41) else GitError,
+        )
     git_calls.clear()
     plan = Plan(remotes)
     good = plan.add(Fetch("origin"))
@@ -354,7 +368,7 @@ def test_a_fetch_waits_for_a_push_to_any_remote_and_reads_after_it_wait_for_it(
     assert [
         call[:1] == ["fetch"]
         for call in git_calls
-        if call in pushes(git_calls) or call[:1] == ["fetch"]
+        if call in pushes(git_calls) + fetch_calls(git_calls)
     ] == [False, True]
     assert tracking.get() == rev(remotes, "main")
 
@@ -389,7 +403,9 @@ def test_an_ls_remote_isnt_ordered_by_a_fetch(remotes: Git, git_calls: list[GitC
 
     plan.execute()
 
-    kinds = [call[0] for call in git_calls if call[:1] in (["fetch"], ["ls-remote"])]
+    kinds = [
+        call[0] for call in git_calls if call in ls_remotes(git_calls) + fetch_calls(git_calls)
+    ]
     assert kinds == ["ls-remote", "fetch"]  # hoisted: a fetch changes nothing at the remote
     assert "refs/heads/a" in listed.get().refs
 
@@ -547,9 +563,15 @@ def local_refs(git: Git) -> list[tuple[str, str]]:
     return [(name, ref.object) for name, ref in for_each_ref(git).items()]
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(15), range(15, 30)], ids=str)
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
 def test_reordering_fetches_gives_what_program_order_gives(
-    repo_templates: RepoTemplates, tmp_path: Path, backend: Backend, git_calls: list[GitCall]
+    repo_templates: RepoTemplates,
+    tmp_path: Path,
+    backend: Backend,
+    git_calls: list[GitCall],
+    seeds: range,
 ) -> None:
     def make(directory: Path) -> None:
         make_repo(directory)
@@ -561,7 +583,7 @@ def test_reordering_fetches_gives_what_program_order_gives(
 
     repo_templates.build("plan-fetch-remotes", make)
     compared = together = 0
-    for seed in range(30):
+    for seed in seeds:
         results: list[tuple[list[str], list[tuple[str, str]]]] = []
         for reorder in (False, True):
             copy = repo_templates.copy("plan-fetch-remotes", tmp_path / f"{seed}-{reorder}")
@@ -592,5 +614,5 @@ def test_reordering_fetches_gives_what_program_order_gives(
                 else:
                     assert got == expected, seed
             compared += 1
-    assert compared >= 15
+    assert compared >= len(seeds) // 2
     assert together  # fetches of two remotes in one git, in some

@@ -3,6 +3,7 @@
 import graphlib
 import itertools
 import logging
+import sys
 import threading
 import warnings
 from collections.abc import Callable, Hashable, Iterator
@@ -21,7 +22,7 @@ from git_client.plan.nodes import (
     Value,
     set_outcome,
 )
-from git_client.plan.resources import Access
+from git_client.plan.resources import CONFIG, Access
 
 _log = logging.getLogger(__name__)
 
@@ -33,6 +34,12 @@ _INTERRUPTS = (KeyboardInterrupt, SystemExit)
 # Seconds between the plan's stops of its threads' gits, after an interrupt: as short as a
 # group that starts another git (not checking Plan.aborting) gets to run it.
 _STOP_STEP = 0.05
+
+# Whether a git that reads the config fails while another git writes it: on Windows, where
+# the writer's rename of config.lock over the config makes a read at that moment fail
+# ("unable to access '.git/config': Permission denied"), as a rename over an open file can't
+# be atomic there; elsewhere a rename is, and a read sees the old file or the new.
+_WRITING_CONFIG_STOPS_READS = sys.platform == "win32"
 
 
 class PlanCostWarning(RuntimeWarning):
@@ -86,7 +93,8 @@ class Plan:
     conflict, so where overlapping them saves more than threads cost (plan.cost), each group
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
     once, and the rest in the calling thread; else all run in the calling thread, one after
-    another.
+    another. Groups that write the config take turns, and on Windows every group of a round
+    with one (see _runs).
     Either way the round ends with its groups, leaving no process running. Without
     `reorder`, nodes run one at a time, in program order. In both, a node may settle its
     outcome from what came before it without running (Node.settle), and say before
@@ -94,8 +102,10 @@ class Plan:
 
     With failures, batching changes which nodes fail: a group fails as a whole, where
     running its nodes one at a time would fail only some. So results equal program order's
-    only for plans that succeed. The first failure halts the plan (see execute); a round's
-    groups started in threads have all started by then.
+    only for plans that succeed. The first failure halts the plan (see execute): of the
+    round's groups not started, only those with a node before it in program order run, so
+    the outcome doesn't depend on which groups ran in threads, but for a group a thread had
+    started already, or one that took the config lock before the failing group finished.
 
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
@@ -149,6 +159,9 @@ class Plan:
         self._lock = threading.Lock()  # for _Run's flags, and _aborted
         # Whether the round was interrupted: its groups not started stay so (see aborting).
         self._aborted = False
+        # The program-order position of the round's first failed node so far, if any: a
+        # group not started whose nodes all follow it doesn't start (see _run).
+        self._halt: int | None = None
         self._probes = 0.0
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
@@ -275,9 +288,10 @@ class Plan:
         """Run every node not done yet, in program order among themselves (see Plan). Raises
         graphlib.CycleError, running nothing, if nodes read each other.
 
-        The first failure halts the plan: nothing more starts (not even the round's later
-        groups, but those started in threads with it: see Plan), and ExecutionException
-        names the first in program order, whichever thread failed first, and says where the
+        The first failure halts the plan: no later round starts, and of the round's groups
+        not started, only those with a node before the round's first failure in program
+        order, as program order would run them (see _run); ExecutionException names the
+        first failure in program order, whichever thread failed first, and says where the
         plan stands (`state`: what ran, failed and didn't run; see `state()`).
 
         Run again, it resumes: it runs what failed and what didn't run, and nodes added
@@ -814,11 +828,16 @@ class Plan:
 
     def _run(self, scheduled: _Round) -> None:
         """Run the round's groups, each by its class's execute_group: in the calling thread,
-        one after another up to the first that fails; or, where threads pay (see _workers),
-        those that start a process each in a thread of its own, at once, and the rest in the
-        calling thread, one after another up to the first of them that fails. Each group
-        started weighs its cost, added in group order, so the plan's costs don't depend on
-        which thread finished first.
+        one after another; or, where threads pay (see _workers), those that start a process
+        each in a thread of its own, at once, and the rest in the calling thread, one after
+        another. The groups are in program order of their first nodes. Once a group fails, a
+        group that hasn't started runs only if a node of it comes before the round's first
+        failed node in program order, as program order would have run it; the rest don't
+        start. So groups that take turns, or run in the calling thread, leave what threads
+        would, whichever of them runs first: only a group already running in a thread when
+        the failure comes finishes, as does one that took the config lock before the failing
+        group finished (which of a round's config writers takes it first is a race). Each group started weighs its cost, added in group order,
+        so the plan's costs don't depend on which thread finished first.
 
         On an interrupt (KeyboardInterrupt or SystemExit, which reach the calling thread
         alone), no group starts that hasn't, the client's gits are stopped (stop_running) until
@@ -831,6 +850,7 @@ class Plan:
             for run in workers
         ]
         self._aborted = False
+        self._halt = None
         try:
             for thread in threads:
                 thread.start()
@@ -839,8 +859,6 @@ class Plan:
                     self._run_group(run)
                     if run.raised is not None:
                         raise run.raised
-                    if any(node.error is not None for node in run.group):
-                        break  # the first failure halts the plan: nothing more starts
             _join(threads)
         except _INTERRUPTS:
             unknown: list[Node[object]] | None = None
@@ -886,29 +904,71 @@ class Plan:
     def _runs(self, groups: list[list[Node[object]]]) -> _Round:
         """The round's groups as runs, each with what it weighs, and those to run in threads
         (see _workers)."""
-        runs = [_Run(group, type(group[0]).group_cost(group, self)) for group in groups]
+        # Whatever keys two groups write, the config is one file, and git before 2.56
+        # (core.configLockTimeout) fails a write at once while another git has it locked: so
+        # the groups that write it take turns, by the round's lock. And where a git can't read
+        # the config while another replaces it (_WRITING_CONFIG_STOPS_READS), every group of a
+        # round that writes it takes turns, as every git reads the config as it starts.
+        config = threading.Lock()
+        writes = [self._writes_config(group) for group in groups]
+        every = _WRITING_CONFIG_STOPS_READS and any(writes)
+        runs = [
+            _Run(group, type(group[0]).group_cost(group, self), config if every or w else None)
+            for group, w in zip(groups, writes, strict=True)
+        ]
         return _Round(runs, self._workers(runs))
 
     def _workers(self, runs: list[_Run]) -> list[_Run]:
         """The groups to run each in a thread of its own: those that start a process but the
         first, which the calling thread runs, if overlapping them saves more than starting
         their threads costs; else none. Run at once, the round weighs its longest part: the
-        calling thread's groups, or a thread's group; so the saving is what all the groups
-        weigh less that."""
+        calling thread's groups, a thread's group, or the groups that take turns wherever
+        they run (those that write the config; see _runs); so the saving is what all the
+        groups weigh less that."""
         workers = [run for run in runs if type(run.group[0]).starts_process(self)][1:]
         calling = sum(run.cost for run in runs if run not in workers)
-        longest = max([calling, *(run.cost for run in workers)])
+        in_turn = sum(run.cost for run in runs if run.config is not None)
+        longest = max([calling, in_turn, *(run.cost for run in workers)])
         saving = sum(run.cost for run in runs) - longest
         return workers if saving > plan_cost.thread_start() * len(workers) else []
+
+    def _writes_config(self, group: list[Node[object]]) -> bool:
+        """Whether a node of the group writes any of the config, or declared nothing."""
+        for node in group:
+            access = self.access(node)
+            if access is None or any(write.overlaps(CONFIG) for write in access.writes):
+                return True
+        return False
 
     def _run_group(self, run: _Run) -> None:
         """Run the group by its class's execute_group, in this thread, unless the round was
         interrupted: an Exception fails its members left without an outcome, and so does
         giving them none; any other is kept in `run.raised`, for the calling thread to raise
-        (see _run)."""
+        (see _run). A group that writes the config waits for its turn first (see _Run)."""
+        if run.config is None:
+            self._run_group_now(run)
+            return
+        acquired = False
+        try:
+            # In steps, so Ctrl-C reaches the calling thread on Windows (see _join); inside the
+            # try, so one between taking the lock and running doesn't leave it held.
+            while not acquired:
+                acquired = run.config.acquire(timeout=_STOP_STEP)
+            self._run_group_now(run)
+        finally:
+            if acquired:
+                run.config.release()
+
+    def _run_group_now(self, run: _Run) -> None:
+        """_run_group's work, once the group's turn has come: none if the round was
+        interrupted, or a node before all of the group's has failed (see _run)."""
         with self._lock:
             if self._aborted:
                 return
+            if self._halt is not None and all(
+                self._position[node] > self._halt for node in run.group
+            ):
+                return  # program order halts before it
             run.started = True
         group = run.group
         with self._lock:
@@ -939,6 +999,10 @@ class Plan:
                     error = PlanError(f"{node!r} was given no result")
                 set_outcome(node, done=False, error=error)
             run.finished = True
+            failed = [self._position[node] for node in group if node.error is not None]
+            if self._halt is not None:
+                failed.append(self._halt)
+            self._halt = min(failed, default=None)
 
     def _stop(self, threads: list[Thread]) -> None:
         """Stop the client's gits until the threads have finished: a group may start another
@@ -964,6 +1028,9 @@ class _Run:
 
     group: list[Node[object]]
     cost: float
+    # The round's lock the groups that take turns take it by (those that write the config,
+    # and on Windows every group of a round with one: see Plan._runs), or None.
+    config: threading.Lock | None = None
     started: bool = False
     finished: bool = False  # it gave every member an outcome
     raised: BaseException | None = field(default=None, repr=False)  # not an Exception

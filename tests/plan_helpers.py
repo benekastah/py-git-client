@@ -53,6 +53,7 @@ from git_client.plan import (
     WriteConfig,
 )
 from git_client.plan.nodes import Effect
+from git_client.plan.refs import rev_reads
 from git_client.plan.resources import LocalRef, Resource
 from git_client.testing import GitCall
 
@@ -565,15 +566,15 @@ def pushes(calls: list[GitCall]) -> list[GitCall]:
 
 class MoveRef(Effect[None]):
     """Points a ref of the repository at `to` (git's syntax, e.g. "HEAD~1"): declares that
-    it writes the ref."""
+    it writes the ref, and reads what `to` reads (e.g. another branch it names)."""
 
     def __init__(self, ref: str, to: str, after: Iterable[Node[object]] = ()) -> None:
         super().__init__(after)
         self.ref, self.to = ref, to
 
     @override
-    def reads(self, plan: Plan) -> Iterable[Resource]:
-        return ()
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        return rev_reads(parse_revision(self.to))
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:

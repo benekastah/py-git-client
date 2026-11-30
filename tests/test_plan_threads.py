@@ -2,6 +2,7 @@
 failure among them leaves. Each test's outcome is decided by events, never by sleeps; a wait's
 timeout only keeps a broken plan from hanging the suite."""
 
+import sys
 import threading
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import Any, ClassVar, override
@@ -13,7 +14,7 @@ import git_client.plan.running
 from git_client import Git
 from git_client.plan import ExecutionException, Node, Plan, Value
 from git_client.plan.nodes import Effect
-from git_client.plan.resources import Resource
+from git_client.plan.resources import BranchConfig, Resource
 from tests.plan_helpers import Cell, Put
 
 WAIT = 30  # seconds: only a broken plan waits this long
@@ -127,6 +128,108 @@ def test_a_round_that_starts_no_process_stays_in_the_calling_thread(repo: Git) -
     assert {step.thread for step in steps} == {threading.get_ident()}
 
 
+class ConfigStep(Step):
+    """A Step that writes a branch's section of the config (as `git branch` does)."""
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (BranchConfig(self.name),)
+
+
+class CellWrite(Step):
+    """A Step that writes its own cell."""
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (Cell(self.name),)
+
+
+def overlapping(plan: Plan, steps: list[Step]) -> dict[str, set[str]]:
+    """Add the steps to the plan and run it: of each, by name, the others running as it
+    started. Each waits a little for the next (the first, for the last) to start, so taking
+    turns, the first waits in vain, and the next finds it started."""
+    names = [step.name for step in steps]
+    started = {name: threading.Event() for name in names}
+    lock = threading.Lock()
+    running: set[str] = set()
+    found: dict[str, set[str]] = {}
+
+    def action(name: str, other: str) -> Callable[[], str]:
+        def run() -> str:
+            with lock:
+                found[name] = set(running)
+                running.add(name)
+            started[name].set()
+            started[other].wait(0.5)
+            with lock:
+                running.remove(name)
+            return name
+
+        return run
+
+    for step, other in zip(steps, names[1:] + names[:1], strict=True):
+        step.action = action(step.name, other)
+        plan.add(step)
+    plan.execute()
+    return found
+
+
+def test_groups_that_write_the_config_take_turns(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two branches' sections are one file, which git before 2.56 fails to write at once
+    # while another git has it locked. Threads for them, beside a write of something else,
+    # which only one of them overlaps (where a git can read the config while another
+    # writes it).
+    monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+    monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", False)
+    writes = [ConfigStep("b"), ConfigStep("c")]
+
+    found = overlapping(Plan(repo), [*writes, CellWrite("d")])
+
+    assert "c" not in found["b"] and "b" not in found["c"]
+    assert any(node.thread != threading.get_ident() for node in writes)  # threads still
+
+
+def test_groups_that_all_write_the_config_start_no_threads(repo: Git) -> None:
+    # Taking turns, they'd run one after another anyway: a thread would buy nothing.
+    plan = Plan(repo)
+    writes = [plan.add(ConfigStep(name)) for name in "abc"]
+
+    plan.execute()
+
+    assert {node.thread for node in writes} == {threading.get_ident()}
+
+
+def test_where_a_git_cant_read_the_config_while_its_written_its_writers_run_alone(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As on Windows: every git reads the config as it starts, so every group of the round
+    # takes turns with the writer, and a thread would buy nothing.
+    monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+    monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", True)
+    plan = Plan(repo)
+    nodes = [plan.add(ConfigStep("b")), plan.add(CellWrite("d")), plan.add(Step("e"))]
+
+    plan.execute()
+
+    assert {node.thread for node in nodes} == {threading.get_ident()}
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows' own: elsewhere a git reads the config while another replaces it",
+)
+def test_on_windows_a_config_writer_overlaps_no_other_git(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+
+    found = overlapping(Plan(repo), [ConfigStep("b"), CellWrite("d")])
+
+    assert found == {"b": set(), "d": set()}
+
+
 def test_no_thread_where_it_would_cost_more_than_it_saves(
     repo: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -174,6 +277,44 @@ def test_the_first_failure_is_the_earliest_in_program_order(repo: Git) -> None:
     assert raised.value.node is earlier
     assert isinstance(raised.value.__cause__, ZeroDivisionError)
     assert list(raised.value.state.failed) == [earlier, later]
+
+
+class BatchedWrite(CellWrite):
+    """A CellWrite that runs in one group with the others of its class."""
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return "batched"
+
+
+@pytest.mark.parametrize("why", ["config", "cost"])
+def test_groups_that_take_turns_run_up_to_the_first_failure_in_program_order(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    # The round's groups run one after another in the calling thread: on Windows, beside a
+    # config writer; anywhere, where threads would cost more than they save. The batch runs
+    # first and fails at its later node: the group of a node before it still runs, as
+    # program order runs it, and the group after it doesn't, as in threads or not.
+    if why == "config":
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+        monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", True)
+    else:
+        system = git_client.plan.cost.system
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, system, 10**12)
+        monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", False)
+    plan = Plan(repo)
+    first = plan.add(BatchedWrite("a", lambda: "a"))
+    before = plan.add(ConfigStep("b", lambda: "b"))
+    failing = plan.add(BatchedWrite("c", lambda: str(1 / 0)))
+    after = plan.add(CellWrite("d", lambda: "d"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    state = plan.state()
+    assert (state.ran, list(state.failed), state.not_run) == ((first, before), [failing], (after,))
+    assert {node.thread for node in (first, before)} == {threading.get_ident()}
 
 
 class Stopped(Exception):

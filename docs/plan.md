@@ -421,8 +421,13 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   and Ref writes). A write group that isolates them stops at its first failure, in program
   order, leaving its later members without an outcome (`Plan.leave`), as a halt would. That
   differs from running its nodes one at a time, and is accepted by design.
-- **The first failure halts the plan.** Nothing more starts, not even the round's later
-  groups. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
+- **The first failure halts the plan.** No later round starts, and of the round's groups
+  that haven't started, only those with a node before its first failure in program order
+  run, as program order would have run them, in program order of their first nodes; the
+  rest don't. So which groups ran in threads, or took turns, doesn't change the outcome,
+  but for a group in a thread that had started before the failure came, which finishes, and
+  a group that takes the config lock (see Threads) before the failing group finishes, which
+  runs. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
   found as a round is chosen, often before the nodes before it have run: it waits, nothing
   after it in program order is chosen, and the rounds go on until every node before it has
   finished, as program order would run them; then it fails, and the plan halts. `execute()`
@@ -444,12 +449,21 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `thread_start_cost` for each thread: run at once, the round weighs its longest part (the
   calling thread's groups, or one thread's group), so the saving is what all its groups weigh
   less that. A round with one group that starts a process, or none, stays in the calling thread,
-  as does one whose threads would overlap little of the calling thread's work. The round ends
-  with its groups: no process is left running between rounds. Costs are added per group and in
-  group order, so they don't depend on which thread finished first. A failure halts the plan as
-  before, but the groups started in threads with it have all started: the calling thread stops
-  at the first of its own groups to fail, and `ExecutionException` names the first failure in
-  program order, whichever thread failed first.
+  as does one whose threads would overlap little of the calling thread's work. Groups that
+  write any of the config (a `BranchConfig` too) take turns, by a lock of the round's: the
+  config is one file, whatever keys each writes, and git before 2.56 fails a write at once
+  while another git has it locked (2.56 retries for `core.configLockTimeout`, a second by
+  default). On Windows, every group of a round with such a writer takes turns with it: every
+  git reads the config as it starts, and there a read fails while another git renames
+  config.lock over the config (`unable to access '.git/config': Permission denied`), where
+  elsewhere the rename is atomic. Groups that take turns are weighed one after another, so a
+  round of them starts no threads that would buy nothing. The round ends with its groups: no
+  process is left running between rounds. Costs are added per group and in group order, so
+  they don't depend on which thread finished first. A failure halts the plan as
+  above, whichever thread runs each group: a group that starts after it (in the calling
+  thread, or a thread's after its turn) runs only if one of its nodes comes before the
+  round's first failure in program order, and `ExecutionException` names the first failure
+  in program order, whichever thread failed first.
 - **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
   reach the calling thread alone, the typed function running there stops its git as it
   always does; no group of the round starts that hadn't, `Plan.aborting` says so (as it does

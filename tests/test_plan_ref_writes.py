@@ -9,6 +9,7 @@ from conftest import rev
 
 import git_client
 import git_client.plan
+import git_client.plan.running
 from git_client import (
     Backend,
     ConfigSet,
@@ -73,14 +74,26 @@ def counted(calls: list[GitCall], command: str) -> int:
 
 def log_transactions(git: Git) -> Path:
     """Install a reference-transaction hook (run in git's sh on every system) that logs each
-    update it's given, a line each, after the state (as groups in threads may run it at
-    once), to the returned file, and refuses, as prepared, any transaction that touches
-    refs/heads/forbidden."""
+    update it's given, a line each, after the state, to the returned file, and refuses, as
+    prepared, any transaction that touches refs/heads/forbidden.
+
+    Groups in threads may run the hook at once, so each run appends under a lock (mkdir is
+    atomic on every system). Each run also leaves a file of its own in transactions.runs,
+    beside the log: its state and lines, then "done" if it got to the end, so a failure can
+    show which runs started and finished (see run_hooked)."""
     log = Path(git.directory) / "transactions.log"
+    lock = Path(git.directory) / "transactions.lock"
+    runs = Path(git.directory) / "transactions.runs"
+    runs.mkdir()
     hook = Path(git.directory) / ".git" / "hooks" / "reference-transaction"
     hook.write_text(
         "#!/bin/sh\nlines=$(cat)\n"
+        f"run='{runs.as_posix()}'/\"$1.$$\"\n"
+        'echo "$1 $lines" > "$run"\n'
+        f"until mkdir '{lock.as_posix()}' 2>/dev/null; do :; done\n"
         f'echo "$lines" | while read -r line; do echo "$1 $line"; done >> \'{log.as_posix()}\'\n'
+        f"rmdir '{lock.as_posix()}'\n"
+        'echo done >> "$run"\n'
         'if [ "$1" = prepared ]; then\n'
         '  case "$lines" in *refs/heads/forbidden*) exit 1;; esac\nfi\n',
         encoding="utf-8",
@@ -300,7 +313,9 @@ def test_a_branch_git_doesnt_delete_fails_alone(remotes: Git, git_calls: list[Gi
     assert rev_parse(remotes, "refs/heads/c", "refs/heads/d") == [None, None]
 
 
-def test_a_lock_on_one_branch_fails_only_its_delete(remotes: Git, git_calls: list[GitCall]) -> None:
+def test_a_lock_on_one_branch_fails_only_its_delete(
+    remotes: Git, git_calls: list[GitCall], git_version: tuple[int, int, int]
+) -> None:
     for name in "cd":
         git_branch(remotes, name)
     lock = Path(remotes.directory) / ".git" / "refs" / "heads" / "c.lock"
@@ -315,9 +330,10 @@ def test_a_lock_on_one_branch_fails_only_its_delete(remotes: Git, git_calls: lis
         plan.execute()
     lock.unlink()
 
-    # git deletes none of a group it can't lock all of: each runs again alone, in program
+    # git deletes none of a group it can't lock all of (from 2.44: before, it deletes one at
+    # a time, d before it fails at c): each it didn't delete runs again alone, in program
     # order, up to the first that fails.
-    assert counted(git_calls, "branch") == 3
+    assert counted(git_calls, "branch") == (3 if git_version >= (2, 44) else 2)
     assert isinstance(locked.error, GitError)
     assert deleted.done
     assert not after.done and after.error is None
@@ -536,8 +552,12 @@ def hooked_plan(git: Git, **options: bool) -> tuple[Plan, list[Node[object]]]:
     return plan, nodes
 
 
-def run_hooked(remotes: Git, tmp_path: Path, name: str, **options: bool) -> tuple[Path, list[str]]:
-    """hooked_plan's run in a copy of `remotes`: the hook's log, and each node's outcome."""
+def run_hooked(
+    remotes: Git, tmp_path: Path, name: str, **options: bool
+) -> tuple[Path, list[str], str]:
+    """hooked_plan's run in a copy of `remotes`: the hook's log, each node's outcome, and a
+    diagnosis to show if the test fails: what the plan ran, each node's error, the branches
+    left, and each of the hook's runs (see log_transactions)."""
     copy = tmp_path / name
     shutil.copytree(remotes.directory, copy)
     git = Git(copy)
@@ -545,24 +565,56 @@ def run_hooked(remotes: Git, tmp_path: Path, name: str, **options: bool) -> tupl
     plan, nodes = hooked_plan(git, **options)
     with pytest.raises(ExecutionException):
         plan.execute()
-    return log, [outcome(node) for node in nodes]
+    errors = [f"  {node.describe()}: {node.error!s}" for node in nodes if node.error is not None]
+    branches = sorted(ref for ref in for_each_ref(git) if ref.startswith("refs/heads/"))
+    runs = sorted((copy / "transactions.runs").iterdir(), key=lambda run: run.stat().st_mtime_ns)
+    unfinished = [
+        run.name for run in runs if not run.read_text(encoding="utf-8").endswith("done\n")
+    ]
+    diagnosis = "\n".join(
+        [
+            f"--- {name} ---",
+            str(plan),
+            "Errors:",
+            *errors,
+            f"Branches after: {branches}",
+            f"Lock left: {(copy / 'transactions.lock').exists()}",
+            f"Hook runs: {len(runs)}, unfinished: {unfinished}",
+            "Log:",
+            log.read_text(encoding="utf-8"),
+        ]
+    )
+    return log, [outcome(node) for node in nodes], diagnosis
 
 
+@pytest.mark.parametrize(
+    "taking_turns",
+    sorted({git_client.plan.running._WRITING_CONFIG_STOPS_READS, True}),  # pyright: ignore[reportPrivateUsage]
+    ids=lambda taking_turns: "every-group-in-turn" if taking_turns else "own",
+)
 def test_the_reference_transaction_hook_runs_as_program_order_runs_it(
-    remotes: Git, tmp_path: Path
+    remotes: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taking_turns: bool
 ) -> None:
-    in_order, in_order_outcomes = run_hooked(remotes, tmp_path, "in-order", reorder=False)
-    hooked, hooked_outcomes = run_hooked(remotes, tmp_path, "hooked", safe_hooks=False)
-    batched, batched_outcomes = run_hooked(remotes, tmp_path, "batched")
+    # As on Windows too, where the round's groups take turns beside the branch delete's
+    # config write, in the calling thread: the update-ref batch, failing at its last node,
+    # still leaves the delete before it in program order to run.
+    monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", taking_turns)
+    in_order, in_order_outcomes, in_order_why = run_hooked(
+        remotes, tmp_path, "in-order", reorder=False
+    )
+    hooked, hooked_outcomes, hooked_why = run_hooked(remotes, tmp_path, "hooked", safe_hooks=False)
+    batched, batched_outcomes, batched_why = run_hooked(remotes, tmp_path, "batched")
+    # Shown on a failure: what each run did.
+    why = f"{in_order_why}\n{hooked_why}\n{batched_why}"
 
     # Without safe hooks, every hook-running node is a barrier: the hook runs exactly so.
-    assert hooked.read_text(encoding="utf-8") == in_order.read_text(encoding="utf-8")
+    assert hooked.read_text(encoding="utf-8") == in_order.read_text(encoding="utf-8"), why
     # Batched, it sees fewer transactions, but the same updates committed, and its refusal
     # fails the same node.
-    assert committed(batched) == committed(in_order)
-    assert committed(in_order)  # it ran
-    assert batched_outcomes == hooked_outcomes == in_order_outcomes
-    assert in_order_outcomes[-1] == "failed: GitError"
+    assert committed(batched) == committed(in_order), why
+    assert committed(in_order), why  # it ran
+    assert batched_outcomes == hooked_outcomes == in_order_outcomes, why
+    assert in_order_outcomes[-1] == "failed: GitError", why
 
 
 def test_a_ref_overlaps_the_refs_its_name_is_under_or_over() -> None:
@@ -731,28 +783,33 @@ def repository_state(git: Git) -> tuple[object, ...]:
     return refs, config, heads
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(10), range(10, 20)], ids=str)
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
 def test_reordering_ref_writes_gives_what_program_order_gives(
-    remotes: Git, tmp_path: Path, backend: Backend
+    remotes: Git, tmp_path: Path, backend: Backend, seeds: range
 ) -> None:
     symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/a")
     remotes.write_configs(ConfigSet("branch.a.remote", "origin"))
+    # The same in every copy: asked once.
+    commits = [rev(remotes, "HEAD~1"), rev(remotes, "HEAD")]
+    branches = {name: rev(remotes, name) for name in ("a", "b", "main")}
     merged = 0
-    for seed in range(20):
+    for seed in seeds:
         results: list[tuple[list[str], tuple[object, ...]]] = []
         for reorder in (False, True):
             copy = tmp_path / f"{seed}-{reorder}"
             shutil.copytree(remotes.directory, copy)
             git = Git(copy, backend=backend)
-            commits = [rev(git, "HEAD~1"), rev(git, "HEAD")]
-            model = Model({name: rev(git, name) for name in ("a", "b", "main")})
+            model = Model(dict(branches))
             rng = random.Random(seed)
             plan = Plan(git, reorder=reorder)
             nodes = [plan.add(random_write_node(rng, model, commits)) for _ in range(16)]
             with contextlib.suppress(ExecutionException):
                 plan.execute()
             results.append(([outcome(node) for node in nodes], repository_state(git)))
-        assert results[0] == results[1], seed
+            errors = [str(node.error) for node in nodes if node.error is not None]
+        assert results[0] == results[1], (seed, errors)  # the reordered run's errors
         assert not any(o.startswith(("failed", "not run")) for o in results[0][0]), seed
         assert plan.optimized_cost <= plan.initial_cost, seed
         merged += plan.optimized_cost < plan.initial_cost

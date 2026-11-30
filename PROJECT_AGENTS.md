@@ -360,14 +360,19 @@ the shape of the code or a rule here changes.
 ## CI
 
 - **main's ruleset requires the "CI passed" check.**
-- **`ci.yml`'s time limits are this project's**, lower than the template's 5 minutes: static
-  and coverage 1 minute, the tests 2 on Linux and macOS (about 15 to 40 seconds of tests) and 4
-  on Windows, set by `matrix.os` in the tests job's `timeout-minutes`: there process starts
-  are slow, so its job takes about 2.2 to 2.85 minutes (late November 2026, pytest 120 to
-  151 seconds of it, plus checkout and setup), and runs were cancelled at 3 minutes by the
-  old limit, with no one slow test to fix (the slowest is 2 seconds on Linux). Where an update
-  changes one of those lines, keep this project's limit. `project.yml`'s
-  `oldest-git` has 2 too: about a minute when it builds git, 15 seconds from its cache.
+- **`ci.yml`'s time limits are this project's**, lower than the template's 5 minutes: static 1
+  minute, coverage 2 (it took 44 to 65 seconds once the Plan's tests landed, late November 2026,
+  and was cancelled at 1), the tests 2 on Linux and macOS (about 15 to 40 seconds of tests) and 4 on
+  Windows, set by `matrix.os` in the tests job's `timeout-minutes`: there process starts are slow,
+  so its job takes about 2.2 to 2.85 minutes (late November 2026, pytest 120 to 151 seconds of it,
+  plus checkout and setup), and runs were cancelled at 3 minutes by the old limit, with no one slow
+  test to fix (the slowest is 2 seconds on Linux). The Plan's tests (about 2,150 tests to 2,580,
+  late November 2026) took Windows past 4 minutes (cancelled at 66% of its tests), and in two shards
+  each still took 3.4 to 3.9 minutes (pytest 171 to 193 seconds, plus about 25 seconds collecting),
+  with the randomized plan tests already split into parts: so Windows runs in three shards
+  (`test_shards_windows: 3`). Where an update changes one of those lines, keep this project's limit.
+  `project.yml`'s `oldest-git` has 2 too: about a minute when it builds git, 15 seconds from its
+  cache.
 - **`project.yml`'s `oldest-git` job runs the tests with git 2.36**, the oldest the README
   supports, built from kernel.org's tarball and cached; CI's other jobs run the newest. A test
   of what older git can't do is marked `needs_git(major, minor)` (see `tests/conftest.py`).
