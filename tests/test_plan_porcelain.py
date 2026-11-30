@@ -1,7 +1,7 @@
 import contextlib
 import random
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from git_client import (
     CreateBranch,
     DiffPatch,
     Git,
+    GitError,
     Parent,
     Revisions,
     Signature,
@@ -68,6 +69,7 @@ from git_client.plan import (
     RevertInProgress,
     RevList,
     RevParse,
+    Sequence,
     Status,
     Switch,
     WorktreeAdd,
@@ -126,7 +128,7 @@ def hook_log(git: Git) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
 
-def commands(calls: Sequence[GitCall]) -> list[str]:
+def commands(calls: list[GitCall]) -> list[str]:
     """The git command each call ran (its first argument after any `-c`s and options)."""
     found: list[str] = []
     for call in calls:
@@ -349,9 +351,13 @@ def test_what_the_writes_declare(repo: Git) -> None:
     assert declared(Switch("main")) == (reads_head, [yes, yes, no, yes, no, yes, no])
     assert declared(Switch(create="new"))[1] == [yes, yes, no, no, no, yes, no]
     # Worktrees: the record of them, and the branches they have checked out.
-    assert declared(WorktreeAdd("p", "c", detach=True))[1] == [no] * 6 + [yes]
-    assert declared(WorktreeAdd("p", "main"))[1] == [no, yes, no, yes, no, no, yes]
-    assert declared(WorktreeRemove("p")) == ([no] * 6 + [yes], [no, no, no, yes, no, no, yes])
+    # Going on with a stopped operation, as the operation itself.
+    assert declared(Sequence("rebase", "continue")) == ([yes] * 7, moves)
+    # Worktrees: the record of them, the branches they have checked out, and the plan's
+    # worktree, which a new one's path may be under.
+    assert declared(WorktreeAdd("p", "c", detach=True))[1] == [no] * 5 + [yes, yes]
+    assert declared(WorktreeAdd("p", "main"))[1] == [no, yes, no, yes, no, yes, yes]
+    assert declared(WorktreeRemove("p")) == ([no] * 6 + [yes], [no, no, no, yes, no, yes, yes])
     # The reads of a worktree read it (status, HEAD too), or the worktrees.
     assert declared(Status()) == ([yes, yes, no, yes, yes, yes, no], [no] * 7)
     assert declared(InProgress()) == ([no, yes, no, no, no, yes, no], [no] * 7)
@@ -517,3 +523,108 @@ def test_reordering_porcelain_among_reads_gives_what_program_order_gives(
         halted += any(o.startswith("failed") for o in in_order)
     assert merged  # reordering merged groups in some
     assert halted  # and a failure halted some
+
+
+@pytest.mark.parametrize("revert_it", [False, True], ids=["cherry-pick", "revert"])
+def test_a_write_refused_beside_an_earlier_stop_fails_with_gits_error(
+    repo: Git, revert_it: bool
+) -> None:
+    with pytest.raises(ConflictError):
+        if revert_it:
+            revert(repo, "b", author=WHO, committer=WHO)
+        else:
+            cherry_pick(repo, "b", committer=WHO)
+    (Path(repo.directory) / "a").write_bytes(b"resolved\n")
+    add(repo, ["a"])  # resolved and staged, not committed: the earlier operation's, still
+    plan = Plan(repo)
+    later = Revert("c", author=WHO, committer=WHO) if revert_it else CherryPick("c", committer=WHO)
+    refused = plan.add(later)
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    # git's own error, not the earlier operation's stop, which isn't this node's to go on with.
+    error = raised.value.failures[refused]
+    assert isinstance(error, GitError)
+    assert "local changes would be overwritten" in error.stderr
+    assert in_progress(repo)
+
+
+def test_going_on_with_a_stopped_operation_can_stop_again(repo: Git) -> None:
+    # x, on b, changes a again: picked after b, it conflicts with b's pick as resolved.
+    switch(repo, create=CreateBranch("x", "b"), quiet=True)
+    (Path(repo.directory) / "a").write_bytes(b"x\n")
+    commit(repo, "x", all=True, quiet=True)
+    switch(repo, "main", quiet=True)
+
+    def resolve_and_go_on(plan: Plan, resolved: bytes) -> Node[object]:
+        (Path(repo.directory) / "a").write_bytes(resolved)
+        add(repo, ["a"])
+        return plan.add(Sequence("cherry-pick", "continue", committer=WHO))
+
+    first = Plan(repo)
+    first.add(CherryPick("b", "x", committer=WHO))
+    with pytest.raises(ExecutionException):
+        first.execute()
+    again = Plan(repo)
+    resolve_and_go_on(again, b"b resolved\n")
+    with pytest.raises(ExecutionException) as raised:
+        again.execute()
+    last = Plan(repo)
+    went_on = resolve_and_go_on(last, b"x resolved\n")
+    last.execute()
+
+    stopped = raised.value.__cause__
+    assert isinstance(stopped, OperationStopped)  # at x, the next commit
+    assert isinstance(stopped.stopped, StoppedCherryPick)
+    assert went_on.get() == [rev(repo, "HEAD")]  # x's pick, as continue_ gives it
+    assert not in_progress(repo)
+
+
+def test_aborting_a_stopped_operation(repo: Git) -> None:
+    before = rev(repo, "HEAD")
+    with pytest.raises(ConflictError):
+        rebase(repo, "b", committer=WHO)
+    plan = Plan(repo)
+    aborted = plan.add(Sequence("rebase", "abort"))
+    nothing = plan.add(Sequence("rebase", "abort"))  # nothing left to abort: git's error
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert aborted.get() is None
+    assert rev(repo, "HEAD") == before
+    error = raised.value.failures[nothing]
+    assert isinstance(error, GitError) and not isinstance(error, OperationStopped)
+
+
+def test_a_reset_hard_and_a_forced_switch_cant_be_undone(repo: Git) -> None:
+    plan = Plan(repo)
+    nodes = [
+        plan.add(Reset(mode="keep")),
+        plan.add(Reset(mode="hard")),
+        plan.add(Switch("c")),
+        plan.add(Switch("main", force=True)),
+    ]
+
+    plan.execute()
+
+    assert plan.state().irreversible == (nodes[1], nodes[3])
+
+
+def test_a_stop_that_cant_be_read_fails_with_gits_error(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(self: CherryPick, git: Git) -> None:
+        raise ZeroDivisionError
+
+    monkeypatch.setattr(CherryPick, "_stopped", unreadable)
+    plan = Plan(repo)
+    pick = plan.add(CherryPick("b", committer=WHO))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    error = raised.value.failures[pick]
+    assert isinstance(error, ConflictError)
+    assert isinstance(error.__cause__, ZeroDivisionError)

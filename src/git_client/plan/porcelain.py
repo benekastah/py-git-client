@@ -12,18 +12,20 @@ A node runs in the plan's client's worktree, or with `git=`, another's (a client
 worktree, say): such a node declares nothing (see Node.reads), so it runs alone, in program
 order, as the plan's resources are of its client's worktree, whose HEAD isn't the other's.
 
-A write git stops part-way (a conflict, or a hook's refusal, in a rebase, cherry-pick,
-revert or merge) fails with OperationStopped, which holds the operation (`stopped`, a
-StoppedRebase, ...) to go on with or abort, and git's error."""
+A write git stops part-way (a conflict, or an empty commit, in a rebase, cherry-pick, revert
+or merge, or going on with one: Sequence) fails with OperationStopped, which holds the
+operation (`stopped`, a StoppedRebase, ...) to go on with or abort, and git's error. Any
+other failure is git's error alone (see WorktreeWrite._stop_after)."""
 
-from collections.abc import Hashable, Iterable, Sequence
+from collections import abc
+from collections.abc import Hashable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, Self, override
 
 from git_client.bisect import Bisect
 from git_client.branches import CreateBranch
 from git_client.client import Backend, Git
-from git_client.errors import GitError, OperationInProgressError, UnmergedPathsError
+from git_client.errors import ConflictError, EmptyCherryPickError, GitError
 from git_client.history import Signature
 from git_client.plan import cost as plan_cost
 from git_client.plan.history import IN_PROCESS_READS, history_reads
@@ -42,12 +44,15 @@ from git_client.porcelain import (
     MergeResult,
     Message,
     RebaseResult,
+    SequenceAction,
+    SequenceOperation,
     cherry_pick,
     commit,
     merge,
     rebase,
     reset,
     revert,
+    sequence,
     switch,
 )
 from git_client.revisions import Rev
@@ -58,10 +63,10 @@ from git_client.stopped import (
     StoppedRebase,
     StoppedRevert,
 )
-from git_client.worktree import InProgress as Operation
-from git_client.worktree import RepositoryState as State
-from git_client.worktree import Status as StatusResult
-from git_client.worktree import Worktree as WorktreeRecord
+from git_client.worktree import InProgress as _Operation
+from git_client.worktree import RepositoryState as _State
+from git_client.worktree import Status as _StatusResult
+from git_client.worktree import Worktree as _WorktreeRecord
 from git_client.worktree import (
     am_in_progress,
     bisect_in_progress,
@@ -88,13 +93,20 @@ if TYPE_CHECKING:
 _EVERY_REF = RefPattern("")
 _BRANCHES = RefPattern("refs/heads/")
 
-type Stopped = StoppedRebase[Git] | StoppedCherryPick[Git] | StoppedRevert[Git] | StoppedMerge[Git]
+type Stopped = (
+    StoppedRebase[Git]
+    | StoppedCherryPick[Git]
+    | StoppedRevert[Git]
+    | StoppedMerge[Git]
+    | StoppedAm[Git]
+)
 """An operation git stopped part-way in a worktree."""
 
 
 class OperationStopped(Exception):  # noqa: N818: it names what happened, as git's errors do
-    """A write's operation that git stopped part-way (a conflict, or a hook's refusal, with
-    the operation left in progress), as the node's failure: `stopped` is the operation, holding
+    """A write's operation that git stopped part-way (a conflict, or an empty commit: a
+    ConflictError or EmptyCherryPickError, the operation left in progress), as the node's
+    failure: `stopped` is the operation, holding
     the node's client, to go on with (`continue_`) or abort; `error` is git's (a ConflictError,
     say), also the exception's cause. The plan halts, as at any failure. A retry runs the node
     again: abort the operation first, or, having gone on with it, make a new plan of what's
@@ -151,7 +163,7 @@ class WorktreeWrite[T](InWorktree[T], Effect[T]):
 
     @override
     @classmethod
-    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+    def group_cost(cls, nodes: abc.Sequence[Node[object]], plan: Plan) -> float:
         by_git = plan.git.backend is Backend.GIT
         starts = 1 + (cls.reads_around if by_git else 0)
         reads = 0 if by_git else IN_PROCESS_READS * cls.reads_around
@@ -163,30 +175,40 @@ class WorktreeWrite[T](InWorktree[T], Effect[T]):
         raise NotImplementedError
 
     def _stopped(self, git: Git) -> Stopped | None:
-        """The operation left stopped in `git`'s worktree, after git failed: None by
-        default, for a write that leaves none."""
+        """The operation this node's git may leave stopped, if one is stopped in `git`'s
+        worktree (its `*_in_progress` read): None for a write that leaves none."""
         del git
         return None
 
     @override
     @classmethod
-    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+    def execute_group(cls, nodes: abc.Sequence[Self], plan: Plan) -> None:
         for node in nodes:  # one: each is a group of its own
             git = node.client(plan)
             try:
                 result = node._run(git)
             except GitError as error:
-                # A refusal to start changed nothing: an operation in progress is an earlier
-                # one's. And the read of what stopped may be a git (see Plan).
-                refused = isinstance(error, OperationInProgressError | UnmergedPathsError)
-                if refused or plan.aborting:
-                    raise
-                stopped = node._stopped(git)
+                stopped = node._stop_after(git, error, plan)
                 if stopped is None:
                     raise
                 plan.fail(node, OperationStopped(stopped, error))
             else:
                 plan.set_result(node, result)
+
+    def _stop_after(self, git: Git, error: GitError, plan: Plan) -> Stopped | None:
+        """The operation git stopped as it failed with `error`, if git says this command
+        stopped it (ConflictError, EmptyCherryPickError: it got far enough to stop), as its
+        `*_in_progress` read gives it. Any other failure is git's error alone, an operation
+        stopped then being an earlier one's (git refusing to start beside it: local changes in
+        the way, say), or one a hook's refusal left, which the caller reads (e.g.
+        RebaseInProgress). The read may be a git, so not once the plan is aborting (see Plan).
+        Where it raises, git's error is raised, from the read's."""
+        if not isinstance(error, ConflictError | EmptyCherryPickError) or plan.aborting:
+            return None
+        try:
+            return self._stopped(git)
+        except Exception as other:
+            raise error from other
 
 
 def _with_head(*revs: object) -> frozenset[Resource] | None:
@@ -217,10 +239,12 @@ class _Moving[T](WorktreeWrite[T]):
 class Switch(WorktreeWrite[str | None]):
     """`switch` with the given arguments (exactly one of `target`, `create` and `orphan`; see
     it), giving HEAD's commit afterwards (None on an orphan branch). It reads the config,
-    HEAD, what names `target` (or `create`'s start point), the worktree and the other
+    HEAD, what names `target` (or `create`'s start point; for a name, the remote-tracking
+    branches too, as `checkout.guess` may make it of one), the worktree and the other
     worktrees (git refuses a branch checked out in one); it writes HEAD and the worktree, and
-    a branch it creates (`create`, or the one git makes of a remote's for a `target` name,
-    `checkout.guess`) and the config (that branch's upstream)."""
+    a branch it creates (`create`, or the one git makes of a remote's for a `target` name)
+    and the config (that branch's upstream). With `force`, it can't be undone
+    (`irreversible`): the changes it throws away are gone."""
 
     def __init__(
         self,
@@ -239,6 +263,8 @@ class Switch(WorktreeWrite[str | None]):
         self.orphan = orphan
         self.detach = detach
         self.force = force
+        # It throws away changes in the way, which nothing brings back.
+        self.irreversible = force
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
@@ -251,6 +277,8 @@ class Switch(WorktreeWrite[str | None]):
     def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
         new = self._new()
         found = _with_head(self.target.get(), None if new is None else new.start_point)
+        # HEAD's reads (every ref under refs/) cover the remote-tracking branches, where
+        # `checkout.guess` looks for one of a target name's at any remote.
         return None if found is None else found | {WORKTREES}
 
     @override
@@ -284,7 +312,8 @@ type ResetMode = Literal["soft", "mixed", "hard", "keep", "merge"]
 class Reset(_Moving[str | None]):
     """`reset` to `commit` (HEAD if None) in `mode`, giving HEAD's commit afterwards (None on a
     branch with no commits yet). It moves HEAD's branch (and ORIG_HEAD), and resets the index
-    and worktree as `mode` says."""
+    and worktree as `mode` says; "hard" can't be undone (`irreversible`): the changes it
+    throws away are gone."""
 
     def __init__(
         self,
@@ -297,6 +326,8 @@ class Reset(_Moving[str | None]):
         super().__init__(git, after)
         self.commit = lift(commit)
         self.mode: ResetMode = mode
+        # It throws away changes, which nothing brings back ("keep" and "merge" keep them).
+        self.irreversible = mode == "hard"
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
@@ -454,9 +485,8 @@ class Rebase(_Moving[RebaseResult]):
     """`rebase` (`upstream`, `branch`, `root`, `onto`, `update_refs`, `stop_at`, `apply` and
     `committer` as its), giving its RebaseResult. It may move any branch (`update_refs`, as
     the config says where None): it writes every ref, conservatively; it reads the other
-    worktrees (git neither switches to nor moves a branch checked out in one). A conflict, or
-    a hook's refusal, that stops it fails it with OperationStopped, the rebase left in
-    progress (a StoppedRebase). With `stop_at`, it succeeds where git stops at the first, as
+    worktrees (git neither switches to nor moves a branch checked out in one). A conflict that
+    stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase). With `stop_at`, it succeeds where git stops at the first, as
     `rebase` does, leaving the rebase in progress for the nodes after it."""
 
     reads_around = 2
@@ -470,7 +500,7 @@ class Rebase(_Moving[RebaseResult]):
         root: bool = False,
         onto: Rev | None | Node[Rev | None] = None,
         update_refs: bool | None = None,
-        stop_at: Sequence[str] | Node[Sequence[str]] = (),
+        stop_at: abc.Sequence[str] | Node[abc.Sequence[str]] = (),
         apply: bool = False,
         committer: Signature | None = None,
         git: Git | None = None,
@@ -560,12 +590,65 @@ class Commit(_Moving[str]):
         return f"Commit({self.message!r})"
 
 
+class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
+    """`sequence` of the operation stopped in the worktree (`operation`: "merge",
+    "cherry-pick", "revert", "rebase" or "am"): go on with it (`action` "continue"), abort it
+    or skip past where it stopped, giving what `sequence` gives (`author` and `committer` as
+    its). It may move any branch and make commits, as the operation does: it writes every ref,
+    the objects and the worktree (and reads the other worktrees, as a rebase does). Going on
+    can stop again (at the next commit's conflict): that fails it with OperationStopped."""
+
+    reads_around = 2
+    reads_worktrees = True
+
+    def __init__(
+        self,
+        operation: SequenceOperation,
+        action: SequenceAction,
+        *,
+        author: Signature | None = None,
+        committer: Signature | None = None,
+        git: Git | None = None,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(git, after)
+        self.operation: SequenceOperation = operation
+        self.action: SequenceAction = action
+        self.author = author
+        self.committer = committer
+
+    @override
+    def _run(self, git: Git) -> MergeResult | RebaseResult | list[str] | None:
+        return sequence(
+            git, self.operation, self.action, author=self.author, committer=self.committer
+        )
+
+    @override
+    def _stopped(self, git: Git) -> Stopped | None:
+        if self.action == "abort":
+            return None  # it leaves nothing stopped of its own
+        reads = {
+            "merge": merge_in_progress,
+            "cherry-pick": cherry_pick_in_progress,
+            "revert": revert_in_progress,
+            "rebase": rebase_in_progress,
+            "am": am_in_progress,
+        }
+        return reads[self.operation](git)
+
+    @override
+    def __repr__(self) -> str:
+        return f"Sequence({self.operation!r}, {self.action!r})"
+
+
 class WorktreeAdd(WorktreeWrite[None]):
     """`worktree_add` of a worktree at `path` (`commit`, `create` and `detach` as its). It
-    reads the config, what names `commit` (or `create`'s start point) and the worktrees; it
-    writes the worktrees, and for a branch it checks out there (git refuses one checked out
-    elsewhere), that branch and the config (its upstream, for one it creates, or makes of a
-    remote's): `create`'s, or `commit`'s where it's a name, not detached."""
+    reads the config, what names `commit` (or `create`'s start point; for a name, the
+    remote-tracking branches too, as `checkout.guess` may make it of one) and the worktrees; it
+    writes the worktrees and WORKTREE (its path may be under the plan's worktree), and for a
+    branch it checks out there (git refuses one checked out elsewhere), that branch and the
+    config (its upstream, for one it creates, or makes of a remote's): `create`'s, or
+    `commit`'s where it's a name, not detached."""
 
     reads_around = 0
 
@@ -597,15 +680,18 @@ class WorktreeAdd(WorktreeWrite[None]):
         new = self._new()
         # A branch created at no start point starts at HEAD.
         found = history_reads("HEAD", self.commit.get(), None if new is None else new.start_point)
+        # HEAD's reads (every ref under refs/) cover the remote-tracking branches, where
+        # `checkout.guess` looks for one of a name's at any remote.
         return None if found is None else found | {WORKTREES}
 
     @override
     def _writes_here(self, plan: Plan) -> Iterable[Resource]:
         new, commit = self._new(), self.commit.get()
         branch = new.name if new is not None else commit
+        # Its files may be in the plan's worktree (a path under it), whose status then has them.
         if isinstance(branch, str) and not self.detach:
-            return WORKTREES, LocalRef(f"refs/heads/{branch}"), CONFIG
-        return (WORKTREES,)
+            return WORKTREE, WORKTREES, LocalRef(f"refs/heads/{branch}"), CONFIG
+        return WORKTREE, WORKTREES
 
     @override
     def _run(self, git: Git) -> None:
@@ -618,8 +704,9 @@ class WorktreeAdd(WorktreeWrite[None]):
 
 class WorktreeRemove(WorktreeWrite[None]):
     """`worktree_remove` of the worktree at `path` (not the plan's client's), `force` as its.
-    It reads and writes the worktrees, and frees the branch checked out there, whichever it
-    is: it writes every branch, conservatively. It runs no hook (githooks names none), but
+    It reads and writes the worktrees and WORKTREE (its path may be under the plan's
+    worktree), and frees the branch checked out there, whichever it is: it writes every
+    branch, conservatively. It runs no hook (githooks names none), but
     can't be undone: the worktree's files go."""
 
     runs_hooks = False
@@ -644,7 +731,8 @@ class WorktreeRemove(WorktreeWrite[None]):
 
     @override
     def _writes_here(self, plan: Plan) -> Iterable[Resource]:
-        return WORKTREES, _BRANCHES
+        # Its files may be in the plan's worktree (a path under it), as WorktreeAdd's.
+        return WORKTREE, WORKTREES, _BRANCHES
 
     @override
     def _run(self, git: Git) -> None:
@@ -682,7 +770,7 @@ class WorktreeRead[T](InWorktree[T]):
 
     @override
     @classmethod
-    def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
+    def disk_reads(cls, nodes: abc.Sequence[Node[object]], plan: Plan) -> int:
         return 0 if cls.starts_process(plan) else IN_PROCESS_READS
 
     def _answer(self, git: Git) -> T:
@@ -690,13 +778,13 @@ class WorktreeRead[T](InWorktree[T]):
 
     @override
     @classmethod
-    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+    def execute_group(cls, nodes: abc.Sequence[Self], plan: Plan) -> None:
         found = nodes[0]._answer(nodes[0].client(plan))
         for node in nodes:
             plan.set_result(node, found)
 
 
-class Status(WorktreeRead[StatusResult]):
+class Status(WorktreeRead[_StatusResult]):
     """The worktree's `status` (`untracked`, `ignored`, `ignore_submodules`, `renames`,
     `branch` and `filters` as its): one git. It reads the worktree, the config, HEAD and what
     it points at, and the replace refs (git compares HEAD's tree), and with `branch`, every ref
@@ -740,7 +828,7 @@ class Status(WorktreeRead[StatusResult]):
         return _with_head()
 
     @override
-    def _answer(self, git: Git) -> StatusResult:
+    def _answer(self, git: Git) -> _StatusResult:
         return status(
             git,
             untracked=self.untracked,
@@ -756,7 +844,7 @@ class Status(WorktreeRead[StatusResult]):
         return "Status()"
 
 
-class InProgress(WorktreeRead[frozenset[Operation]]):
+class InProgress(WorktreeRead[frozenset[_Operation]]):
     """The operations stopped in the worktree, as `in_progress` says (one git status). It
     reads the worktree, and the config (its filter drivers)."""
 
@@ -765,7 +853,7 @@ class InProgress(WorktreeRead[frozenset[Operation]]):
         return WORKTREE, CONFIG
 
     @override
-    def _answer(self, git: Git) -> frozenset[Operation]:
+    def _answer(self, git: Git) -> frozenset[_Operation]:
         return in_progress(git)
 
     @override
@@ -838,7 +926,7 @@ class BisectInProgress(_OneInProgress[Bisect[Git]]):
         return bisect_in_progress(git)
 
 
-class RepositoryState(WorktreeRead[State]):
+class RepositoryState(WorktreeRead[_State]):
     """What libgit2 says the worktree is in the middle of (`repository_state`): in-process,
     whatever the backend. It reads the worktree."""
 
@@ -849,7 +937,7 @@ class RepositoryState(WorktreeRead[State]):
         return (WORKTREE,)
 
     @override
-    def _answer(self, git: Git) -> State:
+    def _answer(self, git: Git) -> _State:
         return repository_state(git)
 
     @override
@@ -857,7 +945,7 @@ class RepositoryState(WorktreeRead[State]):
         return "RepositoryState()"
 
 
-class WorktreeList(WorktreeRead[list[WorktreeRecord]]):
+class WorktreeList(WorktreeRead[list[_WorktreeRecord]]):
     """The repository's worktrees (`worktree_list`): one git. It reads the worktrees, and
     every ref (each worktree's HEAD, and the commit of the branch it has checked out)."""
 
@@ -866,7 +954,7 @@ class WorktreeList(WorktreeRead[list[WorktreeRecord]]):
         return WORKTREES, _EVERY_REF
 
     @override
-    def _answer(self, git: Git) -> list[WorktreeRecord]:
+    def _answer(self, git: Git) -> list[_WorktreeRecord]:
         return worktree_list(git)
 
     @override

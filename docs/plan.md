@@ -10,7 +10,7 @@ A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigV
 history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`,
 `RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`; see History
 and trees); the porcelain and worktree writes and the reads of a worktree (`Switch`, `Reset`,
-`Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `WorktreeAdd`, `WorktreeRemove`;
+`Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`;
 `Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
 `WorktreeList`; see Porcelain and worktrees); and planned, a family of nodes for each of the
 library's other typed functions.
@@ -223,10 +223,13 @@ inputs haven't run (its resources aren't known yet).
   move a branch checked out elsewhere). `Switch` reads `CONFIG`, HEAD, what names its target
   (or `create`'s start point), `WORKTREE` and `WORKTREES`, and writes HEAD and `WORKTREE`, and
   where it may make a branch (`create`, or a target name git may make of a remote's,
-  `checkout.guess`) that branch and `CONFIG` (its upstream). `WorktreeAdd` writes `WORKTREES`,
-  and for a branch it checks out (git refuses one checked out elsewhere) the branch and
-  `CONFIG`; `WorktreeRemove` writes `WORKTREES` and every branch (it frees the one checked out
-  there, whichever it is), and can't be undone (`irreversible`: the files go).
+  `checkout.guess`, whose remote-tracking branches HEAD's reads of every ref cover) that branch
+  and `CONFIG` (its upstream). `WorktreeAdd` writes `WORKTREES` and `WORKTREE` (its path may be
+  under the plan's worktree), and for a branch it checks out (git refuses one checked out
+  elsewhere) the branch and `CONFIG`; `WorktreeRemove` writes `WORKTREES`, `WORKTREE` and every
+  branch (it frees the one checked out there, whichever it is). What can't be undone says so
+  (`Node.irreversible`, a node's own): `WorktreeRemove` (the files go), `Reset(mode="hard")`
+  and `Switch(force=True)` (the changes they throw away).
 - **The reads**: `Status(...)` (`status`'s options; a round's alike are one git), reading
   `WORKTREE`, `CONFIG`, HEAD and the ref it may point at, and the replace refs; `InProgress()`
   (one git status), `WORKTREE` and `CONFIG`; `RebaseInProgress()`, `CherryPickInProgress()`,
@@ -236,16 +239,24 @@ inputs haven't run (its resources aren't known yet).
   `WORKTREES` and every ref (each worktree's HEAD and branch). A round's of one class (and
   options) are one call, each given its answer.
 - **A stopped operation is a failure.** A rebase, cherry-pick, revert or merge that git stops
-  part-way (a conflict, or a hook's refusal, leaving it in progress, as the operation's
-  `*_in_progress` read finds after git fails; not a refusal to start,
-  `OperationInProgressError` or `UnmergedPathsError`) fails its node with `OperationStopped`:
-  `stopped`, the `StoppedRebase` (...) holding the node's client, to go on with or abort, and
-  `error`, git's (`ConflictError`, say), also its cause. The plan halts as at any failure:
+  part-way, or going on with one (`Sequence`), fails its node with `OperationStopped` where
+  git's error says the command stopped it (`ConflictError`, `EmptyCherryPickError`):
+  `stopped`, the `StoppedRebase` (...) holding the node's client, as the operation's
+  `*_in_progress` read gives it after git fails, to go on with or abort, and `error`, git's,
+  also its cause. Any other failure is git's error alone: an operation stopped then is an
+  earlier one's (git refused to start beside it, e.g. for local changes in the way, and its
+  stop isn't the node's to go on with), or one a hook's refusal left, which the caller reads
+  (`RebaseInProgress`, ...). Where the read itself fails, git's error is raised, from it. The plan halts as at any failure:
   `ExecutionException` (whose cause it is) says what ran (reads hoisted before it too) and what
   didn't. A retry runs the node again: a caller aborts the operation first, or, having gone on
   with it (`stopped.continue_()`), makes a new plan of what's left. A `Rebase` with `stop_at`
   succeeds where git stops, as `rebase` does, and the nodes after it run with the rebase in
   progress, as program order would.
+- **Going on with a stopped operation**: `Sequence(operation, action, author=, committer=)`,
+  `sequence`'s ("continue", "abort" or "skip" of a merge, cherry-pick, revert, rebase or am),
+  declared as the writes that move HEAD's branch (and reading `WORKTREES`, as a rebase does).
+  Going on can stop again, at the next commit: `OperationStopped` again.
+- **Not built**, as git-stack uses none of them: nodes for `am`, `bisect_*` and `pull`.
 - **Another worktree.** A node given `git=`, a client other than the plan's (a linked
   worktree's, say), runs its typed function with it, and declares nothing: the plan's
   resources are of its own client's worktree (`WORKTREE`, and `LocalRef("HEAD")` is its HEAD),

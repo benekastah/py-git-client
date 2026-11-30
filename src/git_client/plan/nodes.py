@@ -40,9 +40,9 @@ class PlanState:
 
     @property
     def irreversible(self) -> tuple[Node[object], ...]:
-        """The nodes that ran, or were interrupted as they ran, whose class says they can't
-        be undone (Node.irreversible)."""
-        return tuple(node for node in self.ran + self.interrupted if type(node).irreversible)
+        """The nodes that ran, or were interrupted as they ran, that can't be undone
+        (Node.irreversible)."""
+        return tuple(node for node in self.ran + self.interrupted if node.irreversible)
 
 
 class ExecutionException(PlanError):
@@ -77,8 +77,9 @@ class Node[T]:
     reported: ClassVar[bool] = True
     """Whether PlanState lists the node (not a Value, done from the start)."""
 
-    irreversible: ClassVar[bool] = False
-    """Whether the node's operation can't be undone (e.g. a push): see PlanState."""
+    irreversible: bool = False
+    """Whether the node's operation can't be undone (e.g. a push): see PlanState. A class says
+    it of its nodes, or a node of itself (e.g. a `reset --hard`'s, not another reset's)."""
 
     runs_hooks: ClassVar[bool] = False
     """Whether any hook can run as part of the node's operation (see githooks): with
