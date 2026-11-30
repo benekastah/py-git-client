@@ -185,11 +185,12 @@ class Plan:
 
     @property
     def aborting(self) -> bool:
-        """Whether the round the plan runs, or ran last, was interrupted (see Plan), from then
-        until the plan runs again: an execute_group that goes on after a git fails checks it
-        before starting the next, and gives up once it says so, leaving the nodes it hasn't
-        given an outcome interrupted."""
-        return self._aborted
+        """Whether the round the plan runs, or ran last, was interrupted, or stopped by an
+        error that isn't an Exception (a bug's), from then until the plan runs again; and,
+        to a thread whose group the plan abandoned (see Plan), always. An execute_group that
+        goes on after a git fails checks it before starting the next, and gives up once it
+        says so, leaving the nodes it hasn't given an outcome interrupted."""
+        return self._aborted or self._abandoned()
 
     @property
     def _giving(self) -> set[Node[object]]:
@@ -572,17 +573,28 @@ class Plan:
                         break  # the first failure halts the plan: nothing more starts
             _join(threads)
         except _INTERRUPTS:
-            with self._lock:
-                self._aborted = True
-                running = [run for run in runs if run.started and not run.finished]
-            # Their nodes with no outcome yet: one they get from here on is the stop's.
-            unknown = [node for run in running for node in _without_outcome(run.group)]
+            unknown: list[Node[object]] | None = None
             try:
-                self._stop(threads, running)
+                with self._lock:
+                    self._aborted = True
+                    running = [run for run in runs if run.started and not run.finished]
+                # Their nodes with no outcome yet: one they get from here on is the stop's.
+                unknown = [node for run in running for node in _without_outcome(run.group)]
+                self._stop(threads)
             finally:
+                # Stopped, or interrupted again (Ctrl-C again): what the round's threads give
+                # from here on is dropped (see _give). Those that finished give nothing more.
+                with self._lock:
+                    self._aborted = True
+                    for run in runs:
+                        run.abandoned = run.started
+                if unknown is None:  # interrupted again before it could tell
+                    unknown = [
+                        n for run in runs if run.started for n in _without_outcome(run.group)
+                    ]
                 self._mark_interrupted(unknown)
             raise
-        except BaseException:  # a bug's: the threads finish what they started
+        except BaseException:  # a bug's: the threads finish what they started, no more
             with self._lock:
                 self._aborted = True
             _join(threads)
@@ -603,10 +615,14 @@ class Plan:
 
     def _workers(self, runs: list[_Run]) -> list[_Run]:
         """The groups to run each in a thread of its own: those that start a process but the
-        first, which the calling thread runs, if what they weigh, which the threads overlap
-        with the calling thread's work, is more than starting them costs; else none."""
+        first, which the calling thread runs, if overlapping them saves more than starting
+        their threads costs; else none. Run at once, the round weighs its longest part: the
+        calling thread's groups, or a thread's group; so the saving is what all the groups
+        weigh less that."""
         workers = [run for run in runs if type(run.group[0]).starts_process(self)][1:]
-        saving = sum(run.cost for run in workers)
+        calling = sum(run.cost for run in runs if run not in workers)
+        longest = max([calling, *(run.cost for run in workers)])
+        saving = sum(run.cost for run in runs) - longest
         return workers if saving > plan_cost.thread_start() * len(workers) else []
 
     def _run_group(self, run: _Run) -> None:
@@ -637,25 +653,21 @@ class Plan:
             if run.abandoned:
                 return
             for node in _without_outcome(group):
-                error = failure or PlanError(f"{node!r} was given no result")
+                if failure is not None:
+                    error = failure
+                else:
+                    error = PlanError(f"{node!r} was given no result")
                 set_outcome(node, done=False, error=error)
             run.finished = True
 
-    def _stop(self, threads: list[Thread], running: list[_Run]) -> None:
+    def _stop(self, threads: list[Thread]) -> None:
         """Stop the client's gits until the threads have finished: a group may start another
         git after its first is stopped, if it doesn't check `aborting`. A group running pure
-        Python can't be stopped, so this waits for it; if it's interrupted (Ctrl-C again),
-        the `running` groups are abandoned: what their threads give from then on is
-        dropped."""
-        try:
-            while any(thread.is_alive() for thread in threads):
-                self.git.stop_running()
-                _join(threads, timeout=_STOP_STEP)
-        except BaseException:
-            with self._lock:
-                for run in running:
-                    run.abandoned = True
-            raise
+        Python can't be stopped, so this waits for it, unless it's interrupted (Ctrl-C
+        again), which abandons it (see _run)."""
+        while any(thread.is_alive() for thread in threads):
+            self.git.stop_running()
+            _join(threads, timeout=_STOP_STEP)
 
     def _mark_interrupted(self, nodes: list[Node[object]]) -> None:
         """Mark the nodes still without a result interrupted, dropping any error they got
@@ -675,7 +687,7 @@ class _Run:
     started: bool = False
     finished: bool = False  # it gave every member an outcome
     raised: BaseException | None = field(default=None, repr=False)  # not an Exception
-    abandoned: bool = False  # by the calling thread (see Plan._stop)
+    abandoned: bool = False  # by the calling thread, after an interrupt (see Plan._run)
 
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:
