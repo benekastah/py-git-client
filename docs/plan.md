@@ -9,11 +9,16 @@ A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigV
 `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); the
 history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`,
 `RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`; see History
-and trees); and planned, a family of nodes for each of the library's other typed functions.
+and trees); the porcelain and worktree writes and the reads of a worktree (`Switch`, `Reset`,
+`Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `WorktreeAdd`, `WorktreeRemove`;
+`Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
+`WorktreeList`; see Porcelain and worktrees); and planned, a family of nodes for each of the
+library's other typed functions.
 Its fields are nodes too (`lift` wraps a plain value),
 read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
 not done yet. A node's operation is the library's typed functions, called with the plan's client
-(`Plan.git`): never a command line (the raw runners are private), and never `env=`.
+(`Plan.git`; a worktree node, with another worktree's, if given one: see Porcelain and
+worktrees): never a command line (the raw runners are private), and never `env=`.
 
 ## Semantics
 
@@ -53,6 +58,11 @@ inputs haven't run (its resources aren't known yet).
 - `OBJECTS`: which objects the repository has, read by a name that may be an id (full or
   abbreviated), written by what adds objects whose ids a caller may know beforehand (no node
   does yet; see Assumptions for `MergeTree`).
+- `WORKTREE`: the plan's client's worktree: its files (its `.gitattributes`, which diffs, patch
+  ids and merges read), its index, and the state of an operation stopped in it.
+- `WORKTREES`: the repository's record of its other worktrees: where each is, whether it's
+  locked, and its HEAD (which branch it has checked out, which git refuses to check out in
+  another). The plan's own worktree's HEAD is `LocalRef("HEAD")`.
 - `Map` and `Value` read and write nothing.
 
 ## History and trees
@@ -66,9 +76,9 @@ inputs haven't run (its resources aren't known yet).
   adds (a fetch's) names nothing before it. A full object id is read as an id, never a ref's
   name, so it reads `OBJECTS` alone: a read of ids (and operators on them, e.g. `Ancestor(<id>,
   2)`, `TreePath(<id>, "a")`) hoists past every ref write. An `IndexPath` declares nothing (no
-  resource names the index). The
-  repository's attributes (the worktree's `.gitattributes`), which diffs, patch ids and merges
-  read, are written only by nodes that declare nothing.
+  resource names the index). Diffs, patch ids and merges (`DiffTree`, `PatchId`, `MergeTree`:
+  `HistoryRead.reads_attributes`) read `WORKTREE` too, for the repository's attributes (the
+  worktree's `.gitattributes`).
 - **Ancestry** (`merge_base`'s modes): `IsAncestor(ancestor, descendant)`,
   `MergeBases(*commits, all=, octopus=)`, `Independent(*commits)` and `ForkPoint(upstream,
   commit=None)` (git only: it reads the upstream's reflog). Each is a group of its own: git has
@@ -192,6 +202,57 @@ inputs haven't run (its resources aren't known yet).
 - **`CheckRefFormat(name)`** (`check_ref_format`, reading nothing) and **`Var(name)`** (the
   client's `var`, reading `CONFIG` and HEAD): a git each name, as git takes one; a round's of
   one name share it.
+
+## Porcelain and worktrees
+
+- **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=)`,
+  `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+  `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
+  update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
+  no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,
+  force=)`: each one call of its typed function (quiet, its output captured), giving what it
+  gives, a group of its own (git makes one a process), never reordered past a node it may
+  conflict with. All but `WorktreeRemove` run hooks (`runs_hooks`), which the plan takes to be
+  well behaved (see Assumptions). Each weighs its git and the typed function's reads of what
+  it did (`reads_around`: a git each under `Backend.GIT`, in-process otherwise).
+- **What they declare.** One that moves HEAD's branch (`Reset`, `Merge`, `CherryPick`, `Revert`,
+  `Rebase`, `Commit`) writes every ref (`RefPattern("")`: HEAD's branch may be any ref, a
+  rebase's `update_refs` may move any branch, and they write ORIG_HEAD, MERGE_HEAD and the other
+  pseudo-refs), `OBJECTS` (a commit's blobs and trees may have ids a caller knows, e.g. a blob
+  it hashed) and `WORKTREE`, and reads those and `CONFIG` (a rebase `WORKTREES` too: git won't
+  move a branch checked out elsewhere). `Switch` reads `CONFIG`, HEAD, what names its target
+  (or `create`'s start point), `WORKTREE` and `WORKTREES`, and writes HEAD and `WORKTREE`, and
+  where it may make a branch (`create`, or a target name git may make of a remote's,
+  `checkout.guess`) that branch and `CONFIG` (its upstream). `WorktreeAdd` writes `WORKTREES`,
+  and for a branch it checks out (git refuses one checked out elsewhere) the branch and
+  `CONFIG`; `WorktreeRemove` writes `WORKTREES` and every branch (it frees the one checked out
+  there, whichever it is), and can't be undone (`irreversible`: the files go).
+- **The reads**: `Status(...)` (`status`'s options; a round's alike are one git), reading
+  `WORKTREE`, `CONFIG`, HEAD and the ref it may point at, and the replace refs; `InProgress()`
+  (one git status), `WORKTREE` and `CONFIG`; `RebaseInProgress()`, `CherryPickInProgress()`,
+  `RevertInProgress()`, `MergeInProgress()`, `AmInProgress()` and `BisectInProgress()`
+  (in-process under `Backend.SMART`, the object they give holding the node's client) and
+  `RepositoryState()` (libgit2's, always in-process), `WORKTREE`; `WorktreeList()` (one git),
+  `WORKTREES` and every ref (each worktree's HEAD and branch). A round's of one class (and
+  options) are one call, each given its answer.
+- **A stopped operation is a failure.** A rebase, cherry-pick, revert or merge that git stops
+  part-way (a conflict, or a hook's refusal, leaving it in progress, as the operation's
+  `*_in_progress` read finds after git fails; not a refusal to start,
+  `OperationInProgressError` or `UnmergedPathsError`) fails its node with `OperationStopped`:
+  `stopped`, the `StoppedRebase` (...) holding the node's client, to go on with or abort, and
+  `error`, git's (`ConflictError`, say), also its cause. The plan halts as at any failure:
+  `ExecutionException` (whose cause it is) says what ran (reads hoisted before it too) and what
+  didn't. A retry runs the node again: a caller aborts the operation first, or, having gone on
+  with it (`stopped.continue_()`), makes a new plan of what's left. A `Rebase` with `stop_at`
+  succeeds where git stops, as `rebase` does, and the nodes after it run with the rebase in
+  progress, as program order would.
+- **Another worktree.** A node given `git=`, a client other than the plan's (a linked
+  worktree's, say), runs its typed function with it, and declares nothing: the plan's
+  resources are of its own client's worktree (`WORKTREE`, and `LocalRef("HEAD")` is its HEAD),
+  so such a node runs alone, in program order, a barrier (and in the calling thread, where
+  Ctrl-C stops its git, as the plan's `stop_running()` stops only its own client's). Reads of
+  refs and history in that worktree go in a plan of its client: the refs, config and objects
+  are the repository's, shared, but its HEAD is its own.
 
 ## The rules, as implemented
 
@@ -373,7 +434,11 @@ cells, and nodes whose questions (or `settle`) fail once, so a halt and its retr
 compared too (a failure found as a round is chosen; groups never fail there, since a failed
 group differs from program order by design), and of history and tree reads, by name and by
 id, among branch moves, merges and writes of objects some of them read by id, under each
-backend. They check `optimized <= initial` for each, on
+backend; and of porcelain writes (switches, commits, resets, cherry-picks, merges, rebases,
+some stopping on a conflict) among reads of HEAD, branches, ids, the status, config, diffs and
+the worktrees, with hooks that log each run: the logs, the refs and each node's outcome must
+agree, but for a read program order didn't reach after a failure, which may have run before
+the failing write. They check `optimized <= initial` for each, on
 every cost profile, running the plans once more per profile. `tests/plan_helpers.py` names the
 profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
 a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
@@ -394,11 +459,10 @@ threshold says why.
   declares what git itself touches. A tool that wants hooks out of the way passes
   `no_verify` to the operations that take it (commit, push). With `safe_hooks=False`, every
   node whose operation can run a hook (`Node.runs_hooks`) is a barrier, conflicting with
-  every node but those of its own commute class (`Node.commute_class`). Of the operations
-  still to come, as githooks lists them and git 2.56 runs them: commit, merge, cherry-pick,
-  revert, rebase, switch, reset, worktree add, fetch, push and every ref write
-  (`update_ref`, `ref_transaction`, branch writes, through the reference-transaction hook)
-  run hooks.
+  every node but those of its own commute class (`Node.commute_class`). As githooks lists
+  them and git 2.56 runs them: commit, merge, cherry-pick, revert, rebase, switch, reset,
+  worktree add and push (nodes now), and fetch and every ref write (`update_ref`,
+  `ref_transaction`, branch writes, through the reference-transaction hook) run hooks.
 - **No concurrent writers.** The caller holds a lock (git-stack does) and retries promptly,
   so nobody else writes during `execute()` or between a failure and its retry: hoisted
   reads, a known answer, and a retry that skips what its run reported done all presume it.
@@ -431,7 +495,9 @@ threshold says why.
 - **The public API:** which of `git_client.plan`'s names `git_client` exports (some of the
   planned nodes' names clash: `git_client.ConfigValue` is a type, `git_client.Push` and
   `git_client.Reflog` revisions, `git_client.IsAncestor` and `git_client.ForkPoint`
-  `merge_base`'s questions), and whether node
+  `merge_base`'s questions, `git_client.Merge` `merge_tree`'s pair, `git_client.Commit`
+  `rev_list`'s commits, `git_client.Status`, `git_client.InProgress` and
+  `git_client.RepositoryState` what the reads of the same names give), and whether node
   classes outside the library are supported (they give results through `Plan.set_result`,
   `fail` and `copy_outcome`, which refuse a node the plan isn't running or settling now, or
   one with an outcome already, and read outcomes with `Node.done` and `error`).
@@ -447,11 +513,6 @@ threshold says why.
   deduping would save is a disk read, not a process.
 - **Read-read dedupe** between writes: equal reads with no write between them that may affect
   them run once.
-- **Exclusive working-tree operations** (switch, reset, merge, cherry-pick, revert, commit,
-  rebase, worktree add and remove) as barriers: they run hooks, so they declare nothing. Any
-  of them built to declare what it touches instead must declare the worktree (a resource for
-  it, with its `.gitattributes`), which diffs, patch ids and merges read: those reads declare
-  no worktree today only because every writer of it declares nothing.
 - Not decided: **ref-id-only elision**, a read of a ref's id after a write of that ref with a
   known new value, valid only if the write succeeded (a reference-transaction hook may refuse
   it), never for symrefs (`HEAD`) or replace refs, nor for fields the write doesn't set

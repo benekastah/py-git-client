@@ -42,7 +42,10 @@ class MergeTree(HistoryRead[MergeTreeResult]):
     them: their ids are known only from its result (they're a merge's), so only a node that
     takes its result can read them, which waits for it anyway; and declared, every MergeTree
     would wait for the one before it, reading what it writes, so no two would share a
-    process."""
+    process. It reads the repository's attributes too (the worktree's `.gitattributes`:
+    WORKTREE)."""
+
+    reads_attributes = True
 
     def __init__(self, pair: tuple[str, str] | Merge | Node[tuple[str, str] | Merge]) -> None:
         self.pair = lift(pair)
@@ -88,8 +91,10 @@ class DiffTree[T](HistoryRead[list[T]]):
     DiffTrees with the same options are one `diff_tree`: a CatFile (in-process under
     Backend.SMART) to resolve their names, and one `git diff-tree --stdin`. One that isn't a
     diff fails alone, and where git fails the call (a name that names nothing, say), each
-    runs again alone (see run_isolated). It reads the repository's attributes
-    too (the worktree's `.gitattributes`), which only nodes that declare nothing write."""
+    runs again alone (see run_isolated). It reads the repository's attributes too (the
+    worktree's `.gitattributes`: WORKTREE)."""
+
+    reads_attributes = True
 
     @overload
     def __init__(

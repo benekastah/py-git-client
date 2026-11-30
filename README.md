@@ -1803,7 +1803,8 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, push, and read refs, history and trees:
+rules. Its nodes so far read and write config, push, read refs, history and trees, and run
+the porcelain and worktree writes and the reads of a worktree:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1873,6 +1874,37 @@ ahead = plan.add(RevCount(Revisions("a", exclude="main")))
 readme = plan.add(ReadObject(TreePath("main", "README.md")))
 plan.execute()
 print([m.get() for m in merged], ahead.get(), readme.get() is not None)  # [True, True] 0 True
+```
+
+```python
+from git_client import CreateBranch, Git
+from git_client.plan import (
+    Commit,
+    ExecutionException,
+    OperationStopped,
+    Plan,
+    Rebase,
+    Status,
+    Switch,
+)
+
+plan = Plan(Git("path/to/repo"))
+# Porcelain writes are one git each, run in program order with their hooks; a read runs
+# before one only where it reads nothing the write changes (the worktree, HEAD, refs...).
+plan.add(Switch(create=CreateBranch("planned", "main")))
+made = plan.add(Commit("An empty commit", allow_empty=True))
+rebased = plan.add(Rebase("main"))
+status = plan.add(Status())
+plan.add(Switch("main"))
+# A node with git=Git("path/to/worktree") runs there instead: alone, in program order.
+try:
+    plan.execute()
+except ExecutionException as failed:
+    # A conflict fails its node, halting the plan; the stopped rebase is the caller's.
+    if isinstance(failed.__cause__, OperationStopped):
+        failed.__cause__.stopped.abort()
+    raise
+print(rebased.get().head == made.get(), status.get().entries)  # True (what changed)
 ```
 
 ### Errors

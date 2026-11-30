@@ -24,6 +24,11 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   whose attributes differ. The user's and the system's are overridden. Fix, if a tool needs
   ids that match across checkouts: a git option to come.
 
+- **A plan's `Reset(mode="hard")` and `Switch(force=True)` aren't `irreversible`.** They
+  throw away uncommitted changes, which nothing can bring back, but `PlanState.irreversible`
+  reads the flag of a node's class, and most resets and switches can be undone (back to the
+  HEAD before). Fix: let a node say it of itself (the engine reading the node's own flag).
+
 - **A plan's `Push` may take a branch for pushed that a push URL never got.** Where git
   rejects some branch, a node is done if every destination git reported finished its report
   and pushed the branch; but a push URL can be left out of the report altogether: one git
