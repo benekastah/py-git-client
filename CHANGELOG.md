@@ -8,6 +8,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- `revert_in_progress` and `cherry_pick_in_progress` take a `git status` (`Backend.LIBGIT2`:
+  raise `NeedsGitError`) wherever libgit2 sees neither stopped, nothing in progress included:
+  the library no longer looks in the git directory for git's sequencer state.
 - A client can't be pickled or deep-copied: `pickle.dumps(git)` and `copy.deepcopy(git)` raise
   TypeError, where each gave a client with an empty cache before, and `GitCache` and
   `PerformanceRecorder` no longer define `__reduce__` or `__deepcopy__` (pickling one of those

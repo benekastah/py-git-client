@@ -29,7 +29,3 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   `GitError`, where git reads it. It reads the repository `GIT_DIR` names, but refuses
   GIT_COMMON_DIR and GIT_WORK_TREE (ValueError). The README says to use `in_progress` where that
   matters. Fix, if a tool needs it: ask libgit2 for the sequencer state too, once pygit2 offers it.
-- **`*_in_progress` reads the git directory itself.** `native.operation_state` checks whether
-  a `sequencer` directory exists, against the rule that the library never reads files in a
-  git directory. Fix: ask libgit2 for the sequencer state, once pygit2 offers it, or leave
-  those cases to git.

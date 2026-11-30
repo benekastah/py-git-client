@@ -1437,9 +1437,10 @@ client to go on with it or abort it, or None; from libgit2, in-process, wherever
 tell as git would. libgit2 gives one
 state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
 that order, so it can't say whether an operation it looks for earlier is in progress too; and
-it misses a cherry-pick or revert that git's sequencer state alone records. There, and where
-git knows no worktree (a bare repository, or from in the git directory), these take one `git
-status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
+it doesn't read git's sequencer state, which alone can record a cherry-pick or revert, so
+`revert_in_progress` and `cherry_pick_in_progress` are in-process only where libgit2 sees one
+of the two stopped. There, and where git knows no worktree (a bare repository, or from in the
+git directory), these take one `git status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
 status` (in English, its long format), and gives the set of operations it says are in
 progress: it sees every state git records, at the cost of a `git status`. `repository_state`
 gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each

@@ -414,9 +414,10 @@ def in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> froze
 # first it finds, and the operation each of its states is, as git status sees it: libgit2 and
 # git look for the same files (rebase-merge, rebase-apply and its `applying`, MERGE_HEAD,
 # REVERT_HEAD, CHERRY_PICK_HEAD, BISECT_LOG), but for the sequencer state alone, by which git
-# also sees a cherry-pick or revert. So libgit2's state answers for its own operation (True)
-# and those after it in this order (False), but not those before it: they're git's, as is a
-# cherry-pick or revert where there's a sequencer directory and libgit2 found neither.
+# also sees a cherry-pick or revert, and which libgit2 doesn't read. So libgit2's state answers
+# for its own operation (True) and those after it in this order (False), but not those before
+# it: they're git's, as is a cherry-pick or revert wherever libgit2 found neither (the
+# sequencer state, if any, is the one it found's).
 _LIBGIT2_ORDER: tuple[InProgress, ...] = (
     "rebase",
     "am",
@@ -444,7 +445,7 @@ _OPERATION_OF: dict[str, InProgress] = {
 def _libgit2_says(git: ReadOnlyGit, operation: InProgress) -> bool:
     """Whether `operation` is in progress, from libgit2 (see _LIBGIT2_ORDER). Raises
     Unanswerable where it can't tell as git would."""
-    state, sequencer = native.operation_state(git.directory, added_environment(git))
+    state = native.operation_state(git.directory, added_environment(git))
     found = _OPERATION_OF.get(state)
     if found == operation:
         return True
@@ -453,9 +454,8 @@ def _libgit2_says(git: ReadOnlyGit, operation: InProgress) -> bool:
             f"libgit2 gives one state, {state}, so it can't say whether a {operation} is in"
             " progress too"
         )
-    # A sequencer directory is a cherry-pick's or a revert's, the one libgit2 found, if any.
     sequenced = ("revert", "cherry-pick")
-    if sequencer and operation in sequenced and found not in sequenced:
+    if operation in sequenced and found not in sequenced:
         raise native.Unanswerable(f"git's sequencer state alone can say a {operation} is")
     return False
 
@@ -507,10 +507,11 @@ def revert_in_progress[C: ReadOnlyGit](
     git: C, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> StoppedRevert[C] | None:
     """The revert stopped in the client's worktree, as a `StoppedRevert` (see
-    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
-    rebase, `git am` or merge, where git has sequencer state (a revert of several commits may
-    leave only that), or in a repository libgit2 reads unlike git (see the client's
-    `backend`)."""
+    `rebase_in_progress`), or None. In-process where libgit2 sees a revert or cherry-pick
+    stopped (REVERT_HEAD or CHERRY_PICK_HEAD); else one `git status` (see `in_progress`), as
+    git's sequencer state alone, which libgit2 doesn't read, can say a revert is (one of
+    several commits may leave only that), and during a rebase, `git am` or merge, or in a
+    repository libgit2 reads unlike git (see the client's `backend`)."""
     return StoppedRevert(git) if _one_in_progress(git, "revert", timeout) else None
 
 
@@ -519,10 +520,11 @@ def cherry_pick_in_progress[C: ReadOnlyGit](
     git: C, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> StoppedCherryPick[C] | None:
     """The cherry-pick stopped in the client's worktree, as a `StoppedCherryPick` (see
-    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
-    rebase, `git am`, merge or revert, where git has sequencer state (a cherry-pick of several
-    commits may leave only that), or in a repository libgit2 reads unlike git (see the client's
-    `backend`)."""
+    `rebase_in_progress`), or None. In-process where libgit2 sees a cherry-pick stopped
+    (CHERRY_PICK_HEAD), or a revert (REVERT_HEAD: then there's none); else one `git status`
+    (see `in_progress`), as git's sequencer state alone, which libgit2 doesn't read, can say a
+    cherry-pick is (one of several commits may leave only that), and during a rebase, `git am`
+    or merge, or in a repository libgit2 reads unlike git (see the client's `backend`)."""
     return StoppedCherryPick(git) if _one_in_progress(git, "cherry-pick", timeout) else None
 
 

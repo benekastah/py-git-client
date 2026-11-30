@@ -417,13 +417,23 @@ NEEDS_GIT: dict[str, frozenset[InProgress]] = {
     **dict.fromkeys(
         ["merging", "merged", "bisecting-merge"], frozenset({"revert", "cherry-pick", "bisect"})
     ),
-    **dict.fromkeys(["reverting"], frozenset({"cherry-pick", "bisect"})),
-    # A revert of several commits: git's sequencer state too.
-    "reverts": frozenset({"cherry-pick", "bisect"}),
+    # It sees a revert stopped, and looks for a cherry-pick after it: the sequencer state, if
+    # any, is the revert's.
+    **dict.fromkeys(["reverting", "reverts"], frozenset({"cherry-pick", "bisect"})),
     **dict.fromkeys(["picking", "picks"], frozenset({"bisect"})),
-    # The sequencer state alone.
+    # Neither a revert nor a cherry-pick stopped as libgit2 sees them: git's sequencer state,
+    # which libgit2 doesn't read, can say either is (as in the last three).
     **dict.fromkeys(
-        ["picks-committed", "picks-blocked", "reverts-blocked"],
+        [
+            "repo",
+            "squashing",
+            "picking-no-commit",
+            "pick-blocked",
+            "bisecting",
+            "picks-committed",
+            "picks-blocked",
+            "reverts-blocked",
+        ],
         frozenset({"revert", "cherry-pick"}),
     ),
 }
