@@ -494,7 +494,8 @@ mine = Revisions(
 )
 rev_list(git, mine, count=True)  # how many
 rev_list(git, Revisions("a", exclude="main", merges=True), count=True, max_count=1) == 1  # any?
-# Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
+# Leaving out each commit whose patch is already in main: git's --cherry-pick --right-only
+# main...a (--left-only main...a is Revisions("main", exclude="a", cherry_pick=True)).
 rev_list(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
 # Only the commits given, each once, and none of their ancestors (--no-walk; no exclude or
 # SymmetricDifference), each with its id as git abbreviates it (%h: core.abbrev, longer where

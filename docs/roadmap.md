@@ -99,10 +99,6 @@ is done, remove it in the same change. What's wrong with what's built is in
 - **A template that stands in for an existing repository.** `RepoTemplates.copy` copies only
   what `build` made, so a test module that wants its own template on top of a `repo` already
   made (e.g. a per-module fixture) needs extra plumbing; git-recommit's tests hit this.
-- **`rev_list` of one side of a symmetric difference.** git-stack's GitHub adapter
-  (`git_stack/adapters/github.py:940`) runs `git rev-list --cherry-pick --right-only
-  --no-merges a...b` through the raw runners, now private; `Revisions` has `cherry_pick` but
-  no `right_only`/`left_only` to take one side of a `SymmetricDifference`.
 - **The stages of unmerged paths.** git-recommit reads `git ls-files --unmerged` for each
   conflicted path's stage blobs; `status`'s `Unmerged` entries give the paths and how each
   side changed them, not the blobs: `ls_files(unmerged=True)`, say, with the stages' modes
