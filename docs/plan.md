@@ -425,8 +425,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   that haven't started, only those with a node before its first failure in program order
   run, as program order would have run them, in program order of their first nodes; the
   rest don't. So which groups ran in threads, or took turns, doesn't change the outcome,
-  but for a group in a thread that had started before the failure came, which finishes. A
-  node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
+  but for a group in a thread that had started before the failure came, which finishes, and
+  a group that takes the config lock (see Threads) before the failing group finishes, which
+  runs. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
   found as a round is chosen, often before the nodes before it have run: it waits, nothing
   after it in program order is chosen, and the rounds go on until every node before it has
   finished, as program order would run them; then it fails, and the plan halts. `execute()`

@@ -105,7 +105,7 @@ class Plan:
     only for plans that succeed. The first failure halts the plan (see execute): of the
     round's groups not started, only those with a node before it in program order run, so
     the outcome doesn't depend on which groups ran in threads, but for a group a thread had
-    started already.
+    started already, or one that took the config lock before the failing group finished.
 
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
@@ -835,7 +835,8 @@ class Plan:
         failed node in program order, as program order would have run it; the rest don't
         start. So groups that take turns, or run in the calling thread, leave what threads
         would, whichever of them runs first: only a group already running in a thread when
-        the failure comes finishes. Each group started weighs its cost, added in group order,
+        the failure comes finishes, as does one that took the config lock before the failing
+        group finished (which of a round's config writers takes it first is a race). Each group started weighs its cost, added in group order,
         so the plan's costs don't depend on which thread finished first.
 
         On an interrupt (KeyboardInterrupt or SystemExit, which reach the calling thread
