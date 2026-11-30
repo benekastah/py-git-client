@@ -142,8 +142,9 @@ class Plan:
     `str(plan)` is its schedule: what it would run, or what it ran (see __str__).
 
     A caller uses `add`, `sequence`, `execute`, `state`, `report`, `order`, `ops`,
-    `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `leave`, `copy_outcome`,
-    `access`, `conflicts`, `ran_before`, `aborting` and `kept` are for the library's node classes
+    `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `leave`, `skip`,
+    `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `dry_run` and `kept` are
+    for the library's node classes
     (node classes outside it aren't supported yet), and may change in any release.
     """
 
@@ -195,6 +196,10 @@ class Plan:
         # run (see ran_before), as nothing outside the plan writes in between.
         self._dry_answered: set[Node[object]] = set()
         self._dried = False  # whether a dry run ran: costs then add up across runs
+        # Whether a dry run is running now (see dry_run); and the nodes a dry run ran as their
+        # git's dry run (Node.dry_runs), which the next run that isn't dry runs for real.
+        self._dry_running = False
+        self._dry_made: set[Node[object]] = set()
 
     def __enter__(self) -> Self:
         """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
@@ -234,6 +239,12 @@ class Plan:
         goes on after a git fails checks it before starting the next, and gives up once it
         says so, leaving the nodes it hasn't given an outcome interrupted."""
         return self._aborted or self._abandoned()
+
+    @property
+    def dry_run(self) -> bool:
+        """Whether the plan is running a dry run now (see execute): an execute_group of a
+        class that `dry_runs` runs its git's dry run then."""
+        return self._dry_running
 
     @property
     def _giving(self) -> set[Node[object]]:
@@ -330,6 +341,8 @@ class Plan:
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
+        if not dry_run:
+            self._redo_dry_made(order)
         left = [node for node in order if not node.done]
         # What ran in earlier runs (not a Value, done from the start), probes too, but what a
         # dry run since the last real one answered: the state it read is the run's.
@@ -352,6 +365,7 @@ class Plan:
         groups_of: dict[Node[object], list[Node[object]]] = {}
         self._last_run = len(self._ran)
         self._version += 1  # what ran before this run changed (ran_before)
+        self._dry_running = dry_run
         try:
             while left:
                 ran = _Round([], [])
@@ -370,7 +384,11 @@ class Plan:
                 ran.runs, ran.workers = scheduled.runs, scheduled.workers
                 self._run(ran)
                 if dry_run:
-                    self._dry_answered.update(node for group in groups for node in group)
+                    for node in (node for group in groups for node in group):
+                        self._dry_answered.add(node)
+                        if not node.pure and node.done:  # its git's dry run (Node.dry_runs)
+                            self._dry_made.add(node)
+                            self._unmade[node] = self._access.get(node)
                 if any(node.error is not None for node in left):
                     break  # the first failure halts the plan
                 still = [
@@ -396,10 +414,22 @@ class Plan:
             raise
         finally:
             self._giving = set()
+            self._dry_running = False
             self._version += 1
             for ran in self._ran[self._last_run :]:  # what became of each, as it ran
                 ran.outcomes = {node: self._outcome(node) for node in ran.nodes()}
         self._finish(groups_of)
+
+    def _redo_dry_made(self, order: list[Node[object]]) -> None:
+        """Before a run that isn't dry: take back what dry runs ran as their git's dry run
+        (Node.dry_runs), and what needed their results, for the run to run them for real."""
+        redo = set(self._dry_made)
+        for node in order:
+            if node in redo or any(input in redo for input in node.inputs()):
+                redo.add(node)
+                set_outcome(node, done=False)
+        self._dry_answered -= redo
+        self._dry_made.clear()
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
         """Check the run's costs, and raise for its first failure (see execute)."""
@@ -474,9 +504,13 @@ class Plan:
             skips = sim is None and self._skips(node)
             if sim is None and self._dry and not skips:
                 why = self._unknowable(node)
-                if why is not None:
-                    self._unknown[node] = why
-                    continue  # never runs, nor keeps another from running
+                if why is not None:  # never runs, nor keeps another from running
+                    if node.pure:
+                        self._unknown[node] = why
+                    else:  # a write with a dry run of its own, which can't be run: unmade
+                        self._would_run.add(node)
+                        self._unmade[node] = self._access.get(node)
+                    continue
             if all(
                 input.done
                 or (sim is not None and input in sim.finished)
@@ -572,8 +606,9 @@ class Plan:
         return sim.asked[node]
 
     def _skips(self, node: Node[object]) -> bool:
-        """Whether the run is a dry run that doesn't make the node (see execute)."""
-        return self._dry and not node.pure
+        """Whether the run is a dry run that doesn't make the node (see execute): one that
+        isn't pure, but for a class that `dry_runs`."""
+        return self._dry and not node.pure and not type(node).dry_runs
 
     def _unran(self, node: Node[object]) -> bool:
         """Whether the dry run running, or the last, didn't run the node, nor will."""
@@ -817,7 +852,7 @@ class Plan:
     def _outcome(self, node: Node[object]) -> str:
         """What became of the node, as __str__ shows it."""
         if node.done:
-            return "ok"
+            return node.describe_dry_run() if node in self._dry_made else "ok"
         if node.error is not None:
             return f"failed: {type(node.error).__name__}"
         if node in self._would_run:
@@ -917,6 +952,20 @@ class Plan:
                 return
             self._check_giving(node)
             self._left.add(node)
+
+    def skip(self, node: Node[object]) -> None:
+        """Leave the node, a member of the group a dry run runs, without an outcome, as a
+        write the dry run doesn't make (from its class's execute_group, where git can't say
+        what it would do: see Node.dry_runs): it would run (PlanState.would_run). Raises
+        PlanError outside a dry run, or as set_result does; does nothing as it does."""
+        with self._lock:
+            if self._abandoned():
+                return
+            if not self._dry_running:
+                raise PlanError(f"{node!r} skipped outside a dry run")
+            self._check_giving(node)
+            self._would_run.add(node)
+            self._unmade[node] = self._access.get(node)
 
     def copy_outcome(self, node: Node[object], other: Node[object]) -> None:
         """Give the node `other`'s outcome, its result or error (from settle). Raises
@@ -1123,7 +1172,7 @@ class Plan:
             if run.abandoned:
                 return
             for node in _without_outcome(group):
-                if node in self._left:
+                if node in self._left or node in self._would_run:
                     continue  # left, as a halt would leave it, whatever failed (see leave)
                 if failure is not None:
                     error = failure

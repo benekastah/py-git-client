@@ -225,7 +225,15 @@ inputs haven't run (its resources aren't known yet).
   before it. **FETCH_HEAD is off by default**, unlike the typed `fetch`: a `--multiple`
   leaves every remote's entries in it, where fetches one after another leave the last's. It
   runs the reference-transaction hook, and commutes with other fetches (`commute_class`), as
-  a batched fetch runs it for each remote's transaction as fetches one at a time would. A
+  a batched fetch runs it for each remote's transaction as fetches one at a time would. In a
+  dry run (see Dry runs) it runs `fetch(dry_run=True)` (`fetch --dry-run --porcelain`,
+  git 2.41+), in the same groups: no ref written, no FETCH_HEAD, no hook (git runs the
+  reference-transaction hook even then, for a transaction with nothing in it, so `fetch` gives
+  that git `core.hooksPath` naming an empty directory), and no remote's HEAD (git 2.48+ would
+  create `refs/remotes/<remote>/HEAD` even then, so `fetch` sets every remote's
+  `followRemoteHEAD` to never, from a `git remote` first, as a name may be a group), but the
+  objects it would bring, so reads of their ids work. Its result is git's report, its
+  `--multiple`'s for every remote of the run; a run that isn't dry fetches again. A
   remote that is this repository by name (`.`) reads every local ref besides. Where the
   remotes' refspecs would tell what a fetch writes (as `RemoteRefspecs` does for pushes),
   fetches would still conflict through their tags, and the reads they'd let hoist past a
@@ -635,6 +643,16 @@ any operation that would mutate is not run, but instead skipped".
   to skip a read only where it's sure it won't be used, which it never is.
 - **No hooks**, by the maintainer's decision (2026-11-30): "if we pass in dry_run, it implies
   no_verify where applicable". The nodes a dry run runs run none.
+- **A write's own dry run** (`Node.dry_runs`, the maintainer's request, 2026-11-30): a class
+  whose git has one runs it in a dry run, in the groups a real run would, its result what it
+  would do (`Plan.dry_run` tells its `execute_group`), shown after it
+  (`Node.describe_dry_run`). It's a write all the same: a read after it that may read what it
+  writes stays unknown (its report isn't made into ref values), and one before it that it
+  conflicts with waits for it no more than for any write the dry run doesn't make. A node
+  needing its result runs; the next run that isn't dry takes both back and runs them for
+  real (`_redo_dry_made`). Where its git can't report (an old git), its execute_group gives
+  it no outcome (`Plan.skip`), and it would run. Today `Fetch`'s (see Remotes); the others are
+  in `roadmap.md`.
 - **Describing.** After a dry run `str(plan)` is `Plan (dry run)`: the rounds that ran, each
   node `ok` or `failed`, the writes that `would run` where the run chose them, then the
   unknown nodes. A node's description shows an argument that's another node's result as that

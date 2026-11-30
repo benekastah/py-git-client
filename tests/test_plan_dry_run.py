@@ -10,12 +10,16 @@ from git_client import (
     Backend,
     ConfigSet,
     CreateBranch,
+    FetchRef,
+    FetchStatus,
     Git,
     RefUpdate,
+    commit_tree,
     config_list,
     for_each_ref,
     ls_remote,
     status,
+    update_ref,
 )
 from git_client.plan import (
     BranchCreate,
@@ -265,6 +269,7 @@ def test_a_dry_run_changes_nothing_and_runs_no_hook(
     )
     plan = Plan(git)
     head = plan.add(RevParse("HEAD"))
+    fetched = plan.add(Fetch("mirror"))  # its own dry run: early, as it reads what all write
     plan.add(WriteConfig(ConfigSet("example.key", "value")))
     plan.add(ConfigValue("example.key"))
     plan.add(UpdateRef(Map(copy_to, head)))
@@ -272,7 +277,6 @@ def test_a_dry_run_changes_nothing_and_runs_no_hook(
     plan.add(BranchDelete("b", force=True))
     plan.add(VerifyRefs({"refs/heads/a": None}))
     plan.add(Push("origin", "a", force=True))
-    plan.add(Fetch("mirror"))
     plan.add(Commit("planned", allow_empty=True))
     plan.add(Switch(create=CreateBranch("other", "main")))
     git_calls.clear()
@@ -280,6 +284,9 @@ def test_a_dry_run_changes_nothing_and_runs_no_hook(
     plan.execute(dry_run=True)
 
     assert head.done
+    assert fetched.get() == ()
+    fetches = [call for call in git_calls if "fetch" in call]
+    assert all("--dry-run" in call for call in fetches)
     assert [call for call in git_calls if command(call)[0] in WRITES] == []
     assert state == (
         for_each_ref(git),
@@ -289,3 +296,73 @@ def test_a_dry_run_changes_nothing_and_runs_no_hook(
         objects(git),
     )
     assert not (Path(git.directory) / ".git" / "hooks.log").exists()
+
+
+def updated(report: tuple[FetchRef, ...] | None) -> list[str]:
+    return [] if report is None else [ref.ref for ref in report]
+
+
+def remote_only_commit(git: Git) -> str:
+    """A commit only mirror has, on its branch a."""
+    mirror = Git(Path(git.directory).parent / "mirror.git")
+    made = commit_tree(mirror, rev(mirror, "refs/heads/a^{tree}"), [rev(mirror, "a")], "new\n")
+    update_ref(mirror, [RefUpdate("refs/heads/a", made)])
+    return made
+
+
+@pytest.mark.needs_git(2, 41, reason="for fetch --porcelain")
+def test_a_fetch_runs_its_own_dry_run(remotes: Git, git_calls: list[GitCall]) -> None:
+    made = remote_only_commit(remotes)
+    old = rev(remotes, "refs/remotes/mirror/a")
+    plan = Plan(remotes)
+    fetched = plan.add(Fetch("mirror"))
+    tracked = plan.add(RevParse("refs/remotes/mirror/a"))
+    refs = plan.add(Map(updated, fetched))
+    git_calls.clear()
+
+    plan.execute(dry_run=True)
+
+    lines = str(plan).splitlines()
+    assert lines[:2] == [
+        "Plan (dry run)",
+        f"  Fetch mirror: would update refs/remotes/mirror/a {old[:7]} -> {made[:7]}",
+    ]
+    # The fetch would move what the read reads: it's unknown, not the old id.
+    assert lines[-1] == "  RevParse refs/remotes/mirror/a: not run, after Fetch mirror"
+    assert refs.get() == ["refs/remotes/mirror/a"]
+    assert fetched.get() == (
+        FetchRef("refs/remotes/mirror/a", FetchStatus.FAST_FORWARD, old, made),
+    )
+    assert rev(remotes, "refs/remotes/mirror/a") == old
+    assert [command(call)[0] for call in git_calls] == ["remote", command(git_calls[1])[0]]
+    # A real run fetches, and runs again what read the dry run's report.
+    git_calls.clear()
+    plan.execute()
+    assert fetched.get() is None
+    assert refs.get() == []
+    assert tracked.get() == made
+    assert [call for call in git_calls if "--dry-run" in call] == []
+
+
+def test_a_fetch_git_cant_report_would_run(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, git_version: tuple[int, int, int]
+) -> None:
+    if git_version >= (2, 41):
+        monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
+    old = rev(remotes, "refs/remotes/mirror/a")
+    remote_only_commit(remotes)
+    plan = Plan(remotes)
+    fetched = plan.add(Fetch("mirror"))
+    plan.add(RevParse("refs/remotes/mirror/a"))
+    plan.add(Map(updated, fetched))
+
+    plan.execute(dry_run=True)
+
+    assert str(plan) == (
+        "Plan (dry run)\n"
+        "  Fetch mirror: would run\n"
+        "  RevParse refs/remotes/mirror/a: not run, after Fetch mirror\n"
+        "  Map updated(<Fetch mirror>): not run, needs Fetch mirror"
+    )
+    assert plan.state().would_run == (fetched,)
+    assert rev(remotes, "refs/remotes/mirror/a") == old

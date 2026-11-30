@@ -1047,11 +1047,15 @@ result = fetch(
     ],  # none: the remote's configured refspecs
     prune=True,  # delete remote-tracking refs origin no longer has
     tags=False,  # no tags (True: every tag; None, the default: as the config says)
-)  # also write_fetch_head=False
+)  # also write_fetch_head=False, and dry_run=True (below)
 for ref in result.refs or ():  # None before git 2.41
     ref.ref, ref.status  # e.g. "refs/heads/a", FetchStatus.FORCED; "FETCH_HEAD", NEW
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
 ```
+
+With `dry_run=True`, `refs` is what git would do (`--dry-run`): it writes no ref, nor
+FETCH_HEAD, nor a remote's HEAD, and runs no hook, but brings the objects (unreferenced, till
+`gc`), so their ids can be read; it takes a `git remote` more.
 
 Given several remotes, or a group (`remotes.<group>`), `fetch` fetches each one's configured
 refspecs with one `git fetch --multiple` (git fetches them one after another), and takes no
@@ -1975,8 +1979,10 @@ print(plan)
 
 **Dry runs.** `plan.execute(dry_run=True)` runs, in the same rounds and batches, what changes
 nothing (the reads, `Map`s), and none of the writes, nor any hook: each would run
-(`PlanState.would_run`). A read after a write it may read, or needing what a write gives,
-isn't run (it would answer for the repository before the write): it's left unknown. So a tool
+(`PlanState.would_run`), but a `Fetch`, which runs `fetch(dry_run=True)`: its result is
+then what it would do (git 2.41 or newer; before, it would run). A read after a write it may
+read, or needing what a write gives, isn't run (it would answer for the repository before
+the write): it's left unknown. So a tool
 can read what the plan's reads answered, add the writes they decide, dry-run again, and show
 its user the plan, each write with the values it would be given. Running it for real, or dry
 again, doesn't make the reads again: so nothing else should write the repository in between

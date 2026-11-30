@@ -114,6 +114,7 @@ def fetch(
     prune: bool = False,
     tags: bool | None = None,
     write_fetch_head: bool = True,
+    dry_run: bool = False,
     inherit_output: bool = False,
     stdout: Stdout = None,
     timeout: Timeout = CLIENT_TIMEOUT,
@@ -144,6 +145,18 @@ def fetch(
     config says (by default, the tags that point into what was fetched).
     `write_fetch_head=False` leaves FETCH_HEAD as it was (`--no-write-fetch-head`), and a
     refspec with no destination then only fetches its objects.
+
+    With `dry_run`, git reports what it would do (`--dry-run`) and changes no ref, nor
+    FETCH_HEAD, but it fetches the objects it would (unreferenced, till gc prunes them), so
+    the ids it reports can be read. It runs no hook, as a dry run implies no_verify: git runs
+    the reference-transaction hook even then (for a transaction with nothing in it), so it
+    runs with `core.hooksPath` naming an empty directory. And it makes git leave every
+    remote's HEAD as it is (`remote.<name>.followRemoteHEAD=never`, which git from 2.48 would
+    otherwise create, even in a dry run): for each remote `git remote` lists, which takes a
+    process more, as a name given may be a group (`remotes.<group>`) of others. A rejected
+    ref is one git would reject, raising FetchRejectedError as a fetch would. A `FakeGit`
+    test then responds to `["remote"]`, and to the fetch by its first argument,
+    `--config-env=core.hooksPath=GIT_CLIENT_NO_HOOKS`.
 
     It fetches no submodules, whatever `fetch.recurseSubmodules` or `submodule.recurse` say,
     where `git fetch` by default fetches the commits a fetched superproject commit needs: git
@@ -190,24 +203,73 @@ def fetch(
         "--tags": tags is True,
         "--no-tags": tags is False,
         "--no-write-fetch-head": not write_fetch_head,
+        "--dry-run": dry_run,
     }
     options = [switch for switch, on in switches.items() if on]
+    if not dry_run:
+        return _fetch(git, options, remotes, specs, inherit_output, stdout, timeout)
+    import tempfile  # here: importing it costs milliseconds every tool would pay at start
+
+    names = remote(git, fetch_urls=False, push_urls=False, timeout=timeout)
+    with tempfile.TemporaryDirectory(prefix="git-client-no-hooks-") as no_hooks:
+        # In the environment, not `-c`, which a key holding "=" (a remote's name may) splits
+        # wrong: git splits --config-env at its last "=", which ends the variable's name.
+        env = {_NO_HOOKS: no_hooks, _NEVER: "never"}
+        config = [f"--config-env=core.hooksPath={_NO_HOOKS}"]
+        config += (f"--config-env=remote.{name}.followRemoteHEAD={_NEVER}" for name in names)
+        return _fetch(git, options, remotes, specs, inherit_output, stdout, timeout, config, env)
+
+
+# The variables a dry run's fetch reads its config from (see fetch).
+_NO_HOOKS = "GIT_CLIENT_NO_HOOKS"
+_NEVER = "GIT_CLIENT_NEVER"
+
+
+def _fetch(
+    git: Git,
+    options: Sequence[str],
+    remotes: Sequence[str],
+    specs: Sequence[str],
+    inherit_output: bool,
+    stdout: Stdout,
+    timeout: Timeout,
+    config: Sequence[str] = (),
+    env: dict[str, str] | None = None,
+) -> FetchResult:
+    """fetch's git, with `config` (git's options before the command) and `env`."""
     # As --porcelain does: so whatever the git, fetch fetches no submodules.
-    plain: tuple[Arg, ...] = ("fetch", "--no-recurse-submodules", *options, "--", *remotes, *specs)
+    plain: tuple[Arg, ...] = (
+        *config,
+        "fetch",
+        "--no-recurse-submodules",
+        *options,
+        "--",
+        *remotes,
+        *specs,
+    )
     if inherit_output:
-        inherited = git_process(git, *plain, stdout=stdout, timeout=timeout)
+        inherited = git_process(git, *plain, stdout=stdout, env=env, timeout=timeout)
         if inherited.returncode != 0:
             # Its stderr was the user's: there's none to read the error's kind from.
             failed = subprocess.CompletedProcess(inherited.args, inherited.returncode, b"", b"")
             raise error_from(plain, failed)
         return FetchResult(inherited.returncode, None, None, None)
     # One child fetch at a time: in parallel (fetch.parallel), git prints theirs on stderr.
-    args: tuple[Arg, ...] = ("fetch", _PORCELAIN, "--jobs=1", *options, "--", *remotes, *specs)
-    result = git_process(git, *args, capture_output=True, timeout=timeout)
+    args: tuple[Arg, ...] = (
+        *config,
+        "fetch",
+        _PORCELAIN,
+        "--jobs=1",
+        *options,
+        "--",
+        *remotes,
+        *specs,
+    )
+    result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
     reported: tuple[FetchRef, ...] | None
     if result.returncode == _USAGE:
         args = plain
-        result = git_process(git, *args, capture_output=True, timeout=timeout)
+        result = git_process(git, *args, capture_output=True, env=env, timeout=timeout)
         reported = None
     else:
         reported = _fetched(args, result)

@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import ANY
 
 import pytest
-from conftest import ALLOW_FILE_PROTOCOL, rev
+from conftest import ALLOW_FILE_PROTOCOL, object_type, rev
 
 from git_client import (
     Arg,
@@ -184,6 +184,78 @@ def test_tags_and_no_fetch_head(origin_fetched: tuple[Git, dict[str, str]]) -> N
     }
     assert rev_parse(git, "FETCH_HEAD")[0] is None
     assert tracking(git)["refs/tags/late"] == ids["other"]
+
+
+def remote_only_commit(git: Git) -> str:
+    """A commit only origin has, on its branch `moved`, with origin's HEAD at that branch
+    (which git from 2.48 would create refs/remotes/origin/HEAD for, as it fetches)."""
+    origin = Git(Path(git.directory).parent / "origin.git")
+    made = commit_tree(origin, rev(origin, "refs/heads/moved^{tree}"), [], "remote only\n")
+    update_ref(origin, [RefUpdate("refs/heads/moved", made)])
+    symbolic_ref(origin, "HEAD", "refs/heads/moved")
+    return made
+
+
+def install_hook(git: Git) -> Path:
+    """A reference-transaction hook that logs each run, in git's sh on every system: the log."""
+    hooks = Path(git.directory) / ".git" / "hooks"
+    log = Path(git.directory) / ".git" / "hook.log"
+    script = f'echo "$1" >> "{log.as_posix()}"'
+    (hooks / "reference-transaction").write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    (hooks / "reference-transaction").chmod(0o755)
+    return log
+
+
+@NEEDS_PORCELAIN
+def test_a_dry_run_reports_what_fetch_would_do_and_writes_no_ref(
+    origin_fetched: tuple[Git, dict[str, str]], git_calls: list[GitCall]
+) -> None:
+    git, ids = origin_fetched
+    made = remote_only_commit(git)
+    log = install_hook(git)
+    before = tracking(git)
+    git_calls.clear()
+
+    result = fetch(git, ["origin"], prune=True, tags=False, dry_run=True)
+
+    assert [call[0] for call in git_calls] == ["remote", git_calls[1][0]]
+    assert "--dry-run" in git_calls[1]
+    first, loose = ids["first"], ids["loose"]
+    assert result.refs is not None
+    assert sorted(result.refs, key=lambda ref: ref.ref) == [
+        FetchRef("refs/remotes/origin/forced", FetchStatus.FORCED, first, loose),
+        FetchRef("refs/remotes/origin/gone", FetchStatus.PRUNED, first, None),
+        FetchRef("refs/remotes/origin/moved", FetchStatus.FORCED, first, made),
+        FetchRef("refs/remotes/origin/new", FetchStatus.NEW, None, ids["next"]),
+    ]
+    # No ref, nor FETCH_HEAD, nor origin's HEAD, and no hook; but the objects are here.
+    assert tracking(git) == before
+    assert rev_parse(git, "FETCH_HEAD")[0] is None
+    assert not log.exists()
+    assert object_type(git, made) == "commit"
+    # What it said a fetch would do is what one does.
+    real = fetch(git, ["origin"], prune=True, tags=False)
+    assert real.refs is not None
+    assert sorted(real.refs, key=lambda ref: ref.ref) == sorted(
+        result.refs, key=lambda ref: ref.ref
+    )
+
+
+def test_a_dry_run_before_git_2_41_reports_no_refs_and_writes_none(
+    origin_fetched: tuple[Git, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    git_version: tuple[int, int, int],
+) -> None:
+    git, _ = origin_fetched
+    if git_version >= (2, 41):
+        monkeypatch.setattr("git_client.remotes._PORCELAIN", "--no-such-option")
+    before = tracking(git)
+
+    result = fetch(git, ["origin"], dry_run=True)
+
+    assert result.refs is None
+    assert tracking(git) == before
+    assert rev_parse(git, "FETCH_HEAD")[0] is None
 
 
 def test_before_git_2_41_it_fetches_and_reports_no_refs(

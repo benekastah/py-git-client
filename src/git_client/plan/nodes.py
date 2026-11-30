@@ -95,6 +95,16 @@ class Node[T]:
     for its result alone. An Effect isn't; nor a read that must be made for its own sake
     (`ConfigRead(pure=False)`), which a dry run doesn't make either."""
 
+    dry_runs: ClassVar[bool] = False
+    """Whether a dry run runs a group of the class, though it isn't pure, as its git's own
+    dry run (its execute_group asks `Plan.dry_run`), which changes nothing and runs no hook,
+    and whose result is what it would do (Fetch's `fetch --dry-run`): where git can't say,
+    its execute_group gives the node no outcome (`Plan.skip`), and it would run, as an Effect
+    with no dry run of its own does. A read after it that may read what it writes, or a node
+    needing it after `skip`, is left unknown, as after any write a dry run doesn't make; one
+    needing its result runs, and runs again in the next run that isn't dry, where the node
+    runs for real."""
+
     irreversible: bool = False
     """Whether the node's operation can't be undone (e.g. a push): see PlanState. A class says
     it of its nodes, or a node of itself (e.g. a `reset --hard`'s, not another reset's)."""
@@ -247,6 +257,11 @@ class Node[T]:
         if not cls.starts_process(plan):
             return "in-process"
         return "git" if cls.git_command is None else f"git {cls.git_command}"
+
+    def describe_dry_run(self) -> str:
+        """What a dry run said the node would do, given its result (see `dry_runs`), as the
+        plan's description shows it after the node: "ok" by default."""
+        return "ok"
 
     @override
     def __str__(self) -> str:
