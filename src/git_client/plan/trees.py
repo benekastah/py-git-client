@@ -290,7 +290,7 @@ class ReadObject(InProcessRead[tuple[str, bytes] | None]):
                 else:
                     plan.set_result(node, found)
 
-    git_command = "cat-file --batch"
+    git_command = "cat-file --batch-command"
 
     @override
     def __repr__(self) -> str:

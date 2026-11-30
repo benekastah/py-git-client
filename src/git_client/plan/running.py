@@ -5,10 +5,10 @@ import itertools
 import logging
 import threading
 import warnings
-from collections.abc import Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass, field
 from threading import Thread
-from typing import Self
+from typing import Self, cast
 
 from git_client.client import Git
 from git_client.plan import cost as plan_cost
@@ -133,7 +133,7 @@ class Plan:
 
     A caller uses `add`, `sequence`, `execute`, `state`, `report`, `order`, `ops`,
     `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `leave`, `copy_outcome`,
-    `access`, `conflicts`, `ran_before` and `aborting` are for the library's node classes
+    `access`, `conflicts`, `ran_before`, `aborting` and `kept` are for the library's node classes
     (node classes outside it aren't supported yet), and may change in any release.
     """
 
@@ -165,6 +165,10 @@ class Plan:
         # last run's start.
         self._ran: list[_Round] = []
         self._last_run = 0
+        # Bumped as ops are added and as a run starts and ends: the prediction (_predict) is
+        # kept for the plan as it was then.
+        self._version = 0
+        self._prediction: tuple[Hashable, list[_Round], _Simulation] | None = None
 
     def __enter__(self) -> Self:
         """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
@@ -225,6 +229,7 @@ class Plan:
         """Add `op` (and so what it reads) to the plan, after what's there, and give it
         back."""
         self._ops.append(op)
+        self._version += 1
         return op
 
     def sequence[N: Effect[object]](self, *ops: N) -> tuple[N, ...]:
@@ -241,6 +246,9 @@ class Plan:
         were added, each after the nodes it reads (`inputs`, in their order), then its
         `probes`, that aren't before it already. Raises graphlib.CycleError if nodes read
         each other."""
+        predicting: list[Node[object]] | None = getattr(self._threads, "order", None)
+        if predicting is not None:  # what a prediction asks, unchanged while it runs
+            return list(predicting)
         order: list[Node[object]] = []
         placed: set[Node[object]] = set()
         for op in self._ops:
@@ -294,6 +302,7 @@ class Plan:
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
         self._last_run = len(self._ran)
+        self._version += 1  # what ran before this run changed (ran_before)
         try:
             while left:
                 ran = _Round([], [])
@@ -322,6 +331,7 @@ class Plan:
             raise
         finally:
             self._giving = set()
+            self._version += 1
             for ran in self._ran[self._last_run :]:  # what became of each, as it ran
                 ran.outcomes = {node: self._outcome(node) for node in ran.nodes()}
         self._finish(groups_of)
@@ -408,6 +418,8 @@ class Plan:
                             settled.append(node)
                     break  # the first failure halts the plan: nothing after it is chosen
             before.append(node)
+            if self._bars(node, running, sim):
+                break  # nothing after it may be chosen: asking them would change nothing
         if not self.reorder:
             may_run = may_run[:1]
         reads = [
@@ -424,6 +436,21 @@ class Plan:
             known = self._known(node, sim)
             groups.setdefault(id(node) if known is None else known[0], []).append(node)
         return list(groups.values())
+
+    def _bars(
+        self, node: Node[object], running: set[Node[object]], sim: _Simulation | None
+    ) -> bool:
+        """Whether `node`, left before the nodes after it, keeps every one of them from this
+        round: it declared nothing (or its inputs haven't run), so it conflicts with each
+        (see _conflict), and none may join its group (_joins). Stopping there saves scanning
+        the rest of the plan each round (a round would cost O(n) for one node, and a plan of
+        chains, each node waiting on the one before it, O(n²)); a later node is asked once
+        it's scanned, as its questions don't depend on when they're asked."""
+        known = self._known(node, sim)
+        if known is None:
+            return True
+        joinable = type(node).batches_in_order and node in running
+        return known[1] is None and not joinable
 
     def _joins(
         self,
@@ -475,24 +502,54 @@ class Plan:
             return key, None
         return key, Access(frozenset(reads), frozenset(writes))
 
-    def _predict(self, sim: _Simulation | None = None) -> list[_Round]:
+    def _predict(self) -> tuple[list[_Round], _Simulation]:
         """The rounds the plan would run now (see Plan), each of its groups and which run in
         threads, as `_round` and `_runs` choose them when the plan runs, changing nothing:
         what's left (a retry's too: what failed or didn't run), each node of a group taken to
-        succeed. Where a node's inputs haven't run, it runs alone, after every node before it
-        (see _round's `sim`): an estimate that's exact for a plan whose inputs are known, but
-        for a node that settles (as a repeated push does), which it shows as running."""
-        sim = _Simulation() if sim is None else sim
-        left = [node for node in self.order() if not node.done]
+        succeed; and the simulation that chose them. Where a node's inputs haven't run, it
+        runs alone, after every node before it (see _round's `sim`): an estimate that's exact
+        for a plan whose inputs are known, but for a node that settles (as a repeated push
+        does), which it shows as running.
+
+        Kept while the plan stays as it was (its ops, a run, and its nodes' outcomes, which
+        another plan's run may change too), as optimized_cost, report() and __str__ each ask
+        for it, and order(), which it asks for again (a probe's cost), stays the same while it
+        runs: so a plan of n nodes, each waiting for the one before it (n rounds), is
+        predicted in O(n²) cheap steps, not O(n²) orders of the plan."""
+        order = self.order()
+        version = (self._version, tuple(order), tuple((n.done, n.error) for n in order))
+        if self._prediction is not None and self._prediction[0] == version:
+            return self._prediction[1], self._prediction[2]
+        sim = _Simulation()
+        left = [node for node in order if not node.done]
         rounds: list[_Round] = []
-        while left:
-            groups = self._round(left, sim)
-            if not groups:  # never: the first node left may run (see execute)
-                break
-            rounds.append(self._runs(groups))
-            sim.finished.update(node for group in groups for node in group)
-            left = [node for node in left if node not in sim.finished]
-        return rounds
+        self._threads.order, self._threads.kept = order, {}
+        try:
+            while left:
+                groups = self._round(left, sim)
+                if not groups:  # never: the first node left may run (see execute)
+                    break
+                scheduled = self._runs(groups)
+                scheduled.probing = _probes(scheduled, self)
+                rounds.append(scheduled)
+                sim.finished.update(node for group in groups for node in group)
+                left = [node for node in left if node not in sim.finished]
+        finally:
+            self._threads.order = self._threads.kept = None
+        self._prediction = (version, rounds, sim)
+        return rounds, sim
+
+    def kept[T](self, key: Hashable, compute: Callable[[], T]) -> T:
+        """`compute()`, for a node class's question that reads the whole plan (e.g. its
+        `order()`): kept by `key` while the plan predicts (_predict), when nothing it reads
+        changes, so that a prediction of n rounds doesn't ask it n times; asked afresh
+        otherwise."""
+        kept: dict[Hashable, object] | None = getattr(self._threads, "kept", None)
+        if kept is None:
+            return compute()
+        if key not in kept:
+            kept[key] = compute()
+        return cast(T, kept[key])
 
     def _settle(self, node: Node[object]) -> bool:
         """Ask settle() for the node's outcome: whether it gave one, and the node succeeded.
@@ -528,7 +585,7 @@ class Plan:
         changes nothing: a node whose questions raise is counted alone, and fails only when
         the plan runs."""
         left = 0.0
-        for predicted in self._predict():
+        for predicted in self._predict()[0]:
             for run in predicted.runs:
                 group = [node for node in run.group if node.error is None and type(node).reported]
                 left += type(group[0]).group_cost(group, self) if group else 0
@@ -552,14 +609,16 @@ class Plan:
         run, says that; and a prediction says where reads the plan makes only to find out
         whether it may run more at once (Node.probes, not shown) may let it. Each node is `str(node)` (Node.describe), a value that comes from
         another node's result a placeholder naming that node (`<RevParse HEAD>`). The plan's
-        own reads (probes) aren't shown. It runs nothing, and changes nothing."""
+        own reads (probes) aren't shown; a plan with nothing to run says so. It runs nothing,
+        and changes nothing."""
         if not self._ran:
-            sim = _Simulation()
             lines = ["Plan (predicted)"]
-            predicted = self._predict(sim)
+            predicted, sim = self._predict()
             for scheduled in predicted:
                 lines += self._round_lines(scheduled, sim)
-            if any(_probes(scheduled, self) for scheduled in predicted):
+            if not predicted:
+                lines.append("  (nothing to run)")
+            if any(scheduled.probing for scheduled in predicted):
                 lines.append("  (it may run more at once: what its probes read may let it)")
             return "\n".join(lines)
         lines = ["Plan"]
@@ -915,6 +974,8 @@ class _Round:
     settled: list[Node[object]] = field(default_factory=list[Node[object]])
     # What became of each of its nodes (see Plan._outcome), once the run that ran it ended.
     outcomes: dict[Node[object], str] | None = None
+    # Predicted: whether it runs probes that read (see _probes).
+    probing: bool = False
 
     def nodes(self) -> list[Node[object]]:
         """The nodes it gave an outcome without running, then those of its groups that

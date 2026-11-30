@@ -580,6 +580,15 @@ the nodes it settled), and each node's outcome as the run ends: after, the sched
 ran, each node `ok`, `failed: <error's class>`, `not run` or `interrupted`, then the nodes not
 run since, in program order. Describing a plan runs no git.
 
+A prediction of a plan of n nodes, each waiting for the one before it (a read, an update of a
+ref to its result, a push of that ref), takes about n rounds, so each round must cost little:
+a round stops scanning the nodes left at the first that keeps all after it from the round
+(one whose resources aren't known: `_bars`), in the run too, which asks a node no sooner than
+it did; `order()` stays the plan's while it predicts, and a node class's question that reads
+the whole plan (the push probe's `_pays`) is asked once (`Plan.kept`); and the prediction is
+kept while the plan stays as it was (its ops, a run, its nodes' outcomes), as `report()`,
+`optimized_cost` and `str(plan)` each ask for it. 600 such nodes take about 0.03 s.
+
 ## Complexity
 
 For a plan of n nodes, each declaring r resources (few):
@@ -705,7 +714,7 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
 - **Node classes outside the library aren't supported yet.** The hooks a node class
   implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`, `execute_group`,
   `group_cost`, ...), the `Plan` methods they call (`set_result`, `fail`, `leave`,
-  `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`), the base classes
+  `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `kept`), the base classes
   (`Effect`, `HistoryRead`, `WorktreeWrite`, ...) and the resources stay the library's own,
   documented as such in `Node`'s and `Plan`'s docstrings rather than renamed private.
 - **The nodes are those git-stack's git operations need** (every family above). The other

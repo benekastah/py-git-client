@@ -1,4 +1,6 @@
+import functools
 import re
+import time
 
 import pytest
 
@@ -29,6 +31,7 @@ from git_client.plan import (
     Node,
     Plan,
     Push,
+    ReadObject,
     Rebase,
     Reset,
     RevParse,
@@ -321,3 +324,54 @@ def test_a_batch_says_what_it_runs(
     plan = Plan(Git(repo.directory, backend=backend))
 
     assert type(nodes[0]).describe_group(nodes, plan) == text
+
+
+def chains(git: Git, count: int) -> Plan:
+    """A plan of `count` chains of a read, an update of a ref to its result and a push of
+    the ref: each node of an update and a push alone, after the one before it, in the
+    prediction (what it touches isn't known till its read has run)."""
+    plan = Plan(git)
+    for number in range(count):
+        head = plan.add(RevParse("HEAD"))
+        update = plan.add(UpdateRef(Map(functools.partial(name_branch, number), head)))
+        plan.add(Push("origin", f"chain{number}", after=[update]))
+    return plan
+
+
+def name_branch(number: int, head: str) -> RefUpdate:
+    return RefUpdate(f"refs/heads/chain{number}", head)
+
+
+def test_a_large_plan_is_quick_to_estimate_and_describe(repo: Git) -> None:
+    plan = chains(repo, 150)  # 600 nodes, the Maps included: about 450 rounds
+    start = time.perf_counter()
+
+    plan.report()
+    str(plan)
+
+    # About 0.03s; 1.6s when each round scanned the plan, and each probe ordered it.
+    assert time.perf_counter() - start < 1
+
+
+def test_a_plan_with_nothing_to_run_says_so(repo: Git) -> None:
+    plan = Plan(repo)
+
+    assert str(plan) == "Plan (predicted)\n  (nothing to run)"
+    plan.execute()
+    assert str(plan) == "Plan (predicted)\n  (nothing to run)"
+
+
+def test_a_batch_of_objects_read_by_git_is_a_cat_file(repo: Git) -> None:
+    plan = Plan(Git(repo.directory, backend=Backend.GIT))
+    nodes = [ReadObject("HEAD"), ReadObject("HEAD~1")]
+
+    assert ReadObject.describe_group(nodes, plan) == "git cat-file --batch-command"
+
+
+def test_a_node_added_after_describing_is_in_the_next_description(remotes: Git) -> None:
+    plan = pushes_plan(remotes)
+    str(plan)
+
+    plan.add(Push("origin", "a"))
+
+    assert "\n  Push a to mirror --atomic\n  Push a to origin\n" in str(plan)

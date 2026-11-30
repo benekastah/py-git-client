@@ -11,7 +11,7 @@ with `after=` or `Plan.sequence`, and prints a plan (`str(plan)`, its schedule) 
 (`str(node)`, what it does in git's terms). Node classes outside the library aren't supported yet: the
 hooks a node class implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`,
 `execute_group`, `group_cost`, `describe`, `describe_group`, ...), the Plan methods they call (`set_result`, `fail`,
-`leave`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`), the base classes
+`leave`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `kept`), the base classes
 and the resources (`git_client.plan.resources`) are the library's own, and may change in any
 release.
 

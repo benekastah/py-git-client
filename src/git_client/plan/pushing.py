@@ -305,6 +305,11 @@ class RemoteRefspecs(Node[Refspecs]):
         by URL too (whose tracking refs stay unknown), and no node between them."""
         if not plan.reorder:
             return False  # one node at a time: nothing runs together
+        return plan.kept((RemoteRefspecs, "pays"), lambda: cls._pays_now(plan))
+
+    @classmethod
+    def _pays_now(cls, plan: Plan) -> bool:
+        """_pays, asked now (it reads every node of the plan)."""
         keys = [
             (node.remote.get(), node.atomic)
             for node in plan.order()
