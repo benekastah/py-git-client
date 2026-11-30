@@ -1,5 +1,5 @@
 """`branch`, one `git branch` in one of its modes (deleting many branches in one), the
-symbolic refs `symbolic_ref` makes, and whether a name is a branch's, as `git
+symbolic refs `symbolic_ref` reads and makes, and whether a name is a branch's, as `git
 check-ref-format --branch` says."""
 
 import re
@@ -18,6 +18,7 @@ from git_client.client import (
     git_process,
     read_process,
     stdout_of,
+    writer,
 )
 from git_client.errors import GitError
 from git_client.performance import record_read
@@ -213,6 +214,11 @@ def check_ref_format(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_T
     return decode(stdout_of(args, result)).removesuffix("\n") == name
 
 
+@overload
+def symbolic_ref(
+    git: ReadOnlyGit, name: str, *, short: bool = False, timeout: Timeout = CLIENT_TIMEOUT
+) -> str | None: ...
+@overload
 def symbolic_ref(
     git: Git,
     name: str,
@@ -220,12 +226,41 @@ def symbolic_ref(
     *,
     message: str | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
-) -> None:
-    """Make the ref `name` (e.g. "HEAD", "refs/heads/sym") symbolic, pointing at the ref
-    `target` (which needn't exist: HEAD at a branch with no commits is unborn), with one `git
-    symbolic-ref`; `message` goes in the reflog. HEAD changes without a checkout: the index
-    and worktree stay as they were. Raises GitError if git refuses: e.g. a target outside
-    `refs/` for HEAD."""
+) -> None: ...
+def symbolic_ref(
+    git: ReadOnlyGit,
+    name: str,
+    target: str | None = None,
+    *,
+    message: str | None = None,
+    short: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> str | None:
+    """`git symbolic-ref`, one git per ref (git takes one).
+
+    Without `target`, a read: the full name of the ref the ref `name` (e.g. "HEAD",
+    "refs/remotes/origin/HEAD") points at, or with `short`, that name as git shortens it
+    (`--short`: "origin/main"), as git gives it whether or not that ref exists; None where
+    `name` isn't symbolic (a detached HEAD, a ref to an object) or doesn't exist. Raises
+    GitError if git fails otherwise (e.g. for a name that can't be a ref's).
+
+    With `target`, a write (from a Git): make the ref `name` (e.g. "HEAD", "refs/heads/sym")
+    symbolic, pointing at the ref `target` (which needn't exist: HEAD at a branch with no
+    commits is unborn); `message` goes in the reflog. HEAD changes without a checkout: the
+    index and worktree stay as they were. Raises GitError if git refuses: e.g. a target
+    outside `refs/` for HEAD.
+
+    ValueError, starting no git, for `short` with a target, or `message` without one."""
+    if target is None:
+        if message is not None:
+            raise ValueError("symbolic_ref takes a message only to write a symbolic ref")
+        args = ["symbolic-ref", "--quiet", *(["--short"] * short), "--end-of-options", name]
+        result = read_process(git, *args, capture_output=True, timeout=timeout)
+        if result.returncode == 1:  # git's no: not a symbolic ref, or no ref
+            return None
+        return decode(stdout_of(args, result)).removesuffix("\n")
+    if short:
+        raise ValueError("symbolic_ref takes short only to read a symbolic ref")
     args = [
         "symbolic-ref",
         *(["-m", message] if message is not None else []),
@@ -233,4 +268,5 @@ def symbolic_ref(
         name,
         target,
     ]
-    stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
+    stdout_of(args, git_process(writer(git), *args, capture_output=True, timeout=timeout))
+    return None

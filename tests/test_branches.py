@@ -20,9 +20,11 @@ from git_client import (
     remote_add,
     rev_parse,
     switch,
+    symbolic_ref,
     update_ref,
 )
 from git_client.testing import FakeGit, GitCall
+from tests.oracle import git_result
 
 # The repo_from fixture's type (see conftest.py).
 RepoFrom = Callable[[str, Callable[[Git], None]], Git]
@@ -219,6 +221,51 @@ def test_check_ref_format_raises_when_git_fails_otherwise() -> None:
     git.respond(["check-ref-format"], stderr="usage: git check-ref-format\n", returncode=129)
     with pytest.raises(GitError, match="usage"):
         check_ref_format(git, "a")
+
+
+@pytest.mark.parametrize("short", [False, True])
+@pytest.mark.parametrize(
+    "ref", ["refs/remotes/origin/HEAD", "refs/remotes/origin/dangling", "HEAD", "refs/heads/main"]
+)
+def test_symbolic_ref_reads_as_git_symbolic_ref(
+    branches: Git, ref: str, short: bool, git_calls: list[GitCall]
+) -> None:
+    symbolic_ref(branches, "refs/remotes/origin/HEAD", "refs/remotes/origin/topic")
+    # Pointing at a branch deleted since: git still names it.
+    symbolic_ref(branches, "refs/remotes/origin/dangling", "refs/remotes/origin/gone")
+    git_calls.clear()
+
+    found = symbolic_ref(branches.read_only(), ref, short=short)
+
+    assert len(git_calls) == 1
+    expected = git_result(
+        branches.directory, "symbolic-ref", "--quiet", *(["--short"] * short), ref
+    )
+    if expected.returncode == 1:  # not symbolic
+        assert found is None
+    else:
+        assert found == expected.stdout.decode().removesuffix("\n")
+
+
+def test_symbolic_ref_reads_none_for_a_detached_head_or_no_ref(branches: Git) -> None:
+    assert symbolic_ref(branches, "refs/heads/nothing") is None
+    switch(branches, "main", detach=True, quiet=True)
+    assert symbolic_ref(branches, "HEAD") is None
+
+
+def test_symbolic_ref_raises_where_git_fails(branches: Git) -> None:
+    with pytest.raises(GitError, match="No such ref"):
+        symbolic_ref(branches, "bad..name")
+
+
+def test_symbolic_ref_takes_short_only_to_read_and_message_only_to_write(
+    branches: Git, git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(ValueError, match="short"):
+        symbolic_ref(branches, "refs/x", "refs/heads/main", short=True)  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="message"):
+        symbolic_ref(branches, "HEAD", message="m")  # pyright: ignore[reportCallIssue]
+    assert git_calls == []
 
 
 def test_branch_takes_exactly_one_mode(branches: Git, git_calls: list[GitCall]) -> None:

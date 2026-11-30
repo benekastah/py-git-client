@@ -865,7 +865,7 @@ responds to `["rev-parse", "--path-format=absolute", "--git-path", "index"]` wit
 ### Repositories, tags, remotes and the index
 
 `init` and `clone` make repositories, `tag` a tag, `remote_add` and `remote_set_head` a
-remote and its HEAD, and `symbolic_ref` a symbolic ref; `mv`, `update_index`,
+remote and its HEAD, and `symbolic_ref` a symbolic ref (or reads one); `mv`, `update_index`,
 `read_tree` and `write_tree` change an index or write its tree, the repository's or a
 `TemporaryIndex`:
 
@@ -894,6 +894,8 @@ remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing f
 # remote's HEAD says, asking it (over the network for a URL).
 remote_set_head(git, "origin", None, auto=True)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
+# Without a target, where it points (short=True: "origin/main"), None if it isn't symbolic.
+print(symbolic_ref(git, "refs/heads/current"))  # refs/heads/main
 # A tree made in a temporary index, leaving the real one as it is: in a temporary directory
 # the block removes, or TemporaryIndex(git, path) (from the client's directory), kept.
 [blob] = hash_object(git, [b"print('hi')\n"], write=True)
