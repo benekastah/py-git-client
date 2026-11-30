@@ -1296,7 +1296,6 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   can contain text shaped like an exit trace line. Bare performance traces and aliases that
   forward the config arguments also preserve the lock error type, including when Git logs
   fsync or Windows memory counters at exit.
-
 - Cache keys preserve `..` after symlinks in repository paths, so a lookup through
   `link/..` cannot reuse the answer for its lexically normalized path.
 - `repo_templates` copies repoint every remote URL as git reads it (`git config
