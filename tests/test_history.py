@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 from conftest import rev
-from oracle import git_output
+from oracle import git_bytes, git_output
 
 from git_client import (
     AllParents,
@@ -153,6 +153,34 @@ def test_commits_gives_each_message_as_it_is_when_asked_in_utf8(history: Git) ->
     [second] = rev_list(history, Revisions(Parent("main"), exclude="first"), messages=True)
 
     assert (second.subject, second.message) == ("second", "second\n\nbody ü\n")
+
+
+def test_a_commits_subject_is_gits_for_any_message(history: Git) -> None:
+    """Git's own `%s`, which no rule of Python's gives: a line holding only \\v or \\f isn't
+    blank to git (its isspace is " \\t\\n\\r"), so it doesn't end the first paragraph, where
+    str.splitlines() or str.isspace() would say it does."""
+    messages = [
+        "title\n\v\nbody",
+        "title\n\f\nbody",
+        "title \v\nnext",
+        "title\nsecond line\n\nbody",
+        "\n\n  \nafter blank lines\n",
+        "trailing spaces  \t\nnext\t \n",
+        "carriage\r\nreturn\r\n\r\nbody",
+        "\ttabs\tinside\t",
+        "one\n \n",
+    ]
+    tree = Peel("main", "tree")
+    made = [commit_tree(history, tree, ["main"], message) for message in messages]
+
+    found = rev_list(history, Revisions(made, no_walk=True))
+
+    printed = git_bytes(history.directory, "log", "--no-walk", "-z", "--format=%H %s", *made)
+    expected = dict(
+        entry.split(" ", 1) for entry in printed.decode().removesuffix("\0").split("\0")
+    )
+    assert {commit.id: commit.subject for commit in found} == expected
+    assert expected[made[0]] == "title \v body"
 
 
 def test_commits_gives_each_id_as_git_abbreviates_it_when_asked(history: Git) -> None:
