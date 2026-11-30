@@ -18,6 +18,15 @@ class Probe(Take):
     reported = False
 
 
+class Kept(Take):
+    """A read kept whether or not anything uses it (as ConfigRead(pure=False) is)."""
+
+    @property
+    @override
+    def logged_if_unused(self) -> bool:
+        return False
+
+
 class Repeat(Take):
     """A Take that settles as an earlier Take of its cell, copying its outcome."""
 
@@ -65,6 +74,7 @@ def test_a_read_consumed_or_read_isnt_logged(repo: Git, caplog: pytest.LogCaptur
         plan.add(Put(cells, Value("x"), Take(cells, "a")))  # consumed; the write isn't a read
         read = plan.add(Take(cells, "b"))
         plan.add(Probe(cells, "c"))  # the plan's own
+        plan.add(Kept(cells, "d"))  # kept, whether or not used
         plan.execute()
         read.get()
 

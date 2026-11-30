@@ -95,6 +95,14 @@ class Node[T]:
     _result: object = None
     _read: bool = False  # whether get() has given the result (see Plan.__exit__)
 
+    @property
+    def logged_if_unused(self) -> bool:
+        """Whether `with Plan(...)` logs the node, as its block ends, if it's a read (it
+        declared no writes) whose result nothing used (see Plan.__exit__): by default, if
+        it's `reported` (not a node of the plan's own). A node kept whether or not anything
+        uses its result (e.g. a read kept for what it does) overrides it to say False."""
+        return type(self).reported
+
     def inputs(self) -> Iterable[Node[object]]:
         """The nodes this one reads, which run before it."""
         return ()

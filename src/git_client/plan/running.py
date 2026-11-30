@@ -163,8 +163,9 @@ class Plan:
         nothing but resources (they declared no writes), and whose results neither another
         node consumed (inputs) nor the caller read (get): pure waste, which the plan can't
         drop, since it can't know what the caller will read until the caller is done with
-        it. Not for a node of the plan's own (Node.reported False), and not when the block
-        raises, as the caller then had no chance to read the results."""
+        it. Only nodes whose `logged_if_unused` says so (by default not the plan's own,
+        Node.reported False), and not when the block raises, as the caller then had no
+        chance to read the results."""
         if kind is not None:
             return
         order = self.order()
@@ -172,7 +173,7 @@ class Plan:
         unused = [
             node
             for node in order
-            if type(node).reported
+            if node.logged_if_unused
             and node.done
             and not node._read  # pyright: ignore[reportPrivateUsage]
             and node not in consumed

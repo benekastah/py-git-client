@@ -160,7 +160,9 @@ inputs haven't run (its resources aren't known yet).
   it with `copy_outcome` doesn't), and `with Plan(git) as
   plan:` logs at debug level (`git_client.plan.running`'s logger), as the block ends, the nodes
   that ran, declared no writes, and that neither another node consumed nor the caller read;
-  not when the block raises, and never a node of the plan's own (`Node.reported` False). Only
+  not when the block raises, and only a node whose `Node.logged_if_unused` says so: by
+  default a reported one (never one of the plan's own, `Node.reported` False); a read kept
+  whether or not anything uses it (`ConfigRead(pure=False)`) overrides it to say False. Only
   then is the caller done with the plan: at `execute()`, an unwanted read looks exactly like
   one about to be read. Once a caller can say a value isn't wanted, dropping that read would
   be trivially correct.
