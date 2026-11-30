@@ -619,10 +619,11 @@ threshold says why.
   node whose operation can run a hook (`Node.runs_hooks`) is a barrier, conflicting with
   every node but those of its own commute class (`Node.commute_class`). As githooks lists
   them and git 2.56 runs them: commit, merge, cherry-pick, revert, rebase, switch, reset,
-  worktree add, push and every ref write (`update_ref`, `ref_transaction`, branch writes,
-  through the reference-transaction hook), all nodes now, and fetch run hooks. A batched ref
+  worktree add, push, fetch and every ref write (`update_ref`, `ref_transaction`, branch
+  writes, through the reference-transaction hook) run hooks, all nodes now. A batched ref
   write runs the reference-transaction hook once for the group's transaction (and once a node
-  where that failed): the same updates committed, in fewer transactions.
+  where that failed): the same updates committed, in fewer transactions; a batched fetch, once
+  for each remote's, as fetches one at a time would.
 - **No concurrent writers.** The caller holds a lock (git-stack does) and retries promptly,
   so nobody else writes during `execute()` or between a failure and its retry: hoisted
   reads, a known answer, and a retry that skips what its run reported done all presume it.
