@@ -1210,8 +1210,20 @@ git runs `status` with `--no-optional-locks`, so it doesn't refresh the index, a
 status` would, writing the stat information it found stale. That makes it a read, but a
 repository whose index is stale pays for that at each call. A `ReadOnlyGit`'s
 `-c core.fsmonitor=false` also keeps an fsmonitor from speeding it up; a `Git` keeps it.
-A `FakeGit` test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` and
-to `["worktree", "list", "--porcelain", "-z"]` with git's output.
+
+`status` (and `in_progress`) runs no program a filter driver names (`filter.<driver>.clean` or
+`.process`, the driver a file's attributes name), which git would run to compare a file whose
+stat changed, so the status of a repository someone else made runs nothing it names: it reads
+the config (in-process, or one `git config --list`) and turns each driver it defines off with
+`-c`, and raises `GitError` for one whose name holds a `=`, which `-c` can't name. A file such a
+driver changes (e.g. git-lfs's) is then compared as it is on disk, so it may be reported modified
+where git wouldn't: for a repository the tool trusts, `status(git, filters=True)` runs them, as
+git does, and reads no config. A submodule's own config isn't read: git's status of a submodule
+(unless `ignore_submodules` is "dirty" or "all") still runs the drivers only it defines.
+
+A `FakeGit` test responds to `["config", "--list"]` (b"" for no driver; not with
+`filters=True`), to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` and to
+`["worktree", "list", "--porcelain", "-z"]` with git's output.
 
 `worktree_add`, `worktree_remove` and `worktree_prune` are `git worktree`'s writes, one process
 each, which take a `Git`:
@@ -1508,7 +1520,8 @@ point git elsewhere than libgit2. It raises
 works. It reads the repository on disk even for a `FakeGit`, which fakes git's output alone:
 give the `FakeGit` the directory of a real one.
 `in_progress` raises `GitError` for a line of git's that says something is in
-progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to `["-c",
+progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to
+`["config", "--list"]` (see "Status and worktrees") and to `["-c",
 "status.displayCommentPrefix=false"]` (the start of its arguments) with git's output, e.g. `"On
 branch main\nYou have unmerged paths.\n"`.
 
@@ -1640,8 +1653,9 @@ fetched (git before 2.45 ignores it, but for the security releases 2.39.4 to 2.4
 raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before each command but
 `config --list`, so no `core.fsmonitor` hook runs as git reads the index for a name such as `:path`.
 Its diffs and `blame` run no textconv (the program a `diff.<driver>.textconv` names), nor an
-external diff; `status` can still run a `filter.<driver>.clean` program, which git runs to
-compare a file whose stat information changed (see `docs/issues.md`).
+external diff, and `status` runs no filter driver's program (see "Status and worktrees"), but
+for a submodule's own; `ls_remote` runs what the config names to reach a remote (e.g.
+`core.sshCommand`; see `docs/issues.md`).
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
 environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name).
 

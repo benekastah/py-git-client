@@ -4,15 +4,17 @@ What's wrong with what's built: bugs, and gaps against the rules in `AGENTS.md` 
 `PROJECT_AGENTS.md`, most severe first. New work is in [roadmap.md](roadmap.md). When a change
 fixes one, remove it in the same change; when a change leaves something wrong, add it.
 
-- **`status` through a `ReadOnlyGit` can run a program the repository names.** git runs a
-  file's `filter.<driver>.clean` (the driver its `.gitattributes` names, the program the
-  config does) to compare a file whose stat information changed, so the status of an
-  untrusted repository can start a program, though `--no-optional-locks` keeps it from
-  writing the index. No option turns filters off in `status`, and turning off each driver
-  (`-c filter.<name>.clean=`) would mean listing the attributes in Python; reading the
-  attributes from an empty tree (`--attr-source`, git 2.40) would change what status reports
-  for a file a filter or eol conversion changes. Fix, if a tool reads untrusted
-  repositories: an option for that, refusing such repositories, or a git option to come.
+- **`status` can still run a program a submodule's config names.** `status` turns off each
+  filter driver the repository's config defines (`-c filter.<name>.clean=` and `.process=`),
+  but git's status of a submodule (unless `ignore_submodules` is "dirty" or "all") runs in the
+  submodule, whose own config can define other drivers. Fix, if a tool reads untrusted
+  repositories with submodules: read each submodule's config too (one more read each), or a
+  git option to come that turns filters off.
+- **`ls_remote` through a `ReadOnlyGit` can run a program the repository's config names.**
+  Reaching a remote, git runs `core.sshCommand`, `remote.<name>.uploadpack` (for a local or
+  ssh remote), a credential helper or a `remote-<scheme>` helper, from any config the
+  repository's included. Fix, if a tool reads untrusted repositories: take URLs, not remote
+  names, and override those keys, or refuse a repository whose config sets them.
 
 - **`patch_id` ids change with the repository's attributes.** git reads them from the
   worktree's `.gitattributes` (uncommitted edits too, not the diffed commits') and

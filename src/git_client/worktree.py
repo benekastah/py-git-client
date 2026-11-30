@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from git_client import native
+from git_client.batch import config_list
 from git_client.bisect import Bisect
 from git_client.branches import CreateBranch, track_options
 from git_client.client import (
@@ -178,6 +179,7 @@ def status(
     ignore_submodules: Literal["none", "untracked", "dirty", "all"] | None = None,
     renames: bool | None = None,
     branch: bool = False,
+    filters: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> Status:
     """The status of the client's worktree, from one `git status --porcelain=v2 -z`, with paths
@@ -190,10 +192,23 @@ def status(
     git runs with `--no-optional-locks`, so it doesn't refresh the index (git would write the
     files whose stat it found stale), which makes it a read a ReadOnlyGit offers; a
     ReadOnlyGit's `-c core.fsmonitor=false` (see ReadOnlyGit) keeps the fsmonitor hook from
-    speeding it up. So a FakeGit test responds to `["--no-optional-locks", "status",
-    "--porcelain=v2", "-z"]`. Raises GitError if git fails (e.g. in a bare repository), or
-    prints an entry its documentation doesn't describe; a header it doesn't describe is
-    skipped, as git says it may add some."""
+    speeding it up.
+
+    git runs no filter driver's program (`filter.<driver>.clean` or `.process`, the driver a
+    file's attributes name), which it would run to compare a file whose stat changed: those
+    the config defines (config_list: in-process, or one `git config --list`) are turned off
+    (see filters_off), so the status of a repository someone else made runs no program it
+    names. A file such a driver would change (e.g. git-lfs's) is then compared as it is on
+    disk, and may be reported modified where git, filtering it, wouldn't: with `filters`, git
+    runs them, as it does by itself, for a repository the tool trusts (and reads no config).
+    Submodules' own config isn't read: git's status of a submodule (unless `ignore_submodules`
+    is "dirty" or "all") still runs the drivers only its config defines.
+
+    So a FakeGit test responds to `["config", "--list"]` (unless `filters`) and to
+    `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` (after filters_off's `-c`s,
+    if the config it gives defines a driver). Raises GitError if git fails (e.g. in a bare
+    repository), or prints an entry its documentation doesn't describe; a header it doesn't
+    describe is skipped, as git says it may add some."""
     args = ("--no-optional-locks", "status", "--porcelain=v2", "-z")
     if untracked is not None:
         args += (f"--untracked-files={untracked}",)
@@ -205,8 +220,38 @@ def status(
         args += ("--renames" if renames else "--no-renames",)
     if branch:
         args += ("--branch",)
+    if not filters:
+        args = (*filters_off(git, timeout), *args)
     fields = read_output(git, *args, timeout=timeout).split(b"\0")
     return Status(tuple(_entries(iter(fields), args)), _branch(fields) if branch else None)
+
+
+def filters_off(git: ReadOnlyGit, timeout: Timeout) -> tuple[str, ...]:
+    """The `-c`s that turn off each filter driver git's config gives a program (its `clean`
+    or `process`), for a git that compares files in the worktree (status) to run none: an
+    empty `clean` and `process` (which git takes as no program), and `required=false`
+    (else git fails on a file the driver, gone, didn't clean). Empty where none is defined.
+    The config is config_list's. Raises GitError for a driver whose name holds a "=", which
+    `-c` can't name (it would set another key, and leave the driver on)."""
+    names: set[str] = set()
+    for key in config_list(git, timeout=timeout):
+        # filter.<name>.<variable>, the name as written: git lowers only the others.
+        section, _, rest = key.partition(".")
+        name, dot, variable = rest.rpartition(".")
+        if section == "filter" and dot and variable in ("clean", "process"):
+            names.add(name)
+    args: list[str] = []
+    for name in sorted(names):
+        if "=" in name:
+            raise GitError(
+                ("config", "--list"),
+                0,
+                "",
+                message=f"the filter driver {name!r} can't be turned off: its name holds a '='",
+            )
+        for variable, value in (("clean", ""), ("process", ""), ("required", "false")):
+            args += ("-c", f"filter.{name}.{variable}={value}")
+    return tuple(args)
 
 
 def _branch(fields: list[bytes]) -> StatusBranch:
@@ -382,12 +427,15 @@ def in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> froze
     bisect with a merge stopped in it is both).
 
     git works out the worktree's status too, so this costs what `git status` costs (but for
-    untracked files, which it doesn't look for). Raises GitError for a line of git's that says
-    something is in progress but isn't one it knows, or a first line that isn't where HEAD is,
-    rather than say nothing is; and as git fails, e.g. NotARepositoryError, or a plain
-    GitError in a bare repository. A FakeGit test responds to `["-c",
+    untracked files, which it doesn't look for), and it runs no filter driver's program, as
+    `status` runs none (which costs reading the config, and changes nothing it says here).
+    Raises GitError for a line of git's that says something is in progress but isn't one it
+    knows, or a first line that isn't where HEAD is, rather than say nothing is; as git
+    fails, e.g. NotARepositoryError, or a plain GitError in a bare repository; and as
+    filters_off does. A FakeGit test responds to `["config", "--list"]`, and to `["-c",
     "status.displayCommentPrefix=false", ...]` (the arguments in _STATUS) with git's output."""
-    lines = decode(read_output(git, *_STATUS, timeout=timeout)).splitlines()
+    args = (*filters_off(git, timeout), *_STATUS)
+    lines = decode(read_output(git, *args, timeout=timeout)).splitlines()
     if not lines or not _STATUS_HEAD.match(lines[0]):
         raise GitError(
             _STATUS,

@@ -11,6 +11,7 @@ from oracle import git_output
 
 from git_client import (
     Changed,
+    ConfigSet,
     ConflictError,
     CreateBranch,
     DeleteBranches,
@@ -29,6 +30,7 @@ from git_client import (
     branch,
     clone,
     commit,
+    in_progress,
     init,
     merge,
     mv,
@@ -195,6 +197,91 @@ def test_status_doesnt_refresh_the_index(repo: Git) -> None:
     assert index.read_bytes() != before
 
 
+# A filter driver's program: it makes the file it's given, then, as a `clean` command, passes
+# its input on, upper case (so that a file it cleans differs from the file on disk); as a
+# `process`, it exits (git then says so, and goes on without it).
+FILTER = """\
+import pathlib, sys
+pathlib.Path(sys.argv[1]).touch()
+if sys.argv[2] == "clean":
+    sys.stdout.buffer.write(sys.stdin.buffer.read().upper())
+"""
+
+
+def filtered(repo: Git, tmp_path: Path, key: str = "clean") -> Path:
+    """repo, whose config names FILTER as `key` of the driver `a`, its .gitattributes, marks
+    for it, has a stale stat in the index (which has git filter it to compare): FILTER, run,
+    makes the path returned."""
+    (tmp_path / "filter.py").write_text(FILTER, encoding="utf-8")
+    ran = tmp_path / "ran"
+    paths = (Path(sys.executable), tmp_path / "filter.py", ran)
+    command = " ".join(f'"{path.as_posix()}"' for path in paths) + f" {key}"
+    (Path(repo.directory) / ".gitattributes").write_bytes(b"a filter=evil\n")
+    add(repo, [".gitattributes"])
+    commit(repo, "attributes", quiet=True)
+    repo.write_configs(
+        ConfigSet(f"filter.evil.{key}", command), ConfigSet("filter.evil.required", "true")
+    )
+    os.utime(Path(repo.directory) / "a", (1e9, 1e9))
+    return ran
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_status_runs_no_filter_driver(repo: Git, tmp_path: Path, read_only: bool) -> None:
+    ran = filtered(repo, tmp_path)
+
+    entries = status(repo.read_only() if read_only else repo).entries
+
+    assert not ran.exists()
+    # The file as it is: the driver would have changed it.
+    assert entries == ()
+
+
+def test_status_runs_no_long_running_filter_process(repo: Git, tmp_path: Path) -> None:
+    ran = filtered(repo, tmp_path, "process")
+
+    assert status(repo.read_only()).entries == ()
+    assert not ran.exists()
+
+
+def test_status_with_filters_runs_them_as_git_does(repo: Git, tmp_path: Path) -> None:
+    ran = filtered(repo, tmp_path)
+
+    entries = status(repo, filters=True).entries
+
+    assert ran.exists()
+    assert [entry.path for entry in entries] == ["a"]  # cleaned, it's upper case
+
+
+def test_in_progress_runs_no_filter_driver(repo: Git, tmp_path: Path) -> None:
+    ran = filtered(repo, tmp_path)
+
+    assert in_progress(repo.read_only()) == frozenset()
+    assert not ran.exists()
+
+
+def test_status_refuses_a_filter_driver_it_cant_turn_off(repo: Git, tmp_path: Path) -> None:
+    repo.write_configs(ConfigSet("filter.a=b.clean", "cat"))
+
+    with pytest.raises(GitError, match="a=b"):
+        status(repo)
+
+
+def test_status_reads_the_config_for_the_filters_to_turn_off() -> None:
+    git = FakeGit()
+    git.respond(["config", "--list"], b"filter.x.clean\ncat\0core.bare\nfalse\0")
+    git.respond(["-c", "filter.x.clean=", "-c", "filter.x.process="], b"")
+
+    assert status(git).entries == ()
+    assert git.commands == [
+        ["config", "--list", "-z"],
+        [
+            *("-c", "filter.x.clean=", "-c", "filter.x.process=", "-c", "filter.x.required=false"),
+            *STATUS,
+        ],
+    ]
+
+
 def test_status_raises_where_git_fails(repo: Git, tmp_path: Path) -> None:
     clone(repo, ".", str(tmp_path / "bare"), bare=True)
 
@@ -291,6 +378,7 @@ STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z"]
 )
 def test_status_raises_for_output_git_doesnt_document(output: bytes) -> None:
     git = FakeGit()
+    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(STATUS, output)
 
     with pytest.raises(GitError, match="status printed"):
@@ -299,6 +387,7 @@ def test_status_raises_for_output_git_doesnt_document(output: bytes) -> None:
 
 def test_status_skips_a_header_it_doesnt_know() -> None:
     git = FakeGit()
+    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(STATUS, b"# stash 3\0? new\0")
 
     assert status(git).entries == (Untracked("new"),)
