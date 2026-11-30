@@ -8,11 +8,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
-- `status` and `in_progress` run no filter driver's program (`filter.<driver>.clean` or
-  `.process`), which an untrusted repository's config could name: they read the config
-  (in-process, or one `git config --list`) and turn each driver off. A file such a driver (e.g.
-  git-lfs's) changes may then be reported modified: `status(git, filters=True)` runs them, as
-  before. A `FakeGit` test of either responds to `["config", "--list"]` too (e.g. `b""`).
+- A `ReadOnlyGit`'s `status`, and `in_progress`, run no filter driver's program
+  (`filter.<driver>.clean` or `.process`), which an untrusted repository's config could name:
+  they read the config and turn each driver off, so a file a driver (e.g. git-lfs's) changes may
+  be reported modified. A `Git`'s `status` runs them as before; `filters=` overrides either. A
+  `FakeGit` test of `in_progress` responds to `["config", "--list"]` too (e.g. `b""`).
 - `revert_in_progress` and `cherry_pick_in_progress` take a `git status` (`Backend.LIBGIT2`:
   raise `NeedsGitError`) wherever libgit2 sees neither stopped, nothing in progress included:
   the library no longer looks in the git directory for git's sequencer state.

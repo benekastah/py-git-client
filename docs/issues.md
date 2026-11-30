@@ -4,12 +4,12 @@ What's wrong with what's built: bugs, and gaps against the rules in `AGENTS.md` 
 `PROJECT_AGENTS.md`, most severe first. New work is in [roadmap.md](roadmap.md). When a change
 fixes one, remove it in the same change; when a change leaves something wrong, add it.
 
-- **`status` can still run a program a submodule's config names.** `status` turns off each
-  filter driver the repository's config defines (`-c filter.<name>.clean=` and `.process=`),
-  but git's status of a submodule (unless `ignore_submodules` is "dirty" or "all") runs in the
-  submodule, whose own config can define other drivers. Fix, if a tool reads untrusted
-  repositories with submodules: read each submodule's config too (one more read each), or a
-  git option to come that turns filters off.
+- **A reader's `status` can still run a program a submodule's config names.** A
+  `ReadOnlyGit`'s `status` turns off each filter driver the repository's config defines (`-c
+  filter.<name>.clean=` and `.process=`), but git's status of a submodule (unless
+  `ignore_submodules` is "dirty" or "all") runs in the submodule, whose own config can define
+  other drivers. Fix, if a tool reads untrusted repositories with submodules: read each
+  submodule's config too (one more read each), or a git option to come that turns filters off.
 - **`ls_remote` through a `ReadOnlyGit` can run a program the repository's config names.**
   Reaching a remote, git runs `core.sshCommand`, `remote.<name>.uploadpack` (for a local or
   ssh remote), a credential helper or a `remote-<scheme>` helper, from any config the

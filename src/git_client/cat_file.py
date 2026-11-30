@@ -99,8 +99,9 @@ class CatFile:
     It sees refs and objects as they are when asked, even when other processes have changed them
     since it started, but for replace refs (`git replace`), which its process reads once, as it
     starts, and libgit2 looks for once, as it first answers a request: after changing them,
-    `close` it, and the next request sees them. Requests libgit2 answers (full SHA-1 ids, see `rev_parse` and the client's `backend`)
-    are answered in-process until a request starts cat-file, which answers all after it.
+    `close` it, and the next request sees them. Requests libgit2 answers (full SHA-1 ids, see
+    `rev_parse` and the client's `backend`) are answered in-process until a request starts
+    cat-file, which answers all after it.
     Threads can share it. For some names (e.g. `@{u}` on a branch with no
     upstream), git cat-file exits rather than saying they name nothing; then that name resolves to
     nothing, and the next request starts another process. One that stopped between requests (killed,

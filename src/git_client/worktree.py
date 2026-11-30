@@ -179,7 +179,7 @@ def status(
     ignore_submodules: Literal["none", "untracked", "dirty", "all"] | None = None,
     renames: bool | None = None,
     branch: bool = False,
-    filters: bool = False,
+    filters: bool | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> Status:
     """The status of the client's worktree, from one `git status --porcelain=v2 -z`, with paths
@@ -194,21 +194,23 @@ def status(
     ReadOnlyGit's `-c core.fsmonitor=false` (see ReadOnlyGit) keeps the fsmonitor hook from
     speeding it up.
 
-    git runs no filter driver's program (`filter.<driver>.clean` or `.process`, the driver a
-    file's attributes name), which it would run to compare a file whose stat changed: those
-    the config defines (config_list: in-process, or one `git config --list`) are turned off
-    (see filters_off), so the status of a repository someone else made runs no program it
-    names. A file such a driver would change (e.g. git-lfs's) is then compared as it is on
-    disk, and may be reported modified where git, filtering it, wouldn't: with `filters`, git
-    runs them, as it does by itself, for a repository the tool trusts (and reads no config).
-    Submodules' own config isn't read: git's status of a submodule (unless `ignore_submodules`
-    is "dirty" or "all") still runs the drivers only its config defines.
+    `filters` says whether git runs filter drivers' programs (`filter.<driver>.clean` or
+    `.process`, the driver a file's attributes name), which it runs to compare a file whose
+    stat changed. By default a Git (or a subclass of one) runs them, as git does, so status
+    answers exactly; a ReadOnlyGit (a Git's `read_only()` too), the client for a repository
+    the tool may not trust, runs none, so its status runs no program the repository names.
+    To run none, the drivers the config defines (config_list: in-process, or one `git config
+    --list`) are turned off (see filters_off); a file such a driver would change (e.g.
+    git-lfs's) is then compared as it is on disk, and may be reported modified where git,
+    filtering it, wouldn't. Submodules' own config isn't read: git's status of a submodule
+    (unless `ignore_submodules` is "dirty" or "all") still runs the drivers only it defines.
 
-    So a FakeGit test responds to `["config", "--list"]` (unless `filters`) and to
-    `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` (after filters_off's `-c`s,
-    if the config it gives defines a driver). Raises GitError if git fails (e.g. in a bare
-    repository), or prints an entry its documentation doesn't describe; a header it doesn't
-    describe is skipped, as git says it may add some."""
+    So a FakeGit test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]`,
+    and with `filters=False` to `["config", "--list"]` too (the status command then starts
+    with filters_off's `-c`s, if the config it gives defines a driver). Raises GitError if
+    git fails (e.g. in a bare repository), or prints an entry its documentation doesn't
+    describe, and as filters_off does; a header it doesn't describe is skipped, as git says
+    it may add some."""
     args = ("--no-optional-locks", "status", "--porcelain=v2", "-z")
     if untracked is not None:
         args += (f"--untracked-files={untracked}",)
@@ -220,7 +222,7 @@ def status(
         args += ("--renames" if renames else "--no-renames",)
     if branch:
         args += ("--branch",)
-    if not filters:
+    if not (isinstance(git, Git) if filters is None else filters):
         args = (*filters_off(git, timeout), *args)
     fields = read_output(git, *args, timeout=timeout).split(b"\0")
     return Status(tuple(_entries(iter(fields), args)), _branch(fields) if branch else None)

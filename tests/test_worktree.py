@@ -12,6 +12,7 @@ from oracle import git_output
 from git_client import (
     Changed,
     ConfigSet,
+    ConfigUnset,
     ConflictError,
     CreateBranch,
     DeleteBranches,
@@ -208,33 +209,57 @@ if sys.argv[2] == "clean":
 """
 
 
-def filtered(repo: Git, tmp_path: Path, key: str = "clean") -> Path:
-    """repo, whose config names FILTER as `key` of the driver `a`, its .gitattributes, marks
-    for it, has a stale stat in the index (which has git filter it to compare): FILTER, run,
+def filtered(repo: Git, tmp_path: Path, key: str = "clean", driver: str = "evil") -> Path:
+    """repo, whose config names FILTER as `key` of `driver`, which its .gitattributes marks
+    `a` for, has a stale stat in the index (which has git filter it to compare): FILTER, run,
     makes the path returned."""
     (tmp_path / "filter.py").write_text(FILTER, encoding="utf-8")
     ran = tmp_path / "ran"
     paths = (Path(sys.executable), tmp_path / "filter.py", ran)
     command = " ".join(f'"{path.as_posix()}"' for path in paths) + f" {key}"
-    (Path(repo.directory) / ".gitattributes").write_bytes(b"a filter=evil\n")
+    (Path(repo.directory) / ".gitattributes").write_bytes(f"a filter={driver}\n".encode())
     add(repo, [".gitattributes"])
     commit(repo, "attributes", quiet=True)
     repo.write_configs(
-        ConfigSet(f"filter.evil.{key}", command), ConfigSet("filter.evil.required", "true")
+        ConfigSet(f"filter.{driver}.{key}", command), ConfigSet(f"filter.{driver}.required", "true")
     )
     os.utime(Path(repo.directory) / "a", (1e9, 1e9))
     return ran
 
 
-@pytest.mark.parametrize("read_only", [True, False])
-def test_status_runs_no_filter_driver(repo: Git, tmp_path: Path, read_only: bool) -> None:
+def test_a_readers_status_runs_no_filter_driver(repo: Git, tmp_path: Path) -> None:
     ran = filtered(repo, tmp_path)
 
-    entries = status(repo.read_only() if read_only else repo).entries
+    entries = status(repo.read_only()).entries
 
     assert not ran.exists()
     # The file as it is: the driver would have changed it.
     assert entries == ()
+
+
+def test_a_gits_status_runs_filter_drivers_as_git_does(repo: Git, tmp_path: Path) -> None:
+    ran = filtered(repo, tmp_path)
+
+    entries = status(repo).entries
+
+    assert ran.exists()
+    assert [entry.path for entry in entries] == ["a"]  # cleaned, it's upper case
+
+
+def test_a_reader_runs_filter_drivers_when_asked(repo: Git, tmp_path: Path) -> None:
+    ran = filtered(repo, tmp_path)
+
+    entries = status(repo.read_only(), filters=True).entries
+
+    assert ran.exists()
+    assert [entry.path for entry in entries] == ["a"]
+
+
+def test_a_git_turns_filter_drivers_off_when_asked(repo: Git, tmp_path: Path) -> None:
+    ran = filtered(repo, tmp_path)
+
+    assert status(repo, filters=False).entries == ()
+    assert not ran.exists()
 
 
 def test_status_runs_no_long_running_filter_process(repo: Git, tmp_path: Path) -> None:
@@ -244,13 +269,31 @@ def test_status_runs_no_long_running_filter_process(repo: Git, tmp_path: Path) -
     assert not ran.exists()
 
 
-def test_status_with_filters_runs_them_as_git_does(repo: Git, tmp_path: Path) -> None:
+# A name with dots (git takes the subsection as all between the first and last dot) and one
+# in mixed case (a subsection keeps its case, which -c must give it too).
+@pytest.mark.parametrize("driver", ["a.b", "MiXed"])
+def test_status_turns_off_a_driver_whatever_its_name(
+    repo: Git, tmp_path: Path, driver: str
+) -> None:
+    ran = filtered(repo, tmp_path, driver=driver)
+
+    assert status(repo.read_only()).entries == ()
+    assert not ran.exists()
+
+
+def test_status_turns_off_a_driver_an_included_config_defines(repo: Git, tmp_path: Path) -> None:
     ran = filtered(repo, tmp_path)
+    config = Path(repo.directory) / ".git" / "config"
+    # The driver moved to a file the repository's config includes.
+    driver = git_output(repo.directory, "config", "--get", "filter.evil.clean")
+    repo.write_configs(ConfigUnset("filter.evil.clean"))
+    included = tmp_path / "included"
+    included.write_text(f'[filter "evil"]\n\tclean = {driver}\n', encoding="utf-8")
+    with config.open("a", encoding="utf-8") as file:
+        file.write(f"[include]\n\tpath = {included.as_posix()}\n")
 
-    entries = status(repo, filters=True).entries
-
-    assert ran.exists()
-    assert [entry.path for entry in entries] == ["a"]  # cleaned, it's upper case
+    assert status(repo.read_only()).entries == ()
+    assert not ran.exists()
 
 
 def test_in_progress_runs_no_filter_driver(repo: Git, tmp_path: Path) -> None:
@@ -264,7 +307,7 @@ def test_status_refuses_a_filter_driver_it_cant_turn_off(repo: Git, tmp_path: Pa
     repo.write_configs(ConfigSet("filter.a=b.clean", "cat"))
 
     with pytest.raises(GitError, match="a=b"):
-        status(repo)
+        status(repo.read_only())
 
 
 def test_status_reads_the_config_for_the_filters_to_turn_off() -> None:
@@ -272,7 +315,7 @@ def test_status_reads_the_config_for_the_filters_to_turn_off() -> None:
     git.respond(["config", "--list"], b"filter.x.clean\ncat\0core.bare\nfalse\0")
     git.respond(["-c", "filter.x.clean=", "-c", "filter.x.process="], b"")
 
-    assert status(git).entries == ()
+    assert status(git, filters=False).entries == ()
     assert git.commands == [
         ["config", "--list", "-z"],
         [
@@ -378,7 +421,6 @@ STATUS = ["--no-optional-locks", "status", "--porcelain=v2", "-z"]
 )
 def test_status_raises_for_output_git_doesnt_document(output: bytes) -> None:
     git = FakeGit()
-    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(STATUS, output)
 
     with pytest.raises(GitError, match="status printed"):
@@ -387,7 +429,6 @@ def test_status_raises_for_output_git_doesnt_document(output: bytes) -> None:
 
 def test_status_skips_a_header_it_doesnt_know() -> None:
     git = FakeGit()
-    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(STATUS, b"# stash 3\0? new\0")
 
     assert status(git).entries == (Untracked("new"),)

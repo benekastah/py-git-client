@@ -1211,19 +1211,21 @@ status` would, writing the stat information it found stale. That makes it a read
 repository whose index is stale pays for that at each call. A `ReadOnlyGit`'s
 `-c core.fsmonitor=false` also keeps an fsmonitor from speeding it up; a `Git` keeps it.
 
-`status` (and `in_progress`) runs no program a filter driver names (`filter.<driver>.clean` or
-`.process`, the driver a file's attributes name), which git would run to compare a file whose
-stat changed, so the status of a repository someone else made runs nothing it names: it reads
-the config (in-process, or one `git config --list`) and turns each driver it defines off with
-`-c`, and raises `GitError` for one whose name holds a `=`, which `-c` can't name. A file such a
-driver changes (e.g. git-lfs's) is then compared as it is on disk, so it may be reported modified
-where git wouldn't: for a repository the tool trusts, `status(git, filters=True)` runs them, as
-git does, and reads no config. A submodule's own config isn't read: git's status of a submodule
-(unless `ignore_submodules` is "dirty" or "all") still runs the drivers only it defines.
+A file's filter driver (`filter.<driver>.clean` or `.process`, the driver its attributes name)
+is a program git runs to compare a file whose stat changed. A `Git`'s `status` runs them, as git
+does, so it answers exactly. A `ReadOnlyGit`'s (a `Git`'s `read_only()` too), the client for a
+repository the tool may not trust, runs none, nor does `in_progress` (whose answer doesn't
+depend on them): it reads the config (in-process, or one `git config --list`) and turns each
+driver it defines off with `-c`, and raises `GitError` for one whose name holds a `=`, which `-c`
+can't name. A file such a driver changes (e.g. git-lfs's) is then compared as it is on disk, so
+it may be reported modified where git wouldn't. Either client can choose: `filters=True` runs
+them, `filters=False` turns them off. A submodule's own config isn't read: git's status of a
+submodule (unless `ignore_submodules` is "dirty" or "all") still runs the drivers only it
+defines.
 
-A `FakeGit` test responds to `["config", "--list"]` (b"" for no driver; not with
-`filters=True`), to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` and to
-`["worktree", "list", "--porcelain", "-z"]` with git's output.
+A `FakeGit` test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` (and
+with `filters=False` to `["config", "--list"]`, b"" for no driver) and to `["worktree", "list",
+"--porcelain", "-z"]` with git's output.
 
 `worktree_add`, `worktree_remove` and `worktree_prune` are `git worktree`'s writes, one process
 each, which take a `Git`:
@@ -1443,26 +1445,25 @@ interactive edits, and the operations' `--continue`.
 
 ### Operations in progress
 
-Three ways to ask what a worktree is in the middle of. `rebase_in_progress`,
-`am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
-`bisect_in_progress` each give that one operation if it's in progress, as git status would
-say, as its object (a `StoppedRebase`, ..., a `Bisect`: see "Porcelain writes"), holding the
-client to go on with it or abort it, or None; from libgit2, in-process, wherever libgit2 can
-tell as git would. libgit2 gives one
-state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
-that order, so it can't say whether an operation it looks for earlier is in progress too; and
-it doesn't read git's sequencer state, which alone can record a cherry-pick or revert, so
-`revert_in_progress` and `cherry_pick_in_progress` are in-process only where libgit2 sees one
-of the two stopped. There, and where git knows no worktree (a bare repository, or from in the
-git directory), these take one `git status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
-status` (in English, its long format), and gives the set of operations it says are in
-progress: it sees every state git records, at the cost of a `git status`. `repository_state`
-gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
-takes a `ReadOnlyGit` (or a `Git`). The objects the `*_in_progress` give hold the client
-given, and are generic over it (`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit`
-says what's stopped, but only one holding a `Git` (or a subclass: a tool's own, a `FakeGit`)
-goes on with it or aborts it. Its methods take a `self` holding a `Git`, so a type checker
-refuses them on the other, and they raise `TypeError` there at runtime:
+Three ways to ask what a worktree is in the middle of. `rebase_in_progress`, `am_in_progress`,
+`merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and `bisect_in_progress` each
+give that one operation if it's in progress, as git status would say, as its object (a
+`StoppedRebase`, ..., a `Bisect`: see "Porcelain writes"), holding the client to go on with it or
+abort it, or None; from libgit2, in-process, wherever libgit2 can tell as git would. libgit2 gives
+one state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in that
+order, so it can't say whether an operation it looks for earlier is in progress too; and it doesn't
+read git's sequencer state, which alone can record a cherry-pick or revert, so `revert_in_progress`
+and `cherry_pick_in_progress` are in-process only where libgit2 sees one of the two stopped. There,
+and where git knows no worktree (a bare repository, or from in the git directory), these take one
+`git status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
+status` (in English, its long format), and gives the set of operations it says are in progress: it
+sees every state git records, at the cost of a `git status`. `repository_state` gives libgit2's own
+answer, in-process, one `RepositoryState`, with libgit2's names. Each takes a `ReadOnlyGit` (or a
+`Git`). The objects the `*_in_progress` give hold the client given, and are generic over it
+(`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit` says what's stopped, but only one
+holding a `Git` (or a subclass: a tool's own, a `FakeGit`) goes on with it or aborts it. Its methods
+take a `self` holding a `Git`, so a type checker refuses them on the other, and they raise
+`TypeError` there at runtime:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1653,8 +1654,8 @@ fetched (git before 2.45 ignores it, but for the security releases 2.39.4 to 2.4
 raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before each command but
 `config --list`, so no `core.fsmonitor` hook runs as git reads the index for a name such as `:path`.
 Its diffs and `blame` run no textconv (the program a `diff.<driver>.textconv` names), nor an
-external diff, and `status` runs no filter driver's program (see "Status and worktrees"), but
-for a submodule's own; `ls_remote` runs what the config names to reach a remote (e.g.
+external diff, and its `status` runs no filter driver's program (see "Status and worktrees"),
+but for a submodule's own; `ls_remote` runs what the config names to reach a remote (e.g.
 `core.sshCommand`; see `docs/issues.md`).
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
 environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name).
@@ -1684,29 +1685,28 @@ except NeedsGitError as error:
     print(error.reason)  # "libgit2 doesn't read '@{push}' as git does"
 ```
 
-So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD,
-`^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one
-where there are no linked worktrees, and the worktree's top; but not `git_path`), `CatFile`
-(names in that syntax that git warns nothing of), `merge_base` (`is_ancestor`,
-`independent`, and two commits where one is the other's ancestor or they share no history;
-not `fork_point`, `octopus` or more commits), `ls_tree` without paths, `config_list`, and
-`config_get` without a type (a config that includes others, or sets
-`extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
-`reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file
-`.git/foo` exists, which git would read first: a difference accepted as insignificant. With
-`Backend.LIBGIT2`, `NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}`
-of a branch with no upstream, `@{<n>}` past the reflog's start), and outside a repository.
-In-process answers aren't kept in a `GitCache`, but what one holds is used first. Once a
-`CatFile` starts its process, that answers every request after it, until it closes or
-exits. A `CatFile` looks for replace refs once, as its process reads them once: a replace ref
-made after its first in-process answer is seen once it's closed. Each in-process read opens the repository afresh
-(once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
-process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
-client whose settings set a variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
-process whose `HOME` changed since, has git answer. The library notes `HOME` as its first
-in-process read starts: if the tool imported `pygit2` itself and changed `HOME` before that,
-the change goes unseen. A timeout bounds git processes only. In-process reads start no process; `git_calls` sees
-each git process, fallbacks included, and a `PerformanceRecorder` each read.
+So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
+`^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one where there are no
+linked worktrees, and the worktree's top; but not `git_path`), `CatFile` (names in that syntax that
+git warns nothing of), `merge_base` (`is_ancestor`, `independent`, and two commits where one is the
+other's ancestor or they share no history; not `fork_point`, `octopus` or more commits), `ls_tree`
+without paths, `config_list`, and `config_get` without a type (a config that includes others, or
+sets `extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
+`reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file `.git/foo`
+exists, which git would read first: a difference accepted as insignificant. With `Backend.LIBGIT2`,
+`NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}` of a branch with no
+upstream, `@{<n>}` past the reflog's start), and outside a repository. In-process answers aren't
+kept in a `GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that
+answers every request after it, until it closes or exits. A `CatFile` looks for replace refs once,
+as its process reads them once: a replace ref made after its first in-process answer is seen once
+it's closed. Each in-process read opens the repository afresh (once for all of a call's names), so
+it sees what git wrote before it. libgit2 reads only the process's environment, and `HOME`,
+`XDG_CONFIG_HOME` and the like once, as it starts: a client whose settings set a variable that
+changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a process whose `HOME`
+changed since, has git answer. The library notes `HOME` as its first in-process read starts: if the
+tool imported `pygit2` itself and changed `HOME` before that, the change goes unseen. A timeout
+bounds git processes only. In-process reads start no process; `git_calls` sees each git process,
+fallbacks included, and a `PerformanceRecorder` each read.
 
 ### Performance recording
 
