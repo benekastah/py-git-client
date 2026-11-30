@@ -23,10 +23,22 @@ is done, remove it in the same change. What's wrong with what's built is in
   Four things to settle when doing it, none of them assumed here:
   - **It governs stderr freely, stdout only where the library doesn't consume it.** Where
     stdout is parsed (`push --porcelain`) or is the protocol (`CatFile`'s batch stream), it
-    can't be handed to the terminal; `quiet=False` there means capture, then print, which
-    loses the interleaving with stderr and any progress as it happens. `inherit_output`
-    already splits the streams for exactly this reason. Say so per function rather than
-    promising one behavior.
+    can't simply be handed to the terminal. `inherit_output` already splits the streams for
+    exactly this reason.
+  - **Progress must stay live; capture-then-print isn't good enough**, and doesn't have to be.
+    Git writes progress to **stderr** and results to **stdout**: measured here, `git clone
+    --progress` wrote 0 bytes to stdout and every byte of "Counting objects"/"Receiving
+    objects" to stderr, and `git push --porcelain --progress` put the report (`To <remote>`,
+    the ref line, `Done`) on stdout while "Enumerating objects"/"Counting objects" went to
+    stderr. So inheriting stderr gives real live progress for every command, including the
+    ones whose stdout we parse, and nothing needs buffering to get it. What
+    capture-then-print on stdout costs is only the ordering of a *result* against that
+    progress, not the progress itself.
+    Where a caller does want stdout live as well — a long `git log` or `diff` whose text they
+    also want parsed — the mechanism is to **tee it**: read the pipe in a loop, write each
+    chunk to the tool's stdout as it arrives, and accumulate the same bytes for the parser,
+    instead of `communicate()` returning it all at the end. That is the shape to build for
+    those; don't settle for printing afterwards.
   - **It does not cover stdin, and `inherit_output` does.** `git_passthrough` gives git the
     tool's input as well as its output, which is what lets a user answer a password prompt or
     use an editor. Quietness and interactivity are different questions, so either a separate
