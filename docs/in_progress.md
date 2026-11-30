@@ -90,19 +90,111 @@ git are in `roadmap.md`.
 | Step | Work | Blocked by | Blocks |
 |---|---|---|---|
 | 9 | [Whole-code review fixes](#9-whole-code-review-fixes) | nothing | 8 |
-| 7 | [The Plan](#7-the-plan) | nothing | nothing |
-| 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 9 | nothing |
+| 7 | [The Plan](#7-the-plan) | nothing | 8 |
+| 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 9, 7 | nothing |
 
-The Plan (7) can go before or after the release: its nodes wrap the typed functions.
+**The Plan ships in 0.1.0** (the maintainer, 2026-11-29), so step 7 blocks the release: the
+whole effort was for the Plan ("the goal" above), and releasing without it ships the
+scaffolding and not the thing it was built for. That makes the Plan's export preconditions
+(`docs/plan.md`, Before export) release-blocking too, and `client-stop-running` with them,
+since the threads change needs it.
 
 **How this effort works (the maintainer's choices, 2026-11-29):** no PRs for now. Each step is
 built by Opus agents on local branches (one worktree each), reviewed by fresh Sonnet agents
 until a review finds no bug or should-fix, the full suite run locally (`python3 dev.py tests`,
 and `python3 dev.py static`) on the branch rebased onto origin/main, then pushed straight to
 `main` as one squashed commit per branch (title, then a list of the branch's commits). CI
-failures on other systems get a PR of their own, as #120 fixed Windows and git 2.36 (`main`'s
-CI is green on every job since). The maintainer authorized force pushes with leases and
-merging; the release (`python3 dev.py release 0.1.0`) is theirs to run.
+failures on other systems get a PR of their own, as #120 fixed Windows and git 2.36. The
+maintainer authorized force pushes with leases and merging; the release (`python3 dev.py
+release 0.1.0`) is theirs to run.
+
+## Picking this up
+
+**`main`'s own suite is red** until `no-walk-paths` lands:
+`tests/test_history.py::test_no_walk_still_filters_the_commits_given` fails at `5ab1020`
+(git 2.55), so land that branch first or every other branch's suite run has a known failure
+in it.
+
+Two traps this effort hit, worth not repeating:
+
+- **`core.hooksPath` is unset in the maintainer's clone**, so `git_hooks/pre-commit` and
+  `pre-push` run for nothing — not for a commit in the clone, and not in any worktree, which
+  shares the clone's config. `dev.py install` sets it (`dev.py:674`), or set it by hand. Until
+  then the formatting and static checks the hooks would run have to be run by hand.
+- **Read `python3 dev.py static`'s exit code, not its last lines.** It runs each check even
+  when another fails, so Ruff's complaint scrolls past above a clean basedpyright summary and
+  the output ends with "0 errors, 0 warnings, 0 notes" for a tree that fails. Two branches
+  were reported clean this way when they weren't.
+
+### The branches in flight
+
+Twelve local branches, none merged, none pushed except where noted. Each is a worktree
+`../py-git-client-<topic>` with its own `.venv`. "Reviewed" means a fresh agent with no
+context but the diff found no bug or should-fix, which the process requires before landing.
+
+| Branch | Commits | Review | Left to do |
+|---|---|---|---|
+| `no-walk-paths` | 3 | 2 rounds, both fixed | a third pass on `c0e2b55..HEAD` |
+| `review-fixes` | 18 | **clean** (0 bugs, 0 should-fixes) | nothing; land it |
+| `minor-findings` | 10 | 1 round, fixed | re-review `8a23a53..HEAD` |
+| `client-stop-running` | 3 | 1 round (2 bugs), fixed | re-review `b144a62..HEAD` |
+| `cover-errors-and-templates` | 7 | 3 rounds, **unfixed** | see below: a decision, then fix |
+| `cover-native-fallbacks` | 1 | none | review |
+| `cover-batch-probe` | 2 | none | review |
+| `changelog-trim` | 1 | none | review |
+| `remove-state-md` | 1 | none | review (one file deleted) |
+| `plan-on-0.1` | 6 | none | review; then the work in step 7 |
+| `handoff` | 1 | n/a | this file |
+
+Five reviews found **five bugs**, every one in code written during this effort and none
+catchable by the suite as it stood, so don't skip the step for the small branches:
+`cover-batch-probe` rests on unverified claims about git 2.41 and 2.42, and
+`cover-native-fallbacks` on claims about what libgit2 refuses.
+
+**`cover-errors-and-templates` is the one branch left in a bad state.** Its two config-lock
+coverage commits are fine. Its `RepoTemplates.build` fix (`1b9d0b1`) has produced a bug in
+each of three review rounds, every one the same shape — an input the comparison can't see,
+failing toward a *silent* template share, which is the bug the fix exists to prevent:
+`__defaults__` (round 1), then `id(make.__globals__)`, which records the dict's identity
+rather than its contents, so an ordinary `monkeypatch.setattr(module, "NAME", ...)` between
+two builds still compares equal (round 3, reproduced). Also, `2d05630` deleted
+`test_a_locked_config_file_for_a_client_that_reports_one_command_line` on my instruction and
+reopened branch `398->411` in `errors.py`; that was my mistake and the test should go back.
+The decision to make before touching it again:
+
+1. **Patch again:** swap `id(make.__globals__)` for `inspect.getclosurevars(make).globals`,
+   reduced recursively like the closure cells. Small, fixes the known hole, leaves the next
+   unseen input open.
+2. **Delete the problem:** key a template on `(test module, name)` and compare no functions
+   at all. `make.__module__` is `conftest` for all 33 templates built through `repo_from`, so
+   that doesn't discriminate — but `repo_from` is a pytest fixture and can take `request` and
+   use `request.module.__name__`, which is ordinary pytest. The data says no template is
+   built from two modules today, so the only cost is a duplicate build in a case that doesn't
+   arise.
+3. **Drop the fix:** keep the coverage commits, drop `1b9d0b1`, leave the entry in
+   `docs/issues.md`. Three review rounds on a test-infrastructure papercut is a real cost.
+
+(2) is the recommendation: it removes the bug class rather than bounding it, which matters
+because this ships in a plugin other projects depend on and the failure is a silent
+cross-test share that only bites under some test orderings.
+
+### Landing order
+
+Every branch merges onto `main` cleanly on its own. Five pairs conflict, all but one in
+shared docs: `CHANGELOG.md` (`cover-errors-and-templates`, `minor-findings`, `plan-on-0.1`),
+`docs/in_progress.md` (`cover-batch-probe`, `cover-native-fallbacks`, `handoff`),
+`tests/test_revision_syntax.py` (`cover-errors-and-templates`, `review-fixes`), and — the one
+code conflict — `src/git_client/blame.py` and `history.py` (`minor-findings`,
+`review-fixes`). `review-fixes` also still carries the old "(a shape-audit PR is planned)"
+line that `minor-findings` edits around. Landing one at a time, rebasing each on the last,
+dissolves all of it:
+
+`no-walk-paths` → `remove-state-md` → `cover-native-fallbacks` → `cover-batch-probe` →
+`changelog-trim` → `handoff` → `client-stop-running` → `review-fixes` →
+`cover-errors-and-templates` → `minor-findings` → `plan-on-0.1`
+
+`no-walk-paths` first because `main` is red without it; `review-fixes` before
+`minor-findings` because it's the larger of the code-conflicting pair.
 
 ## 9. Whole-code review fixes
 
@@ -128,29 +220,46 @@ commits on c9aee36, unreviewed; static clean, full suite 1948 passed).
 - Recorded, not fixable: `status` through a `ReadOnlyGit` runs a `filter.<driver>.clean`
   program on files whose stat changed (no option stops it): in `issues.md` and the README.
 
-**To finish (numbers from the review brief):**
-- Tests: the config-lock tests wait git's 1 s lock timeout each (about 14 s of a 16 s suite):
-  give them `config={"core.configLockTimeout": "0"}` as `tests/test_errors.py`'s line-279
-  test does; cover the system-config probe's pre-2.42 fallback and `_NO_AHEAD_BEHIND`
-  (`batch.py`), each `Unanswerable` reason in `native.py` (a parametrized test showing the
-  read falls back to git), and `errors.py`'s config-lock parsing branches;
-  `RepoTemplates.build` raises when a name is built with a different make; move
-  `make_revisions` out of `tests/test_revisions.py`; one helper for the two `german` locale
-  fixtures.
-- Docs: in the CHANGELOG's 0.1.0 section, mark the entries later ones supersede (patching
-  `Git.process`, `ReadOnlyError`/any `env`, `git.run("config", ...)`, `resolve`, the
-  "Changed" section's wording) and trim superseded text, since the section (about 104 KB) is
-  near GitHub's 125,000-character release-notes limit; make `dev.py release` refuse notes
-  over it; drop the CHANGELOG mapping of git-stack's `--cherry-pick --right-only a...b`
-  (no typed form yet); PROJECT_AGENTS.md: the batching rule's "shape-audit PR is planned"
-  (done) and `batch.py`'s shape line; `roadmap.md`'s "step 3b's SymmetricDifference".
-- Minor: `format_patch` recorded as a read; `timeout=` on `config_list`, `config_get`,
-  `config_get_colorbool`, `for_each_ref` and `merge_tree`; `for_each_ref`'s `contains` and the
-  like take several; peel types from `typing.get_args(PeelType)`; a NUL in `diff_tree`,
-  `Revisions` or `blame` paths raises ValueError; a generator where a sequence is expected
-  raises a clear TypeError; `hash_object` uses `pathlib`.
-- Then: a fresh review of the branch's commits, the full suite, push to `main`, and remove
-  this step.
+**All of step 9's work is written** (2026-11-30), spread over the branches listed above rather
+than all on `review-fixes`, which was already 976 changed lines, past the ~800 the rapid-
+development rule asks to split at. What each branch holds:
+
+- `review-fixes`: the 14 original fixes, plus the config-lock test speedup, three stale doc
+  lines, the `dev.py release` size guard, and a rewrap. **Reviewed clean.**
+- `cover-native-fallbacks`: one parametrized test showing each `Unanswerable` reason in
+  `native.py` falls back to git. It names the reasons it can't construct (ProgramData config,
+  `compatObjectFormat`, a few unreachable ones) in a comment, and reports three things in
+  `native.py` worth a look: the "peels to a" raise looks like dead code, the NUL check is
+  unreachable through the public API, and `test_home_changed_since_libgit2_started_falls_back`
+  doesn't show the fallback its name promises.
+- `cover-batch-probe`: the system-config probe's fallback (driven by `GIT_CONFIG_NOSYSTEM`,
+  not the git version, so the test runs everywhere) and the ahead/behind field combination.
+  `_NO_AHEAD_BEHIND` itself can't be covered on a modern git — the `ahead-behind` atom exists
+  from 2.41, and faking the error would need a mock — so those lines stay uncovered except in
+  the `oldest-git` job; if the coverage gate is ever pinned, that's the expected miss. It also
+  found that `test_where_git_reads_the_system_config_is_asked_once_per_git` unsets
+  `GIT_CONFIG_NOSYSTEM`, so on old git in CI it reads the runner's real `/etc/gitconfig` —
+  a breach of "tests keep to themselves", worth fixing.
+- `cover-errors-and-templates`: `errors.py`'s config-lock parsing branches, the
+  `RepoTemplates.build` fix (see the warning above), `make_revisions` and the `revs` fixture
+  moved to `conftest.py`, and one `reads_git_in_german` helper.
+- `changelog-trim`: the superseded 0.1.0 entries marked and trimmed. It bought 1,134
+  characters (107,759 → 106,625), so **the size problem stands**: 18,375 characters of
+  headroom, 85% used, with other branches still appending. Real relief needs the per-tool
+  migration tables moved out of the notes into a doc they link to. The `dev.py release` guard
+  on `review-fixes` makes an over-long section fail the release loudly rather than silently
+  truncate, so this is safe to leave until it actually crosses.
+- `minor-findings`: the seven minor findings, each its own commit, plus the two sequence
+  parameters the first pass missed (`rebase`'s `stop_at`, `update_ref`'s `updates`), empty
+  positive `for_each_ref` filters refused, and `tests/test_sequences.py` — a case for every
+  collection parameter of the public API that fails if one is added or renamed without it, so
+  the iterator rule is kept by a test rather than by a list in the docs.
+- `client-stop-running`: `stop_running()`, the client as a context manager, and dropping
+  client picklability. Needed by step 7's threads change, so release-blocking.
+- `no-walk-paths`, `remove-state-md`: see the branch table.
+
+**To finish:** the reviews and re-reviews in that table, the decision on
+`cover-errors-and-templates`, then land them in the order above and remove this step.
 
 ## 7. The Plan
 
@@ -167,33 +276,81 @@ section, and three fixes found in re-reviewing the prototype's last fixes (a fai
 round runs the writes before it; a settle without an outcome fails the node; an interrupted
 run counts as failed for the cost check).
 
-**What 0.1.0 changed (open question for the maintainer):** nodes call typed functions only, and
-those block, so a round's independent groups run one after another, where the prototype ran
-them at once without threads (e.g. pushes to two remotes no longer overlap). The process count
-is the same. Getting the overlap back needs non-blocking typed functions or threads. Also: the
-plan's `ConfigValue` and `Push` clash with the exported `git_client.ConfigValue` and
-`git_client.Push` (a revision); fine while the plan isn't exported, listed under "Before
-export" in `docs/plan.md`.
+**How far it isn't:** the engine is built and **nothing connects it to git**. `plan/` holds
+`Plan`, `Node`, `Value`, `Map`, `Effect`, resources, cost and running; not one node wraps a
+typed function, and the tests drive fake nodes from `tests/plan_helpers.py`. That's 0 nodes
+against 88 public typed functions — or 38, if "the ones the tools use first" is the bar, since
+50 of the 88 are referenced by none of git-stack, git-recommit or move-forward (they're
+pre-migration, so that count is indicative, not exact). Since the Plan now ships in 0.1.0 it
+must also be *exported*, so `docs/plan.md`'s "Before export" list is release-blocking: the
+`ConfigValue` and `Push` name clashes with `git_client.ConfigValue` and `git_client.Push`,
+whether node classes outside the library are supported, and `issues.md` entries for the
+no-concurrent-writers and well-behaved-hooks assumptions. Exporting it also adds the Plan's
+API to a CHANGELOG section already at 85% of GitHub's limit (see `changelog-trim` above).
+
+**Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`, none built:**
+- **Independent groups overlap again, with threads**, not non-blocking typed functions, which
+  would tie the plan's timing to the backend. The pool is sized from the costs: one worker per
+  group expected to start a process (`Node.starts_process`), the calling thread taking the
+  rest, and only where the saving (the group costs' sum less the largest) beats
+  `thread_start_cost` per worker; a round whose groups start no process stays wholly in the
+  calling thread. `_round` already guarantees the nodes it picks don't conflict with each
+  other, so `reads`, `writes` and `conflicts` don't change. What does: `_giving` per group;
+  `_cost` and `_probes` added per group and merged in group order, so costs don't depend on
+  scheduling (the 300-seed tests); the first failure defined as the node earliest in program
+  order, not whichever thread lost; and the interrupt path through `client-stop-running`'s
+  `stop_running()`, since KeyboardInterrupt reaches the main thread alone. **A node whose git
+  the plan stopped must be marked interrupted, not failed** — `irreversible` is read from
+  `ran + interrupted`, so a half-finished push recorded as a plain failure vanishes from what
+  a caller is told it can't undo.
+- **A warning for a read nothing used.** The plan can't *elide* one (a result is observable
+  through another node's `inputs()`, which it sees, or the caller's `get()`, which it can't),
+  so `Node.get()` records that a result was read and the warning names the nodes neither
+  consumed nor read, once the caller is done with the plan. Where "done" is, is the one open
+  question: `with Plan(git) as plan` is the recommendation, for symmetry with the client, but
+  it adds a context manager to the Plan's public API, which is now contract.
+- **`ConfigRead(pure=False)`**: a config read the plan never drops. A flag, not a class of its
+  own, because a group is keyed by `(type(node), batch_key)` and two classes could not
+  collapse into the single `config_list` the group already reads. It opts out of being dropped
+  and nothing else, so it still hoists and groups. Since the group reads every key either way:
+  a group runs if any member is `pure=False` or wanted, and is dropped only when every member
+  is elidable and unread — so one such read pins its whole group, which is its real cost. Not
+  for a read that must see a hook's config change; that's `safe_hooks`.
+- **Node retryability goes to `roadmap.md`, not built.** Two states, not three: either we know
+  a node can be run again or we don't, and uncertainty is as good as knowing it can't be. So a
+  predicate defaulting to False, lifted by the node's class (a read, whatever the error) or by
+  the error (`ConfigLockedError`, `PushRejectedError`, a refusal raised before git ran), never
+  by a timeout, an interrupt or a git the plan stopped. Automatic retry can't be safe until
+  that exists: `execute()`'s resume re-runs everything without an outcome, interrupted nodes
+  included, so it would silently repeat an interrupted `commit` that in fact landed.
 
 **To finish:**
-- `plan-config` (on `plan-on-0.1`): `ConfigValue` reading every key in one `config_list`
-  (in-process under SMART), `TypedConfig` through `config_get(type=)`, `WriteConfig` through
-  `write_configs`; a `CONFIG` resource; backend-dependent costs; the prototype's config tests
-  with typed setup; the README and plan.md sections.
+- Review `plan-on-0.1`, which is unreviewed. Its four newest commits are design notes; the one
+  code commit is the core port.
+- `plan-config`: `ConfigValue` reading every key in one `config_list` (in-process under
+  SMART), `TypedConfig` through `config_get(type=)`, `WriteConfig` through `write_configs`,
+  and `ConfigRead(pure=False)` above; a `CONFIG` resource; backend-dependent costs; the
+  prototype's config tests with typed setup; the README and plan.md sections.
 - `plan-pushes`: `Push` through the typed `push` (per-node outcomes from
   `PushRejectedError.result`; any other error fails the group), tracking refs and their
   probe (nearly free under SMART), `ConflictingPushes`, repeat settling, the random real-git
   test; re-check the prototype's repeat-check (b96d986) and push-by-URL (3f2a0f5) fixes;
   push tests that relied on concurrency rewritten for sequential groups.
+- The threads change, after `client-stop-running` lands; then the unused-read warning.
+- Enough nodes to be worth exporting, and the "Before export" list in `docs/plan.md`.
 - A fresh review of each branch, the full suite, push to `main`.
 - After the Plan: declared costs checked by tests (`roadmap.md`).
-- Designed, not built: commit points with rollback, the cost model's per-system costs.
+- Designed, not built: commit points with rollback, the cost model's per-system costs, node
+  retryability.
 
 ## 8. Release 0.1.0 and the tools' migration
 
 **To finish:**
+- Steps 9 and 7 first: nothing has landed on `main` yet, so the release is as far away as the
+  branch table above says.
 - Date CHANGELOG's "## 0.1.0 (unreleased)" in a commit first: `dev.py release` refuses an
-  undated section.
+  undated section, and (since `review-fixes`) refuses notes over GitHub's 125,000-character
+  limit, which the section is at 85% of.
 - The maintainer runs `python3 dev.py release 0.1.0` (an agent never does).
 - git-stack, git-recommit and move-forward re-pin and migrate, each a PR, following the
   CHANGELOG's "What a tool may need to change".
