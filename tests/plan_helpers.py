@@ -26,6 +26,7 @@ from git_client import (
     update_ref,
 )
 from git_client.plan import (
+    Commit,
     ConfigValue,
     ConflictingPushes,
     DiffTree,
@@ -44,6 +45,8 @@ from git_client.plan import (
     Reflog,
     Resource,
     RevParse,
+    Status,
+    Switch,
     Value,
     WriteConfig,
 )
@@ -82,6 +85,9 @@ COST_REDUCTIONS = {
     "patch ids in one patch-id": 0.25,  # 3 walks: 3 logs and 1 patch-id, against 6
     "merge trees in one git": 0.7,  # 5 merges: 1 process, against 5
     "diff trees in one git": 0.7,  # 5 diffs: 1 diff-tree (names in-process), against 5
+    "statuses in one git": 0.7,  # 5 statuses alike: 1 git status, against 5
+    # a switch, a commit and a switch back: one git each, and the reads of what each did
+    "porcelain writes each alone": 0.0,
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
@@ -508,6 +514,13 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "diff trees in one git":
         for branch in "abcde":
             plan.add(DiffTree(branch))
+    elif name == "statuses in one git":
+        for _ in range(5):
+            plan.add(Status())
+    elif name == "porcelain writes each alone":
+        plan.add(Switch(create="new"))
+        plan.add(Commit("empty", allow_empty=True))
+        plan.add(Switch("main"))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan

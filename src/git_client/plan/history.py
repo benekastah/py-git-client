@@ -3,7 +3,7 @@ lists (`rev_list`), reflogs (`reflog`, a round's in one git) and patch ids (`pat
 round's in one call); and what a read of history declares it reads (`history_reads`)."""
 
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from typing import TYPE_CHECKING, Self, cast, override
+from typing import TYPE_CHECKING, ClassVar, Self, cast, override
 
 from git_client import revisions as revs
 from git_client.ancestry import ForkPoint as ForkPointQuestion
@@ -21,6 +21,7 @@ from git_client.plan.refs import rev_reads
 from git_client.plan.resources import (
     CONFIG,
     REPLACE_REFS,
+    WORKTREE,
     LocalRef,
     Resource,
 )
@@ -119,11 +120,19 @@ def run_isolated[N: Node[object], R](
 
 class HistoryRead[T](Node[T]):
     """A read of history: it writes nothing, and reads what its revisions name (see
-    `history_reads`), which `_revisions` gives once its inputs are done."""
+    `history_reads`), which `_revisions` gives once its inputs are done; and the worktree
+    (WORKTREE) where its class `reads_attributes`."""
+
+    reads_attributes: ClassVar[bool] = False
+    """Whether git reads the repository's attributes for it (the worktree's `.gitattributes`):
+    for diffs, patch ids and merges."""
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
-        return history_reads(*self._revisions())
+        found = history_reads(*self._revisions())
+        if found is None or not type(self).reads_attributes:
+            return found
+        return found | {WORKTREE}
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -393,8 +402,9 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
     `git diff-tree -p --stdin` for each `reverse` and `context` among them, after a CatFile
     (in-process under Backend.SMART) resolves their names. Where git fails the call, each
     runs again alone (see run_isolated).
-    It reads the repository's attributes too (the worktree's `.gitattributes`), which only
-    nodes that declare nothing write."""
+    It reads the repository's attributes too (the worktree's `.gitattributes`: WORKTREE)."""
+
+    reads_attributes = True
 
     def __init__(self, spec: CommitPatches | DiffPatch | Node[CommitPatches | DiffPatch]) -> None:
         self.spec = lift(spec)

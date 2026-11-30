@@ -78,6 +78,29 @@ name (a parent, a peel, a path in a tree, a walk, a diff): what such a read decl
 
 
 @dataclass(frozen=True)
+class WorkingTree(Resource):
+    """The plan's client's worktree: its files (its `.gitattributes` too, which diffs, patch
+    ids and merges read), its index, and the state of an operation stopped in it (a rebase's,
+    a merge's, ...): WORKTREE. Not another worktree's: a node run there declares nothing (see
+    plan.porcelain)."""
+
+
+WORKTREE = WorkingTree()
+"""What a node that reads or changes the plan's client's worktree declares."""
+
+
+@dataclass(frozen=True)
+class Worktrees(Resource):
+    """The repository's record of its other worktrees: where each is, whether it's locked, and
+    its HEAD (which branch it has checked out, which git refuses to check out in another):
+    WORKTREES. The plan's own worktree's HEAD is LocalRef("HEAD")."""
+
+
+WORKTREES = Worktrees()
+"""What a node that reads or changes the repository's worktrees declares."""
+
+
+@dataclass(frozen=True)
 class RemoteRef(Resource):
     """A ref at a remote (as a push names it: a name or a URL), by its full name there. It
     overlaps the same ref at any remote: a remote's name and its URL, or two URLs, may be
