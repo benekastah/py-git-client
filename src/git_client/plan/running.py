@@ -467,7 +467,8 @@ class Plan:
 
 
 def _fail_group(group: list[Node[object]], error: Exception) -> None:
-    """Fail the group's members left without a result with `error`."""
+    """Fail the group's members left without an outcome with `error`: one the group gave
+    its own result or error keeps it."""
     for node in group:
-        if not node.done:
+        if not node.done and node.error is None:
             set_outcome(node, done=False, error=error)

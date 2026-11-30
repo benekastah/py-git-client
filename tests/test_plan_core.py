@@ -1,7 +1,7 @@
 # So the checks fail if a type error a test expects (an ignore below) goes away:
 # pyright: reportUnnecessaryTypeIgnoreComment=true
 import graphlib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import Any, assert_type, override
 
 import pytest
@@ -487,3 +487,30 @@ def test_a_node_settled_without_an_outcome_fails(repo: Git) -> None:
     assert raised.value.node is node
     assert "settled without an outcome" in str(raised.value.__cause__)
     assert raised.value.state.not_run == (later,)
+
+
+class FailsFirstThenRaises(Map[int]):
+    """A Map whose group fails its first member with a ValueError, then raises."""
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return "one group"
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        plan.fail(nodes[0], ValueError())
+        raise ZeroDivisionError
+
+
+def test_a_group_that_raises_keeps_the_errors_it_gave(repo: Git) -> None:
+    plan = Plan(repo)
+    first = plan.add(FailsFirstThenRaises(int))
+    second = plan.add(FailsFirstThenRaises(int))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.group == (first, second)
+    failed = raised.value.state.failed
+    assert (type(failed[first]), type(failed[second])) == (ValueError, ZeroDivisionError)
