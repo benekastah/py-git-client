@@ -99,10 +99,6 @@ is done, remove it in the same change. What's wrong with what's built is in
 - **A template that stands in for an existing repository.** `RepoTemplates.copy` copies only
   what `build` made, so a test module that wants its own template on top of a `repo` already
   made (e.g. a per-module fixture) needs extra plumbing; git-recommit's tests hit this.
-- **`git apply --cached` in a `TemporaryIndex`.** git-stack's `is_rebased_copy`
-  (`git_stack/git.py:1344`) applies each commit's patch (`git show --binary --full-index`)
-  to a temporary index with `git apply --cached --3way`, through the raw runners and
-  `GIT_INDEX_FILE`; typed `show` and `apply(index=)` would let it use a `TemporaryIndex`.
 - **`rev_list` of one side of a symmetric difference.** git-stack's GitHub adapter
   (`git_stack/adapters/github.py:940`) runs `git rev-list --cherry-pick --right-only
   --no-merges a...b` through the raw runners, now private; `Revisions` has `cherry_pick` but

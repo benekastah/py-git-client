@@ -97,10 +97,11 @@ the shape of the code or a rule here changes.
 - `src/git_client/index.py`: `snapshot_tree` (the working tree as a tree, in a temporary copy
   of the real index: the one place the library copies a file in a git directory); `add`
   (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`), `mv`
-  (`git mv`) and `update_index` (`--index-info`), each one process for many; and
-  `read_tree`, `write_tree` and `ls_files`; `TemporaryIndex`, an index other than the
-  repository's (a path, or a temporary file its `with` block makes), which `add`,
-  `update_index`, `read_tree` and `write_tree` take as `index=`, and whose methods call them.
+  (`git mv`) and `update_index` (`--index-info`), each one process for many; `apply` (`git
+  apply`, from the top, to the worktree or `--cached`); and `read_tree`, `write_tree` and
+  `ls_files`; `TemporaryIndex`, an index other than the repository's (a path, or a temporary
+  file its `with` block makes), which `add`, `update_index`, `apply`, `read_tree` and
+  `write_tree` take as `index=`, and whose methods call them.
 - `src/git_client/branches.py`: `branch`, one `git branch` in the mode it's given (`create`,
   `delete`, `move` or `set_upstream`: a name, or a `CreateBranch`, `DeleteBranches`,
   `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take `CreateBranch` too),

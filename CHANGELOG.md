@@ -1286,6 +1286,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   independent groups that start processes run in threads where that pays; `with Plan(git) as
   plan:` logs at debug level the reads nothing used. See
   `docs/plan.md`. No tool has to change.
+- `apply` (`git apply`, `--cached`, `--3way`), `TemporaryIndex.apply` and `PatchFailedError`.
 
 ### Changed
 

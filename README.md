@@ -903,6 +903,39 @@ second block); one given a path is used as it is, with or without a block (any n
 them), and kept. Either starts empty, until git writes it. An index is its client's: given to
 another client's function, it would mix the two repositories in one index.
 
+`apply` applies a patch (`git apply`), to the worktree's files, or with `cached`, to the index
+alone (`--cached`, the repository's or a `TemporaryIndex`'s), from the top of the worktree
+wherever the client is (a `git rev-parse` for `cdup()`, unless the cache knows it). With
+`three_way` (`--3way`), what doesn't apply as it is is merged from the blobs the patch names.
+A commit's patch, as git applies a binary file's, is its `diff_tree` patches, joined:
+
+```python
+from git_client import (
+    ConflictError,
+    Git,
+    Patch,
+    PatchFailedError,
+    TemporaryIndex,
+    diff_tree,
+)
+
+git = Git("path/to/repo")
+# Does the commit's change replay onto another tree, and to what tree?
+[patches] = diff_tree(git, ["main"], output=Patch(binary=True))  # full ids: --full-index
+with TemporaryIndex(git) as index:
+    index.read_tree("main")  # here, the tree it's replayed onto
+    try:
+        index.apply(b"".join(p.patch for p in patches), three_way=True)
+        tree = index.write_tree()
+    except PatchFailedError, ConflictError:  # nothing changed; or the conflict's stages
+        tree = None
+```
+
+It's all or nothing: where a file's part doesn't apply, nothing changes, and it raises
+`PatchFailedError`. A three-way conflict raises `ConflictError`, its stages left in the index
+(and markers in the files, without `cached`). Whitespace is taken as it is, whatever
+`apply.whitespace` says. An empty patch starts no git; no hook runs.
+
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
 the others for many. Each takes names and paths after `--end-of-options` or `--`, so one that
@@ -1808,7 +1841,8 @@ said and raises a subclass:
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
 | `FetchRejectedError` | `fetch` had one or more refs rejected, e.g. not a fast-forward without `force`: its `result` is the `FetchResult`, the refs git updated included (git 2.41 and newer, and not with `inherit_output`; elsewhere a plain `GitError`). |
 | `PushRejectedError` | `push` had one or more updates rejected (or, with `dry_run`, would have), e.g. not a fast-forward: its `result` is the `PushResult`, the updates git made included. |
-| `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
+| `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict, or `apply`'s three-way merge left one. |
+| `PatchFailedError` | `apply`'s patch doesn't apply (nothing was changed). |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
 | `UnmergedPathsError` | git refused to start because the index has unmerged paths, which a stopped operation leaves, or something that's no operation (e.g. `git stash pop`). |

@@ -1,5 +1,5 @@
 """Writes that go through an index: the working tree as a tree (`snapshot_tree`, in a
-temporary index); `add`, `mv` and `update_index`, which change one; `read_tree` and
+temporary index); `add`, `mv`, `update_index` and `apply`, which change one; `read_tree` and
 `write_tree`, between an index and a tree; and `TemporaryIndex`, an index other than the
 repository's for them."""
 
@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Self
 from git_client.batch import rev_parse
 from git_client.client import (
     CLIENT_TIMEOUT,
+    Arg,
     EnvValue,
     Git,
     ReadOnlyGit,
@@ -35,8 +36,8 @@ if TYPE_CHECKING:
 
 
 class TemporaryIndex:
-    """An index other than the repository's, for `read_tree`, `update_index`, `add` and
-    `write_tree` (their `index`), whose methods of those names call them with `git`. At
+    """An index other than the repository's, for `read_tree`, `update_index`, `add`, `apply`
+    and `write_tree` (their `index`), whose methods of those names call them with `git`. At
     `path`, from the client's directory if relative, which is kept; or, given None, in a
     temporary directory that a `with` block makes, and removes as it ends:
 
@@ -110,6 +111,12 @@ class TemporaryIndex:
         """`add(git, paths, ..., index=self)`."""
         add(self.git, paths, update=update, all=all, intent_to_add=intent_to_add, index=self,
             timeout=timeout)  # fmt: skip
+
+    def apply(
+        self, patch: bytes, *, three_way: bool = False, timeout: Timeout = CLIENT_TIMEOUT
+    ) -> None:
+        """`apply(git, patch, cached=True, three_way=..., index=self)`."""
+        apply(self.git, patch, cached=True, three_way=three_way, index=self, timeout=timeout)
 
     def write_tree(self, *, timeout: Timeout = CLIENT_TIMEOUT) -> str:
         """`write_tree(git, index=self)`."""
@@ -271,6 +278,52 @@ def update_index(
     stdout_of(args, result)
     if _IGNORED_PATH.search(decode(result.stderr)):
         raise error_from(args, result)
+
+
+def apply(
+    git: Git,
+    patch: bytes,
+    *,
+    cached: bool = False,
+    three_way: bool = False,
+    index: TemporaryIndex | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> None:
+    """Apply `patch`, a diff as git prints one (of one file or many, e.g. the `patch` of each
+    of a commit's `FilePatch`es from `diff_tree`, joined), with one `git apply`: to the files
+    of the worktree, or with `cached`, to the index alone, the worktree left as it is
+    (`--cached`). `index` is the index to change in place of the repository's, with `cached`
+    only (ValueError otherwise). Every path is from the top of the worktree, wherever the
+    client is (git leaves out the paths outside a subdirectory it's run in), which costs a
+    `git rev-parse` (see `cdup()`) unless the client's cache knows it.
+
+    All or nothing: if any file's part doesn't apply, nothing changes, and it raises
+    PatchFailedError. With `three_way` (`--3way`), a file's part that doesn't apply as it is
+    is merged into the file from the blob the patch says it changes, which the repository
+    must have (a patch with full ids, as `diff_tree`'s `Patch` gives, names it); without
+    `cached`, it changes the index too, as git does. A conflict raises ConflictError, with
+    the merge written: the conflicted paths' stages (1, 2 and 3) in the index, which
+    `write_tree` then refuses, and without `cached`, conflict markers in the files.
+
+    Whitespace is taken as it is, whatever `apply.whitespace` and `apply.ignoreWhitespace`
+    say (`--whitespace=nowarn --no-ignore-whitespace`). An empty patch changes nothing and
+    starts no git. No hook runs. Raises GitError for a patch git can't read."""
+    if index is not None and not cached:
+        raise ValueError("apply takes an index only with cached")
+    if not patch:
+        return
+    cdup = git.cdup(timeout=timeout)
+    args: list[Arg] = [
+        # From the top: a second -C is from the first, the client's directory.
+        *(["-C", cdup] if cdup else []),
+        *("apply", "--whitespace=nowarn", "--no-ignore-whitespace"),
+        *(["--cached"] if cached else []),
+        *(["--3way"] if three_way else []),
+    ]
+    result = git_process(
+        git, *args, capture_output=True, input=patch, env=_index_env(index), timeout=timeout
+    )
+    stdout_of(args, result)
 
 
 def read_tree(
