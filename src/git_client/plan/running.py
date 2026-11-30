@@ -7,6 +7,7 @@ import threading
 import warnings
 from collections.abc import Hashable, Iterator
 from dataclasses import dataclass, field
+from typing import Self
 
 from git_client.client import Git
 from git_client.plan import cost as plan_cost
@@ -115,6 +116,9 @@ class Plan:
     execute() raises it, the groups it was running (but a member they had given an outcome
     before), or the node it was settling, `interrupted` (see PlanState): a node whose git the
     plan stopped is interrupted, not failed.
+
+    `with Plan(git) as plan:` logs at debug level, as the block ends, the reads whose results
+    nothing used (see __exit__).
     """
 
     def __init__(self, git: Git, *, reorder: bool = True, safe_hooks: bool = True) -> None:
@@ -138,6 +142,35 @@ class Plan:
         self._failing: dict[Node[object], Exception] = {}
         self._order: list[Node[object]] = []
         self._position: dict[Node[object], int] = {}
+
+    def __enter__(self) -> Self:
+        """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
+        nothing used (see __exit__)."""
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        """Log at debug level (`git_client.plan.running`'s logger) the nodes that ran, read
+        nothing but resources (they declared no writes), and whose results neither another
+        node consumed (inputs) nor the caller read (get): pure waste, which the plan can't
+        drop, since it can't know what the caller will read until the caller is done with
+        it. Not for a node of the plan's own (Node.reported False), and not when the block
+        raises, as the caller then had no chance to read the results."""
+        if kind is not None:
+            return
+        order = self.order()
+        consumed = {input for node in order for input in node.inputs()}
+        unused = [
+            node
+            for node in order
+            if type(node).reported
+            and node.done
+            and not node._read  # pyright: ignore[reportPrivateUsage]
+            and node not in consumed
+            and (access := self._access.get(node)) is not None
+            and not access.writes
+        ]
+        if unused:
+            _log.debug("plan reads neither consumed nor read: %r", unused)
 
     @property
     def _giving(self) -> set[Node[object]]:

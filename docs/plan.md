@@ -145,6 +145,19 @@ inputs haven't run (its resources aren't known yet).
   member they had given an outcome before: a node whose git the plan stopped is interrupted,
   not failed, as what it did is unknown (a push may have updated the remote, wholly or in
   part), so its irreversible nodes count in `irreversible`; a retry runs them again.
+- **Reads nothing used are logged.** A read has no global side effect, so a result nobody
+  reads is pure waste: the process or disk read that got it, and the memory the plan holds it
+  in. The plan can't *elide* it: a result is observable through another node's `inputs()`,
+  which the plan sees, and through the caller's `get()` after `execute()`, which it can't.
+  Eliding on "no node consumes it" would make `get()` raise `NotExecuted` where the caller
+  added the read to read it, and deferring it to `get()` would read the repository after the
+  plan's later writes. So `Node.get()` records that a result was read, and `with Plan(git) as
+  plan:` logs at debug level (`git_client.plan.running`'s logger), as the block ends, the nodes
+  that ran, declared no writes, and that neither another node consumed nor the caller read;
+  not when the block raises, and never a node of the plan's own (`Node.reported` False). Only
+  then is the caller done with the plan: at `execute()`, an unwanted read looks exactly like
+  one about to be read. Once a caller can say a value isn't wanted, dropping that read would
+  be trivially correct.
 - **Observing.** Every process starts through the plan's client, by the typed functions: its
   `PerformanceRecorder` records each, `git_calls` counts them, and a `FakeGit` answers them
   from its responses (it uses `Backend.GIT`, so its reads are processes), so a project can
@@ -316,27 +329,11 @@ threshold says why.
   show a group libgit2 couldn't answer, which the estimate takes to be in-process.
 - Not needed: choosing a backend per node by cost: the client's backend decides, and
   `Backend.SMART` takes libgit2 wherever it answers as git does.
-- **A warning for a read nothing used** (the maintainer, 2026-11-29). A read has no global
-  side effect, so a result nobody reads is pure waste: the process or disk read that got it,
-  and the memory the plan holds it in until it's discarded. The plan can't *elide* it, though:
-  a result is observable either through another node's `inputs()`, which the plan sees, or
-  through the caller's `node.get()` after `execute()`, which it can't. Eliding on "no node
-  consumes it" would make `get()` raise `NotExecuted` in the ordinary case, where the caller
-  added the read in order to read it. Deferring it to `get()` is wrong too: it would read the
-  repository after the plan's later writes, so it could answer differently from program order,
-  and would cost its own process rather than riding a batch.
-  So the plan warns rather than drops. Which moment matters: at `execute()` an unwanted read
-  looks exactly like one the caller is about to `get()`, so warning there would fire on almost
-  every plan. It's knowable only once the caller is done with the plan, so `Node.get()` records
-  that the result was read, and the warning names the nodes neither consumed nor read. A probe
-  (`Node.reported` False) is the plan's own and the caller can't reach it, so it's never named.
-  This warning is also what would make elision sound later: once a caller can say a value isn't
-  wanted, dropping that read is trivially correct.
 - **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer, 2026-11-29).
   Built as the flag (`ConfigValue(key, pure=False)`, and the TypedConfigs made from it;
   `ConfigRead.pure`); the rule below has nothing to act on until the plan drops reads, and the
-  warning above is to skip such a read. A caller that needs a read performed, whether or not
-  anything reads its result, says so with `pure=False`; `pure=True` is the default. It's a flag on
+  debug log of reads nothing used (see the rules) skips such a read. A caller that needs a
+  read performed, whether or not anything reads its result, says so with `pure=False`; `pure=True` is the default. It's a flag on
   one class, not a class of its own, because a group is keyed by `(type(node), batch_key)` and nodes
   of different classes never share one: two classes could not collapse into the single `config_list`
   that `ConfigValue` already reads every key with, so they would cost two processes to express one
@@ -346,9 +343,9 @@ threshold says why.
   runs if any member is `pure=False` or wanted, and is dropped only when every member is elidable
   and unread.** So one `pure=False` read pins its whole group, which is the flag's real cost and
   belongs in the cost model; in exchange it is free whenever the group would have run anyway. It
-  also narrows the warning above rather than silencing it: the group runs, so an unread pure result
-  costs no git work, but it still holds memory until the plan is discarded, which is what the
-  warning is for. A `pure=False` read is never named by it. What it is *not* for: a read that must
+  also narrows the debug log of reads nothing used rather than silencing it: the group runs, so an
+  unread pure result costs no git work, but it still holds memory until the plan is discarded,
+  which is what the log is for. A `pure=False` read is never named in it. What it is *not* for: a read that must
   observe a config change a hook made. `safe_hooks` already models that (its default assumes a hook
   "touches no unrelated ref or config", and `safe_hooks=False` makes every hook-running node a
   barrier), and `pure=False` guarantees nothing about ordering.

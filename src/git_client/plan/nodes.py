@@ -93,6 +93,7 @@ class Node[T]:
     _done: bool = False
     _error: Exception | None = None
     _result: object = None
+    _read: bool = False  # whether get() has given the result (see Plan.__exit__)
 
     def inputs(self) -> Iterable[Node[object]]:
         """The nodes this one reads, which run before it."""
@@ -190,6 +191,7 @@ class Node[T]:
             raise NotExecuted(f"{self!r} failed") from self._error
         if not self._done:
             raise NotExecuted(f"{self!r} hasn't run")
+        object.__setattr__(self, "_read", True)  # as set_outcome does
         return cast(T, self._result)
 
     @property
