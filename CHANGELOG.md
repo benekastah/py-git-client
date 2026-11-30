@@ -669,6 +669,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- A client is a context manager: `with Git(...) as git` stops the gits still in flight when the
+  block ends, by any way out, and starts no more (each command then raises `NotStartedError`,
+  as under a `stopping` that says so). Its `read_only()` view shares the block, and the two
+  share one set of in-flight gits, so `stop_running()` on either stops both. A tool that wants
+  the client to go on afterwards calls `stop_running()` instead of using a block.
 - `ReadOnlyGit.stop_running()` and `Git.stop_running()` stop the gits the client has in flight,
   from any thread, as a timeout or an interrupt stops one: git is asked to stop first, so it
   removes its lock files, and killed if it hasn't exited 5 seconds later. `KeyboardInterrupt`,

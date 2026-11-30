@@ -353,6 +353,20 @@ killed, so a tool that means to stop work tells its threads so itself rather tha
 error. A `CatFile`'s process is stopped too, and started again by its next request. Called
 with nothing running, it does nothing.
 
+A client is a context manager, which bounds the gits it starts: leaving the block stops the
+ones still in flight and starts no more, so a tool that leaves by an exception leaves no git
+of that client running, whichever thread started it.
+
+```python
+with Git("path/to/repo") as git:
+    status(git)
+# Its gits are stopped; a command now raises NotStartedError.
+```
+
+Its `read_only()` view shares the block: one `with` covers both, and `stop_running()` on
+either stops both. `stop_running()` on its own leaves the client usable; leaving the block
+doesn't.
+
 ### Revisions
 
 A revision a function takes is a `Rev`: a `str` that is only a name (a ref's, in full or as

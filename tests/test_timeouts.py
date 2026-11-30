@@ -16,7 +16,15 @@ from pathlib import Path
 
 import pytest
 
-from git_client import CatFile, ConfigSet, Git, GitError, GitTimeoutError, commit
+from git_client import (
+    CatFile,
+    ConfigSet,
+    Git,
+    GitError,
+    GitTimeoutError,
+    NotStartedError,
+    commit,
+)
 from git_client.client import (
     _has_terminal,  # pyright: ignore[reportPrivateUsage]
     _own_process_group,  # pyright: ignore[reportPrivateUsage]
@@ -522,6 +530,47 @@ def test_stop_running_with_nothing_running_does_nothing(repo: Git) -> None:
 
     assert git_run(repo, "rev-parse", "HEAD").strip()  # the client still works
     repo.stop_running()
+
+
+def test_leaving_a_clients_with_block_stops_its_gits_and_starts_no_more(
+    repo: Git, hook: Hook
+) -> None:
+    git = Git(repo.directory)
+    with git:
+        worker, failures = _in_a_thread(lambda: commit(git, "changed", all=True))
+        hook.wait_until_started()
+
+    hook.release.touch()  # the hook outlives git and holds its stdout (see above)
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the commit ran on past the with block"
+    assert failures and isinstance(failures[0], GitError)
+    with pytest.raises(NotStartedError):
+        git_run(git, "rev-parse", "HEAD")
+
+
+def test_an_exception_leaving_the_with_block_stops_its_gits_too(repo: Git, hook: Hook) -> None:
+    git = Git(repo.directory)
+    worker, _ = (None, None)
+
+    with pytest.raises(ZeroDivisionError), git:
+        worker, _ = _in_a_thread(lambda: commit(git, "changed", all=True))
+        hook.wait_until_started()
+        _ = 1 / 0
+
+    hook.release.touch()
+    assert worker is not None
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+
+
+def test_a_read_only_view_shares_its_clients_with_block(repo: Git) -> None:
+    git = Git(repo.directory)
+    reader = git.read_only()
+    with git:
+        assert reader.prefix() == ""
+
+    with pytest.raises(NotStartedError):
+        reader.prefix()
 
 
 def test_stop_running_stops_a_long_lived_read(repo: Git) -> None:

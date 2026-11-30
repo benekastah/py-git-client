@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import IO, Final, Literal
+from typing import IO, Final, Literal, Self
 
 from git_client.config_file import (
     ConfigAdd,
@@ -928,9 +928,21 @@ def object_id_length_of(format: bytes) -> int:
     return 64 if format == b"sha256" else 40
 
 
+class _InFlight:
+    """A client's git processes still running, and whether its `with` block is over: one of
+    these is shared by a client and its read_only() view (see ReadOnlyGit.__exit__)."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.processes: set[tuple[subprocess.Popen[bytes], bool]] = set()
+        self.closed = False
+
+
 def refuse_if_stopping(git: ReadOnlyGit, args: Sequence[Arg]) -> None:
-    """Raise NotStartedError if `git`'s `stopping` says the tool is stopping: checked before
-    each git process starts (FakeGit's too)."""
+    """Raise NotStartedError if `git`'s `with` block is over, or its `stopping` says the tool
+    is stopping: checked before each git process starts (FakeGit's too)."""
+    if git._flight.closed:  # pyright: ignore[reportPrivateUsage]
+        raise NotStartedError(args, None, "the client's with block is over")
     if git.stopping is not None and git.stopping():
         raise NotStartedError(args, None, "the tool is stopping")
 
@@ -1142,10 +1154,9 @@ class ReadOnlyGit:
         self._cache = cache
         self.backend = backend
         self.performance = performance
-        # The git processes this client has in flight, for stop_running: every launch adds
-        # its own and takes it out again (see start_process and start_popen).
-        self._running: set[tuple[subprocess.Popen[bytes], bool]] = set()
-        self._running_lock = threading.Lock()
+        # The git processes this client has in flight, and whether its `with` block is over
+        # (see stop_running): shared with the read_only() view, so one `with` covers both.
+        self._flight = _InFlight()
 
     def __reduce__(self) -> tuple[object, ...]:
         """Refuse to be pickled or deep-copied, saying what to do instead: a client holds a
@@ -1158,17 +1169,33 @@ class ReadOnlyGit:
             " threads as it is, and in another process make one of the same arguments"
         )
 
+    def __enter__(self) -> Self:
+        """The client itself: `with Git(...) as git` bounds the gits it starts (see
+        __exit__)."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Stop the gits still in flight (stop_running), and start no more: every command
+        from here on raises NotStartedError, as it does under a `stopping` that says so. So a
+        tool that leaves the block, by its own way out or by an exception, leaves no git of
+        this client running, whichever thread started it. The read_only() view shares this:
+        one `with` covers both."""
+        self._flight.closed = True
+        self.stop_running()
+
     def _started(self, process: subprocess.Popen[bytes], own_group: bool) -> None:
         """Note a git this client started, for stop_running. Drops the ones that have exited,
         so a long-lived process started again and again leaves nothing behind."""
-        with self._running_lock:
-            self._running = {kept for kept in self._running if kept[0].poll() is None}
-            self._running.add((process, own_group))
+        with self._flight.lock:
+            self._flight.processes = {
+                kept for kept in self._flight.processes if kept[0].poll() is None
+            }
+            self._flight.processes.add((process, own_group))
 
     def _ended(self, process: subprocess.Popen[bytes], own_group: bool) -> None:
         """Forget a git that has finished (see _started)."""
-        with self._running_lock:
-            self._running.discard((process, own_group))
+        with self._flight.lock:
+            self._flight.processes.discard((process, own_group))
 
     def stop_running(self) -> None:
         """Stop every git this client has in flight, from any thread, as a timeout or an
@@ -1178,16 +1205,17 @@ class ReadOnlyGit:
         It's for the gits a thread can't reach: KeyboardInterrupt, and an exception from a
         SIGTERM handler, are raised in the main thread alone, so a git another thread waits
         on runs on until it finishes or times out. A tool that runs commands in threads
-        stops them with this; `Plan` does it for a round's groups. The command whose git is
+        stops them with this; `Plan` does it for a round's groups. It leaves the client
+        usable, unlike leaving its `with` block (see __exit__). The command whose git is
         stopped raises GitError, as it does for a git any other process killed, so a caller
         that means to stop work tells its threads so itself rather than reading the error;
         `stopping` is what keeps the next command from starting. A CatFile's process is
         stopped too, and started again by its next request. With nothing running, it does
         nothing."""
-        with self._running_lock:
-            # A copy, in program-independent order, so stopping one doesn't hold the lock
-            # against a thread finishing another.
-            running = sorted(self._running, key=lambda started: started[0].pid)
+        with self._flight.lock:
+            # A copy, so stopping one doesn't hold the lock against a thread finishing
+            # another, in a settled order rather than the set's.
+            running = sorted(self._flight.processes, key=lambda started: started[0].pid)
         for process, own_group in running:
             if process.poll() is None:
                 _stop(process, own_group, interrupted=True)
@@ -1341,6 +1369,8 @@ class Git(ReadOnlyGit):
             performance=self.performance,
         )
         reader._share_settings(self)
+        # One `with`, and one stop_running, covers the view's gits as well as this client's.
+        reader._flight = self._flight
         return reader
 
     def _command(self, *args: Arg) -> list[str] | list[bytes]:
