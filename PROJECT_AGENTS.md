@@ -132,6 +132,12 @@ the shape of the code or a rule here changes.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
+- `src/git_client/plan/`: the `Plan` (`running`), which runs typed operations as a graph of
+  nodes in program order, hoisting reads and batching each round's nodes of one class and
+  batch key into one `execute_group`, which calls the library's typed functions; what every
+  node has, `Map`, `Value` and `Effect` (`nodes`); the resources nodes declare (`resources`);
+  and what a node weighs, by system and by the client's backend (`cost`). Not exported from
+  `git_client`. `docs/plan.md` has its design and rules.
 - `src/git_client/testing.py`: a pytest plugin for projects that use the library: the tests'
   git config and isolation, the real git, repository templates, fixtures (`git_calls`,
   `fresh_find_git`, `outside_any_repository`), and `FakeGit`. It may import pytest; nothing
