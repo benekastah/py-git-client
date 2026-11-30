@@ -73,14 +73,20 @@ def counted(calls: list[GitCall], command: str) -> int:
 
 def log_transactions(git: Git) -> Path:
     """Install a reference-transaction hook (run in git's sh on every system) that logs each
-    update it's given, a line each, after the state (as groups in threads may run it at
-    once), to the returned file, and refuses, as prepared, any transaction that touches
-    refs/heads/forbidden."""
+    update it's given, a line each, after the state, to the returned file, and refuses, as
+    prepared, any transaction that touches refs/heads/forbidden.
+
+    Groups in threads may run the hook at once, so each run appends under a lock (mkdir is
+    atomic on every system): with `>>` alone, Windows' sh lost a line of one of two hooks
+    appending at once, which Linux's atomic O_APPEND never does."""
     log = Path(git.directory) / "transactions.log"
+    lock = Path(git.directory) / "transactions.lock"
     hook = Path(git.directory) / ".git" / "hooks" / "reference-transaction"
     hook.write_text(
         "#!/bin/sh\nlines=$(cat)\n"
+        f"until mkdir '{lock.as_posix()}' 2>/dev/null; do :; done\n"
         f'echo "$lines" | while read -r line; do echo "$1 $line"; done >> \'{log.as_posix()}\'\n'
+        f"rmdir '{lock.as_posix()}'\n"
         'if [ "$1" = prepared ]; then\n'
         '  case "$lines" in *refs/heads/forbidden*) exit 1;; esac\nfi\n',
         encoding="utf-8",
