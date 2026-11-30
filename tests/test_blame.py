@@ -145,6 +145,7 @@ def test_blame_takes_revision_objects(history: Git) -> None:
     "request_",
     [
         BlameRequest("", "c1"),
+        BlameRequest("f\0x", "c1"),  # a path on git's command line, which holds no NUL
         BlameRequest("f", ""),
         BlameRequest("f", "-c1"),
         BlameRequest("f", "c1", start=""),

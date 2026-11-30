@@ -11,6 +11,7 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    check_sequence,
     decode,
     git_process,
     read_output,
@@ -63,6 +64,7 @@ def verify_pack(
     """The objects each pack holds, given its index (a `.idx` file), in order, from one `git
     verify-pack -v` for all, which checks each too; none for no indexes. Raises GitError if git
     finds a pack broken, or prints a line it doesn't document."""
+    check_sequence(indexes, "verify_pack's indexes")
     if not indexes:
         return []
     # A path starting with "-" from "./": after "--", verify-pack takes it as a path, but

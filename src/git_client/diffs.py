@@ -14,6 +14,7 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     added_environment,
+    check_sequence,
     decode,
     encode,
     libgit2_read,
@@ -185,6 +186,8 @@ def diff_tree(
     - `pathspecs`: only what these pathspecs match, as git reads them on its command line
       (from the client's directory, with wildcards and magic): e.g. what a user typed.
 
+    Both go on git's command line, which can hold no NUL: one with a NUL raises ValueError.
+
     diff-tree reads no diff config but `diff.renameLimit` (not `diff.renames`, an external
     diff, textconv or `diff.relative`); a submodule's `ignore` is overridden.
 
@@ -195,7 +198,8 @@ def diff_tree(
     picks, where there are several): libgit2's, in-process, where it answers as git does (see
     `native.merge_base`), and for the rest, one `git rev-parse a1...b1 a2...b2 ...` for all
     of them, within `timeout`. Raises ValueError, starting no git, for a str that isn't
-    only a name (see `Rev`); UnknownRevisionError for a name that names nothing,
+    only a name (see `Rev`) or a path with a NUL; UnknownRevisionError for a name that names
+    nothing,
     WrongTypeError for one that names what isn't a commit (or in a pair, a tree), and GitError
     for a MergeBase of commits with no history in common. Which is raised first: ValueError,
     for any diff; then, of the MergeBases, in order, the first libgit2 finds no merge base for
@@ -211,6 +215,12 @@ def diff_tree(
         formats = [f"--{output}"]
     else:
         raise ValueError(f"diff_tree's output is raw, numstat or a Patch, not {output!r}")
+    check_sequence(diffs, "diff_tree's diffs")
+    check_sequence(paths, "diff_tree's paths")
+    check_sequence(pathspecs, "diff_tree's pathspecs")
+    for path in (*paths, *pathspecs):
+        if "\0" in path:
+            raise ValueError(f"a path can't hold a NUL: {path!r}")
     found = _diff_tree(git, diffs, formats, renames, ignore_submodules, paths, pathspecs, timeout)
     if isinstance(output, Patch):
         return found.parts(found.patches)

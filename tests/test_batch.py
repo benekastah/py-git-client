@@ -22,6 +22,7 @@ from git_client import (
     Git,
     GitCache,
     GitError,
+    GitTimeoutError,
     IndexEntry,
     IndexPath,
     NotARepositoryError,
@@ -43,6 +44,8 @@ from git_client import (
     cherry_pick,
     clone,
     commit,
+    config_get,
+    config_get_colorbool,
     config_list,
     decode,
     fetch,
@@ -89,6 +92,20 @@ def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
     ]
     assert entries["branch.main.description"] == ["line one\nline two"]
     assert entries["user.name"] == ["Test"]
+
+
+def test_a_fixed_reads_own_timeout_takes_the_clients_place(repo: Git) -> None:
+    # These reads run a command the library fixes, so a test can't have git wait on an alias:
+    # a client timeout of 0 stops whatever git runs, and each call's own timeout replaces it.
+    impatient = ReadOnlyGit(repo.directory, timeout=0, backend=Backend.GIT)
+
+    assert config_list(impatient, timeout=None)["user.name"] == ["Test"]
+    assert config_get(impatient, "user.name", timeout=None) == {"user.name": "Test"}
+    assert not config_get_colorbool(impatient, "color.ui", stdout_is_tty=False, timeout=None)
+    assert set(for_each_ref(impatient, "refs/heads/", timeout=None)) == {"refs/heads/main"}
+
+    with pytest.raises(GitTimeoutError):
+        config_list(impatient)
 
 
 def test_config_tells_a_key_with_no_value_from_an_empty_one(repo: Git) -> None:
@@ -380,6 +397,54 @@ def test_refs_keeps_the_refs_git_filters_for(tracking: Git) -> None:
     assert names(for_each_ref(tracking, heads, points_at=main)) == {"main", "synced", "gone"}
 
 
+def test_refs_filters_take_one_revision_or_several(tracking: Git) -> None:
+    def names(found: dict[str, Ref]) -> set[str]:
+        return {name.removeprefix("refs/heads/") for name in found}
+
+    heads = "refs/heads/"
+    first, second = rev(tracking, "behind"), rev(tracking, "main")
+    second_is_at = {"main", "synced", "gone"}
+
+    # git keeps a ref that matches any of contains', merged's and points_at's revisions, and
+    # one that matches none of no_contains' and no_merged's.
+    assert names(for_each_ref(tracking, heads, contains=["topic", "ahead"])) == {"topic", "ahead"}
+    assert names(for_each_ref(tracking, heads, no_contains=["topic", "ahead"])) == {
+        *second_is_at,
+        "behind",
+    }
+    assert names(for_each_ref(tracking, heads, merged=["behind", "ahead"])) == {
+        *second_is_at,
+        "behind",
+        "ahead",
+    }
+    assert names(for_each_ref(tracking, heads, no_merged=["topic", "behind"])) == {
+        *second_is_at,
+        "ahead",
+    }
+    assert names(for_each_ref(tracking, heads, points_at=[first, second])) == {
+        *second_is_at,
+        "behind",
+    }
+
+
+def test_refs_refuses_an_empty_positive_filter(repo: Git, git_calls: list[GitCall]) -> None:
+    # A ref is kept if it matches one of them, so none would keep none; but git, given no
+    # option at all, keeps every ref. As for count=0, which it would read as all of them,
+    # the library refuses it rather than answer the opposite of what was asked.
+    with pytest.raises(ValueError, match="contains"):
+        for_each_ref(repo, contains=[])
+    with pytest.raises(ValueError, match="merged"):
+        for_each_ref(repo, merged=[])
+    with pytest.raises(ValueError, match="points_at"):
+        for_each_ref(repo, points_at=[])
+    assert git_calls == []
+
+    # An empty negative filter leaves every ref, which is what excluding none of them means.
+    found = for_each_ref(repo, "refs/heads/", no_contains=[], no_merged=[])
+
+    assert set(found) == {"refs/heads/main"}
+
+
 def test_refs_sorts_by_its_first_key_first_and_keeps_count(tracking: Git) -> None:
     found = for_each_ref(tracking, "refs/heads/", sort=["-committerdate", "refname"], count=3)
 
@@ -391,6 +456,15 @@ def test_refs_refuses_a_count_below_one(repo: Git, count: int) -> None:
     # git would list every ref for 0.
     with pytest.raises(ValueError, match="count"):
         for_each_ref(repo, count=count)
+
+
+def test_refs_sort_is_a_sequence(repo: Git, git_calls: list[GitCall]) -> None:
+    # The keys are read in reverse (git's last key decides), which an iterator can't be: it
+    # raises "not reversible", saying nothing about what to pass instead.
+    with pytest.raises(TypeError, match="sequence"):
+        for_each_ref(repo, sort=(key for key in ["refname"]))  # pyright: ignore[reportArgumentType]
+
+    assert git_calls == []
 
 
 def command_name(call: list[str]) -> str:

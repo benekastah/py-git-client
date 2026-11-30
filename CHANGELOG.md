@@ -1229,6 +1229,18 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   change.
 - `TemporaryIndex(git, path=None)`: an index other than the repository's for `add`,
   `update_index`, `read_tree` and `write_tree` (see "What a tool may need to change").
+- `config_list`, `config_get`, `config_get_colorbool`, `for_each_ref` and `merge_tree` take
+  `timeout=`, the seconds each git process they start may run, in place of the client's, as
+  every other typed function does.
+- `for_each_ref`'s `contains`, `no_contains`, `merged`, `no_merged` and `points_at` each take
+  one revision or several, as git takes each of those options more than once: a ref is kept if
+  it matches any of `contains`', `merged`'s or `points_at`'s revisions, and only if it matches
+  none of `no_contains`' or `no_merged`'s. One revision, or None for no filter, is unchanged.
+  An empty `contains`, `merged` or `points_at` raises ValueError, as `count=0` does: matching
+  one of no revisions keeps no ref, where git, given none of the option, keeps every one, so a
+  tool whose filter can come out empty (`merged=the_branches_it_found`) says what it means for
+  that case rather than get them all. An empty `no_contains` or `no_merged` keeps every ref,
+  which is what excluding none of them means.
 
 ### Changed
 
@@ -1323,6 +1335,24 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   (of at most 64 KiB each) that a read hasn't taken.
 - A second interrupt while git cleans up after the first (e.g. Ctrl-C twice) kills git (and
   its group or tree) at once, where it skipped the kill and left them running (#52).
+- A `PerformanceRecorder` records a `read` event for `format_patch`, as it does for every
+  other typed read: it recorded only the git process the read started.
+- `Revisions`' `paths`, `diff_tree`'s `paths` and `pathspecs`, and a `BlameRequest`'s `path`
+  raise the library's own ValueError for a path holding a NUL, which git's command line can't
+  hold, where subprocess raised its "embedded null byte" instead, and later: after a `cdup()`
+  for `blame`, and after a CatFile had resolved every name for `diff_tree`.
+- Every parameter typed `Sequence` that the library reads more than once raises TypeError,
+  before starting git, for an iterable that isn't a sequence (a generator, a set), naming the
+  parameter and saying to pass `list(...)` of it. A tool that passed an iterator got an answer
+  read from one already emptied, with no error: `blame` gave [], `fetch` fetched the default
+  remote (the very thing its "no remote" ValueError refuses), `rebase` stopped at none of its
+  `stop_at` commits and ran through to the tip, a client's `ceiling_directories` left git no
+  ceiling, and `diff_tree`'s `paths` filtered nothing; others reached a `len()` of the
+  iterator and raised TypeError's "object of type 'generator' has no len()" once git had
+  written the objects. Which parameters the library reads twice is its own business and
+  changes with it, so a tool that holds an iterator passes `list(...)` of it to any
+  `Sequence` parameter. A parameter typed `Iterable` (`push`'s and `update_ref`'s `updates`,
+  `fetch`'s `refspecs`) is read once and still takes any iterable.
 
 ## 0.0.2 (2026-11-17)
 

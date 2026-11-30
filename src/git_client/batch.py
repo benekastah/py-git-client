@@ -23,6 +23,7 @@ from git_client.client import (
     ask_where_alone,
     asking,
     batch_line,
+    check_sequence,
     decode,
     encode,
     error_from,
@@ -54,7 +55,7 @@ from git_client.errors import (
 )
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
-from git_client.revisions import Peel, Rev, revision_arg
+from git_client.revisions import Peel, Rev, many, revision_arg
 
 # What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
 # drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
@@ -109,7 +110,9 @@ _system_configs: dict[tuple[str, str | None, str | None], str | None] = {}
 _UNREADABLE_CONFIG = re.compile(r"^fatal: unable to read config file '(.*)': ", re.MULTILINE)
 
 
-def _git_system_config(git: ReadOnlyGit, env: Mapping[str, EnvValue]) -> str | None:
+def _git_system_config(
+    git: ReadOnlyGit, env: Mapping[str, EnvValue], timeout: Timeout = CLIENT_TIMEOUT
+) -> str | None:
     """The file git reads the system-wide config from, asked of git once per process for each
     git (see _system_configs; `env` is what the client sets beyond os.environ): `git var
     GIT_CONFIG_SYSTEM`, or before git 2.42, where `git config --system --show-origin` says it
@@ -122,13 +125,13 @@ def _git_system_config(git: ReadOnlyGit, env: Mapping[str, EnvValue]) -> str | N
     key = (git.program, variable("PATH"), variable("GIT_EXEC_PATH"))
     if key in _system_configs:
         return _system_configs[key]
-    result = read_process(git, "var", "GIT_CONFIG_SYSTEM", capture_output=True)
+    result = read_process(git, "var", "GIT_CONFIG_SYSTEM", capture_output=True, timeout=timeout)
     found: str | None = None
     if result.returncode == 0:
         found = os.fsdecode(result.stdout.rstrip(b"\n"))
     else:
         args = ("config", "--system", "--show-origin", "--list", "-z")
-        result = read_process(git, *args, capture_output=True)
+        result = read_process(git, *args, capture_output=True, timeout=timeout)
         if result.returncode == 0 and result.stdout.startswith(b"file:"):
             found = os.fsdecode(result.stdout[5:].split(b"\0", 1)[0])
         elif match := _UNREADABLE_CONFIG.search(decode(result.stderr)):
@@ -137,7 +140,9 @@ def _git_system_config(git: ReadOnlyGit, env: Mapping[str, EnvValue]) -> str | N
     return found
 
 
-def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
+def _libgit2_config(
+    git: ReadOnlyGit, timeout: Timeout = CLIENT_TIMEOUT
+) -> list[tuple[bytes, bytes | None]]:
     """native.config_list's entries, but Unanswerable where libgit2 would read the system-wide
     config from another file than git does (e.g. a git installed under another prefix, as
     Homebrew's and Nix's are, which reads $(prefix)/etc/gitconfig, where libgit2 reads
@@ -147,7 +152,7 @@ def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
     native.open_repository): either way, git isn't asked."""
     env = added_environment(git)
     if not {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_SYSTEM"} & {*os.environ, *env}:
-        named = _git_system_config(git, env)
+        named = _git_system_config(git, env, timeout)
         gits = named if named is not None and os.path.isfile(named) else None
         libgit2s = next(
             (path for path in native.system_config_files() if os.path.isfile(path)), None
@@ -163,7 +168,9 @@ def _libgit2_config(git: ReadOnlyGit) -> list[tuple[bytes, bytes | None]]:
 
 
 @record_read("git")
-def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
+def config_list(
+    git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[str, list[str | None]]:
     """Every config entry git sees for the repository (system, global, local, worktree and
     included files), from one `git config --list -z`, with each key's values in the order git
     reads them. A key with no value at all (`[core]` then `bare`, which git reads as true) has
@@ -180,12 +187,12 @@ def config_list(git: ReadOnlyGit) -> dict[str, list[str | None]]:
     take every condition git does), sets extensions.worktreeConfig, or can't be read (git
     says what's wrong), or in a repository libgit2 reads unlike git."""
     entries: dict[str, list[str | None]] = {}
-    found = libgit2_read(git, ("config", "--list"), lambda: _libgit2_config(git))
+    found = libgit2_read(git, ("config", "--list"), lambda: _libgit2_config(git, timeout))
     if found is not GIT_NEEDED:
         for key, value in found:
             entries.setdefault(decode(key), []).append(None if value is None else decode(value))
         return entries
-    for entry in decode(read_output(git, "config", "--list", "-z")).split("\0"):
+    for entry in decode(read_output(git, "config", "--list", "-z", timeout=timeout)).split("\0"):
         if entry:
             # A key, then its value after a newline; a key with no value has no newline.
             key, newline, value = entry.partition("\n")
@@ -205,32 +212,46 @@ _ERE_SPECIAL = re.compile(r"[.\[\\()*+?{|^$]")
 
 
 @overload
-def config_get(git: ReadOnlyGit, *keys: str, type: None = None) -> dict[str, str | None]: ...
-@overload
-def config_get(git: ReadOnlyGit, *keys: str, type: Literal["bool"]) -> dict[str, bool | None]: ...
+def config_get(
+    git: ReadOnlyGit, *keys: str, type: None = None, timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[str, str | None]: ...
 @overload
 def config_get(
-    git: ReadOnlyGit, *keys: str, type: Literal["int", "expiry-date"]
+    git: ReadOnlyGit, *keys: str, type: Literal["bool"], timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[str, bool | None]: ...
+@overload
+def config_get(
+    git: ReadOnlyGit,
+    *keys: str,
+    type: Literal["int", "expiry-date"],
+    timeout: Timeout = CLIENT_TIMEOUT,
 ) -> dict[str, int | None]: ...
 @overload
 def config_get(
-    git: ReadOnlyGit, *keys: str, type: Literal["bool-or-int"]
+    git: ReadOnlyGit, *keys: str, type: Literal["bool-or-int"], timeout: Timeout = CLIENT_TIMEOUT
 ) -> dict[str, bool | int | None]: ...
 @overload
 def config_get(
-    git: ReadOnlyGit, *keys: str, type: Literal["bool-or-str"]
+    git: ReadOnlyGit, *keys: str, type: Literal["bool-or-str"], timeout: Timeout = CLIENT_TIMEOUT
 ) -> dict[str, bool | str | None]: ...
 @overload
-def config_get(git: ReadOnlyGit, *keys: str, type: Literal["color"]) -> dict[str, str | None]: ...
-@overload
-def config_get(git: ReadOnlyGit, *keys: str, type: Literal["path"]) -> dict[str, Path | None]: ...
+def config_get(
+    git: ReadOnlyGit, *keys: str, type: Literal["color"], timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[str, str | None]: ...
 @overload
 def config_get(
-    git: ReadOnlyGit, *keys: str, type: ConfigType | None
+    git: ReadOnlyGit, *keys: str, type: Literal["path"], timeout: Timeout = CLIENT_TIMEOUT
+) -> dict[str, Path | None]: ...
+@overload
+def config_get(
+    git: ReadOnlyGit, *keys: str, type: ConfigType | None, timeout: Timeout = CLIENT_TIMEOUT
 ) -> Mapping[str, ConfigValue | None]: ...
 @record_read("git")
 def config_get(
-    git: ReadOnlyGit, *keys: str, type: ConfigType | None = None
+    git: ReadOnlyGit,
+    *keys: str,
+    type: ConfigType | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
 ) -> dict[str, ConfigValue | None]:
     """Each key's value, as `git config --get` gives it (the last one, from every config file
     git reads), read by git as `type`, or None for a key that isn't set; from one `git config
@@ -256,7 +277,7 @@ def config_get(
         if type is not None:
             raise native.Unanswerable(f"git reads values as {type} its own way")
         values: dict[str, ConfigValue | None] = dict.fromkeys(keys)
-        for key, value in _libgit2_config(git):
+        for key, value in _libgit2_config(git, timeout):
             if (name := decode(key)) in values:
                 values[name] = "" if value is None else decode(value)
         return values
@@ -269,7 +290,7 @@ def config_get(
     escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)
     pattern = "^.{0}(" + "|".join(escaped) + ").{0}$"
     args = ("config", "-z", *([f"--type={type}"] if type else []), "--get-regexp", pattern)
-    result = read_process(git, *args, capture_output=True)
+    result = read_process(git, *args, capture_output=True, timeout=timeout)
     found: dict[str, ConfigValue | None] = dict.fromkeys(keys)
     if result.returncode == 1 and not result.stdout and not result.stderr:
         return found  # git found none of them
@@ -299,14 +320,17 @@ def _typed(value: str, type: ConfigType | None) -> ConfigValue:
 
 
 @record_read("git")
-def config_get_colorbool(git: ReadOnlyGit, key: str, *, stdout_is_tty: bool) -> bool:
+def config_get_colorbool(
+    git: ReadOnlyGit, key: str, *, stdout_is_tty: bool, timeout: Timeout = CLIENT_TIMEOUT
+) -> bool:
     """Whether to color output as git decides for a color setting (e.g. "color.stack", as
     `config_list` gives keys), from `git config --get-colorbool`: by its value, or color.ui's
     where it isn't set; for "auto" (the default), only where `stdout_is_tty` (or the
     environment's GIT_PAGER_IN_USE says git's pager is running) and its TERM is set and isn't
     "dumb". Raises GitError for a value git can't read."""
     tty = "true" if stdout_is_tty else "false"
-    output = read_output(git, "config", "--get-colorbool", "--end-of-options", key, tty)
+    args = ("config", "--get-colorbool", "--end-of-options", key, tty)
+    output = read_output(git, *args, timeout=timeout)
     return decode(output).strip() == "true"
 
 
@@ -384,11 +408,11 @@ _NO_BASE = re.compile(r"^fatal: failed to find '.*'$", re.MULTILINE)
 def for_each_ref(
     git: ReadOnlyGit,
     *patterns: str,
-    contains: Rev | None = None,
-    no_contains: Rev | None = None,
-    merged: Rev | None = None,
-    no_merged: Rev | None = None,
-    points_at: Rev | None = None,
+    contains: Rev | Sequence[Rev] | None = None,
+    no_contains: Rev | Sequence[Rev] | None = None,
+    merged: Rev | Sequence[Rev] | None = None,
+    no_merged: Rev | Sequence[Rev] | None = None,
+    points_at: Rev | Sequence[Rev] | None = None,
     sort: Sequence[SortKey] = (),
     count: int | None = None,
     remotes: bool = False,
@@ -397,14 +421,22 @@ def for_each_ref(
     dates: bool = False,
     ahead_behind: Rev | None = None,
     short_names: bool = False,
+    timeout: Timeout = CLIENT_TIMEOUT,
 ) -> dict[str, Ref]:
     """The refs matching patterns (as `git for-each-ref` takes them, e.g. "refs/heads/"; all
     refs if none), by full name, in git's order, from one `git for-each-ref`.
 
     Only those whose commit contains `contains` (or doesn't contain `no_contains`), whose
     commit `merged` contains (or `no_merged` doesn't), or that point at `points_at` (each a
-    `Rev`), as git's options of those names filter them. `sort` orders them by each key in
-    turn, the first deciding (git's `--sort`, whose last decides), and `count` keeps the first
+    `Rev`, one or several), as git's options of those names filter them, given once for each
+    revision: a ref is kept if it matches any of `contains`', `merged`'s or `points_at`'s, and
+    only if it matches none of `no_contains`' or `no_merged`'s. So an empty `contains`,
+    `merged` or `points_at` would keep no ref at all, where git, given none of the option,
+    keeps every one: it raises ValueError (as `count=0` does), rather than answer the
+    opposite of what it was asked; an empty `no_contains` or `no_merged` keeps every ref,
+    which is what excluding none of them means. `sort` orders them by each key in
+    turn, the first deciding (git's `--sort`, whose last decides; a sequence, as it's read in
+    reverse: TypeError otherwise, see `check_sequence`), and `count` keeps the first
     so many (at least 1: ValueError otherwise, as git would take 0 for all).
 
     `remotes`, `track`, `push_track`, `dates`, `short_names` and `ahead_behind` (a base: a
@@ -417,6 +449,8 @@ def for_each_ref(
 
     Give git full ref names or object ids rather than short names, which can be ambiguous
     (e.g. a tag named like a branch)."""
+    # Read in reverse below, which an iterator can't be.
+    check_sequence(sort, "for_each_ref's sort")
     if count is not None and count < 1:
         raise ValueError(f"refs can't keep fewer than 1 ref: count={count}")
     if ahead_behind is not None:
@@ -424,17 +458,22 @@ def for_each_ref(
     base = None if ahead_behind is None else revision_arg(ahead_behind)
     if base is not None and ")" in base:
         raise ValueError(f"refs can't count against a base with ')': {base!r}")
-    options = [
-        f"--{option}={revision_arg(value)}"
-        for option, value in (
-            ("contains", contains),
-            ("no-contains", no_contains),
-            ("merged", merged),
-            ("no-merged", no_merged),
-            ("points-at", points_at),
-        )
-        if value is not None
-    ]
+    options: list[str] = []
+    for name, given, keeps in (
+        ("contains", contains, True),
+        ("no_contains", no_contains, False),
+        ("merged", merged, True),
+        ("no_merged", no_merged, False),
+        ("points_at", points_at, True),
+    ):
+        if given is None:
+            continue
+        revisions = many(given)
+        if not revisions and keeps:
+            # git, given none of the option, keeps every ref: the opposite of what matching
+            # one of no revisions means. An empty negative filter excludes none, as it means.
+            raise ValueError(f"{name} keeps the refs matching one of them, so it takes at least 1")
+        options += [f"--{name.replace('_', '-')}={revision_arg(value)}" for value in revisions]
     # git's last key decides.
     options += [f"--sort={key}" for key in reversed(sort)]
     options += [] if count is None else [f"--count={count}"]
@@ -460,7 +499,7 @@ def for_each_ref(
         atoms += [atom for _, atom in typed]
         spec = "%00".join(f"%({atom})" for atom in atoms)
         command = ["for-each-ref", f"--format={spec}", *options, "--end-of-options"]
-        return decode(read_output(git, *command, *patterns))
+        return decode(read_output(git, *command, *patterns, timeout=timeout))
 
     try:
         listed, counted_alone = listing(typed), False
@@ -499,7 +538,7 @@ def for_each_ref(
             upstream_short_name=said.get("upstream_short_name"),
         )
     if counted_alone and ahead_behind is not None:
-        alone = _ahead_behind_alone(git, ahead_behind, found.values())
+        alone = _ahead_behind_alone(git, ahead_behind, found.values(), timeout)
         found = {name: replace(ref, ahead_behind=alone[name]) for name, ref in found.items()}
     return found
 
@@ -531,20 +570,22 @@ def _counts(said: str) -> tuple[int, int] | None:
 
 
 def _ahead_behind_alone(
-    git: ReadOnlyGit, base: Rev, found: Iterable[Ref]
+    git: ReadOnlyGit, base: Rev, found: Iterable[Ref], timeout: Timeout = CLIENT_TIMEOUT
 ) -> dict[str, tuple[int, int] | None]:
     """What %(ahead-behind:<base>) says of each ref, for a git before 2.41, which can't say
     it: one `git rev-list --left-right --count` per ref against the commit base names (from
     one `git rev-parse`), and None for a ref to no commit. Raises TypeError for a path
     (`TreePath`, `IndexPath`), which names no commit."""
     peeled = revision_arg(Peel(base, "commit"))
-    commit = decode(read_output(git, "rev-parse", "--verify", "--end-of-options", peeled)).strip()
+    asked = ("rev-parse", "--verify", "--end-of-options", peeled)
+    commit = decode(read_output(git, *asked, timeout=timeout)).strip()
     counts: dict[str, tuple[int, int] | None] = {}
     for ref in found:
         args = ("rev-list", "--left-right", "--count", "--end-of-options")
         theirs = revision_arg(Peel(ref.object, "commit"))
         try:
-            counts[ref.name] = _counts(decode(read_output(git, *args, f"{theirs}...{commit}")))
+            said = read_output(git, *args, f"{theirs}...{commit}", timeout=timeout)
+            counts[ref.name] = _counts(decode(said))
         except WrongTypeError:  # e.g. a tag of a tree
             counts[ref.name] = None
     return counts
@@ -754,6 +795,7 @@ def resolve_with_git(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -
 
 def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[Path]:
     """rev_parse's git_path."""
+    check_sequence(names, "rev_parse's git_path")
     if not names:
         return []
     if any(c in name for name in names for c in "\n\r"):
@@ -943,6 +985,7 @@ def patch_id(
     After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
     one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
     """
+    check_sequence(specs, "patch_id's specs")
     if not specs:
         return []
     length = git.object_id_length()

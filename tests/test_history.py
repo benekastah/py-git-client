@@ -208,6 +208,14 @@ def test_cherry_pick_takes_one_revision_on_each_side() -> None:
         Revisions(["side", "main"], exclude="copy", cherry_pick=True)
 
 
+def test_a_path_with_a_nul_is_refused() -> None:
+    # Each path becomes a pathspec on git's command line, which can hold no NUL. "" is the
+    # whole worktree, so only a NUL is refused.
+    with pytest.raises(ValueError, match="NUL"):
+        Revisions("main", paths=["src", "a\0b"])
+    assert Revisions("main", paths=["", "src"]).paths == ("", "src")
+
+
 def test_commits_by_author_text_and_committer_date(history: Git) -> None:
     def found(revisions: Revisions) -> list[str]:
         return subjects(rev_list(history, revisions))

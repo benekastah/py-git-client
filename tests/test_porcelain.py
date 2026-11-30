@@ -1271,6 +1271,23 @@ def test_rebase_stop_at_needs_full_ids(chained: Git) -> None:
         rebase(chained, "main", stop_at=["x"])
 
 
+def test_rebase_refuses_a_stop_at_that_isnt_a_sequence(
+    chained: Git, git_calls: list[GitCall]
+) -> None:
+    # stop_at is read twice: each id is checked, then the editor's arguments are built from
+    # them. A generator would be empty the second time, so the rebase would run through to
+    # the tip with no stop at all.
+    x = rev(chained, "x")
+    git_calls.clear()
+
+    with pytest.raises(TypeError, match="sequence"):
+        rebase(chained, "main", stop_at=(commit for commit in [x]))  # pyright: ignore[reportArgumentType]
+
+    assert git_calls == []
+    assert not rebasing(chained)
+    assert rev(chained, "HEAD") == rev(chained, "main")
+
+
 # Another operation in progress: git refuses to start, saying so (exit status 128)
 
 

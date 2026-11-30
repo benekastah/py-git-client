@@ -1035,6 +1035,15 @@ def test_ceiling_directories_stop_git_looking_for_a_repository(repo: Git, tmp_pa
         Git(below, ceiling_directories=[tmp_path, repo.directory]).prefix()
 
 
+def test_ceiling_directories_are_a_sequence(tmp_path: Path) -> None:
+    # They're read twice: each is checked, then they're joined for GIT_CEILING_DIRECTORIES.
+    # An iterator would be empty the second time, leaving git no ceiling at all.
+    with pytest.raises(TypeError, match="sequence"):
+        Git(tmp_path, ceiling_directories=(path for path in [tmp_path]))  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match="sequence"):
+        ReadOnlyGit(tmp_path, ceiling_directories={tmp_path})  # pyright: ignore[reportArgumentType]
+
+
 def test_ceiling_directories_are_absolute_paths_each(tmp_path: Path) -> None:
     # git ignores a relative one, and would split one holding the separator in two.
     with pytest.raises(ValueError, match="absolute"):

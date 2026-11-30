@@ -16,7 +16,9 @@ from git_client import (
     NotStartedError,
     PerformanceRecorder,
     ReadOnlyGit,
+    Revisions,
     config_list,
+    format_patch,
     rev_parse,
 )
 from git_client.client import git_popen, git_run
@@ -44,6 +46,17 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
     assert recorder.events[1].start <= recorder.events[2].start
     read_end, process_end = recorder.events[1].end, recorder.events[2].end
     assert read_end is not None and process_end is not None and process_end <= read_end
+
+
+def test_records_format_patch_as_a_read(repo: Git) -> None:
+    recorder = PerformanceRecorder()
+    reader = ReadOnlyGit(repo.directory, performance=recorder)
+    assert format_patch(reader, Revisions("HEAD")).startswith(b"From ")
+
+    assert [(event.kind, event.name) for event in recorder.events] == [
+        ("read", "format_patch"),
+        ("process", "git"),
+    ]
 
 
 def test_cat_file_lifetime_is_separate_from_work(repo: Git) -> None:

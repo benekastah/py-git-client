@@ -11,7 +11,8 @@ the shape of the code or a rule here changes.
   a client's reads, and `libgit2_read`, where every in-process read applies it (libgit2's
   answer, `GIT_NEEDED` for git's, or `NeedsGitError`); `start_process` and
   `start_popen`, where every git process starts, through a client's private `_process` and
-  `_popen`; `read_process`, `read_popen` and `read_output`, which the reads run through, and
+  `_popen`; `check_sequence`, which refuses an iterable that isn't a sequence where the
+  library reads a parameter twice; `read_process`, `read_popen` and `read_output`, which the reads run through, and
   the private runners the writes run through (`git_process`, `git_popen`, `git_run`,
   `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
@@ -48,7 +49,8 @@ the shape of the code or a rule here changes.
   `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
   diffs), `Name`, a str name with the operators as methods (on the objects too), and
-  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too).
+  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too), and
+  `many`, which takes a parameter's one revision or several as a tuple.
 - `src/git_client/revision_syntax.py`: `parse_revision` and `parse_revisions`, which read
   git's revision syntax (e.g. a user's) into those objects, and a `Revisions`.
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
@@ -246,6 +248,15 @@ the shape of the code or a rule here changes.
   refspecs), use it; where git has no batch form, the function takes one item and callers
   run more processes, which is fine. The API audit of 0.1.0 brought every function to this
   shape; a new one is written this way from the start.
+- **A sequence parameter read more than once refuses an iterator.** Where the library reads
+  a parameter typed `Sequence` twice (to check it, then to give it to git), a generator or
+  other iterator is empty the second time and the call quietly does less than it was asked,
+  so it raises TypeError first (`check_sequence`); one read once, and every parameter typed
+  `Iterable`, takes any iterable. Which parameters those are isn't a list to keep by hand:
+  `tests/test_sequences.py` has a case for every collection parameter of the public API, fails
+  if one is added or renamed without its case, and for each either asserts the refusal or
+  that an iterator builds the same command as a list, so a parameter can't be read twice
+  unguarded whichever way it's classified.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
@@ -286,7 +297,11 @@ the shape of the code or a rule here changes.
   records work separately so the lifetime of a persistent process can include idle time.
 - **Real git, not mocks, in this library's tests:** what it promises is how git behaves.
   `FakeGit` is for projects using it, to unit-test the commands they run, once this library
-  has shown how git answers them. Tests set up repositories and check results with the
+  has shown how git answers them. The one exception is `tests/test_sequences.py`, where what's
+  asserted is that the library builds the same command from an iterator as from a list: that's
+  the library's own doing, git's answer is the same either way, and a FakeGit's record of the
+  command (its arguments, stdin and environment) is what shows a parameter lost on a second
+  read. Tests set up repositories and check results with the
   typed public API. Where git's own answer is what a typed function is checked against (an
   oracle: `rev-parse --show-prefix` against `prefix`), the test runs the real git with
   `subprocess` through `tests/oracle.py`, not through the library, which would check the

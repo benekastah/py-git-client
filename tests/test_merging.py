@@ -12,6 +12,7 @@ from git_client import (
     CorruptObjectError,
     Git,
     GitError,
+    GitTimeoutError,
     IndexEntry,
     Merge,
     MergeTreeResult,
@@ -180,6 +181,22 @@ def test_each_pair_gives_what_merge_tree_gives_for_it_alone(
     # Its changes are in its parent already: merging changes nothing there.
     assert landed == MergeTreeResult(True, rev(git, f"{ids['landed']}^{{tree}}"))
     assert same == MergeTreeResult(True, rev(git, f"{ids['x']}^{{tree}}"))
+
+
+@NEEDS_WRITE_TREE
+def test_merge_trees_own_timeout_takes_the_clients_place(
+    merges: tuple[Git, dict[str, str]],
+) -> None:
+    git, ids = merges
+    # merge-tree is a command the library fixes, so a test can't have git wait on an alias: a
+    # client timeout of 0 stops whatever git runs, and the call's own timeout replaces it.
+    impatient = Git(git.directory, timeout=0)
+    pairs = [(ids["x"], ids["y"])]
+
+    assert merge_tree(impatient, pairs, timeout=None) == merge_tree(git, pairs)
+
+    with pytest.raises(GitTimeoutError):
+        merge_tree(impatient, pairs)
 
 
 @NEEDS_STDIN

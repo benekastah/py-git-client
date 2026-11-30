@@ -20,6 +20,7 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    check_sequence,
     decode,
     encode,
     error_from,
@@ -210,6 +211,7 @@ def mv(
     are from the client's directory. None starts no process. Raises ValueError for an empty
     path or one with a NUL, and GitError for what git refuses (e.g. an untracked or missing
     source, or a destination that exists)."""
+    check_sequence(sources, "mv's sources")
     if not sources:
         return
     for path in (*sources, destination):

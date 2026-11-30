@@ -146,6 +146,12 @@ shown = for_each_ref(git, "refs/heads/", short_names=True)["refs/heads/main"].sh
 # for-each-ref's filters (contains, no_contains, merged, no_merged, points_at) and order:
 # the branches main has, newest first, then by name; the first 10.
 done = for_each_ref(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
+# Each filter takes one revision or several: git keeps a ref matching any of contains',
+# merged's and points_at's, and only one matching none of no_contains' and no_merged's. An
+# empty contains, merged or points_at would keep none, where git with no such option keeps
+# every ref: it raises ValueError, as count=0 does. An empty no_contains or no_merged keeps
+# them all, which is what excluding none means.
+landed = for_each_ref(git, "refs/heads/", merged=["a", "b"])
 
 # Give git full ref names: a short one is ambiguous when a tag has the same name.
 old = for_each_ref(git, "refs/heads/old")["refs/heads/old"].object
@@ -460,7 +466,8 @@ The revisions reach git on its stdin, as many as it takes, each a `Rev` (see "Re
 so none is read as an option or as more than one revision. Each message is read as UTF-8
 whatever `i18n.logOutputEncoding` says. A date is None where the commit records none, or one a
 datetime can't hold (a bad zone, a year past 9999), which git takes and fsck only warns of.
-`first_parent=True` follows only each merge's first parent.
+`first_parent=True` follows only each merge's first parent. A path with a NUL raises
+ValueError: git's command line, where each goes as a pathspec, can't hold one.
 
 ### Reflogs
 
@@ -589,7 +596,8 @@ other diff config changes what git reports (not `diff.noprefix` or `diff.context
 overrides `diff.suppressBlankEmpty` and `core.quotePath`), but the attributes git reads (the
 worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not the diffed trees'),
 e.g. `binary` or `-diff`, apply to a file's patch. A name that is empty or holds a
-newline, a carriage return or a NUL raises ValueError; one that names nothing,
+newline, a carriage return or a NUL, and a path or pathspec that holds a NUL (git's command
+line, where they go, can't hold one), raise ValueError; a name that names nothing,
 `UnknownRevisionError`; one that names what isn't a commit (in a pair, a tree),
 `WrongTypeError`. As it uses a `CatFile`, a `FakeGit` can't answer it (it raises
 `UnexpectedCommand`): a project tests the code that calls it on a real repository (e.g. one of
@@ -698,7 +706,8 @@ for line in lines:  # one for each line of the file, in order
 Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
 client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
 boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
-for. A str revision that isn't only a name (see "Revisions"), an empty path, or `reverse` with
+for. A str revision that isn't only a name (see "Revisions"), a path that is empty or holds a
+NUL (git's command line, where it goes, can't hold one), or `reverse` with
 no start raise ValueError; a revision that names nothing, `UnknownRevisionError`. A `FakeGit`
 test responds to `["blame", "--porcelain"]` with git's output; as `blame` asks `cdup()` first,
 the test's `FakeGit` subclass can override `cdup`.
@@ -1716,6 +1725,18 @@ It has a `GitError`'s attributes, its `returncode` None. An error's message star
 `git <command> failed (<status>):`, then its `stderr`. The status is git's exit status or,
 without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStartedError` and
 `no exit status` otherwise (e.g. a tool's own `GitError` for a command it refused).
+
+A parameter typed `Sequence` takes a sequence: a list, a tuple, or anything else that can be
+read again. Where the library reads one more than once — to check it and then to give it to
+git, or to count git's answers against it — an iterable that isn't a sequence (a generator,
+a set, a `map` object) raises `TypeError` before git starts, naming the parameter and saying
+to pass `list(...)` of it. A second read would find such an iterable empty, and the call
+would quietly do less than it was asked: `rebase` would stop at none of its `stop_at`
+commits, `blame` would give no lines and `fetch` would fetch the default remote. Which
+parameters the library happens to read twice is its own business and changes with it, so a
+tool that holds an iterator passes `list(...)` of it to any `Sequence` parameter. A parameter
+typed `Iterable` (`push`'s `updates`, `update_ref`'s, `fetch`'s `refspecs`) is read once and
+takes any iterable.
 
 ## Testing a tool that uses it
 

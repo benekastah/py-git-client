@@ -218,6 +218,19 @@ def object_header(line: bytes) -> tuple[str, str, int] | None:
     return parts[0].decode(), decode(parts[1]), int(parts[2])
 
 
+def check_sequence(given: object, of: str) -> None:
+    """Raises TypeError unless `given`, the parameter `of` names (e.g. "diff_tree's diffs"),
+    is a sequence rather than another iterable: the library reads these more than once (to
+    check them, to count git's answers against them, or to ask git twice), which would leave
+    an iterator empty the second time, so a generator, a set or a map object is refused here
+    rather than quietly giving a wrong answer. A caller gives `list(...)` of one."""
+    if not isinstance(given, Sequence):
+        raise TypeError(
+            f"{of} is read more than once, so it takes a sequence, not a"
+            f" {type(given).__name__}: give list(...) of it"
+        )
+
+
 def check_names_nothing(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """After `git cat-file` exited on `name`: return if that's only because the name names
     nothing (cat-file exits on some, e.g. `@{u}` on a branch with no upstream), else raise
@@ -507,6 +520,8 @@ def client_variables(
     literal_history: bool,
 ) -> dict[str, EnvValue]:
     """The variables a client's settings give git (see ReadOnlyGit)."""
+    # Read twice below: each path checked, then all of them joined.
+    check_sequence(ceiling_directories, "a client's ceiling_directories")
     variables: dict[str, EnvValue] = {}
     for name, path in (
         ("GIT_DIR", git_dir),
@@ -1003,7 +1018,8 @@ class ReadOnlyGit:
     - `object_directory` is where git reads and writes objects (GIT_OBJECT_DIRECTORY).
     - `ceiling_directories`, absolute paths, are where git stops looking up for a repository
       (GIT_CEILING_DIRECTORIES): it doesn't look in them, or above them. ValueError for a
-      relative one (git would ignore it), or one holding `os.pathsep` (it would split it).
+      relative one (git would ignore it), or one holding `os.pathsep` (it would split it);
+      TypeError for an iterable that isn't a sequence (see `check_sequence`).
     - `config` is config that every command reads, after all the files git reads: as `git -c
       key=value` gives it, but in the environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n> and
       GIT_CONFIG_VALUE_<n>, after the ones the tool's environment gives), so the command lines

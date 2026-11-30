@@ -304,6 +304,14 @@ def test_diff_tree_raw_refuses_a_str_that_isnt_a_name(name: str) -> None:
         MergeBase("p0", name)
 
 
+def test_diff_tree_refuses_a_path_or_pathspec_with_a_nul() -> None:
+    # Both go on git's command line, which can hold no NUL; "" is the whole worktree.
+    with pytest.raises(ValueError, match="NUL"):
+        diff_tree(FakeGit(), ["p0"], paths=["src", "a\0b"])
+    with pytest.raises(ValueError, match="NUL"):
+        diff_tree(FakeGit(), ["p0"], pathspecs=["a\0b"])
+
+
 @pytest.fixture
 def fake_diff(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes], FakeGit]:
     """A FakeGit whose diff-tree prints the output given, every name naming ZEROS (in place

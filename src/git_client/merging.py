@@ -6,7 +6,16 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from git_client.client import OBJECT_ID, Arg, Git, decode, error_from, git_process
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    OBJECT_ID,
+    Arg,
+    Git,
+    Timeout,
+    decode,
+    error_from,
+    git_process,
+)
 from git_client.errors import (
     CorruptObjectError,
     GitError,
@@ -84,7 +93,9 @@ class MergeTreeResult:
     error: GitError | None = None
 
 
-def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[MergeTreeResult]:
+def merge_tree(
+    git: Git, pairs: Sequence[tuple[str, str] | Merge], *, timeout: Timeout = CLIENT_TIMEOUT
+) -> list[MergeTreeResult]:
     """Merge each pair of commits (ours, theirs), given by their full object ids, as `git
     merge-tree --write-tree <ours> <theirs>` does, or each Merge (which can give a merge base),
     and give a MergeTreeResult for each, in order, with one `git merge-tree --stdin` for them all,
@@ -131,9 +142,9 @@ def merge_tree(git: Git, pairs: Sequence[tuple[str, str] | Merge]) -> list[Merge
         rest = merges[len(results) :]
         args = ("merge-tree", _WRITE_TREE, _STDIN, *_OUTPUT)
         lines = "".join(map(_line, rest)).encode()
-        result = git_process(git, *args, capture_output=True, input=lines)
+        result = git_process(git, *args, capture_output=True, input=lines, timeout=timeout)
         if result.returncode == _USAGE:
-            return _one_at_a_time(git, merges)
+            return _one_at_a_time(git, merges, timeout)
         merged = _merges(args, result, result.stdout)
         results += merged
         if result.returncode == 0 and len(merged) == len(rest):
@@ -156,14 +167,16 @@ def _line(merge: Merge) -> str:
     return f"{base}{merge.ours} {merge.theirs}\n"
 
 
-def _one_at_a_time(git: Git, merges: Sequence[Merge]) -> list[MergeTreeResult]:
+def _one_at_a_time(
+    git: Git, merges: Sequence[Merge], timeout: Timeout = CLIENT_TIMEOUT
+) -> list[MergeTreeResult]:
     """merge_tree for a git whose merge-tree takes no --stdin: a process for each merge."""
     results: list[MergeTreeResult] = []
     for merge in merges:
         base = () if merge.base is None else (f"{_MERGE_BASE}={merge.base}",)
         args = ("merge-tree", _WRITE_TREE, "-z", *_OUTPUT, *base, "--end-of-options")
         args += (merge.ours, merge.theirs)
-        result = git_process(git, *args, capture_output=True)
+        result = git_process(git, *args, capture_output=True, timeout=timeout)
         if result.returncode == _USAGE:
             needs = (
                 "merge_tree needs git 2.38 or newer, whose merge-tree has --write-tree"

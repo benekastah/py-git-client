@@ -5,13 +5,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Literal, cast, overload
+from typing import Literal, overload
 
 from git_client.client import (
     CLIENT_TIMEOUT,
     EnvValue,
     ReadOnlyGit,
     Timeout,
+    check_sequence,
     decode,
     encode,
     read_output,
@@ -22,6 +23,7 @@ from git_client.revisions import (
     AllParents,
     Rev,
     SymmetricDifference,
+    many,
     walk_arg,
 )
 
@@ -115,8 +117,9 @@ class Revisions:
       pass `""`, not `"."` (as `PurePosixPath("b").parent` gives). With `no_walk`, git 2.55.0
       and 2.55.1 ignore them and list each commit given (git's bug, fixed in 2.56.0).
 
-    Raises ValueError for a str that isn't only a name (see `Rev`), and TypeError for a path
-    (`TreePath`, `IndexPath`), which names no commit (see `commit_arg`).
+    Raises ValueError for a str that isn't only a name (see `Rev`), and for a path with a NUL,
+    which git's command line, where each path goes as a pathspec, can't hold; TypeError for a
+    path object (`TreePath`, `IndexPath`), which names no commit (see `commit_arg`).
     """
 
     include: tuple[WalkRev, ...]
@@ -142,8 +145,8 @@ class Revisions:
         paths: Sequence[str] = (),
         no_walk: bool = False,
     ) -> None:
-        include = _many(include)
-        exclude = _many(exclude)
+        include = many(include)
+        exclude = many(exclude)
         for given in (*include, *exclude):
             walk_arg(given)  # raises for a str that isn't a name, or a path
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
@@ -157,6 +160,10 @@ class Revisions:
             raise ValueError("no_walk lists the commits given, not a SymmetricDifference")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
+        check_sequence(paths, "Revisions' paths")
+        for path in paths:
+            if "\0" in path:
+                raise ValueError(f"a path can't hold a NUL: {path!r}")
         values = {
             "include": include,
             "exclude": exclude,
@@ -170,13 +177,6 @@ class Revisions:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
-
-
-def _many[T](given: T | Sequence[T]) -> tuple[T, ...]:
-    """`given`, one revision or a sequence of them, as a tuple."""
-    if isinstance(given, str) or not isinstance(given, Sequence):
-        return (cast(T, given),)
-    return tuple(cast(Sequence[T], given))
 
 
 @overload
@@ -426,6 +426,7 @@ nor signature file, and no extra headers, To or Cc, whatever `format.signature`,
 `format.signatureFile`, `format.headers`, `format.to` and `format.cc` say."""
 
 
+@record_read("git")
 def format_patch(
     git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> bytes:
