@@ -64,6 +64,26 @@ def test_config_values_reads_many_keys_with_one_git(repo: Git, git_calls: list[G
     assert len(git_calls) == 1
 
 
+def test_config_values_asks_git_of_no_empty_key(repo: Git, git_calls: list[GitCall]) -> None:
+    # An empty alternative in --get-regexp's pattern is an error to macOS' regex library (git
+    # fails "invalid key pattern"), though glibc's takes it; "" is no key git prints, so it's
+    # left out of the pattern, which is checked here on every system.
+    _set(repo, "[tool]\n\tlimit = 1\n")
+    git = Git(repo.directory, backend=Backend.GIT)
+    git_calls.clear()
+
+    assert config_get(git, "", "tool.limit", "") == {"": None, "tool.limit": "1"}
+    assert len(git_calls) == 1
+    pattern = git_calls[0][-1]
+    assert "||" not in pattern
+    assert "(|" not in pattern
+    assert "|)" not in pattern
+
+    git_calls.clear()
+    assert config_get(git, "") == {"": None}
+    assert git_calls == []
+
+
 def test_config_values_reads_a_key_with_no_value_as_git_does(repo: Git) -> None:
     _set(repo, "[tool]\n\tflag\n")
 

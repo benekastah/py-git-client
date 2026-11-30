@@ -323,14 +323,19 @@ def _git_config_get(
     git: ReadOnlyGit, keys: Sequence[str], type: ConfigType | None, timeout: Timeout
 ) -> dict[str, ConfigValue | None]:
     """`config_get`'s values from one `git config --get-regexp`, of `keys` as git prints them
-    (`config_key`'s)."""
+    (`config_key`'s). "" is no key git prints, and an empty alternative in the pattern is an
+    error to some systems' regex libraries (macOS': git fails "invalid key pattern"), so it's
+    left out: it finds nothing, as git would find nothing for it, and alone it runs no git."""
+    found: dict[str, ConfigValue | None] = dict.fromkeys(keys)
+    asked = [key for key in keys if key]
+    if not asked:
+        return found
     # git lowercases the pattern up to its first "." and after its last, to find a key given
     # in any case: `.{0}`, matching nothing, takes those, so every key is matched as it is.
-    escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)
+    escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in asked)
     pattern = "^.{0}(" + "|".join(escaped) + ").{0}$"
     args = ("config", "-z", *([f"--type={type}"] if type else []), "--get-regexp", pattern)
     result = read_process(git, *args, capture_output=True, timeout=timeout)
-    found: dict[str, ConfigValue | None] = dict.fromkeys(keys)
     if result.returncode == 1 and not result.stdout and not result.stderr:
         return found  # git found none of them
     for entry in decode(stdout_of(args, result)).split("\0"):
