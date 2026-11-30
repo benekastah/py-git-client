@@ -35,7 +35,8 @@ class MergeTree(HistoryRead[MergeTreeResult]):
     histories). A round's MergeTrees are one `merge_tree`, one `git merge-tree --stdin` (and
     one more after each pair git can't merge). A pair that isn't full object ids, which
     merge_tree refuses, fails alone; where git fails the call, each runs again alone (see
-    run_isolated).
+    run_isolated). It needs git 2.38, as merge_tree does: on 2.38, whose merge-tree takes no
+    `--stdin`, each pair takes a process of its own.
 
     It reads the objects (OBJECTS), as its ids may name ones a later node adds (a fetch's).
     It writes the merged trees and blobs to the object database, but declares no write of

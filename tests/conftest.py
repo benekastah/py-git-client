@@ -75,7 +75,7 @@ def pytest_report_to_serializable(
 
 
 @functools.cache
-def _git_version() -> tuple[int, int, int]:
+def git_version_of_tests() -> tuple[int, int, int]:
     """The tests' git's version, e.g. (2, 56, 0): "git version 2.56.0.windows.4" too."""
     found = re.match(r"git version (\d+)\.(\d+)\.(\d+)", git_output(".", "version"))
     assert found, "git's version isn't one"
@@ -85,13 +85,13 @@ def _git_version() -> tuple[int, int, int]:
 @pytest.fixture
 def git_version() -> tuple[int, int, int]:
     """The tests' git's version, e.g. (2, 56, 0)."""
-    return _git_version()
+    return git_version_of_tests()
 
 
 def pytest_runtest_setup(item: pytest.Item) -> None:
     for mark in item.iter_markers("needs_git"):
         needed: tuple[int, ...] = mark.args
-        if _git_version() < needed:
+        if git_version_of_tests() < needed:
             reason = mark.kwargs.get("reason", "")
             version = ".".join(map(str, needed))
             pytest.skip(f"needs git {version} or newer" + (f": {reason}" if reason else ""))

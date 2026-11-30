@@ -884,7 +884,7 @@ def test_a_repeated_push_is_the_first_where_program_order_pushes_again(
         plan = Plan(git, reorder=reorder)
         first = plan.add(Push("origin", "c"))
         other = plan.add(Push("mirror", "x"))  # nothing between changes what c pushes
-        plan.add(MoveRef("refs/heads/d", "HEAD~1"))  # nor does a move of another branch
+        plan.add(MoveRef("refs/heads/d", rev(git, "HEAD~1")))  # nor a move of another branch
         again = plan.add(Push("origin", "c"))
         plan.execute()
         return [first, other, again]

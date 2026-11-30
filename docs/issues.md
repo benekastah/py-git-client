@@ -26,6 +26,11 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   plan moved before or after it gives, so its result differs from running the nodes in order.
   Fix: `Plan(git, safe_hooks=False)` for repositories whose hooks aren't known, which makes
   every node that can run one a barrier, or `no_verify` where a node takes it.
+- **A plan weighs a fetch as one git where git before 2.41 takes two.** `fetch` tries
+  `--porcelain` (git 2.41's) first, and an older git refuses it, so each of `Fetch`'s runs
+  starts a second git, which `Fetch.group_cost` doesn't count: the plan's costs on such a git
+  are low, though what it runs is right. Fix: remember, per git program, that it refuses
+  `--porcelain`, and weigh (and run) one git there.
 - **A plan takes only refs named HEAD to be symbolic** (HEAD, and `refs/remotes/<remote>/HEAD`
   under its remote's refs). A read of another symbolic ref doesn't declare the ref it points
   at, so it can run before a write of that ref and give the old value. Fix: a tool doesn't

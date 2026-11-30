@@ -300,7 +300,9 @@ def test_a_branch_git_doesnt_delete_fails_alone(remotes: Git, git_calls: list[Gi
     assert rev_parse(remotes, "refs/heads/c", "refs/heads/d") == [None, None]
 
 
-def test_a_lock_on_one_branch_fails_only_its_delete(remotes: Git, git_calls: list[GitCall]) -> None:
+def test_a_lock_on_one_branch_fails_only_its_delete(
+    remotes: Git, git_calls: list[GitCall], git_version: tuple[int, int, int]
+) -> None:
     for name in "cd":
         git_branch(remotes, name)
     lock = Path(remotes.directory) / ".git" / "refs" / "heads" / "c.lock"
@@ -315,9 +317,10 @@ def test_a_lock_on_one_branch_fails_only_its_delete(remotes: Git, git_calls: lis
         plan.execute()
     lock.unlink()
 
-    # git deletes none of a group it can't lock all of: each runs again alone, in program
+    # git deletes none of a group it can't lock all of (from 2.44: before, it deletes one at
+    # a time, d before it fails at c): each it didn't delete runs again alone, in program
     # order, up to the first that fails.
-    assert counted(git_calls, "branch") == 3
+    assert counted(git_calls, "branch") == (3 if git_version >= (2, 44) else 2)
     assert isinstance(locked.error, GitError)
     assert deleted.done
     assert not after.done and after.error is None

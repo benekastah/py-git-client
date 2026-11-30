@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from conftest import rev
+from conftest import git_version_of_tests, rev
 
 from git_client import (
     Backend,
@@ -145,6 +145,7 @@ def commands(calls: list[GitCall]) -> list[str]:
 def run_writes(git: Git, typed: bool) -> list[object]:
     """Switch, commit, cherry-pick, revert, reset, merge, rebase and switch back: through a
     plan, or the typed functions; what each gave."""
+    update_refs = git_version_of_tests() >= (2, 38)  # --update-refs: older git refuses it
     if typed:
         return [
             switch(git, create="topic"),
@@ -153,7 +154,7 @@ def run_writes(git: Git, typed: bool) -> list[object]:
             revert(git, "HEAD", author=WHO, committer=WHO),
             reset(git, Parent("HEAD"), mode="hard"),
             merge(git, "ahead", ff="no", message="merged", author=WHO, committer=WHO),
-            rebase(git, "c", update_refs=True, committer=WHO),
+            rebase(git, "c", update_refs=update_refs, committer=WHO),
             switch(git, "main"),
         ]
     plan = Plan(git)
@@ -164,7 +165,7 @@ def run_writes(git: Git, typed: bool) -> list[object]:
         Revert("HEAD", author=WHO, committer=WHO),
         Reset(Parent("HEAD"), mode="hard"),
         Merge("ahead", ff="no", message="merged", author=WHO, committer=WHO),
-        Rebase("c", update_refs=True, committer=WHO),
+        Rebase("c", update_refs=update_refs, committer=WHO),
         Switch("main"),
     ]
     for node in nodes:

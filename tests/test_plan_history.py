@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal, Self, cast, override
 
 import pytest
-from conftest import rev
+from conftest import git_version_of_tests, rev
 
 from git_client import (
     AllParents,
@@ -254,6 +254,7 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
     assert ids[3].get()[0][1] == rev(client, "topic")
 
 
+@pytest.mark.needs_git(2, 40, reason="for merge-tree --stdin, and its merge base")
 def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[GitCall]) -> None:
     main, topic, other = (rev(client, name) for name in ("main", "topic", "other"))
     rival, orphan = rev(client, "rival"), rev(client, "orphan")
@@ -281,6 +282,7 @@ def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[Gi
     assert merges[1].get().conflicts == ("a",)
 
 
+@pytest.mark.needs_git(2, 38, reason="for merge-tree --write-tree")
 def test_a_merge_tree_of_names_fails_alone(history: Git) -> None:
     main, topic = rev(history, "main"), rev(history, "topic")
     plan = Plan(history)
@@ -532,7 +534,7 @@ def random_history_node(rng: random.Random, ids: dict[str, str], blobs: list[str
         return WriteBlob(rng.choice(BLOBS))
     if kind < 0.14:
         return ReadObject(rng.choice(blobs))
-    if kind < 0.2:
+    if kind < 0.2 and git_version_of_tests() >= (2, 38):  # merge-tree --write-tree's
         return MergeTree((ids[rng.choice(["main", "other"])], ids[rng.choice(["topic", "rival"])]))
     if kind < 0.3:
         return MoveRef(f"refs/heads/{name}", target)
