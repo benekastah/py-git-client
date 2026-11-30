@@ -397,6 +397,36 @@ def test_refs_keeps_the_refs_git_filters_for(tracking: Git) -> None:
     assert names(for_each_ref(tracking, heads, points_at=main)) == {"main", "synced", "gone"}
 
 
+def test_refs_filters_take_one_revision_or_several(tracking: Git) -> None:
+    def names(found: dict[str, Ref]) -> set[str]:
+        return {name.removeprefix("refs/heads/") for name in found}
+
+    heads = "refs/heads/"
+    first, second = rev(tracking, "behind"), rev(tracking, "main")
+    second_is_at = {"main", "synced", "gone"}
+
+    # git keeps a ref that matches any of contains', merged's and points_at's revisions, and
+    # one that matches none of no_contains' and no_merged's.
+    assert names(for_each_ref(tracking, heads, contains=["topic", "ahead"])) == {"topic", "ahead"}
+    assert names(for_each_ref(tracking, heads, no_contains=["topic", "ahead"])) == {
+        *second_is_at,
+        "behind",
+    }
+    assert names(for_each_ref(tracking, heads, merged=["behind", "ahead"])) == {
+        *second_is_at,
+        "behind",
+        "ahead",
+    }
+    assert names(for_each_ref(tracking, heads, no_merged=["topic", "behind"])) == {
+        *second_is_at,
+        "ahead",
+    }
+    assert names(for_each_ref(tracking, heads, points_at=[first, second])) == {
+        *second_is_at,
+        "behind",
+    }
+
+
 def test_refs_sorts_by_its_first_key_first_and_keeps_count(tracking: Git) -> None:
     found = for_each_ref(tracking, "refs/heads/", sort=["-committerdate", "refname"], count=3)
 

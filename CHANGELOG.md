@@ -1232,6 +1232,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `config_list`, `config_get`, `config_get_colorbool`, `for_each_ref` and `merge_tree` take
   `timeout=`, the seconds each git process they start may run, in place of the client's, as
   every other typed function does.
+- `for_each_ref`'s `contains`, `no_contains`, `merged`, `no_merged` and `points_at` each take
+  one revision or several, as git takes each of those options more than once: a ref is kept if
+  it matches any of `contains`', `merged`'s or `points_at`'s revisions, and only if it matches
+  none of `no_contains`' or `no_merged`'s. One revision, or None for no filter, is unchanged.
 
 ### Changed
 

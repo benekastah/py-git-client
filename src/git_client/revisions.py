@@ -3,6 +3,7 @@
 every function that gives git a revision goes through."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Self, assert_never, cast
 
@@ -323,6 +324,16 @@ def revision_arg(rev: Rev) -> str:
             return f"@{{-{n}}}"
         case _:
             assert_never(rev)
+
+
+def many[T](given: T | Sequence[T]) -> tuple[T, ...]:
+    """`given`, one revision or a sequence of them, as a tuple: where a parameter takes one or
+    several, as a `Revisions`' include and `for_each_ref`'s filters do. A str is one revision
+    (a name), not a sequence of its characters, and so is any other `Rev`, none being a
+    Sequence."""
+    if isinstance(given, str) or not isinstance(given, Sequence):
+        return (cast(T, given),)
+    return tuple(cast(Sequence[T], given))
 
 
 def walk_arg(rev: Rev | AllParents | SymmetricDifference) -> str:

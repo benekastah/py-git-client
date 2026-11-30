@@ -54,7 +54,7 @@ from git_client.errors import (
 )
 from git_client.history import Revisions, walk_arguments
 from git_client.performance import record_read
-from git_client.revisions import Peel, Rev, revision_arg
+from git_client.revisions import Peel, Rev, many, revision_arg
 
 # What patch_id gives each `log -p` and `diff-tree -p`, against the user's config, which would
 # drop patches (diff.relative, submodule.<name>.ignore, diff.submodule) or change them (color,
@@ -407,11 +407,11 @@ _NO_BASE = re.compile(r"^fatal: failed to find '.*'$", re.MULTILINE)
 def for_each_ref(
     git: ReadOnlyGit,
     *patterns: str,
-    contains: Rev | None = None,
-    no_contains: Rev | None = None,
-    merged: Rev | None = None,
-    no_merged: Rev | None = None,
-    points_at: Rev | None = None,
+    contains: Rev | Sequence[Rev] | None = None,
+    no_contains: Rev | Sequence[Rev] | None = None,
+    merged: Rev | Sequence[Rev] | None = None,
+    no_merged: Rev | Sequence[Rev] | None = None,
+    points_at: Rev | Sequence[Rev] | None = None,
     sort: Sequence[SortKey] = (),
     count: int | None = None,
     remotes: bool = False,
@@ -427,7 +427,9 @@ def for_each_ref(
 
     Only those whose commit contains `contains` (or doesn't contain `no_contains`), whose
     commit `merged` contains (or `no_merged` doesn't), or that point at `points_at` (each a
-    `Rev`), as git's options of those names filter them. `sort` orders them by each key in
+    `Rev`, one or several), as git's options of those names filter them, given once for each
+    revision: a ref is kept if it matches any of `contains`', `merged`'s or `points_at`'s, and
+    only if it matches none of `no_contains`' or `no_merged`'s. `sort` orders them by each key in
     turn, the first deciding (git's `--sort`, whose last decides), and `count` keeps the first
     so many (at least 1: ValueError otherwise, as git would take 0 for all).
 
@@ -450,14 +452,14 @@ def for_each_ref(
         raise ValueError(f"refs can't count against a base with ')': {base!r}")
     options = [
         f"--{option}={revision_arg(value)}"
-        for option, value in (
+        for option, given in (
             ("contains", contains),
             ("no-contains", no_contains),
             ("merged", merged),
             ("no-merged", no_merged),
             ("points-at", points_at),
         )
-        if value is not None
+        for value in (() if given is None else many(given))
     ]
     # git's last key decides.
     options += [f"--sort={key}" for key in reversed(sort)]

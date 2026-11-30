@@ -48,7 +48,8 @@ the shape of the code or a rule here changes.
   `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
   diffs), `Name`, a str name with the operators as methods (on the objects too), and
-  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too).
+  `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too), and
+  `many`, which takes a parameter's one revision or several as a tuple.
 - `src/git_client/revision_syntax.py`: `parse_revision` and `parse_revisions`, which read
   git's revision syntax (e.g. a user's) into those objects, and a `Revisions`.
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`

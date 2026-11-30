@@ -5,7 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Literal, cast, overload
+from typing import Literal, overload
 
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -22,6 +22,7 @@ from git_client.revisions import (
     AllParents,
     Rev,
     SymmetricDifference,
+    many,
     walk_arg,
 )
 
@@ -142,8 +143,8 @@ class Revisions:
         paths: Sequence[str] = (),
         no_walk: bool = False,
     ) -> None:
-        include = _many(include)
-        exclude = _many(exclude)
+        include = many(include)
+        exclude = many(exclude)
         for given in (*include, *exclude):
             walk_arg(given)  # raises for a str that isn't a name, or a path
         if cherry_pick and (len(include), len(exclude)) != (1, 1):
@@ -170,13 +171,6 @@ class Revisions:
         }
         for name, value in values.items():
             object.__setattr__(self, name, value)
-
-
-def _many[T](given: T | Sequence[T]) -> tuple[T, ...]:
-    """`given`, one revision or a sequence of them, as a tuple."""
-    if isinstance(given, str) or not isinstance(given, Sequence):
-        return (cast(T, given),)
-    return tuple(cast(Sequence[T], given))
 
 
 @overload

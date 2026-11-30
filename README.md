@@ -146,6 +146,9 @@ shown = for_each_ref(git, "refs/heads/", short_names=True)["refs/heads/main"].sh
 # for-each-ref's filters (contains, no_contains, merged, no_merged, points_at) and order:
 # the branches main has, newest first, then by name; the first 10.
 done = for_each_ref(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
+# Each filter takes one revision or several: git keeps a ref matching any of contains',
+# merged's and points_at's, and only one matching none of no_contains' and no_merged's.
+landed = for_each_ref(git, "refs/heads/", merged=["a", "b"])
 
 # Give git full ref names: a short one is ambiguous when a tag has the same name.
 old = for_each_ref(git, "refs/heads/old")["refs/heads/old"].object
