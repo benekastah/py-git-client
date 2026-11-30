@@ -197,6 +197,13 @@ def push(
     porcelain output. Raises ValueError without an update (git would push what its config
     says to); launch errors and timeouts are raised as usual.
 
+    There's no `quiet`, and `--quiet` is never passed, which is why the reports below can be
+    trusted: given it, git reports a destination only where a ref fails, leaving out the ones
+    that succeeded even for a single push URL, and with several a later destination's bare
+    `Done` can finish the report of an earlier one whose push failed outright, which then
+    reads as done. So adding the option would quietly make a `PushResult` wrong rather than
+    merely terser.
+
     A reported ref update or rejection is from Git's machine-readable output.
     Fast-forwards and forced updates report the full old and new OIDs when Git
     supplies them. Other statuses may omit one or both OIDs. An unacknowledged
