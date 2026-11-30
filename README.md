@@ -494,7 +494,8 @@ mine = Revisions(
 )
 rev_list(git, mine, count=True)  # how many
 rev_list(git, Revisions("a", exclude="main", merges=True), count=True, max_count=1) == 1  # any?
-# Leaving out each commit whose patch is already in main (git's --cherry-pick --right-only).
+# Leaving out each commit whose patch is already in main: git's --cherry-pick --right-only
+# main...a (--left-only main...a is Revisions("main", exclude="a", cherry_pick=True)).
 rev_list(git, Revisions("a", exclude="main", cherry_pick=True), topo_order=True, max_count=10)
 # Only the commits given, each once, and none of their ancestors (--no-walk; no exclude or
 # SymmetricDifference), each with its id as git abbreviates it (%h: core.abbrev, longer where
@@ -588,6 +589,7 @@ lines each adds and removes there (`output="numstat"`), or each diff's patch
 ```python
 from git_client import (
     ReadOnlyGit,
+    Revisions,
     diff_tree,
 )
 
@@ -605,6 +607,11 @@ for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]
 [counts] = diff_tree(reader, [("a", "main")], output="numstat", paths=["src", "README.md"])
 for count in counts:  # only those paths, literally; one list each diff
     count.path, count.added, count.removed  # both None for a binary file
+# Or each commit a walk lists, by its id (git log --raw): one git rev-list and the diff-tree,
+# newest first, or as rev_list's reverse=True and topo_order=True say.
+walk = Revisions("a", exclude="main")
+for commit_id, changes in diff_tree(reader, walk, reverse=True, topo_order=True).items():
+    [change.path for change in changes]  # [] for a merge, which isn't diffed
 ```
 
 A patch comes file by file, with the same processes and arguments, from the same `diff-tree`
@@ -902,6 +909,41 @@ A `TemporaryIndex` given no path is only in its `with` block (ValueError outside
 second block); one given a path is used as it is, with or without a block (any number of
 them), and kept. Either starts empty, until git writes it. An index is its client's: given to
 another client's function, it would mix the two repositories in one index.
+
+`apply` applies a patch (`git apply`), to the worktree's files, or with `cached`, to the index
+alone (`--cached`, the repository's or a `TemporaryIndex`'s), from the top of the worktree
+wherever the client is (a `git rev-parse` for `cdup()`, unless the cache knows it). With
+`three_way` (`--3way`), what doesn't apply as it is is merged from the blobs the patch names.
+A commit's patch, as git applies a binary file's, is its `diff_tree` patches, joined:
+
+```python
+from git_client import (
+    ConflictError,
+    Git,
+    Patch,
+    PatchFailedError,
+    TemporaryIndex,
+    diff_tree,
+)
+
+git = Git("path/to/repo")
+# Does the commit's change replay onto another tree, and to what tree?
+[patches] = diff_tree(git, ["main"], output=Patch(binary=True))  # full ids: --full-index
+with TemporaryIndex(git) as index:
+    index.read_tree("main")  # here, the tree it's replayed onto
+    try:
+        index.apply(b"".join(p.patch for p in patches), three_way=True)
+        tree = index.write_tree()
+    except PatchFailedError, ConflictError:  # nothing changed; or the conflict's stages
+        tree = None
+```
+
+It's all or nothing: where a file's part doesn't apply (its lines, or the file it changes,
+aren't there, or the file it adds is; with `three_way` in the worktree, a file isn't as the
+index has it), nothing changes, and it raises `PatchFailedError`. A binary file's part
+applies only as `Patch(binary=True)` gives it. A three-way conflict raises `ConflictError`,
+its stages left in the index (and markers in the files, without `cached`). Whitespace is taken as it is, whatever
+`apply.whitespace` says. An empty patch starts no git; no hook runs.
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
 many in it (`update-index -z --index-info`), and so does `add` (see above); git has no form of
@@ -1475,8 +1517,12 @@ assert in_progress(reader) == frozenset()
 assert rebase_in_progress(reader) is None  # in-process here
 # Or, during a rebase, its StoppedRebase, e.g. to abort it, holding a Git:
 if stopped := rebase_in_progress(Git("path/to/repo")):
+    stopped.branch()  # the branch it rebases ("feat"), or None for a detached HEAD
     stopped.abort()
 ```
+
+A `StoppedRebase`'s `branch()` is the branch it rebases (one `git branch`, which says so of
+HEAD). git says nothing of the other branches a rebase with `--update-refs` will move.
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
 repository, each raises `NotARepositoryError`; in a bare repository, `repository_state` says
@@ -1808,7 +1854,8 @@ said and raises a subclass:
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
 | `FetchRejectedError` | `fetch` had one or more refs rejected, e.g. not a fast-forward without `force`: its `result` is the `FetchResult`, the refs git updated included (git 2.41 and newer, and not with `inherit_output`; elsewhere a plain `GitError`). |
 | `PushRejectedError` | `push` had one or more updates rejected (or, with `dry_run`, would have), e.g. not a fast-forward: its `result` is the `PushResult`, the updates git made included. |
-| `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
+| `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict, or `apply`'s three-way merge left one. |
+| `PatchFailedError` | `apply`'s patch doesn't apply (nothing was changed). |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
 | `UnmergedPathsError` | git refused to start because the index has unmerged paths, which a stopped operation leaves, or something that's no operation (e.g. `git stash pop`). |

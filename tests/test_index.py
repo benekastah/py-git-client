@@ -13,23 +13,30 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    Ancestor,
     CatFile,
     Changed,
     ConfigSet,
     ConflictError,
+    CreateBranch,
     EnvValue,
     Git,
     GitError,
     IndexEntry,
     NotARepositoryError,
+    Patch,
+    PatchFailedError,
     Status,
     TemporaryIndex,
     Timeout,
+    Unmerged,
     Untracked,
     add,
+    apply,
     clone,
     commit,
     decode,
+    diff_tree,
     hash_object,
     init,
     ls_tree,
@@ -494,3 +501,204 @@ def test_a_temporary_index_has_no_path_outside_its_block(repo: Git) -> None:
         index.__enter__()
     with pytest.raises(ValueError, match="with block"):
         index.write_tree()
+
+
+def _commit(git: Git, files: Mapping[str, bytes | None], message: str = "change") -> str:
+    """Commit each of `files` with its content, or deleted (None), and return the commit."""
+    for path, content in files.items():
+        if content is None:
+            (Path(git.directory) / path).unlink()
+        else:
+            _write(git, path, content)
+    add(git, all=True)
+    return commit(git, message, quiet=True)
+
+
+def _patch(git: Git, commit: str) -> bytes:
+    """`commit`'s patch, against its parent, as git apply takes a binary file's."""
+    [patches] = diff_tree(git, [commit], output=Patch(binary=True))
+    return b"".join(file.patch for file in patches)
+
+
+def test_a_commits_patch_applied_to_its_parents_tree_makes_its_tree(repo: Git) -> None:
+    _commit(repo, {"b": b"b\n", "c": b"c\n" * 20, "image": b"\0\1\2"})
+    changed = _commit(
+        repo,
+        {"a": b"a2\n", "b": None, "c": None, "c2": b"c\n" * 20 + b"more\n", "image": b"\0\3"},
+    )
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree(Ancestor(changed, 1))
+        index.apply(_patch(repo, changed))
+        assert index.write_tree() == rev(repo, f"{changed}^{{tree}}")
+
+
+def _lines(*changed: int) -> bytes:
+    """Nine lines, each its number, but the `changed` ones, which are "new"."""
+    return b"".join(b"new\n" if n in changed else b"%d\n" % n for n in range(1, 10))
+
+
+def _apart(repo: Git) -> tuple[str, str]:
+    """A commit that changes `a`'s line 5, and another, from its parent, that changes line 3:
+    close enough that the first's patch doesn't apply to the second as it is."""
+    _commit(repo, {"a": _lines()})
+    changed = _commit(repo, {"a": _lines(5)})
+    switch(repo, create=CreateBranch("other", Ancestor(changed, 1)))
+    return changed, _commit(repo, {"a": _lines(3)})
+
+
+def test_three_way_merges_a_patch_that_doesnt_apply_as_it_is(repo: Git) -> None:
+    changed, other = _apart(repo)
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree(other)
+        with pytest.raises(PatchFailedError):
+            index.apply(_patch(repo, changed))
+        index.apply(_patch(repo, changed), three_way=True)
+        assert _files(repo, index.write_tree())["a"] == decode(_lines(3, 5)).strip()
+
+
+def test_a_three_way_conflict_raises_and_leaves_it_in_the_index(repo: Git) -> None:
+    _commit(repo, {"a": _lines()})
+    changed = _commit(repo, {"a": _lines(5)})
+    switch(repo, create=CreateBranch("other", Ancestor(changed, 1)))
+    _commit(repo, {"a": _lines(4, 5, 6)})
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree("HEAD")
+        with pytest.raises(ConflictError):
+            index.apply(_patch(repo, changed), three_way=True)
+        with pytest.raises(GitError):  # the conflict's stages
+            index.write_tree()
+    # And in the worktree: the files and the index.
+    with pytest.raises(ConflictError):
+        apply(repo, _patch(repo, changed), three_way=True)
+    assert [type(entry) for entry in status(repo).entries] == [Unmerged]
+    assert b"<<<<<<<" in (Path(repo.directory) / "a").read_bytes()
+
+
+def test_apply_changes_the_worktrees_files_and_not_the_index(repo: Git) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "b": b"b\n"})
+    switch(repo, Ancestor(changed, 1), detach=True)
+
+    apply(repo, _patch(repo, changed))
+
+    assert (Path(repo.directory) / "b").read_bytes() == b"b\n"
+    assert status(repo).entries == (Changed("a", ".", "M", None), Untracked("b"))
+
+
+def test_three_way_in_the_worktree_changes_the_index_too(repo: Git) -> None:
+    changed, other = _apart(repo)
+
+    apply(repo, _patch(repo, changed), three_way=True)
+
+    assert (Path(repo.directory) / "a").read_bytes() == _lines(3, 5)
+    assert status(repo).entries == (Changed("a", "M", ".", None),)
+    assert other == rev(repo, "HEAD")
+
+
+def test_apply_is_from_the_top_where_the_client_is_outside_the_worktree(
+    repo: Git, tmp_path: Path
+) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "dir/b": b"b\n"})
+    top = Path(repo.directory)
+    (tmp_path / "elsewhere").mkdir()
+    outside = Git(tmp_path / "elsewhere", git_dir=top / ".git", work_tree=top)
+    assert Path(outside.cdup()).is_absolute()
+
+    with TemporaryIndex(outside) as index:
+        index.read_tree(Ancestor(changed, 1))
+        index.apply(_patch(repo, changed))
+        assert index.write_tree() == rev(repo, f"{changed}^{{tree}}")
+
+
+def test_apply_is_from_the_top_in_a_subdirectory(repo: Git) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "dir/b": b"b\n"})
+    sub = Git(Path(repo.directory) / "dir")
+
+    with TemporaryIndex(sub) as index:
+        index.read_tree(Ancestor(changed, 1))
+        index.apply(_patch(repo, changed))
+        assert index.write_tree() == rev(repo, f"{changed}^{{tree}}")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param({"a": b"other\n"}, id="lines not there"),
+        pytest.param({"a": None}, id="a file it changes not there"),
+        pytest.param({"b": b"b\n"}, id="a file it adds there"),
+    ],
+)
+def test_a_patch_that_doesnt_apply_changes_nothing(
+    repo: Git, files: Mapping[str, bytes | None]
+) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "b": b"b\n", "c": b"c\n"})
+    switch(repo, Ancestor(changed, 1), detach=True)
+    target = _commit(repo, files)
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree(target)
+        with pytest.raises(PatchFailedError):
+            index.apply(_patch(repo, changed))
+        assert index.write_tree() == rev(repo, f"{target}^{{tree}}")  # not even c
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "three_way"),
+    [
+        pytest.param("a", None, False, id="a file it changes not there"),
+        pytest.param("b", b"b\n", False, id="a file it adds there"),
+        pytest.param("a", b"x\n", True, id="not as the index has it"),
+    ],
+)
+def test_a_patch_that_doesnt_apply_to_the_worktree_changes_nothing(
+    repo: Git, path: str, content: bytes | None, three_way: bool
+) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "b": b"b\n", "c": b"c\n"})
+    switch(repo, Ancestor(changed, 1), detach=True)
+    if content is None:
+        (Path(repo.directory) / path).unlink()
+    else:
+        _write(repo, path, content)
+    before = status(repo)
+
+    with pytest.raises(PatchFailedError):
+        apply(repo, _patch(repo, changed), three_way=three_way)
+
+    assert status(repo) == before  # not even c
+
+
+def test_apply_takes_whitespace_as_it_is_whatever_the_config(repo: Git) -> None:
+    repo.write_configs(
+        ConfigSet("apply.whitespace", "error"), ConfigSet("apply.ignoreWhitespace", "change")
+    )
+    _commit(repo, {"a": b"x y\n"})
+    changed = _commit(repo, {"a": b"x y  \n"})  # trailing whitespace, which "error" refuses
+    switch(repo, Ancestor(changed, 1), detach=True)
+    _commit(repo, {"a": b"x  y\n"})  # which "change" would take for "x y"
+
+    with TemporaryIndex(repo) as index:
+        index.read_tree(Ancestor(changed, 1))
+        index.apply(_patch(repo, changed))
+        assert index.write_tree() == rev(repo, f"{changed}^{{tree}}")
+        index.read_tree("HEAD")
+        with pytest.raises(PatchFailedError):
+            index.apply(_patch(repo, changed))
+
+
+def test_an_empty_patch_starts_no_git_and_an_index_needs_cached(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    with TemporaryIndex(repo) as index:
+        git_calls.clear()
+        index.apply(b"")
+        assert git_calls == []
+        with pytest.raises(ValueError, match="cached"):
+            apply(repo, b"x", index=index)
+
+
+def test_a_patch_git_cant_read_raises(repo: Git) -> None:
+    with pytest.raises(GitError) as raised:
+        apply(repo, b"not a patch\n", cached=True)
+    assert type(raised.value) is GitError

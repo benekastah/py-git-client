@@ -6,10 +6,20 @@ whose methods go on with it, abort it or skip past where it stopped, through `co
 holding a `Git` writes (its methods take a `self` holding a `Git`, so a type checker refuses
 them on the other, and they raise TypeError there at runtime)."""
 
+import re
 from dataclasses import dataclass
 from typing import ClassVar, Generic, TypeVar
 
-from git_client.client import CLIENT_TIMEOUT, Git, ReadOnlyGit, Timeout, writer
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    Git,
+    ReadOnlyGit,
+    Timeout,
+    decode,
+    read_output,
+    writer,
+)
+from git_client.errors import GitError
 from git_client.history import Signature
 from git_client.porcelain import (
     MergeResult,
@@ -56,11 +66,30 @@ class _Stopped(Generic[C_co]):  # noqa: UP046 (see C_co)
         )
 
 
+# What `git branch` lists for HEAD during a rebase (2.36 to 2.56): the branch being rebased
+# (its bare name, which holds no space), or, for a detached HEAD's, where it was detached.
+_REBASING = re.compile(r"\(no branch, rebasing (?:detached HEAD .*|(\S+))\)")
+_BRANCH_HEAD = ("branch", "--list", "--format=%(HEAD)%(refname)", "HEAD")
+
+
 @dataclass(frozen=True)
 class StoppedRebase(_Stopped[C_co]):
     """A rebase stopped in `git`'s worktree (`git rebase --continue`, `--abort`, `--skip`)."""
 
     _operation = "rebase"
+
+    def branch(self, *, timeout: Timeout = CLIENT_TIMEOUT) -> str | None:
+        """The branch the rebase is rebasing, which it moves when it finishes: its bare name
+        (e.g. "feat"), or None for a rebase of a detached HEAD. As git says it, in `git branch`
+        (one process, of any client): HEAD's "(no branch, rebasing feat)". git says nothing
+        of the branches a rebase's `--update-refs` will move too. Raises GitError if no
+        rebase is in progress (or git fails)."""
+        listed = decode(read_output(self.git, *_BRANCH_HEAD, timeout=timeout))
+        head = next((line[1:] for line in listed.splitlines() if line.startswith("*")), "")
+        found = _REBASING.fullmatch(head)
+        if found is None:
+            raise GitError(_BRANCH_HEAD, 0, "", message=f"no rebase in progress: HEAD is {head!r}")
+        return found[1]
 
     def continue_(
         self: StoppedRebase[Git],

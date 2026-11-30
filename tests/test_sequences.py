@@ -20,7 +20,7 @@ import inspect
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -31,6 +31,7 @@ from git_client import (
     ConflictError,
     CorruptObjectError,
     DeleteBranches,
+    Diff,
     DiffPatch,
     EmptyCherryPickError,
     FetchRefspec,
@@ -44,6 +45,7 @@ from git_client import (
     NotARepositoryError,
     NotStartedError,
     OperationInProgressError,
+    PatchFailedError,
     PushRejectedError,
     PushUpdate,
     ReadOnlyGit,
@@ -117,6 +119,7 @@ ERRORS = (
     NotARepositoryError,
     NotStartedError,
     OperationInProgressError,
+    PatchFailedError,
     PushRejectedError,
     RemoteError,
     UnknownRevisionError,
@@ -179,7 +182,10 @@ CASES: dict[str, Case] = {
     "commit_tree.parents": Case(
         lambda fake, items: commit_tree(fake, "tree", items, "m"), ["parent"]
     ),
-    "diff_tree.diffs": Case(lambda fake, items: diff_tree(fake, items), ["p0"], refused=True),
+    # Any matches a walk (Revisions) too, which isn't a sequence.
+    "diff_tree.diffs": Case(
+        lambda fake, items: diff_tree(fake, cast("Sequence[Diff]", items)), ["p0"], refused=True
+    ),
     "diff_tree.paths": Case(
         lambda fake, items: diff_tree(fake, ["p0"], paths=items), ["src"], refused=True
     ),

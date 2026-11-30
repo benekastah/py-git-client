@@ -23,6 +23,7 @@ from git_client.client import (
     stdout_of,
 )
 from git_client.errors import GitError, WrongTypeError
+from git_client.history import Revisions, walk_arguments, walk_order
 from git_client.performance import record_read
 from git_client.revisions import MergeBase, Peel, Rev, revision_arg
 
@@ -134,6 +135,20 @@ def diff_tree(
 @overload
 def diff_tree(
     git: ReadOnlyGit,
+    diffs: Revisions,
+    *,
+    reverse: bool = False,
+    topo_order: bool = False,
+    output: Literal["raw"] = "raw",
+    renames: bool = True,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> dict[str, list[TreeChange]]: ...
+@overload
+def diff_tree(
+    git: ReadOnlyGit,
     diffs: Sequence[Diff],
     *,
     output: Literal["numstat"],
@@ -146,6 +161,20 @@ def diff_tree(
 @overload
 def diff_tree(
     git: ReadOnlyGit,
+    diffs: Revisions,
+    *,
+    reverse: bool = False,
+    topo_order: bool = False,
+    output: Literal["numstat"],
+    renames: bool = True,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> dict[str, list[LineChange]]: ...
+@overload
+def diff_tree(
+    git: ReadOnlyGit,
     diffs: Sequence[Diff],
     *,
     output: Patch,
@@ -155,21 +184,51 @@ def diff_tree(
     pathspecs: Sequence[str] = (),
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> list[list[FilePatch]]: ...
+@overload
+def diff_tree(
+    git: ReadOnlyGit,
+    diffs: Revisions,
+    *,
+    reverse: bool = False,
+    topo_order: bool = False,
+    output: Patch,
+    renames: bool = True,
+    ignore_submodules: bool = False,
+    paths: Sequence[str] = (),
+    pathspecs: Sequence[str] = (),
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> dict[str, list[FilePatch]]: ...
 @record_read("git")
 def diff_tree(
     git: ReadOnlyGit,
-    diffs: Sequence[Diff],
+    diffs: Sequence[Diff] | Revisions,
     *,
+    reverse: bool = False,
+    topo_order: bool = False,
     output: Literal["raw", "numstat"] | Patch = "raw",
     renames: bool = True,
     ignore_submodules: bool = False,
     paths: Sequence[str] = (),
     pathspecs: Sequence[str] = (),
     timeout: Timeout = CLIENT_TIMEOUT,
-) -> list[list[TreeChange]] | list[list[LineChange]] | list[list[FilePatch]]:
+) -> (
+    list[list[TreeChange]]
+    | list[list[LineChange]]
+    | list[list[FilePatch]]
+    | dict[str, list[TreeChange]]
+    | dict[str, list[LineChange]]
+    | dict[str, list[FilePatch]]
+):
     """What each of `diffs` changes, in order, each path in git's order, recursing into
     directories (`-r`): an empty list where nothing changed. See `Diff` for what each diff
     compares. A merge's changes against its first parent are the pair (first parent, merge).
+    `diffs` can be a walk, `Revisions`, instead: each commit it lists, against its parent, as
+    a commit in `diffs` is (a merge not diffed, its list empty), by its full id, in the order
+    `rev_list` gives them (newest first, or as its `reverse` and `topo_order`, which only a
+    walk takes: ValueError otherwise), as `git log --raw` does; one `git rev-list` (for
+    the walk, within `timeout`), then the `git diff-tree --stdin` below, given its ids, with
+    no CatFile (none for a walk that lists no commit). Its `paths` limit the walk; diff_tree's
+    `paths` and `pathspecs` limit the paths given of each commit.
     `output` is what's given of each path:
 
     - "raw" (`--raw`, git's default): a `TreeChange`, its status, modes and object ids.
@@ -222,18 +281,38 @@ def diff_tree(
         formats = [f"--{output}"]
     else:
         raise ValueError(f"diff_tree's output is raw, numstat or a Patch, not {output!r}")
-    check_sequence(diffs, "diff_tree's diffs")
+    if not isinstance(diffs, Revisions):
+        check_sequence(diffs, "diff_tree's diffs")
+        if reverse or topo_order:
+            raise ValueError("diff_tree takes reverse and topo_order only for a walk")
     check_sequence(paths, "diff_tree's paths")
     check_sequence(pathspecs, "diff_tree's pathspecs")
     for path in (*paths, *pathspecs):
         if "\0" in path:
             raise ValueError(f"a path can't hold a NUL: {path!r}")
-    found = _diff_tree(git, diffs, formats, renames, ignore_submodules, paths, pathspecs, timeout)
+    if isinstance(diffs, Revisions):
+        order = walk_order(reverse=reverse, topo_order=topo_order)
+        walk, input, env = walk_arguments(diffs)
+        args = ("rev-list", *order, *walk)
+        listed = read_output(git, *args, input=input, env=env, timeout=timeout)
+        lines = commits = listed.split()
+    else:
+        lines = commits = None
+    found = _diff_tree(
+        git, diffs, lines, formats, renames, ignore_submodules, paths, pathspecs, timeout
+    )
     if isinstance(output, Patch):
-        return found.parts(found.patches)
+        return _by_commit(commits, found.parts(found.patches))
     if output == "raw":
-        return found.entries(_raw_entry)
-    return found.entries(_numstat_entry)
+        return _by_commit(commits, found.entries(_raw_entry))
+    return _by_commit(commits, found.entries(_numstat_entry))
+
+
+def _by_commit[T](commits: list[bytes] | None, parts: list[T]) -> list[T] | dict[str, T]:
+    """`parts` as they are, or for a walk, by the id of each of its `commits`."""
+    if commits is None:
+        return parts
+    return {decode(commit): part for commit, part in zip(commits, parts, strict=True)}
 
 
 @dataclass
@@ -331,7 +410,8 @@ class _Output:
 
 def _diff_tree(
     git: ReadOnlyGit,
-    diffs: Sequence[Diff],
+    diffs: Sequence[Diff] | Revisions,
+    lines: list[bytes] | None,
     formats: list[str],
     renames: bool,
     ignore_submodules: bool,
@@ -339,18 +419,24 @@ def _diff_tree(
     pathspecs: Sequence[str],
     timeout: Timeout,
 ) -> _Output:
-    """What `git diff-tree --stdin` printed for `diffs`, in `formats`, after resolving them."""
+    """What `git diff-tree --stdin` printed for `diffs`, in `formats`, after resolving them;
+    for a walk, `lines` are its commits' ids, which it prints."""
     if isinstance(diffs, str):  # a Sequence[str] too, but of one-letter names
         raise TypeError(f"diffs is a sequence of diffs, not one: [{diffs!r}]")
-    if not diffs:
+    if isinstance(diffs, Revisions):
+        assert lines is not None
+        # Each a commit's: see below.
+        headers = [line + b"\0" for line in lines]
+    else:
+        lines = diff_tree_lines(git, diffs, timeout) if diffs else []
+        # A commit's header is the commit, with --always even if it changes nothing, ended by
+        # a NUL, as -z ends each field; two trees' header is their line, ended by a newline.
+        headers = [
+            line + (b"\0" if of_commit(diff) else b"\n")
+            for diff, line in zip(diffs, lines, strict=True)
+        ]
+    if not lines:
         return _Output(b"", [], (), "")
-    lines = diff_tree_lines(git, diffs, timeout)
-    # A commit's header is the commit, with --always even if it changes nothing, ended by a
-    # NUL, as -z ends each field; two trees' header is their line, ended by a newline.
-    headers = [
-        line + (b"\0" if of_commit(diff) else b"\n")
-        for diff, line in zip(diffs, lines, strict=True)
-    ]
     args = (
         *PATCH_CONFIG,
         "diff-tree",

@@ -241,7 +241,14 @@ class FetchRejectedError(GitError):
 
 
 class ConflictError(GitError):
-    """A rebase, merge, cherry-pick or revert stopped on a conflict."""
+    """A rebase, merge, cherry-pick or revert stopped on a conflict, or `apply`'s three-way
+    merge left one."""
+
+
+class PatchFailedError(GitError):
+    """`git apply` refused a patch that doesn't apply to what's there (a file's lines aren't
+    where it says, a file it changes isn't there, or one it adds is; or, three-way in the
+    worktree, a file isn't as the index has it), changing nothing."""
 
 
 class EmptyCherryPickError(GitError):
@@ -324,6 +331,8 @@ _EMPTY_CHERRY_PICK = re.compile(
 _UNMERGED = re.compile(
     r"^error: [\w-]+ is not possible because you have unmerged files\.", re.MULTILINE
 )
+# What git apply --3way says of a file it merged with a conflict.
+_APPLIED_WITH_CONFLICTS = re.compile(r"^Applied patch to '.*' with conflicts\.$", re.MULTILINE)
 # What git says (on stderr, but for a conflict: on stdout) for each failure, in the order
 # they're tried: a push to a remote that can't be reached is a RemoteError, say, and one that
 # stops a rebase on a conflict a ConflictError.
@@ -453,6 +462,8 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
     (OperationInProgressError, _IN_PROGRESS),
+    # apply's: its PatchFailedError, which comes first, is index.apply's own.
+    (ConflictError, _APPLIED_WITH_CONFLICTS),
     (UnmergedPathsError, _UNMERGED),
     (EmptyCherryPickError, _EMPTY_CHERRY_PICK),
     (

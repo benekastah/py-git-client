@@ -5,6 +5,7 @@ from typing import Literal
 
 import pytest
 from conftest import rev
+from oracle import git_output
 
 import git_client.diffs
 from git_client import (
@@ -22,6 +23,7 @@ from git_client import (
     Push,
     ReadOnlyGit,
     Rev,
+    Revisions,
     TreeChange,
     TreeEntry,
     TreePath,
@@ -631,3 +633,42 @@ def test_tree_entries_raises_for_output_git_doesnt_document(output: bytes) -> No
 
     with pytest.raises(GitError, match="ls-tree printed"):
         ls_tree(git, "p0")
+
+
+def test_diff_tree_of_a_walk_diffs_each_commit_it_lists_by_id(
+    diffs: Git, git_calls: list[GitCall]
+) -> None:
+    reader = diffs.read_only()
+    ids = [rev(diffs, name) for name in ("m", "p1", "p0")]
+    git_calls.clear()
+
+    walked = diff_tree(reader, Revisions("m"), output="numstat", renames=False)
+    assert commands(git_calls) == ["rev-list", "diff-tree"]  # no CatFile
+
+    # As git log does: newest first, the merge not diffed, the root against nothing.
+    assert list(walked) == ids
+    assert list(walked.values()) == diff_tree(reader, ids, output="numstat", renames=False)
+    assert walked[ids[0]] == []
+
+
+def test_diff_tree_of_a_walk_takes_its_range_and_paths(diffs: Git) -> None:
+    reader = diffs.read_only()
+    p1 = rev(diffs, "p1")
+
+    assert diff_tree(reader, Revisions("m", exclude="p0", merges=False)) == {
+        p1: diff_tree(reader, ["p1"])[0]
+    }
+    [patches] = diff_tree(reader, ["p1"], output=Patch(), paths=["a"])
+    assert diff_tree(reader, Revisions("p1", exclude="p0"), output=Patch(), paths=["a"]) == {
+        p1: patches
+    }
+    assert diff_tree(reader, Revisions("p1", exclude="p1")) == {}
+
+
+def test_diff_tree_of_a_walk_takes_rev_lists_order(diffs: Git) -> None:
+    reader = diffs.read_only()
+    expected = git_output(diffs.directory, "rev-list", "--reverse", "--topo-order", "m").split()
+
+    assert list(diff_tree(reader, Revisions("m"), reverse=True, topo_order=True)) == expected
+    with pytest.raises(ValueError, match="only for a walk"):
+        diff_tree(reader, ["p1"], reverse=True)  # pyright: ignore[reportArgumentType]

@@ -534,3 +534,15 @@ def test_reflogs_raises_for_output_git_doesnt_document(output: bytes) -> None:
 
     with pytest.raises(GitError, match="log printed"):
         reflog(git, "HEAD")
+
+
+def test_cherry_pick_is_gits_right_only_side_of_a_symmetric_difference(history: Git) -> None:
+    # git-stack's `rev-list --reverse --topo-order --no-merges --cherry-pick --right-only
+    # copy...side`, and the other side with the two swapped (--left-only).
+    right = Revisions("side", exclude="copy", cherry_pick=True, merges=False)
+    left = Revisions("copy", exclude="side", cherry_pick=True, merges=False)
+    for walk, side in ((right, "--right-only"), (left, "--left-only")):
+        args = ("--reverse", "--topo-order", "--no-merges", "--cherry-pick", side, "copy...side")
+        expected = git_output(history.directory, "rev-list", *args).split()
+        found = rev_list(history, walk, reverse=True, topo_order=True)
+        assert [commit.id for commit in found] == expected

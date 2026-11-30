@@ -62,7 +62,8 @@ the shape of the code or a rule here changes.
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
   numstat or a `Patch`), after a CatFile resolves their names (and libgit2, or one `git
-  rev-parse`, their `MergeBase`s' merge bases); and `ls_tree`, libgit2's (`native.ls_tree`)
+  rev-parse`, their `MergeBase`s' merge bases), or a `git rev-list` lists a walk's commits;
+  and `ls_tree`, libgit2's (`native.ls_tree`)
   or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and
   `_Output`'s splitting at headers) are `patch_id`'s too, and `OWN_ATTRIBUTES_CONFIG` its own:
   a change to them changes patch ids.
@@ -97,10 +98,11 @@ the shape of the code or a rule here changes.
 - `src/git_client/index.py`: `snapshot_tree` (the working tree as a tree, in a temporary copy
   of the real index: the one place the library copies a file in a git directory); `add`
   (`git add`, many paths in one process, `--update`, `--all` or `--intent-to-add`), `mv`
-  (`git mv`) and `update_index` (`--index-info`), each one process for many; and
-  `read_tree`, `write_tree` and `ls_files`; `TemporaryIndex`, an index other than the
-  repository's (a path, or a temporary file its `with` block makes), which `add`,
-  `update_index`, `read_tree` and `write_tree` take as `index=`, and whose methods call them.
+  (`git mv`) and `update_index` (`--index-info`), each one process for many; `apply` (`git
+  apply`, from the top, to the worktree or `--cached`); and `read_tree`, `write_tree` and
+  `ls_files`; `TemporaryIndex`, an index other than the repository's (a path, or a temporary
+  file its `with` block makes), which `add`, `update_index`, `apply`, `read_tree` and
+  `write_tree` take as `index=`, and whose methods call them.
 - `src/git_client/branches.py`: `branch`, one `git branch` in the mode it's given (`create`,
   `delete`, `move` or `set_upstream`: a name, or a `CreateBranch`, `DeleteBranches`,
   `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take `CreateBranch` too),
@@ -129,7 +131,7 @@ the shape of the code or a rule here changes.
   over it, whose methods call porcelain's `continue_`, `abort` and `skip`, returning what those
   do: only one holding a `Git` writes (its methods take such a `self`, and `client.writer`
   raises TypeError otherwise); making
-  one reads nothing.
+  one reads nothing, and `StoppedRebase.branch()` reads what `git branch` says of HEAD.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
