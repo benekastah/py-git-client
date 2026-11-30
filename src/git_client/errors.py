@@ -247,7 +247,8 @@ class ConflictError(GitError):
 
 class PatchFailedError(GitError):
     """`git apply` refused a patch that doesn't apply to what's there (a file's lines aren't
-    where it says, or a file it changes isn't there, or one it adds is), changing nothing."""
+    where it says, a file it changes isn't there, or one it adds is; or, three-way in the
+    worktree, a file isn't as the index has it), changing nothing."""
 
 
 class EmptyCherryPickError(GitError):

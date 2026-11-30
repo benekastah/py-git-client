@@ -314,10 +314,11 @@ def apply(
 
     All or nothing: if any file's part doesn't apply (its lines, or the file it changes,
     aren't there, or the file it adds is; with `three_way` and not `cached`, a file isn't as
-    the index has it), nothing changes, and it raises PatchFailedError. With `three_way` (`--3way`), a file's part that doesn't apply as it is
-    is merged into the file from the blob the patch says it changes, which the repository
-    must have (a patch with full ids, as `diff_tree`'s `Patch` gives, names it); without
-    `cached`, it changes the index too, as git does. A conflict raises ConflictError, with
+    the index has it), nothing changes, and it raises PatchFailedError. With `three_way`
+    (`--3way`), a file's part that doesn't apply as it is is merged into the file from the
+    blob the patch says it changes, which the repository must have (a patch with full ids, as
+    `diff_tree`'s `Patch` gives, names it); without `cached`, it changes the index too, as git
+    does. A conflict raises ConflictError, with
     the merge written: the conflicted paths' stages (1, 2 and 3) in the index, which
     `write_tree` then refuses, and without `cached`, conflict markers in the files.
 

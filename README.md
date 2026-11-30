@@ -941,8 +941,8 @@ with TemporaryIndex(git) as index:
 It's all or nothing: where a file's part doesn't apply (its lines, or the file it changes,
 aren't there, or the file it adds is; with `three_way` in the worktree, a file isn't as the
 index has it), nothing changes, and it raises `PatchFailedError`. A binary file's part
-applies only as `Patch(binary=True)` gives it. A three-way conflict raises `ConflictError`, its stages left in the index
-(and markers in the files, without `cached`). Whitespace is taken as it is, whatever
+applies only as `Patch(binary=True)` gives it. A three-way conflict raises `ConflictError`,
+its stages left in the index (and markers in the files, without `cached`). Whitespace is taken as it is, whatever
 `apply.whitespace` says. An empty patch starts no git; no hook runs.
 
 Each is one git process: `mv(git, sources, destination)` (`git mv`) and `update_index` take
