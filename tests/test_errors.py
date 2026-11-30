@@ -149,9 +149,10 @@ def test_a_corrupt_object(damaged_repo: Git) -> None:
         git_run(damaged_repo, "rev-parse", "--verify", "main^{tree}")
 
 
-NO_LOCK_WAIT = {"core.configLockTimeout": "0"}
-"""A client's config for failing on a locked config file at once, without git's retries for a
-second first (git 2.56 and newer)."""
+# git 2.56 and newer retry a locked config file for core.configLockTimeout (a second by
+# default) before failing. A test that locks a file and wants the failure gives git this, so it
+# fails at once rather than adding a second to the suite for each such test.
+_NO_LOCK_WAIT = {"core.configLockTimeout": "0"}
 
 
 def test_a_locked_config_file(repo: Git) -> None:
@@ -160,12 +161,6 @@ def test_a_locked_config_file(repo: Git) -> None:
     with pytest.raises(ConfigLockedError):
         # Without git's retries for a second first.
         git_run(repo, "-c", "core.configLockTimeout=0", "config", "x.y", "z")
-
-
-# git 2.56 and newer retry a locked config file for core.configLockTimeout (a second by
-# default) before failing. A test that locks a file and wants the failure gives git this, so it
-# fails at once rather than adding a second to the suite for each such test.
-_NO_LOCK_WAIT = {"core.configLockTimeout": "0"}
 
 
 def test_a_locked_config_file_for_a_client_that_reports_one_command_line(repo: Git) -> None:
@@ -317,7 +312,7 @@ def test_a_locked_config_path_whose_quote_isnt_closed_is_a_busy_lock(
     _setenv(monkeypatch, _TRACING_OFF)
 
     with pytest.raises(ConfigLockedError):
-        Git(repo.directory, config=NO_LOCK_WAIT).write_configs(
+        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
             ConfigSet("x.y", "z"), file=config_path, wait=0
         )
 
@@ -334,7 +329,7 @@ def test_a_locked_config_path_that_ends_a_performance_summary_is_another_failure
     _setenv(monkeypatch, _TRACING_OFF)
 
     with pytest.raises(GitError) as raised:
-        Git(repo.directory, config=NO_LOCK_WAIT).write_configs(
+        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
             ConfigRenameSection("x", "renamed"), file=config_path, wait=0
         )
 
@@ -370,9 +365,6 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
-        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
-
-
         Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
             ConfigRenameSection("x", "renamed"), wait=0
         )
