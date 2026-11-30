@@ -6,7 +6,7 @@ refs are where a caller expects them (a `ref_transaction` prepared, then aborted
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Self, override
 
-from git_client.batch import RefUpdate, update_ref
+from git_client.batch import RefUpdate, rev_parse, update_ref
 from git_client.branches import (
     CreateBranch,
     DeleteBranches,
@@ -16,7 +16,9 @@ from git_client.branches import (
     branch,
     symbolic_ref,
 )
+from git_client.client import Backend
 from git_client.errors import GitError
+from git_client.plan import cost as plan_cost
 from git_client.plan.history import run_isolated
 from git_client.plan.nodes import Effect, Node, lift
 from git_client.plan.refs import ref_reads, rev_reads
@@ -78,10 +80,12 @@ class UpdateRef(RefWrite[None]):
     The UpdateRefs of a round with one `message` are one `update_ref`, one transaction of all
     their updates. Each node is a transaction of its own all the same: where git fails the
     group's (an `old` not met, a lock, the reference-transaction hook refusing), it makes none
-    of them, and each node runs again alone (see run_isolated), so only the culprit fails, at
-    the cost of a git each, only on failure. So also a group git can't make in one
-    transaction but can one at a time: deleting `refs/heads/a` and creating `refs/heads/a/b`
-    (no two of a group write one ref: they'd conflict). With `Plan(safe_hooks=True)` (the
+    of them, and each node runs again alone, in program order, up to the first that fails
+    (see run_isolated's `halt`): so only the culprit fails, and those after it are left
+    without an outcome, as a halt would leave them, at the cost of a git each, only on
+    failure. No two of a group write one ref, nor a ref and one under it (`refs/heads/a`
+    and `refs/heads/a/b`, which git can't have at once): they'd conflict. With
+    `Plan(safe_hooks=True)` (the
     default), the reference-transaction hook sees the group's updates as one transaction, and
     again one node's at a time where that failed.
 
@@ -134,7 +138,7 @@ class UpdateRef(RefWrite[None]):
             update_ref(plan.git, updates, message=group[0].message.get())
             return [None] * len(group)
 
-        run_isolated(nodes, plan, check, run)
+        run_isolated(nodes, plan, check, run, halt=True)
 
     @override
     def __repr__(self) -> str:
@@ -208,10 +212,13 @@ class BranchDelete(RefWrite[str]):
     checked out), it fails, with git's GitError.
 
     The BranchDeletes of a round with one `force` are one `branch(delete=...)` of all their
-    names. Those git didn't delete (git says why of each only in prose, which the library
-    doesn't split), and every one where git fails the group (e.g. a lock: git deletes them in
-    one transaction), run again alone, so each fails, or not, with its own error: a git each,
-    only on failure. A name git would expand (`@{-1}`) fails it before git runs (see
+    names, after a `rev_parse` of what each points at (in-process under Backend.SMART). Of
+    those git didn't say it deleted (git says why of each only in prose, which the library
+    doesn't split; all of them where git fails the call, e.g. a lock), one whose branch is
+    gone is given what it pointed at, and the others run again alone, in program order, so
+    each fails, or not, with its own error, up to the first that fails: those after it are
+    left without an outcome, as a halt would leave them (`Plan.leave`). That costs a read,
+    and a git each, only on failure. A name git would expand (`@{-1}`) fails it before git runs (see
     `_branch_ref`).
 
     It writes the branch and its config section, and reads HEAD (git won't delete the branch
@@ -247,40 +254,74 @@ class BranchDelete(RefWrite[str]):
 
     @override
     @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        cost = super().group_cost(nodes, plan)
+        if len(nodes) == 1:
+            return cost
+        # The read of what each pointed at, before (see execute_group).
+        if plan.git.backend is Backend.GIT:
+            return cost + plan_cost.process_start()
+        return cost + plan_cost.disk_io() * (1 + len(nodes))
+
+    @override
+    @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        alone = len(nodes) == 1
+        if len(nodes) == 1:
+            [node] = nodes
+            node._give(cls._delete(nodes, plan), plan)
+            return
+        # What each pointed at, for one that a call that failed deleted all the same.
+        before = dict(zip(nodes, cls._tips(nodes, plan), strict=True))
         try:
             deleted = cls._delete(nodes, plan)
         except GitError:
-            if alone:
-                raise
-            deleted = DeletedBranches({}, 1, "")  # each runs alone, below
-        left = [node for node in nodes if not node._give(deleted, plan, alone=alone)]
-        for node in left:
-            if plan.aborting:  # each starts git: give up once the plan says so
+            deleted = DeletedBranches({}, 1, "")
+        left = [node for node in nodes if node.name.get() not in deleted.deleted]
+        for node in nodes:
+            if node not in left:
+                plan.set_result(node, deleted.deleted[node.name.get()])
+        if not left:
+            return
+        # Those git didn't say it deleted: one gone was deleted all the same (git deletes them
+        # in one transaction, but the plan doesn't rely on it: a git that deletes one at a time
+        # may fail part way); each of the others runs alone, in program order, up to the first
+        # that fails, leaving the rest, as a halt would.
+        now = cls._tips(left, plan)
+        halted = False
+        for node, tip in zip(left, now, strict=True):
+            if tip is None and (was := before[node]) is not None:
+                plan.set_result(node, was)
+            elif halted:
+                plan.leave(node)
+            elif plan.aborting:  # each starts git: give up once the plan says so
                 return
-            try:
-                node._give(cls._delete([node], plan), plan, alone=True)
-            except GitError as error:
-                plan.fail(node, error)
+            else:
+                try:
+                    halted = not node._give(cls._delete([node], plan), plan)
+                except GitError as error:
+                    plan.fail(node, error)
+                    halted = True
+
+    @classmethod
+    def _tips(cls, nodes: Sequence[Self], plan: Plan) -> list[str | None]:
+        """What each node's branch points at now, or None if it doesn't exist."""
+        return rev_parse(plan.git, *(f"refs/heads/{node.name.get()}" for node in nodes))
 
     @classmethod
     def _delete(cls, nodes: Sequence[Self], plan: Plan) -> DeletedBranches:
         names = [node.name.get() for node in nodes]
         return branch(plan.git, delete=DeleteBranches(names, force=nodes[0].force))
 
-    def _give(self, deleted: DeletedBranches, plan: Plan, *, alone: bool) -> bool:
-        """Give the node its outcome from what one git deleted: what its branch pointed at,
-        if git deleted it, else, if `alone` (git ran for it alone), git's refusal. Whether it
-        has one."""
+    def _give(self, deleted: DeletedBranches, plan: Plan) -> bool:
+        """Give the node its outcome from what its own git deleted: what its branch pointed
+        at, if git deleted it, else git's refusal. Whether it succeeded."""
         name = self.name.get()
         if name in deleted.deleted:
             plan.set_result(self, deleted.deleted[name])
             return True
-        if alone:
-            args = ["branch", "-D" if self.force else "--delete", "--end-of-options", name]
-            plan.fail(self, GitError(args, deleted.returncode, deleted.stderr))
-        return alone
+        args = ["branch", "-D" if self.force else "--delete", "--end-of-options", name]
+        plan.fail(self, GitError(args, deleted.returncode, deleted.stderr))
+        return False
 
     @override
     def __repr__(self) -> str:

@@ -92,7 +92,8 @@ COST_REDUCTIONS = {
     # a switch, a commit and a switch back: one git each, and the reads of what each did
     "porcelain writes each alone": 0.0,
     "ref updates in one transaction": 0.7,  # 5 updates: 1 update-ref, against 5
-    "forced branch deletes in one git": 0.7,  # 5 deletes: 1 git branch -D, against 5
+    # 5 deletes: 1 git branch -D (and their tips read first, in-process), against 5
+    "forced branch deletes in one git": 0.7,
     "ref checks in one transaction": 0.7,  # 5 checks: 1 update-ref, against 5
 }
 
@@ -101,6 +102,9 @@ COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
     ("in-process reads", "spawn:io 10000:1"): 0.3,
     ("config reads in one read", "spawn:io 10000:1"): 0.5,  # 0.6 of the plan
     ("names in one read", "spawn:io 10000:1"): 0.2,  # 0.27 of the plan
+    # A disk read a tenth of a process start: the read of the branches before weighs more
+    # (0.68 of the plan).
+    ("forced branch deletes in one git", "spawn:io 10:1"): 0.6,
 }
 
 # The weights the tests use: each system's, and two extremes of a process start against a

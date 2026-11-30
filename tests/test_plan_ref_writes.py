@@ -9,10 +9,13 @@ from conftest import rev
 
 import git_client
 import git_client.plan
+import git_client.plan.ref_writes
 from git_client import (
     Backend,
     ConfigSet,
     CreateBranch,
+    DeleteBranches,
+    DeletedBranches,
     Git,
     GitError,
     MoveBranch,
@@ -131,7 +134,9 @@ def test_ref_updates_of_other_messages_are_other_transactions(
     assert [entries[0].message for entries in logs.values()] == ["one", "two", "one"]
 
 
-def test_an_update_git_refuses_fails_its_node_alone(remotes: Git, git_calls: list[GitCall]) -> None:
+def test_an_update_git_refuses_fails_alone_and_halts_its_group_there(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
     first, second = rev(remotes, "HEAD~1"), rev(remotes, "HEAD")
     plan = Plan(remotes)
     moved = plan.add(UpdateRef(RefUpdate("refs/heads/a", first)))
@@ -147,15 +152,25 @@ def test_an_update_git_refuses_fails_its_node_alone(remotes: Git, git_calls: lis
 
     assert raised.value.node is refused
     assert isinstance(refused.error, GitError)
-    assert moved.done and made.done
-    # One transaction for all three, then each alone.
-    assert counted(git_calls, "update-ref") == 4
+    assert moved.done
+    # As a halt would: the members after the culprit, in program order, don't run.
+    assert not made.done and made.error is None
+    assert made in raised.value.state.not_run
+    # One transaction for all three, then each alone, up to the culprit.
+    assert counted(git_calls, "update-ref") == 3
     assert rev_parse(remotes, "refs/heads/a", "refs/heads/b", "refs/heads/c", "refs/heads/d") == [
         first,
         second,
         None,
-        second,
+        None,
     ]
+
+    git_calls.clear()
+    with pytest.raises(ExecutionException):
+        plan.execute()  # the culprit fails again, and halts again
+
+    assert not made.done
+    assert counted(git_calls, "update-ref") == 2  # the two together, then the culprit
 
 
 def test_an_update_git_wouldnt_read_fails_alone_before_git_runs(
@@ -165,14 +180,36 @@ def test_an_update_git_wouldnt_read_fails_alone_before_git_runs(
     plan = Plan(remotes)
     plan.add(UpdateRef(RefUpdate("refs/heads/a", first)))
     bad = plan.add(UpdateRef(RefUpdate("refs/heads/b", "a~1")))
+    later = plan.add(UpdateRef(RefUpdate("refs/heads/c", first)))
     git_calls.clear()
 
     with pytest.raises(ExecutionException):
         plan.execute()
 
     assert isinstance(bad.error, ValueError)
+    assert not later.done and later.error is None  # after the culprit: as a halt leaves it
     assert counted(git_calls, "update-ref") == 1
     assert rev(remotes, "a") == first
+    assert rev_parse(remotes, "refs/heads/c") == [None]
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_ref_write_waits_for_a_write_of_a_ref_its_name_is_under(
+    remotes: Git, reorder: bool
+) -> None:
+    # git can't make refs/heads/a/b while refs/heads/a exists: so the delete of a after it
+    # mustn't run first, nor in its transaction.
+    second = rev(remotes, "HEAD")
+    plan = Plan(remotes, reorder=reorder)
+    create = plan.add(UpdateRef(RefUpdate("refs/heads/a/b", second)))
+    delete = plan.add(UpdateRef(RefUpdate("refs/heads/a", None)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is create
+    assert not delete.done and delete.error is None
+    assert rev_parse(remotes, "refs/heads/a", "refs/heads/a/b") == [second, None]
 
 
 def test_a_write_of_head_writes_its_branch(remotes: Git) -> None:
@@ -250,19 +287,49 @@ def test_a_lock_on_one_branch_fails_only_its_delete(remotes: Git, git_calls: lis
     lock = Path(remotes.directory) / ".git" / "refs" / "heads" / "c.lock"
     lock.write_bytes(b"")
     plan = Plan(remotes)
-    locked = plan.add(BranchDelete("c", force=True))
     deleted = plan.add(BranchDelete("d", force=True))
+    locked = plan.add(BranchDelete("c", force=True))
+    after = plan.add(BranchDelete("e", force=True))  # never made: but left, not failed
     git_calls.clear()
 
     with pytest.raises(ExecutionException):
         plan.execute()
     lock.unlink()
 
-    # git deletes none of a group it can't lock all of: each runs again alone.
+    # git deletes none of a group it can't lock all of: each runs again alone, in program
+    # order, up to the first that fails.
     assert counted(git_calls, "branch") == 3
     assert isinstance(locked.error, GitError)
     assert deleted.done
+    assert not after.done and after.error is None
     assert rev_parse(remotes, "refs/heads/c", "refs/heads/d") == [rev(remotes, "HEAD"), None]
+
+
+def test_a_branch_a_failed_delete_deleted_anyway_is_deleted(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A git that deletes branches one at a time, and fails part way (as before git made one
+    # transaction of them), emulated: the real git deletes the first, then the call fails.
+    for name in "cd":
+        git_branch(remotes, name, "HEAD~1")
+    real = git_client.plan.ref_writes.branch
+
+    def part_way(git: Git, *, delete: DeleteBranches) -> DeletedBranches:
+        names = list(delete.names)
+        deleted = real(git, delete=DeleteBranches(names[0], force=delete.force))
+        if len(names) == 1:
+            return deleted
+        raise GitError(["branch", "-D", *names], 128, "fatal: part way")
+
+    monkeypatch.setattr(git_client.plan.ref_writes, "branch", part_way)
+    plan = Plan(remotes)
+    deletes = [plan.add(BranchDelete(name, force=True)) for name in "cd"]
+
+    plan.execute()
+
+    # c's, deleted by the failed call, from what it pointed at before; d's from its own git.
+    assert [node.get() for node in deletes] == [rev(remotes, "HEAD~1")] * 2
+    assert rev_parse(remotes, "refs/heads/c", "refs/heads/d") == [None, None]
 
 
 def test_deletes_without_force_each_wait_for_the_one_before(
@@ -480,6 +547,13 @@ def test_the_reference_transaction_hook_runs_as_program_order_runs_it(
     assert committed(in_order)  # it ran
     assert batched_outcomes == hooked_outcomes == in_order_outcomes
     assert in_order_outcomes[-1] == "failed: GitError"
+
+
+def test_a_ref_overlaps_the_refs_its_name_is_under_or_over() -> None:
+    assert overlap([LocalRef("refs/heads/a")], [LocalRef("refs/heads/a/b")])
+    assert overlap([LocalRef("refs/heads/a/b/c")], [LocalRef("refs/heads/a")])
+    assert not overlap([LocalRef("refs/heads/a")], [LocalRef("refs/heads/ab")])
+    assert not overlap([LocalRef("refs/heads/a")], [LocalRef("refs/heads/b")])
 
 
 def test_what_a_branchs_config_overlaps() -> None:

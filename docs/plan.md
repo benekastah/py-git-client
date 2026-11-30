@@ -40,7 +40,9 @@ are done), as typed resources. Two nodes conflict when one writes what the other
 writes. A node that declares nothing (`None`) conflicts with everything, and so does one whose
 inputs haven't run (its resources aren't known yet).
 
-- `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`.
+- `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`. It overlaps the same
+  ref and the refs its name is a directory of or under (`refs/heads/a` and `refs/heads/a/b`,
+  which git can't have at once), so writes of both are ordered, never in one transaction.
 - `CONFIG`: git's config, whole: every file git reads, included ones too, since which file a
   key is read from is git's to say.
 - `BranchConfig(branch)`: one branch's section of it, the keys `branch.<branch>.*`, and
@@ -285,12 +287,13 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
 - **`UpdateRef(*updates, message=None)`**: `RefUpdate`s, made as `update_ref` makes them, all or
   none: one node is one transaction. A round's UpdateRefs with one `message` are one
   `update_ref`, one transaction; where git fails it (an `old` not met, a lock, the hook
-  refusing), it made none of it, and each node runs again alone (`run_isolated`), so only the
-  culprit fails and each node is still all or nothing alone. So there's no `atomic=`: a
-  caller that wants updates made together puts them in one node, and one that wants each to
-  succeed or fail alone gives each its own. A group git can make one node at a time but not
-  in one transaction (deleting `refs/heads/a` and creating `refs/heads/a/b`) costs only those
-  extra gits. No two nodes of a group write one ref (they'd conflict). It writes each ref
+  refusing), it made none of it, and each node runs again alone, in program order, up to the
+  first that fails (`run_isolated(halt=True)`), so only the culprit fails, each node is still
+  all or nothing alone, and the members after it are left without an outcome (`Plan.leave`),
+  as a halt would leave them: a retry runs them. So there's no `atomic=`: a caller that wants
+  updates made together puts them in one node, and one that wants each to succeed or fail
+  alone gives each its own. No two nodes of a group write one ref, nor a ref and one under it
+  (they'd conflict: see `LocalRef`). It writes each ref
   (and its reflog, which `Reflog` reads through the ref), and reads what `rev_reads` says of
   its `new` and `old` values.
 - **`BranchCreate(create)`, `BranchMove(move)`, `BranchSetUpstream(set_upstream)`**:
@@ -301,13 +304,24 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   HEAD (moved where it was on the old name, which the plan can't know beforehand). Setting an
   upstream writes the branch's section, reading the branch and the upstream's ref.
 - **`BranchDelete(name, force=False)`**: a round's with one `force` are one
-  `branch(delete=...)`, each giving what its branch pointed at; a branch git didn't delete
-  fails its node with git's `GitError`, from a git of its own (git says why of each only in
-  prose), and so, where git fails the whole call (a lock: it deletes them in one transaction),
-  does each. It writes the branch and its section, and reads HEAD. Without `force` it reads
+  `branch(delete=...)`, after a `rev_parse` of what each points at (in-process under
+  `Backend.SMART`), each giving what its branch pointed at. Of those git didn't say it deleted
+  (all, where git fails the whole call, e.g. a lock), one whose branch is gone was deleted all
+  the same (a git that deletes one at a time may fail part way), and is given what it pointed
+  at before; the others run alone, in program order, each failing with its own `GitError`
+  (git says why of each only in prose), up to the first that fails, leaving the rest as a
+  halt would. It writes the branch and its section, and reads HEAD. Without `force` it reads
   every ref and the replace refs (whether the branch is merged into its upstream, which may
   be any ref, or HEAD), so such deletes wait for each other: git checks every branch before
   deleting any, so they could share a git, but nodes can't declare that.
+- **Other worktrees' HEADs** aren't modelled: git refuses to delete, move over, or force-create
+  a branch checked out in any worktree, which `BranchDelete`, `BranchMove` and
+  `BranchCreate` read only through this worktree's HEAD. That refusal is safe (git changes nothing), but its answer depends on the
+  other worktrees, which a worktree node may change (see Planned rules).
+- **A failed write batch** runs, after the batch, its members alone, in program order, up to
+  the first that fails, leaving the rest without an outcome (`Plan.leave`), as a halt would;
+  a read batch (history and trees, `VerifyRefs`) runs every member alone, as reads have no
+  effect to hold back.
 - **`SymbolicRefWrite(ref, target, message=None)`**: `symbolic_ref`'s write, a git each. It
   keeps the plan's assumption that only refs named HEAD are symbolic (see Assumptions): a
   `ref` not named HEAD, or a remote's HEAD pointing outside its remote's refs, fails it before
@@ -337,7 +351,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   form, and none where libgit2 answers a read in-process.
 - **Failures.** A batched group fails as a whole, unless its class isolates its members'
   failures (the history and tree reads and the batched ref writes do: see History and trees,
-  and Ref writes). That differs from running
+  and Ref writes). A write group that isolates them stops at its first failure, in program
+  order, leaving its later members without an outcome (`Plan.leave`), as a halt would. That differs from running
   its nodes one at a time, and is accepted by design.
 - **The first failure halts the plan.** Nothing more starts, not even the round's later
   groups. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
@@ -590,6 +605,9 @@ threshold says why.
 - **Pure reads by full object id** dedupe plan-wide. They hoist already (see History and
   trees), up to a config, HEAD, replace-ref or object write. Most are libgit2's in-process: what
   deduping would save is a disk read, not a process.
+- **Other worktrees' HEADs, for branch writes.** Once the worktree nodes' `WORKTREES` resource
+  (what worktrees there are, and their HEADs) is on `main`, `BranchDelete`, `BranchMove` and
+  `BranchCreate` (with `force`) read it, since git refuses a branch checked out in any worktree (see Ref writes).
 - **Read-read dedupe** between writes: equal reads with no write between them that may affect
   them run once.
 - Not decided: **ref-id-only elision**, a read of a ref's id after a write of that ref with a

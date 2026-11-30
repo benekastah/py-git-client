@@ -64,9 +64,20 @@ CONFIG_BESIDES_BRANCHES = ConfigBesidesBranches()
 
 @dataclass(frozen=True)
 class LocalRef(Resource):
-    """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD")."""
+    """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD"). It
+    overlaps the same ref, and the refs its name is a directory of or under
+    ("refs/heads/a" and "refs/heads/a/b"): git can't make one while the other exists, so
+    writes of both conflict, and neither runs first, nor in one transaction with the other.
+    Refs of no such relation ("refs/heads/a" and "refs/heads/ab") don't."""
 
     ref: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        if not isinstance(other, LocalRef):
+            return False
+        mine, theirs = self.ref, other.ref
+        return mine == theirs or mine.startswith(f"{theirs}/") or theirs.startswith(f"{mine}/")
 
 
 @dataclass(frozen=True)
