@@ -1803,8 +1803,9 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, push, read refs, history and trees, write refs
-and branches, and run the porcelain and worktree writes and the reads of a worktree:
+rules. Its nodes so far read and write config, push, fetch, read remotes, refs, history and
+trees, write refs and branches, and run the porcelain and worktree writes and the reads of a
+worktree:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1939,6 +1940,25 @@ deleted = [plan.add(BranchDelete(name, force=True)) for name in ("spare", "extra
 plan.add(SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/main"))
 plan.execute()
 print([node.get() == tip.get() for node in deleted])  # [True, True]
+```
+
+```python
+from git_client import Git
+from git_client.plan import Fetch, LsRemote, Plan, Remote, RevParse
+
+plan = Plan(Git("path/to/repo"))
+# What a remote has (one git ls-remote a remote), and remotes' URLs: before the fetches below.
+heads = plan.add(LsRemote("origin", heads=True))
+urls = plan.add(Remote("origin", "upstream"))
+# A round's fetches with the same options are one git fetch of their remotes, once the
+# remotes' refspecs show they fetch into refs apart; one that fails fails alone. They leave
+# FETCH_HEAD as it was unless write_fetch_head=True. A read of what they fetched waits.
+for name in ("origin", "upstream"):
+    plan.add(Fetch(name, prune=True))
+fetched = plan.add(RevParse("refs/remotes/upstream/main"))
+plan.execute()
+print(list(heads.get().refs), urls.get()["upstream"].fetch, fetched.get() is not None)
+# ['refs/heads/main'] ('../../../origin.git',) True
 ```
 
 ### Errors

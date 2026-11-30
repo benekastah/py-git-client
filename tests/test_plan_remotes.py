@@ -1,0 +1,518 @@
+import random
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Self, override
+
+import pytest
+from conftest import make_repo, rev, with_remotes
+
+import git_client.plan.cost
+from git_client import (
+    Backend,
+    ConfigSet,
+    FetchRefspec,
+    FetchRejectedError,
+    Git,
+    RefUpdate,
+    RemoteError,
+    RemoteUrls,
+    for_each_ref,
+    remote_add,
+    update_ref,
+)
+from git_client.plan import (
+    ADDED_OBJECTS,
+    OBJECTS,
+    Added,
+    Effect,
+    ExecutionException,
+    Fetch,
+    FetchedRefs,
+    FetchRefspecs,
+    LocalRef,
+    LsRemote,
+    Node,
+    Plan,
+    Push,
+    RefPattern,
+    Remote,
+    RemoteRef,
+    RemoteRepository,
+    Resource,
+    RevParse,
+    TrackingRef,
+    Value,
+    WriteConfig,
+)
+from git_client.plan.nodes import set_outcome
+from git_client.testing import GitCall, RepoTemplates
+from tests.plan_helpers import (
+    MoveRef,
+    ReadRef,
+    git_branch,
+    kind_of,
+    outcome,
+    pushes,
+)
+
+
+def fetches(calls: list[GitCall]) -> list[list[str]]:
+    """The remotes of each fetch among git_calls'."""
+    return [call[call.index("--") + 1 :] for call in calls if call[:1] == ["fetch"]]
+
+
+def ls_remotes(calls: list[GitCall]) -> list[GitCall]:
+    """The ls-remotes among git_calls'."""
+    return [call for call in calls if call[:1] == ["ls-remote"]]
+
+
+def at_remote(git: Git, remote: str) -> Git:
+    """A client of the bare remote `remote` beside `git`'s repository."""
+    return Git(Path(git.directory).parent / f"{remote}.git")
+
+
+def rewind(git: Git, remote: str, branch: str) -> str:
+    """Point `branch` at the bare remote `remote` at main's first commit; its id."""
+    first = rev(git, "main~1")
+    update_ref(at_remote(git, remote), [RefUpdate(f"refs/heads/{branch}", first)])
+    return first
+
+
+@pytest.fixture(params=[Backend.SMART, Backend.GIT])
+def client(request: pytest.FixtureRequest, remotes: Git) -> Git:
+    """`remotes`' client under each backend: config (and so the refspecs) read in-process,
+    or by git."""
+    backend: Backend = request.param
+    return Git(remotes.directory, backend=backend)
+
+
+def test_a_rounds_fetches_of_remotes_known_apart_are_one_fetch(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    first = rewind(client, "origin", "a")
+    rewind(client, "mirror", "b")
+    remote_add(client, "third", "../mirror.git")
+    git_calls.clear()
+    plan = Plan(client)
+    nodes = [plan.add(Fetch(name)) for name in ("origin", "mirror", "third")]
+
+    plan.execute()
+
+    # Known apart, one fetch against three: the refspecs' read pays for itself in-process,
+    # and as a git of its own (Backend.GIT) only where it saves two.
+    assert fetches(git_calls) == [["origin", "mirror", "third"]]
+    assert ["config", "--list", "-z"] in git_calls or client.backend is not Backend.GIT
+    assert [node.get() for node in nodes] == [None] * 3
+    found = RevParse("refs/remotes/origin/a"), RevParse("refs/remotes/third/b")
+    check = Plan(client)
+    for node in found:
+        check.add(node)
+    check.execute()
+    assert [node.get() for node in found] == [first, first]
+
+
+def test_two_fetches_run_in_turn_where_the_read_of_refspecs_doesnt_pay(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    git_calls.clear()
+    plan = Plan(client)
+    plan.add(Fetch("origin"))
+    plan.add(Fetch("mirror"))
+
+    plan.execute()
+
+    # One git saved: worth a read in-process, not a git.
+    expected = [["origin"], ["mirror"]] if client.backend is Backend.GIT else [["origin", "mirror"]]
+    assert fetches(git_calls) == expected
+
+
+def test_fetches_of_one_remote_or_with_refspecs_or_fetch_head_run_alone(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    git_calls.clear()
+    plan = Plan(remotes)
+    plan.add(Fetch("origin"))
+    plan.add(Fetch("origin"))  # writes what the first wrote
+    plan.add(Fetch("mirror", [FetchRefspec("refs/heads/a", "refs/heads/fetched")]))
+    plan.add(Fetch("origin", write_fetch_head=True))
+    plan.add(Fetch("mirror", write_fetch_head=True))  # FETCH_HEAD: one at a time
+
+    plan.execute()
+
+    assert sorted(map(tuple, fetches(git_calls))) == sorted(
+        [
+            ("origin",),
+            ("origin",),
+            ("mirror", "refs/heads/a:refs/heads/fetched"),
+            ("origin",),
+            ("mirror",),
+        ]
+    )
+    assert rev(remotes, "refs/heads/fetched") == rev(remotes, "main")
+
+
+def test_options_are_passed_and_set_their_group(remotes: Git, git_calls: list[GitCall]) -> None:
+    update_ref(at_remote(remotes, "origin"), [RefUpdate("refs/heads/a", None)])
+    git_calls.clear()
+    plan = Plan(remotes)
+    plan.add(Fetch("origin", prune=True, tags=False))
+    plan.add(Fetch("mirror", tags=True))
+
+    plan.execute()
+
+    calls = [call for call in git_calls if call[:1] == ["fetch"]]
+    assert len(calls) == 2
+    assert {"--prune", "--no-tags", "--no-write-fetch-head"} <= set(calls[0])
+    assert {"--tags", "--no-write-fetch-head"} <= set(calls[1])
+    found = RevParse("refs/remotes/origin/a")
+    check = Plan(remotes)
+    check.add(found)
+    check.execute()
+    assert found.get() is None  # pruned
+
+
+@pytest.mark.parametrize("failure", ["unreachable", "rejected"])
+def test_a_remote_that_fails_a_batched_fetch_fails_alone(
+    remotes: Git, git_calls: list[GitCall], failure: str
+) -> None:
+    first = rewind(remotes, "origin", "a")
+    if failure == "unreachable":
+        remote_add(remotes, "bad", "../nowhere.git")
+        culprit, error = "bad", RemoteError
+    else:  # mirror's tracking refs fast-forward only, and its b went back
+        remotes.write_configs(
+            ConfigSet("remote.mirror.fetch", "refs/heads/*:refs/remotes/mirror/*")
+        )
+        rewind(remotes, "mirror", "b")
+        culprit, error = "mirror", FetchRejectedError
+    git_calls.clear()
+    plan = Plan(remotes)
+    good = plan.add(Fetch("origin"))
+    bad = plan.add(Fetch(culprit))
+    later = plan.add(Fetch("origin", after=[bad]))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    # One fetch of both, then each again alone: only the culprit fails.
+    assert fetches(git_calls) == [["origin", culprit], ["origin"], [culprit]]
+    assert raised.value.node is bad
+    assert isinstance(raised.value.__cause__, error)
+    assert good.get() is None
+    assert outcome(later) == "not run"
+    assert rev(remotes, "refs/remotes/origin/a") == first
+
+
+def test_a_fetch_with_an_empty_remote_fails_alone(remotes: Git) -> None:
+    plan = Plan(remotes)
+    good = plan.add(Fetch("origin"))
+    bad = plan.add(Fetch(""))
+    plan.add(Fetch("mirror"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is bad
+    assert isinstance(raised.value.__cause__, ValueError)
+    assert good.get() is None
+
+
+def test_a_fetch_waits_for_a_push_to_any_remote_and_reads_after_it_wait_for_it(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    git_branch(remotes, "c")
+    update_ref(remotes, [RefUpdate("refs/remotes/mirror/a", rev(remotes, "main~1"))])
+    plan = Plan(remotes)
+    # The push to origin, which mirror may be, comes first; the fetch then sets mirror's a
+    # back, which the read after it sees.
+    plan.add(Push("origin", "c"))
+    plan.add(Fetch("mirror"))
+    tracking = plan.add(ReadRef("refs/remotes/mirror/a"))
+    git_calls.clear()
+
+    plan.execute()
+
+    assert [
+        call[:1] == ["fetch"]
+        for call in git_calls
+        if call in pushes(git_calls) or call[:1] == ["fetch"]
+    ] == [False, True]
+    assert tracking.get() == rev(remotes, "main")
+
+
+def test_a_rounds_ls_remotes_alike_are_one_and_wait_for_a_push(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    git_branch(remotes, "c")
+    plan = Plan(remotes)
+    before = plan.add(LsRemote("origin", heads=True))
+    plan.add(Push("origin", "c"))
+    after = [plan.add(LsRemote("origin", heads=True)) for _ in range(2)]
+    other = plan.add(LsRemote("mirror", ["a"]))
+    symrefs = plan.add(LsRemote(".", ["HEAD"], symrefs=True))  # this repository
+    git_calls.clear()
+
+    plan.execute()
+
+    assert len(ls_remotes(git_calls)) == 4  # before; and after the push, three questions
+    assert "refs/heads/c" not in before.get().refs
+    assert all(node.get().refs["refs/heads/c"] == rev(remotes, "c") for node in after)
+    assert after[0].get() == after[1].get() and after[0].get() is not after[1].get()
+    assert list(other.get().refs) == ["refs/heads/a"]
+    assert symrefs.get().symrefs == {"HEAD": "refs/heads/main"}
+
+
+def test_an_ls_remote_isnt_ordered_by_a_fetch(remotes: Git, git_calls: list[GitCall]) -> None:
+    plan = Plan(remotes)
+    plan.add(Fetch("origin", write_fetch_head=True))
+    listed = plan.add(LsRemote("origin"))
+    git_calls.clear()
+
+    plan.execute()
+
+    kinds = [call[0] for call in git_calls if call[:1] in (["fetch"], ["ls-remote"])]
+    assert kinds == ["ls-remote", "fetch"]  # hoisted: a fetch changes nothing at the remote
+    assert "refs/heads/a" in listed.get().refs
+
+
+def test_a_round_of_remotes_names_asks_each_name_once(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remotes.write_configs(ConfigSet("remote.mirror.pushurl", "../origin.git"))
+    git_calls.clear()
+    plan = Plan(remotes)
+    origin = plan.add(Remote("origin", fetch_urls=True, push_urls=False))
+    both = plan.add(Remote(Value("mirror"), "origin", "mirror", push_urls=False))
+    pushing = plan.add(Remote("mirror", fetch_urls=False))
+    every = [plan.add(Remote()) for _ in range(2)]
+    names = plan.add(Remote(fetch_urls=False, push_urls=False))
+
+    plan.execute()
+
+    get_urls = [call for call in git_calls if call[:2] == ["remote", "get-url"]]
+    # Fetch URLs of origin and mirror once; mirror's push URL; every remote's both, once.
+    assert len(get_urls) == 2 + 1 + 4
+    assert origin.get() == {"origin": RemoteUrls(("../origin.git",), ())}
+    assert list(both.get()) == ["mirror", "origin"]
+    assert pushing.get() == {"mirror": RemoteUrls((), ("../origin.git",))}
+    assert every[0].get() == every[1].get()
+    assert every[0].get()["mirror"] == RemoteUrls(("../mirror.git",), ("../origin.git",))
+    assert list(names.get()) == ["mirror", "origin"]
+
+
+def test_a_remote_that_doesnt_exist_fails_its_node_alone(remotes: Git) -> None:
+    plan = Plan(remotes)
+    good = plan.add(Remote("origin"))
+    bad = plan.add(Remote("nowhere"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is bad
+    assert list(good.get()) == ["origin"]
+
+
+def test_a_remote_with_names_needs_urls_to_ask() -> None:
+    with pytest.raises(ValueError, match="no URLs"):
+        Remote("origin", fetch_urls=False, push_urls=False)
+
+
+def test_a_remote_read_waits_for_a_config_write(remotes: Git) -> None:
+    plan = Plan(remotes)
+    plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
+    read = plan.add(Remote("origin", push_urls=False))
+
+    plan.execute()
+
+    assert read.get() == {"origin": RemoteUrls(("../mirror.git",), ())}
+
+
+def test_what_fetches_and_ls_remotes_conflict_with() -> None:
+    fetch = Fetch("origin")
+    probe = fetch.probe
+    unknown = FetchedRefs("origin", probe)
+    # Unknown, a fetch's refs may be any ref under refs/: a branch, another remote's.
+    assert unknown.overlaps(LocalRef("refs/heads/main"))
+    assert not unknown.overlaps(LocalRef("HEAD"))
+    assert unknown.overlaps(FetchedRefs("mirror"))
+    assert unknown.overlaps(TrackingRef("mirror", "refs/heads/a"))
+    # Known once the probe has read them.
+    set_outcome(
+        probe,
+        done=True,
+        result={"origin": frozenset({"refs/remotes/origin/"}), "mirror": frozenset[str]()},
+    )
+    known = FetchedRefs("origin", probe)
+    assert known.overlaps(LocalRef("refs/remotes/origin/a"))
+    assert known.overlaps(RefPattern("refs/remotes/"))
+    assert not known.overlaps(LocalRef("refs/heads/main"))
+    assert not known.overlaps(FetchedRefs("mirror", probe))  # mirror's fetches no branch
+    assert FetchedRefs("mirror", probe).overlaps(LocalRef("refs/remotes/mirror/HEAD"))
+    assert known.overlaps(FetchedRefs("origin", probe))  # a fetch of one remote, and another
+    assert FetchedRefs("x", probe).overlaps(known)  # a URL's: unknown, may be any
+    assert not FetchedRefs("x", probe).overlaps(LocalRef("HEAD"))  # a URL's
+    # What a remote has: any push writes it.
+    assert RemoteRepository("origin").overlaps(RemoteRef("../mirror.git", "refs/heads/a"))
+    assert not RemoteRepository("origin").overlaps(LocalRef("refs/remotes/origin/a"))
+    # Additions commute, but a read of them, or another write, waits.
+    assert not ADDED_OBJECTS.overlaps(ADDED_OBJECTS)
+    assert ADDED_OBJECTS.overlaps(OBJECTS)
+    tags = Added(RefPattern("refs/tags/"))
+    assert not tags.overlaps(Added(RefPattern("refs/tags/")))
+    assert tags.overlaps(LocalRef("refs/tags/v1")) and tags.overlaps(RefPattern("refs/"))
+    assert not tags.overlaps(LocalRef("refs/heads/main"))
+    assert FetchedRefs("origin").overlaps(tags) and not known.overlaps(tags)
+
+
+def test_which_nodes_run_hooks() -> None:
+    assert Fetch.runs_hooks
+    assert not (LsRemote.runs_hooks or Remote.runs_hooks or FetchRefspecs.runs_hooks)
+    assert FetchRefspecs.commute_class == Fetch.commute_class != Push.commute_class
+
+
+def test_fetches_batch_whatever_the_hooks(remotes: Git, git_calls: list[GitCall]) -> None:
+    git_calls.clear()
+    plan = Plan(remotes, safe_hooks=False)
+    for name in ("origin", "mirror"):
+        plan.add(Fetch(name))
+
+    plan.execute()
+
+    assert fetches(git_calls) == [["origin", "mirror"]]
+
+
+def test_a_probe_costs_nothing_where_it_doesnt_read(remotes: Git, git_calls: list[GitCall]) -> None:
+    plan = Plan(remotes)
+    plan.add(Fetch("origin"))  # one fetch: nothing to save
+
+    plan.execute()
+
+    assert plan.report().probes == git_client.plan.cost.node_base_cost
+    assert len(fetches(git_calls)) == 1
+
+
+def random_remote_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
+    """A random fetch (of origin, mirror, or both their names; with a refspec, prune or tags at
+    times), ls-remote, read of the remotes, push, move of a remote's or the repository's
+    branch, change of a refspec, or read of a ref the fetches write (after an earlier node, at
+    times)."""
+    after = [n for n in nodes if rng.random() < 0.1]
+    name = rng.choice(["origin", "mirror"])
+    kind = rng.random()
+    if kind < 0.45:
+        refspecs = (
+            [FetchRefspec("refs/heads/b", "refs/heads/fetched")] if rng.random() < 0.1 else []
+        )
+        return Fetch(
+            name,
+            refspecs,
+            prune=rng.random() < 0.2,
+            tags=rng.choice([None, None, None, None, True, False]),
+            write_fetch_head=rng.random() < 0.1,
+            after=after,
+        )
+    if kind < 0.52:
+        return LsRemote(name, heads=rng.random() < 0.5)
+    if kind < 0.56:
+        return Remote(name)
+    if kind < 0.6:
+        return Push(name, rng.choice("ac"), force=True, after=after)
+    if kind < 0.68:
+        return MoveRemote(name, rng.choice("abd"), rng.choice(["main", "main~1", None]))
+    if kind < 0.72:
+        return MoveRef("refs/heads/c", rng.choice(["HEAD", "HEAD~1"]), after=after)
+    if kind < 0.76:
+        spec = rng.choice(["+refs/heads/*:refs/remotes/mirror/*", "+refs/heads/a:refs/remotes/m/a"])
+        return WriteConfig(ConfigSet("remote.mirror.fetch", spec), after=after)
+    ref = rng.choice(
+        [
+            "refs/remotes/origin/a",
+            "refs/remotes/mirror/b",
+            "refs/remotes/mirror/d",
+            "refs/remotes/m/a",
+            "refs/heads/fetched",
+            "refs/tags/v1",
+            "FETCH_HEAD",
+        ]
+    )
+    return ReadRef(ref, after=after)
+
+
+class MoveRemote(Effect[None]):
+    """Points a branch at a bare remote beside the repository at what a name of the
+    repository's (git's syntax) names, or deletes it: as someone else's push would, declared as
+    a push."""
+
+    def __init__(self, remote: str, branch: str, to: str | None) -> None:
+        super().__init__()
+        self.remote, self.ref, self.to = remote, f"refs/heads/{branch}", to
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (RemoteRef(self.remote, self.ref),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            target = rev(plan.git, node.to) if node.to else None
+            update_ref(at_remote(plan.git, node.remote), [RefUpdate(node.ref, target)])
+            plan.set_result(node, None)
+
+
+def local_refs(git: Git) -> list[tuple[str, str]]:
+    """Each of the repository's refs, and where it points."""
+    return [(name, ref.object) for name, ref in for_each_ref(git).items()]
+
+
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+def test_reordering_fetches_gives_what_program_order_gives(
+    repo_templates: RepoTemplates, tmp_path: Path, backend: Backend, git_calls: list[GitCall]
+) -> None:
+    def make(directory: Path) -> None:
+        make_repo(directory)
+        git = Git(directory / "repo")
+        with_remotes(git)
+        git_branch(git, "c", "HEAD~1")
+        for name in ("origin", "mirror"):
+            update_ref(at_remote(git, name), [RefUpdate("refs/tags/v1", rev(git, "main"))])
+
+    repo_templates.build("plan-fetch-remotes", make)
+    compared = together = 0
+    for seed in range(30):
+        results: list[tuple[list[str], list[tuple[str, str]]]] = []
+        for reorder in (False, True):
+            copy = repo_templates.copy("plan-fetch-remotes", tmp_path / f"{seed}-{reorder}")
+            git = Git(copy / "repo", backend=backend)
+            rng = random.Random(seed)
+            plan = Plan(git, reorder=reorder)
+            git_calls.clear()
+            nodes: list[Node[object]] = []
+            for _ in range(14):
+                nodes.append(plan.add(random_remote_node(rng, nodes)))
+            failed = False
+            try:
+                plan.execute()
+            except ExecutionException:
+                failed = True
+            results.append(([outcome(node) for node in nodes], local_refs(git)))
+            assert plan.optimized_cost <= plan.initial_cost, seed
+            if reorder and not failed:
+                together += any("--multiple" in call for call in git_calls)
+            if failed:
+                break
+        else:
+            in_order, reordered = results
+            assert reordered[1] == in_order[1], seed
+            for node, got, expected in zip(nodes, reordered[0], in_order[0], strict=True):
+                if isinstance(node, Push):  # a repeat reports the first's report
+                    assert kind_of(got) == kind_of(expected), seed
+                else:
+                    assert got == expected, seed
+            compared += 1
+    assert compared >= 15
+    assert together  # fetches of two remotes in one git, in some

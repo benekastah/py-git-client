@@ -33,9 +33,11 @@ from git_client.plan import (
     DiffTree,
     Effect,
     ExecutionException,
+    Fetch,
     ForEachRef,
     IsAncestor,
     LocalRef,
+    LsRemote,
     Map,
     MergeTree,
     Node,
@@ -94,6 +96,9 @@ COST_REDUCTIONS = {
     "ref updates in one transaction": 0.7,  # 5 updates: 1 update-ref, against 5
     "forced branch deletes in one git": 0.7,  # 5 deletes: 1 git branch -D, against 5
     "ref checks in one transaction": 0.7,  # 5 checks: 1 update-ref, against 5
+    # 2 fetches of remotes known apart (their refspecs read in-process, a probe): 1, against 2
+    "fetches in one git": 0.4,
+    "ls-remotes alike in one git": 0.7,  # 5 of one remote alike: 1 process, against 5
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
@@ -537,6 +542,12 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "ref checks in one transaction":
         for branch in "abcde":
             plan.add(VerifyRefs({f"refs/heads/{branch}": "main"}))
+    elif name == "fetches in one git":
+        plan.add(Fetch("origin"))
+        plan.add(Fetch("mirror"))
+    elif name == "ls-remotes alike in one git":
+        for _ in range(5):
+            plan.add(LsRemote("origin", heads=True))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan

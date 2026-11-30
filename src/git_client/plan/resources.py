@@ -113,8 +113,9 @@ class RefPattern(Resource):
 class Objects(Resource):
     """Which objects the repository has: OBJECTS. A read of a name that may be an object's id,
     full or abbreviated, depends on it (an id of no object names nothing; an abbreviation may
-    become ambiguous); what adds objects (fetch, `write_trees`, `write_commit`) writes it.
-    Objects never change, so a read of one by what names it reads nothing else of them."""
+    become ambiguous); what adds objects writes it, or ADDED_OBJECTS where its additions
+    commute with another's (a fetch's). Objects never change, so a read of one by what names
+    it reads nothing else of them."""
 
 
 OBJECTS = Objects()
@@ -223,6 +224,75 @@ class TrackingRef(Resource):
             other.ref.startswith("refs/")  # not HEAD, which a fetch refspec can't name
             and not other.ref.startswith(("refs/heads/", "refs/tags/"))
         )
+
+
+@dataclass(frozen=True)
+class Added(Resource):
+    """What a node that only adds to `to` writes, where two such additions leave the same in
+    either order: it overlaps what `to` overlaps (a read of it waits, as does any other write
+    of it), but not another Added, so two of them commute. A read declares `to`, never an
+    Added. ADDED_OBJECTS: the objects a fetch brings; a fetch's tags too, as far as the plan
+    assumes (see plan.remotes.Fetch)."""
+
+    to: Resource
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        if isinstance(other, Added):
+            return False
+        return self.to.overlaps(other) or other.overlaps(self.to)
+
+
+ADDED_OBJECTS = Added(OBJECTS)
+"""What a node declares that adds objects in a way that commutes with another's (a fetch)."""
+
+
+@dataclass(frozen=True)
+class RemoteRepository(Resource):
+    """Every ref at `remote` (a name, a URL or a path): what a read of what a remote has
+    declares (`ls-remote`, a fetch). It overlaps every RemoteRef and RemoteRepository, at any
+    remote: a name and a URL, or two names, may be one repository, which only git (or the
+    server) could say. Only pushes write a remote, as RemoteRefs. A remote that is this
+    repository (`.`) has its refs: a node that reads it declares them too."""
+
+    remote: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return isinstance(other, RemoteRef | RemoteRepository)
+
+
+@dataclass(frozen=True)
+class FetchedRefs(Resource):
+    """The local refs a fetch from `remote` may update (or prune) through its configured
+    fetch refspecs: those under `prefixes`, the literal starts of their destinations, known
+    once `source`, the fetch's probe of every remote's refspecs, has read them in this run (as
+    TrackingRef's). Unknown (None) until then, if the probe didn't read them, or for a
+    `remote` that isn't a configured remote's name (a URL, a path or a group): then it may be
+    any ref under refs/. Known, they're those and `refs/remotes/<remote>/HEAD`, which git may
+    point at the remote's HEAD's (`remote.<name>.followRemoteHEAD`, git 2.48). A bound for the
+    plan's ordering, not git's refspec matching: it overlaps what a RefPattern of each prefix
+    overlaps (another FetchedRefs too, of the same remote as well). A plan assumes each
+    configured refspec's destination is a full ref name (`refs/...`), as git's own are."""
+
+    remote: str
+    source: Node[Refspecs] | None = None
+
+    @property
+    def prefixes(self) -> frozenset[str] | None:
+        """The starts of the refs it may be, if known (see the class)."""
+        if self.source is None or not self.source.done:
+            return None
+        known = self.source.get()
+        return None if known is None else known.get(self.remote)
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        prefixes = self.prefixes
+        patterns: list[Resource] = [RefPattern("refs/")]
+        if prefixes is not None:
+            patterns = [*map(RefPattern, prefixes), LocalRef(f"refs/remotes/{self.remote}/HEAD")]
+        return any(p.overlaps(other) or other.overlaps(p) for p in patterns)
 
 
 def overlap(these: Iterable[Resource], those: Iterable[Resource]) -> bool:

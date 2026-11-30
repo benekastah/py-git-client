@@ -133,6 +133,10 @@ is done, remove it in the same change. What's wrong with what's built is in
   though git checks every branch of one `git branch --delete` before deleting any, so a
   round of them could share one. It needs a node to declare that its group reads before it
   writes, or a read of each branch's upstream first ([plan.md](plan.md), Ref writes).
+- **A plan's fetch with its output the user's** (`fetch(inherit_output=True)`, which git-stack
+  uses to show a fetch's progress): its gits may prompt (a password), so its groups must not
+  run in threads beside each other, which `Node.starts_process` can't say per group yet.
+  Until then a tool shows its own summary, or fetches outside the plan.
 - **Which nodes are safe to run again.** A plan can't say, so `execute()`'s resume runs
   everything without an outcome, interrupted nodes included, and the caller decides whether
   that's safe from `PlanState`'s `failed`, `interrupted` and `irreversible`. With the
