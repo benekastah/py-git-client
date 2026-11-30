@@ -1,0 +1,515 @@
+"""Nodes that write refs: `update_ref` (UpdateRef, a round's in one transaction), `branch`'s
+modes (BranchCreate, BranchDelete, a round's in one `git branch`, BranchMove and
+BranchSetUpstream), `symbolic_ref`'s write (SymbolicRefWrite); and VerifyRefs, a check that
+refs are where a caller expects them (a `ref_transaction` prepared, then aborted)."""
+
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Self, override
+
+from git_client.batch import RefUpdate, update_ref
+from git_client.branches import (
+    CreateBranch,
+    DeleteBranches,
+    DeletedBranches,
+    MoveBranch,
+    SetUpstream,
+    branch,
+    symbolic_ref,
+)
+from git_client.errors import GitError
+from git_client.plan.history import run_isolated
+from git_client.plan.nodes import Effect, Node, lift
+from git_client.plan.refs import ref_reads, rev_reads
+from git_client.plan.resources import (
+    CONFIG,
+    CONFIG_BESIDES_BRANCHES,
+    REPLACE_REFS,
+    BranchConfig,
+    LocalRef,
+    RefPattern,
+    Resource,
+)
+from git_client.revisions import Rev, revision_arg
+from git_client.transaction import ref_transaction
+
+if TYPE_CHECKING:
+    from git_client.plan.running import Plan
+
+_HEAD = LocalRef("HEAD")
+# What every ref write reads: config besides the branches' sections (core.hooksPath, for the
+# reference-transaction hook; core.logAllRefUpdates, for the reflogs), and HEAD, as config
+# depends on its branch (includeIf "onbranch:").
+_WRITER_READS = frozenset({CONFIG_BESIDES_BRANCHES, _HEAD})
+
+
+def _revs_reads(revs: Iterable[Rev | None]) -> frozenset[Resource] | None:
+    """What resolving each of `revs` (None: nothing) reads, as `rev_reads` says, or None if
+    any is undeclared."""
+    found: set[Resource] = set()
+    for rev in revs:
+        if rev is None:
+            continue
+        if (reads := rev_reads(rev)) is None:
+            return None
+        found |= reads
+    return frozenset(found)
+
+
+def _check_ref(ref: str) -> None:
+    """Raise ValueError, as `update_ref` and `ref_transaction` do before git starts, for a
+    ref git's -z input can't hold as it is: empty, or holding a NUL."""
+    if not ref or "\0" in ref:
+        raise ValueError(f"not a ref git reads as it is: {ref!r}")
+
+
+class RefWrite[T](Effect[T]):
+    """A node whose git writes refs, so runs the reference-transaction hook (`runs_hooks`).
+    It reads config besides the branches' sections (core.hooksPath, core.logAllRefUpdates)
+    and HEAD (config depends on its branch), on top of what each class says."""
+
+    runs_hooks = True
+
+
+class UpdateRef(RefWrite[None]):
+    """Make `updates` (RefUpdates: a ref pointed at `new`, or deleted, if it's at `old` when
+    given) in one transaction, all or none, `message` in the reflogs, as `update_ref` does
+    (`git update-ref --stdin`, which writes through a symbolic ref: HEAD's branch, for HEAD).
+
+    The UpdateRefs of a round with one `message` are one `update_ref`, one transaction of all
+    their updates. Each node is a transaction of its own all the same: where git fails the
+    group's (an `old` not met, a lock, the reference-transaction hook refusing), it makes none
+    of them, and each node runs again alone (see run_isolated), so only the culprit fails, at
+    the cost of a git each, only on failure. So also a group git can't make in one
+    transaction but can one at a time: deleting `refs/heads/a` and creating `refs/heads/a/b`
+    (no two of a group write one ref: they'd conflict). With `Plan(safe_hooks=True)` (the
+    default), the reference-transaction hook sees the group's updates as one transaction, and
+    again one node's at a time where that failed.
+
+    It writes each ref, and where a ref named HEAD points (see `ref_reads`); its reflog,
+    which a Reflog of it reads, with it. It reads what its `new` and `old` revisions read
+    (`rev_reads`)."""
+
+    def __init__(
+        self,
+        *updates: RefUpdate | Node[RefUpdate],
+        message: str | None | Node[str | None] = None,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.updates = tuple(lift(update) for update in updates)
+        self.message = lift(message)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (*self.updates, self.message)
+
+    def _updates(self) -> list[RefUpdate]:
+        return [update.get() for update in self.updates]
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return self.message.get()
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        revs = _revs_reads(rev for update in self._updates() for rev in (update.new, update.old))
+        return None if revs is None else _WRITER_READS | revs
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return frozenset(found for update in self._updates() for found in ref_reads(update.ref))
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        def check(node: Self) -> None:
+            for update in node._updates():
+                _check_ref(update.ref)
+                for rev in (update.new, update.old):
+                    if rev is not None:
+                        revision_arg(rev)
+
+        def run(group: Sequence[Self]) -> list[None]:
+            updates = [update for node in group for update in node._updates()]
+            update_ref(plan.git, updates, message=group[0].message.get())
+            return [None] * len(group)
+
+        run_isolated(nodes, plan, check, run)
+
+    @override
+    def __repr__(self) -> str:
+        return f"UpdateRef({', '.join(repr(update) for update in self.updates)})"
+
+
+def _branch_ref(name: str) -> LocalRef:
+    """The branch `name`'s ref. Raises ValueError, as `revision_arg` does, for a name git
+    would read as more than a branch's name (e.g. `@{-1}`, which `git branch` expands to the
+    branch checked out before), whose ref the plan couldn't name before git runs."""
+    revision_arg(name)
+    return LocalRef(f"refs/heads/{name}")
+
+
+class BranchCreate(RefWrite[None]):
+    """Create a branch (a name, at HEAD, or a CreateBranch), as `branch(create=...)` does (a
+    git each: git creates one branch a process). It writes the branch, and its config
+    section (its upstream) unless `track` is False. It reads its start point (HEAD's commit
+    by default), and config: all of it, where its upstream may be the start point's own
+    (`track` "inherit", or None, as branch.autoSetupMerge may say "inherit"), else all but
+    the branches' sections. A name git would expand (`@{-1}`) fails it (see `_branch_ref`)."""
+
+    def __init__(
+        self,
+        create: str | CreateBranch | Node[str | CreateBranch],
+        *,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.create = lift(create)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.create,)
+
+    def _branch(self) -> CreateBranch:
+        given = self.create.get()
+        return CreateBranch(given) if isinstance(given, str) else given
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        new = self._branch()
+        start = rev_reads("HEAD" if new.start_point is None else new.start_point)
+        if start is None:
+            return None
+        config = CONFIG if new.track in (None, "inherit") else CONFIG_BESIDES_BRANCHES
+        return start | _WRITER_READS | {config}
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        new = self._branch()
+        ref = _branch_ref(new.name)
+        return (ref,) if new.track is False else (ref, BranchConfig(new.name))
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            branch(plan.git, create=node._branch())
+            plan.set_result(node, None)
+
+    @override
+    def __repr__(self) -> str:
+        return f"BranchCreate({self.create!r})"
+
+
+class BranchDelete(RefWrite[str]):
+    """Delete the branch `name`, with its config section and reflog, as `branch(delete=...)`
+    does (`git branch --delete`, `-D` with `force`), giving what it pointed at (see
+    DeletedBranches). Where git doesn't delete it (it doesn't exist, isn't merged, or is
+    checked out), it fails, with git's GitError.
+
+    The BranchDeletes of a round with one `force` are one `branch(delete=...)` of all their
+    names. Those git didn't delete (git says why of each only in prose, which the library
+    doesn't split), and every one where git fails the group (e.g. a lock: git deletes them in
+    one transaction), run again alone, so each fails, or not, with its own error: a git each,
+    only on failure. A name git would expand (`@{-1}`) fails it before git runs (see
+    `_branch_ref`).
+
+    It writes the branch and its config section, and reads HEAD (git won't delete the branch
+    checked out). Without `force`, it reads every ref too (whether the branch is merged into
+    its upstream, which may be any, or HEAD) and the replace refs, so each waits for every
+    ref write before it: only deletes with `force` share a git, as git checks every branch
+    before it deletes any, which the plan can't tell from what nodes declare."""
+
+    def __init__(
+        self, name: str | Node[str], *, force: bool = False, after: Iterable[Node[object]] = ()
+    ) -> None:
+        super().__init__(after)
+        self.name = lift(name)
+        self.force = force
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.name,)
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return self.force
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        if self.force:
+            return _WRITER_READS
+        return _WRITER_READS | {BranchConfig(self.name.get()), RefPattern("refs/"), REPLACE_REFS}
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return _branch_ref(self.name.get()), BranchConfig(self.name.get())
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        alone = len(nodes) == 1
+        try:
+            deleted = cls._delete(nodes, plan)
+        except GitError:
+            if alone:
+                raise
+            deleted = DeletedBranches({}, 1, "")  # each runs alone, below
+        left = [node for node in nodes if not node._give(deleted, plan, alone=alone)]
+        for node in left:
+            if plan.aborting:  # each starts git: give up once the plan says so
+                return
+            try:
+                node._give(cls._delete([node], plan), plan, alone=True)
+            except GitError as error:
+                plan.fail(node, error)
+
+    @classmethod
+    def _delete(cls, nodes: Sequence[Self], plan: Plan) -> DeletedBranches:
+        names = [node.name.get() for node in nodes]
+        return branch(plan.git, delete=DeleteBranches(names, force=nodes[0].force))
+
+    def _give(self, deleted: DeletedBranches, plan: Plan, *, alone: bool) -> bool:
+        """Give the node its outcome from what one git deleted: what its branch pointed at,
+        if git deleted it, else, if `alone` (git ran for it alone), git's refusal. Whether it
+        has one."""
+        name = self.name.get()
+        if name in deleted.deleted:
+            plan.set_result(self, deleted.deleted[name])
+            return True
+        if alone:
+            args = ["branch", "-D" if self.force else "--delete", "--end-of-options", name]
+            plan.fail(self, GitError(args, deleted.returncode, deleted.stderr))
+        return alone
+
+    @override
+    def __repr__(self) -> str:
+        return f"BranchDelete({self.name!r})"
+
+
+class BranchMove(RefWrite[None]):
+    """Rename a branch (a MoveBranch), with its config section and reflog, as
+    `branch(move=...)` does (a git each: git renames one branch a process). It writes both
+    names' refs and config sections, and HEAD, which git points at the new name where it was
+    on the old one (whether it was, the plan can't tell before git runs)."""
+
+    def __init__(
+        self, move: MoveBranch | Node[MoveBranch], *, after: Iterable[Node[object]] = ()
+    ) -> None:
+        super().__init__(after)
+        self.move = lift(move)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.move,)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return _WRITER_READS
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        move = self.move.get()
+        return (
+            _branch_ref(move.old),
+            _branch_ref(move.new),
+            BranchConfig(move.old),
+            BranchConfig(move.new),
+            _HEAD,
+        )
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            branch(plan.git, move=node.move.get())
+            plan.set_result(node, None)
+
+    @override
+    def __repr__(self) -> str:
+        return f"BranchMove({self.move!r})"
+
+
+class BranchSetUpstream(Effect[None]):
+    """Set a branch's upstream, or remove it (a SetUpstream), as `branch(set_upstream=...)`
+    does (a git each: git sets one a process). It writes the branch's config section, and no
+    ref, so runs no hook; and reads the branch, the upstream's ref (as `rev_reads` finds a
+    name), config besides the branches' sections (which remote's fetch refspecs it falls
+    under), and HEAD (config depends on its branch). A name git would expand (`@{-1}`) fails
+    it."""
+
+    def __init__(
+        self, set_upstream: SetUpstream | Node[SetUpstream], *, after: Iterable[Node[object]] = ()
+    ) -> None:
+        super().__init__(after)
+        self.set_upstream = lift(set_upstream)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.set_upstream,)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        given = self.set_upstream.get()
+        found = _WRITER_READS | {_branch_ref(given.branch)}
+        if given.upstream is None:
+            return found
+        revision_arg(given.upstream)
+        return found | _name_reads_of(given.upstream)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (BranchConfig(self.set_upstream.get().branch),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            branch(plan.git, set_upstream=node.set_upstream.get())
+            plan.set_result(node, None)
+
+    @override
+    def __repr__(self) -> str:
+        return f"BranchSetUpstream({self.set_upstream!r})"
+
+
+def _name_reads_of(name: str) -> frozenset[Resource]:
+    """What finding the ref `name` reads (`rev_reads` of a str is never undeclared)."""
+    found = rev_reads(name)
+    assert found is not None
+    return found
+
+
+class SymbolicRefWrite(RefWrite[None]):
+    """Make the ref `ref` symbolic, pointing at `target`, `message` in its reflog, as
+    `symbolic_ref`'s write does (a git each: git writes one a process). HEAD changes without
+    a checkout.
+
+    A plan takes only refs named HEAD to be symbolic (see docs/plan.md, Assumptions), as
+    what a read of a ref declares depends on it: so `ref` must be HEAD, or end in `/HEAD`,
+    and a remote's (`refs/remotes/<remote>/HEAD`) must point under `refs/remotes/<remote>/`;
+    else it fails, with a ValueError, before git runs. It writes the ref (and its reflog),
+    which every read of it, or through it, declares; and reads nothing of the target, which
+    needn't exist."""
+
+    def __init__(
+        self,
+        ref: str | Node[str],
+        target: str | Node[str],
+        *,
+        message: str | None | Node[str | None] = None,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.ref = lift(ref)
+        self.target = lift(target)
+        self.message = lift(message)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.ref, self.target, self.message)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return _WRITER_READS
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        ref, target = self.ref.get(), self.target.get()
+        if ref != "HEAD" and not ref.endswith("/HEAD"):
+            raise ValueError(f"a plan takes only refs named HEAD to be symbolic, not {ref!r}")
+        if ref.startswith("refs/remotes/") and not target.startswith(ref.removesuffix("HEAD")):
+            raise ValueError(f"a plan takes {ref!r} to point under its remote's refs: {target!r}")
+        return (LocalRef(ref),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            symbolic_ref(plan.git, node.ref.get(), node.target.get(), message=node.message.get())
+            plan.set_result(node, None)
+
+    @override
+    def __repr__(self) -> str:
+        return f"SymbolicRefWrite({self.ref!r}, {self.target!r})"
+
+
+class VerifyRefs(Effect[None]):
+    """Check that each ref of `refs` is where it maps to (a `Rev`; None: that it doesn't
+    exist), and that git can lock it, as a `ref_transaction` that verifies them, prepares,
+    then aborts, changing nothing (the reference-transaction hook runs, as prepared then
+    aborted, and may refuse). Fails with git's GitError if not. A guard: a node that must run
+    only once it passed takes it as an input, or `after=` it, as any node not ordered after
+    it may run before it.
+
+    The VerifyRefs of a round are one transaction; where git fails it, each runs again alone
+    (see run_isolated), so only the culprit fails. It reads each ref (what a ref named HEAD
+    points at too: git verifies through it), what its revisions read, config besides the
+    branches' sections and HEAD; it writes nothing (a lock it takes it lets go of). Under the
+    plan's assumption of no concurrent writers, a check followed by an UpdateRef `after=` it
+    is what one transaction of both would be. It can't run with a `FakeGit`, which can't start
+    a ref transaction."""
+
+    runs_hooks = True
+
+    def __init__(
+        self,
+        refs: Mapping[str, Rev | None] | Node[Mapping[str, Rev | None]],
+        *,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.refs = lift(refs)
+
+    @property
+    @override
+    def logged_if_unused(self) -> bool:
+        """A check is kept for what it checks: its result (None) is never wanted."""
+        return False
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.refs,)
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return None
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        refs = self.refs.get()
+        revs = _revs_reads(refs.values())
+        if revs is None:
+            return None
+        return _WRITER_READS | revs | {found for ref in refs for found in ref_reads(ref)}
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        def check(node: Self) -> None:
+            for ref, old in node.refs.get().items():
+                _check_ref(ref)
+                if old is not None:
+                    revision_arg(old)
+
+        def run(group: Sequence[Self]) -> list[None]:
+            # A ref verified twice alike once: git takes a ref once a transaction.
+            pairs = dict.fromkeys(
+                (ref, old) for node in group for ref, old in node.refs.get().items()
+            )
+            with ref_transaction(plan.git) as transaction:
+                for ref, old in pairs:
+                    transaction.verify(ref, old)
+                transaction.prepare()
+                transaction.abort()
+            return [None] * len(group)
+
+        run_isolated(nodes, plan, check, run)
+
+    @override
+    def __repr__(self) -> str:
+        return f"VerifyRefs({self.refs!r})"

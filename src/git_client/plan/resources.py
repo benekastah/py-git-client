@@ -30,6 +30,39 @@ CONFIG = Config()
 
 
 @dataclass(frozen=True)
+class BranchConfig(Resource):
+    """One branch's section of git's config: its keys `branch.<branch>.*` (the subsection as
+    written), wherever git reads them from; part of CONFIG. What a write of a branch's own
+    config (`git branch` creating, renaming or deleting it, or setting its upstream)
+    declares, so that writes of two branches' don't conflict. Every key belongs to one
+    branch's section or to CONFIG_BESIDES_BRANCHES, by its name alone: a bound for the plan's
+    ordering, not git's config syntax."""
+
+    branch: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return other == self or isinstance(other, Config)
+
+
+@dataclass(frozen=True)
+class ConfigBesidesBranches(Resource):
+    """Every key of git's config but the branches' sections (BranchConfig's), e.g. core.*,
+    remote.*, `branch.autoSetupMerge`: CONFIG_BESIDES_BRANCHES, part of CONFIG. What a command
+    that reads config but none of a branch's own declares (e.g. a ref write, for
+    core.hooksPath and core.logAllRefUpdates), so that it doesn't conflict with a write of a
+    branch's section."""
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return isinstance(other, (Config, ConfigBesidesBranches))
+
+
+CONFIG_BESIDES_BRANCHES = ConfigBesidesBranches()
+"""What a node that reads config, but no branch's own section, declares."""
+
+
+@dataclass(frozen=True)
 class LocalRef(Resource):
     """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD")."""
 

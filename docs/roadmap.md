@@ -128,6 +128,11 @@ is done, remove it in the same change. What's wrong with what's built is in
   chains of 50, 100, 200 and 400 of both shapes: each node conflicting with every other
   (about n²/2 checks), and each conflicting only with the one before it (about n³/6), to
   replace the 1 µs estimate.
+- **Branch deletes without `force` in one git.** A plan runs each `BranchDelete` without
+  `force` alone: it reads every ref (its upstream may be any), which the next one writes,
+  though git checks every branch of one `git branch --delete` before deleting any, so a
+  round of them could share one. It needs a node to declare that its group reads before it
+  writes, or a read of each branch's upstream first ([plan.md](plan.md), Ref writes).
 - **Which nodes are safe to run again.** A plan can't say, so `execute()`'s resume runs
   everything without an outcome, interrupted nodes included, and the caller decides whether
   that's safe from `PlanState`'s `failed`, `interrupted` and `irreversible`. With the

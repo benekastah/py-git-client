@@ -48,10 +48,11 @@ _HEAD = frozenset({LocalRef("HEAD"), _ANY_REF})
 _HEX = re.compile(r"[0-9a-fA-F]{4,64}")
 
 
-def _ref_reads(ref: str) -> frozenset[Resource]:
+def ref_reads(ref: str) -> frozenset[Resource]:
     """What reading the ref of the full name `ref` reads: it, and where it points if it may
     be symbolic (see docs/plan.md, Assumptions): a ref named HEAD; a remote's
-    (refs/remotes/<remote>/HEAD) points under refs/remotes/<remote>/, any other anywhere."""
+    (refs/remotes/<remote>/HEAD) points under refs/remotes/<remote>/, any other anywhere.
+    So also what a write of it writes, as git writes through a symbolic ref (ref_writes)."""
     if ref != "HEAD" and not ref.endswith("/HEAD"):
         return frozenset({LocalRef(ref)})
     if ref.startswith("refs/remotes/"):
@@ -69,8 +70,8 @@ def _name_reads(name: str) -> frozenset[Resource]:
     if OBJECT_ID.fullmatch(name):
         return frozenset({OBJECTS})
     candidates = ("", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/")
-    found = {r for prefix in candidates for r in _ref_reads(prefix + name)}
-    found |= _ref_reads(f"refs/remotes/{name}/HEAD")
+    found = {r for prefix in candidates for r in ref_reads(prefix + name)}
+    found |= ref_reads(f"refs/remotes/{name}/HEAD")
     if _HEX.fullmatch(name):
         found.add(OBJECTS)
     return frozenset(found)
@@ -86,7 +87,7 @@ def rev_reads(rev: Rev) -> frozenset[Resource] | None:
             return _name_reads(rev)
         case Upstream(branch) | Push(branch):
             # The branch's config says the ref, which may be any (remote ".": a local one).
-            branch_reads = _HEAD if branch is None else _ref_reads(f"refs/heads/{branch}")
+            branch_reads = _HEAD if branch is None else ref_reads(f"refs/heads/{branch}")
             return branch_reads | {CONFIG, _ANY_REF}
         case Parent(base) | Ancestor(base) | Peel(base) | TreePath(base):
             inner = rev_reads(base)
@@ -228,13 +229,13 @@ _GLOB = re.compile(r"[*?\[\\]")
 
 def _pattern_reads(pattern: str) -> frozenset[Resource]:
     """What listing the refs `pattern` keeps reads: those under its literal start (before any
-    glob character), and what a remote's HEAD among them points at (see `_ref_reads`), where
+    glob character), and what a remote's HEAD among them points at (see `ref_reads`), where
     that start ends in the HEAD's own name."""
     prefix = _GLOB.split(pattern, maxsplit=1)[0]
     found: set[Resource] = {RefPattern(prefix)}
     directory, _, last = prefix.rpartition("/")
     if last and "HEAD".startswith(last):
-        found |= _ref_reads(f"{directory}/HEAD")
+        found |= ref_reads(f"{directory}/HEAD")
     return frozenset(found)
 
 
