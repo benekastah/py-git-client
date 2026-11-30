@@ -136,7 +136,9 @@ is done, remove it in the same change. What's wrong with what's built is in
   rounds with today's. First, benchmark the per-check cost, with in-process fake nodes in
   chains of 50, 100, 200 and 400 of both shapes: each node conflicting with every other
   (about n²/2 checks), and each conflicting only with the one before it (about n³/6), to
-  replace the 1 µs estimate.
+  replace the 1 µs estimate. Also: in `execute()`, a push probe's group cost
+  (`RemoteRefspecs._pays`) orders the whole plan again each round, O(n) a round for a plan of
+  many pushes; the prediction keeps its answer (`Plan.kept`), and a run could too.
 - **Branch deletes without `force` in one git.** A plan runs each `BranchDelete` without
   `force` alone: it reads every ref (its upstream may be any), which the next one writes,
   though git checks every branch of one `git branch --delete` before deleting any, so a

@@ -540,8 +540,11 @@ They are placeholders, to calibrate from measured durations of each kind of node
 
 - `initial`: the nodes each alone, in program order (no batching, hoisting or settling);
 - `optimized`: the groups the plan ran (a settled node weighs the base), and an estimate for
-  the nodes not run yet (grouped where their batch keys are known); a retry adds what it
-  runs again;
+  the nodes not run yet: the rounds and groups the plan would run them in, chosen by the
+  code that chooses them as it runs (`Plan._round`, given a simulation of what has finished:
+  `Plan._predict`), where a node whose inputs haven't run yet runs alone, after every node
+  before it, and a node that would settle runs; so it's exact for a plan whose inputs are
+  known and that settles nothing; a retry adds what it runs again;
 - `probes`: reads made only to find out whether an optimization applies, kept apart, as they
   may not pay off: a node class that isn't `reported` (`Node.reported` False), run as a
   group: today `RemoteRefspecs`, the pushes' probe (see Pushes), which weighs its read only
@@ -554,6 +557,38 @@ They catch bugs: `optimized <= initial` always holds for a plan that didn't fail
 `PlanCostWarning`, the plan's bug); `suspicious` is logged (debug) for a human to look at.
 The plan's rules stay rule-based (fewest processes); the costs decide only whether an
 optional read pays for itself.
+
+## Describing a plan
+
+`str(plan)` is its schedule, two spaces a level: a group of several nodes is `Batch: <what it
+runs>` (`Node.describe_group`: e.g. `git push origin --atomic`, or `in-process`), a group of
+one its node alone, and the groups of a round run in threads are under `Parallel`; rounds
+aren't shown otherwise. Each node is `str(node)` (`Node.describe`: its class and main
+arguments in git's terms; an argument from another node's result is a placeholder naming that
+node, never its result). The plan's probes aren't shown.
+
+There's one scheduler. Before `execute()`, the schedule is `_predict`'s: the rounds `_round`
+chooses and the threads `_runs` gives them, as when the plan runs, from a simulation of what
+has finished (`_Simulation`) in place of results, asking each node only what it would be
+asked, and keeping nothing; the same prediction is `optimized_cost`'s estimate. Where it can't
+know, it's conservative, as the run is for a node whose inputs haven't run: such a node runs
+alone and conflicts with everything (it says so); a node that would settle runs; and probes
+are taken to find nothing (it says when they'd read). So for a plan whose inputs are known
+and that settles nothing, it's what runs (a test checks it over random plans). `execute()`
+records each round as it runs it (its groups as `_Run`s, which say whether they started, and
+the nodes it settled), and each node's outcome as the run ends: after, the schedule is what
+ran, each node `ok`, `failed: <error's class>`, `not run` or `interrupted`, then the nodes not
+run since, in program order. Describing a plan runs no git.
+
+A prediction of a plan of n nodes, each waiting for the one before it (a read, an update of a
+ref to its result, a push of that ref), takes about n rounds, so each round must cost little:
+a round stops scanning the nodes left at the first that keeps all after it from the round
+(one whose resources aren't known: `_bars`), in the run too, which asks a node no sooner than
+it did; `order()` stays the plan's while it predicts, and a node class's question that reads
+the whole plan (the push probe's `_pays`) is asked once (`Plan.kept`); and the prediction is
+kept while the plan stays as it was (its client, `reorder` and `safe_hooks`, its ops, a
+run, its nodes' inputs and outcomes), as `report()`, `optimized_cost` and `str(plan)` each
+ask for it. 600 such nodes take about 0.03 s.
 
 ## Complexity
 
@@ -680,7 +715,7 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
 - **Node classes outside the library aren't supported yet.** The hooks a node class
   implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`, `execute_group`,
   `group_cost`, ...), the `Plan` methods they call (`set_result`, `fail`, `leave`,
-  `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`), the base classes
+  `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `kept`), the base classes
   (`Effect`, `HistoryRead`, `WorktreeWrite`, ...) and the resources stay the library's own,
   documented as such in `Node`'s and `Plan`'s docstrings rather than renamed private.
 - **The nodes are those git-stack's git operations need** (every family above). The other

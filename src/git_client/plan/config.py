@@ -6,7 +6,14 @@ from typing import TYPE_CHECKING, Literal, Self, override
 from git_client.batch import ConfigType, config_get, config_list
 from git_client.batch import ConfigValue as TypedValue
 from git_client.client import Backend
-from git_client.config_file import ConfigChange, ConfigResult
+from git_client.config_file import (
+    ConfigAdd,
+    ConfigChange,
+    ConfigRenameSection,
+    ConfigResult,
+    ConfigSet,
+    ConfigUnset,
+)
 from git_client.plan.nodes import Effect, Map, Node, lift
 from git_client.plan.resources import CONFIG, LocalRef, Resource
 
@@ -125,6 +132,8 @@ class ConfigValue(ConfigRead[str | None]):
 
         return Map(value_or_default, self)
 
+    git_command = "config --list"
+
     @override
     def __repr__(self) -> str:
         return f"ConfigValue({self.key!r})"
@@ -157,6 +166,17 @@ class TypedConfig[T](ConfigRead[T]):
         for node in nodes:
             value = values[config_key(node.key.get())]
             plan.set_result(node, node.default if value is None else value)
+
+    git_command = "config --get"
+
+    @override
+    def describe(self) -> str:
+        return f"{super().describe()} --type={self.git_type}"
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        return f"{super().describe_group(nodes, plan)} --type={nodes[0].git_type}"
 
     @override
     def __repr__(self) -> str:
@@ -196,6 +216,20 @@ class WriteConfig(Effect[ConfigResult]):
         for node in nodes:
             [result] = plan.git.write_configs(node.change, scope=node.scope)
             plan.set_result(node, result)
+
+    @override
+    def describe(self) -> str:
+        match self.change:
+            case ConfigSet(key, value):
+                change = f"{key}={value}"
+            case ConfigAdd(key, value):
+                change = f"--add {key}={value}"
+            case ConfigUnset(key, value):
+                change = f"--unset {key}" + ("" if value is None else f" {value}")
+            case ConfigRenameSection(old, new):
+                change = f"--rename-section {old} {new}"
+        scope = "" if self.scope is None else f" --{self.scope}"
+        return f"WriteConfig {change}{scope}"
 
     @override
     def __repr__(self) -> str:

@@ -1,11 +1,13 @@
 """A plan's nodes: what every node has, plain values, derived ones, and effects."""
 
+import os
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, get_args, override
 
 from git_client.plan import cost as plan_cost
 from git_client.plan.resources import Resource
+from git_client.revisions import AllParents, Rev, SymmetricDifference, revision_arg, walk_arg
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -73,10 +75,13 @@ class Node[T]:
     different classes never share a group), and how a group runs (`execute_group`, which
     calls the library's typed functions). Nodes compare by identity, frozen ones too.
 
+    `str(node)` is the node in a few words, in git's terms (`describe`), as a plan's
+    description shows it (see `Plan.__str__`).
+
     Not for subclassing outside the library yet: a caller makes the library's nodes, and
     reads `get()`, `done`, `error` and `irreversible`. The rest (the hooks above, `check`,
-    `settle`, `probes`, the cost and hook class attributes, `logged_if_unused`) is the
-    library's own, and may change in any release.
+    `settle`, `probes`, `describe`, `describe_group`, the cost and hook class attributes,
+    `logged_if_unused`) is the library's own, and may change in any release.
     """
 
     reported: ClassVar[bool] = True
@@ -102,6 +107,10 @@ class Node[T]:
     group of an earlier one that may run in its round, though they conflict (else it waits
     for it, as for any conflict). Its execute_group must then give the result running them
     one at a time in program order would (Fetch's `--multiple`)."""
+
+    git_command: ClassVar[str | None] = None
+    """The git command a group of the class runs, as `describe_group` names it (e.g.
+    "rev-parse"), where it starts one: None for none to name."""
 
     _done: bool = False
     _error: Exception | None = None
@@ -209,6 +218,31 @@ class Node[T]:
         before each and gives up once it says so (see Plan)."""
         raise NotImplementedError
 
+    def describe(self) -> str:
+        """The node in a few words, in git's terms, for a plan's description (see
+        `Plan.__str__`): by default, its class's name and its arguments that say something
+        (not None, False or empty), each as `shown` writes it: an argument that's another
+        node's result is a placeholder naming that node, as it isn't known till it runs."""
+        return described(type(self).__name__, *self._arguments())
+
+    def _arguments(self) -> Iterable[object]:
+        """What `describe` shows by default: the nodes it reads."""
+        return self.inputs()
+
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Any], plan: Plan) -> str:
+        """What a group of the class (`nodes`, more than one) runs as one, for a plan's
+        description (see `Plan.__str__`): "in-process" where it starts no git
+        (starts_process), else its `git_command`, as "git <command>"."""
+        del nodes
+        if not cls.starts_process(plan):
+            return "in-process"
+        return "git" if cls.git_command is None else f"git {cls.git_command}"
+
+    @override
+    def __str__(self) -> str:
+        return self.describe()
+
     def get(self) -> T:
         """The result. Raises NotExecuted if there's none (see NotExecuted)."""
         if self._error is not None:
@@ -264,6 +298,57 @@ class Value[T](Node[T]):
         return False
 
 
+_REVISIONS = get_args(Rev.__value__)
+
+
+def shown(value: object, text: Callable[[Any], str] | None = None) -> str:
+    """An argument of a node as its `describe` shows it: a node's result as a placeholder
+    naming that node (`<RevParse HEAD>`), as it isn't known till the node runs (a Value's,
+    known already, as its value); else `text` of it, if given, or a revision as git's syntax
+    and anything else as text."""
+    if isinstance(value, Value):
+        value = cast(Value[object], value).value
+    if isinstance(value, Node):
+        return f"<{cast(Node[object], value).describe()}>"
+    if text is not None:
+        return text(value)
+    match value:
+        case str():
+            return value
+        case bytes():
+            return value.decode(errors="replace")
+        case os.PathLike():
+            return os.fspath(cast(os.PathLike[str], value))
+        case tuple() | list():
+            return " ".join(shown(item) for item in cast(Iterable[object], value))
+        case AllParents() | SymmetricDifference():
+            return walk_arg(value)
+        case _ if isinstance(value, _REVISIONS):
+            try:
+                return revision_arg(cast(Rev, value))
+            except ValueError:  # a str in it that's more than a name: as it is, then
+                return str(value)
+        case _:
+            return str(value)
+
+
+def described(name: str, *arguments: object) -> str:
+    """`name`, then each argument that says something (not None, False or empty), as
+    `shown` writes it: a node's default `describe`."""
+    shown_ = [shown(argument) for argument in arguments if says_something(argument)]
+    return " ".join([name, *(text for text in shown_ if text)])
+
+
+def says_something(argument: object) -> bool:
+    """Whether a node's argument says something in its description: not None, False or
+    empty (a node's result, not known yet, may)."""
+    if isinstance(argument, Value):
+        argument = cast(Value[object], argument).value
+    if argument is None or argument is False:
+        return False
+    return argument not in ("", b"") and not (isinstance(argument, tuple | list) and not argument)
+
+
 def lift[T](value: T | Node[T]) -> Node[T]:
     """`value` if it's a node already, else a Value of it."""
     if isinstance(value, Node):
@@ -307,6 +392,11 @@ class Map[T](Node[T]):
             plan.set_result(node, node.fn(*(input.get() for input in node._inputs)))
 
     @override
+    def describe(self) -> str:
+        name = getattr(self.fn, "__qualname__", None) or repr(self.fn)
+        return f"Map {name}({', '.join(shown(input) for input in self._inputs)})"
+
+    @override
     def __repr__(self) -> str:
         return f"Map({self.fn!r})"
 
@@ -325,3 +415,7 @@ class Effect[T](Node[T]):
     @override
     def inputs(self) -> Iterable[Node[object]]:
         return (*self._reads(), *self.after)
+
+    @override
+    def _arguments(self) -> Iterable[object]:
+        return self._reads()  # its `after` only orders it

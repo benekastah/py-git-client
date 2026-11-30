@@ -18,7 +18,7 @@ from git_client.branches import (
 )
 from git_client.errors import GitError
 from git_client.plan.history import run_isolated
-from git_client.plan.nodes import Effect, Node, lift
+from git_client.plan.nodes import Effect, Node, described, lift, shown
 from git_client.plan.refs import ref_reads, rev_reads
 from git_client.plan.resources import (
     CONFIG,
@@ -139,6 +139,12 @@ class UpdateRef(RefWrite[None]):
 
         run_isolated(nodes, plan, check, run, halt=True)
 
+    git_command = "update-ref --stdin"
+
+    @override
+    def describe(self) -> str:
+        return described("UpdateRef", *(shown(u, lambda u: u.ref) for u in self.updates))
+
     @override
     def __repr__(self) -> str:
         return f"UpdateRef({', '.join(repr(update) for update in self.updates)})"
@@ -202,6 +208,16 @@ class BranchCreate(RefWrite[None]):
         for node in nodes:
             branch(plan.git, create=node._branch())
             plan.set_result(node, None)
+
+    @override
+    def describe(self) -> str:
+        def text(create: str | CreateBranch) -> str:
+            if isinstance(create, str):
+                return create
+            start = "" if create.start_point is None else f" {shown(create.start_point)}"
+            return f"{create.name}{start}"
+
+        return f"BranchCreate {shown(self.create, text)}"
 
     @override
     def __repr__(self) -> str:
@@ -325,6 +341,15 @@ class BranchDelete(RefWrite[str]):
         return False
 
     @override
+    def describe(self) -> str:
+        return f"{super().describe()}{' --force' if self.force else ''}"
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        return "git branch -D" if nodes[0].force else "git branch -d"
+
+    @override
     def __repr__(self) -> str:
         return f"BranchDelete({self.name!r})"
 
@@ -372,6 +397,10 @@ class BranchMove(RefWrite[None]):
             plan.set_result(node, None)
 
     @override
+    def describe(self) -> str:
+        return f"BranchMove {shown(self.move, lambda move: f'{move.old} {move.new}')}"
+
+    @override
     def __repr__(self) -> str:
         return f"BranchMove({self.move!r})"
 
@@ -413,6 +442,14 @@ class BranchSetUpstream(Effect[None]):
         for node in nodes:
             branch(plan.git, set_upstream=node.set_upstream.get())
             plan.set_result(node, None)
+
+    @override
+    def describe(self) -> str:
+        def text(set_upstream: SetUpstream) -> str:
+            upstream = set_upstream.upstream
+            return f"{set_upstream.branch} {'--unset' if upstream is None else upstream}"
+
+        return f"BranchSetUpstream {shown(self.set_upstream, text)}"
 
     @override
     def __repr__(self) -> str:
@@ -474,6 +511,10 @@ class SymbolicRefWrite(RefWrite[None]):
         for node in nodes:
             symbolic_ref(plan.git, node.ref.get(), node.target.get(), message=node.message.get())
             plan.set_result(node, None)
+
+    @override
+    def describe(self) -> str:
+        return described("SymbolicRefWrite", self.ref, self.target)
 
     @override
     def __repr__(self) -> str:
@@ -555,6 +596,8 @@ class VerifyRefs(Effect[None]):
             return [None] * len(group)
 
         run_isolated(nodes, plan, check, run)
+
+    git_command = "update-ref --stdin"
 
     @override
     def __repr__(self) -> str:

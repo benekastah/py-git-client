@@ -11,6 +11,7 @@ from tests.plan_helpers import (
     Take,
     assert_cost_reduced,
     cost_scenario,
+    known_inputs_plan,
     use_profile,
 )
 
@@ -55,3 +56,18 @@ def test_in_process_reads_that_could_batch_but_didnt_arent_flagged(repo: Git) ->
     plan.execute()
 
     assert not plan.report().suspicious
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("seed", range(20))
+def test_the_estimate_is_what_runs_where_the_inputs_are_known(
+    repo: Git, seed: int, reorder: bool
+) -> None:
+    # The estimate is the plan's own choice of rounds and groups, made ahead: where every
+    # node's inputs are known up front, and none settles, it's what the plan then runs.
+    plan = known_inputs_plan(seed, repo, reorder)
+    estimate = plan.report().optimized
+
+    plan.execute()
+
+    assert estimate == plan.optimized_cost, seed

@@ -1,6 +1,7 @@
 """The README's Python examples, run as they're written, against a real repository. It checks
-that they run, not the values their comments give, and the blocks that only define something
-(a fixture, a test) aren't called."""
+that they run, not the values their comments give, but for a `print(...)` alone on its line
+followed by `# Prints:` and the lines it prints, each a comment: those it checks. The blocks
+that only define something (a fixture, a test) aren't called."""
 
 import os
 import re
@@ -32,6 +33,31 @@ README = Path(__file__).parent.parent / "README.md"
 
 # What starts a block that needs a newer git than the oldest supported.
 NEEDS_GIT = re.compile(r"# Needs git (\d+)\.(\d+)\.\n")
+
+
+# A print followed by what it prints, in comments (see the module's docstring).
+PRINTS = re.compile(r"^( *)print\((.+)\)\n\1# Prints:\n((?:\1#(?: .*)?\n)+)", re.MULTILINE)
+
+
+def checking_prints(block: str) -> str:
+    """`block` with each print that says what it prints (PRINTS) checking that it does."""
+
+    def check(found: re.Match[str]) -> str:
+        indent, value, comments = found[1], found[2], found[3]
+        lines = (line.removeprefix(indent).removeprefix("#") for line in comments.splitlines())
+        printed = "\n".join(line.removeprefix(" ") for line in lines)
+        return f"{indent}print_checked({value}, {printed!r})\n"
+
+    checked = PRINTS.sub(check, block)
+    if re.search(r"^ *# Prints:$", checked, re.MULTILINE):
+        raise ValueError("a `# Prints:` after something other than a print alone on its line")
+    return checked
+
+
+def print_checked(value: object, printed: str) -> None:
+    """Print `value`, checking that it prints `printed`."""
+    print(value)
+    assert str(value) == printed
 
 
 def runs_on(block: str, version: tuple[int, ...]) -> bool:
@@ -83,6 +109,7 @@ def test_the_readmes_python_examples_run(
         "signal": signal,
         "sys": sys,
         "threading": threading,
+        "print_checked": print_checked,
     }
 
     # Examples set os.environ["MY_TOOL_GIT"], as a conftest would, and SIGTERM and SIGINT
@@ -94,7 +121,8 @@ def test_the_readmes_python_examples_run(
         for block in blocks:
             if not runs_on(textwrap.dedent(block), git_version):
                 continue
-            exec(textwrap.dedent(block), dict(names))  # noqa: S102 (the README's own code)
+            code = checking_prints(textwrap.dedent(block))
+            exec(code, dict(names))  # noqa: S102 (the README's own code)
     finally:
         os.environ.clear()
         os.environ.update(environ)
@@ -118,3 +146,19 @@ def test_a_block_marked_for_a_newer_git_is_skipped(
     block: str, version: tuple[int, ...], runs: bool
 ) -> None:
     assert runs_on(block, version) is runs
+
+
+def test_a_print_checks_what_its_comments_say_it_prints() -> None:
+    block = 'if True:\n    print("a\\n b")\n    # Prints:\n    # a\n    #  b\nprint(1)  # 1\n'
+    checked = checking_prints(block)
+
+    assert checked == "if True:\n    print_checked(\"a\\n b\", 'a\\n b')\nprint(1)  # 1\n"
+    exec(checked, {"print_checked": print_checked})  # noqa: S102
+    with pytest.raises(AssertionError):
+        exec(checking_prints("print(2)\n# Prints:\n# 3\n"), {"print_checked": print_checked})  # noqa: S102
+
+
+def test_a_print_that_says_what_it_prints_stands_alone() -> None:
+    # Else it would go unchecked.
+    with pytest.raises(ValueError, match="Prints"):
+        checking_prints("print(2)  # 2\n# Prints:\n# 2\n")

@@ -150,7 +150,12 @@ the shape of the code or a rule here changes.
   declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
   `symbolic_ref`'s write, a `ref_transaction` prepared then aborted), and remotes
-  (`remotes`: fetches, `ls_remote`, `remote`). Public as `git_client.plan`, whose `__all__`
+  (`remotes`: fetches, `ls_remote`, `remote`). One scheduler chooses a run's rounds, groups
+  and threads (`Plan._round` and `_runs`), for `execute` and, given a simulation, for what
+  the plan predicts (`_predict`: `optimized_cost`'s estimate, and `str(plan)`'s schedule
+  before it runs; after, `str(plan)` shows the rounds `execute` recorded); each node says
+  what it does in git's terms (`Node.describe`, `str(node)`; a group, `describe_group`).
+  Public as `git_client.plan`, whose `__all__`
   is its API: `Plan`, its errors and state, and the nodes, each named after its typed function
   (ten as names of `git_client` that mean something else: `ConfigValue`, `Push`, `Reflog`,
   `IsAncestor`, `ForkPoint`, `Merge`, `Commit`, `Status`, `InProgress`, `RepositoryState`).
@@ -289,7 +294,8 @@ the shape of the code or a rule here changes.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
-  its own, runs only on that git or newer). They depend on
+  its own, runs only on that git or newer; a `print(...)` alone on its line followed by `#
+  Prints:` and comment lines is checked to print those lines). They depend on
   `git+https://github.com/benekastah/py-git-client@main` (or a tag), locked to a commit by
   their uv.lock.
 - **Versions** are 0.Y.Z (0.1.0, after 0.0.2, by the maintainer's choice, as the API changed

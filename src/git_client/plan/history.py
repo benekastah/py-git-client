@@ -406,6 +406,8 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
 
         run_isolated(nodes, plan, check, run)
 
+    git_command = "log --walk-reflogs"
+
     @override
     def __repr__(self) -> str:
         return f"Reflog({self.ref!r})"
@@ -460,6 +462,8 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
             return patch_id(plan.git, [node.spec.get() for node in group])
 
         run_isolated(nodes, plan, check, run)
+
+    git_command = "patch-id"
 
     @override
     def __repr__(self) -> str:

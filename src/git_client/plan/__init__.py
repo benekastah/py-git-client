@@ -6,11 +6,12 @@ README's Plans, and docs/plan.md for its design and rules.
 named after the typed function it mirrors (some as names of `git_client` that mean something
 else: `ConfigValue`, `Push`, `Reflog`, `IsAncestor`, `ForkPoint`, `Merge`, `Commit`, `Status`,
 `InProgress`, `RepositoryState`; import them from here). A caller adds nodes, passes nodes as
-other nodes' arguments, reads `get()`, `done`, `error` and `irreversible`, and orders effects
-with `after=` or `Plan.sequence`. Node classes outside the library aren't supported yet: the
+other nodes' arguments, reads `get()`, `done`, `error` and `irreversible`, orders effects
+with `after=` or `Plan.sequence`, and prints a plan (`str(plan)`, its schedule) or a node
+(`str(node)`, what it does in git's terms). Node classes outside the library aren't supported yet: the
 hooks a node class implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`,
-`execute_group`, `group_cost`, ...), the Plan methods they call (`set_result`, `fail`,
-`leave`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`), the base classes
+`execute_group`, `group_cost`, `describe`, `describe_group`, ...), the Plan methods they call (`set_result`, `fail`,
+`leave`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `kept`), the base classes
 and the resources (`git_client.plan.resources`) are the library's own, and may change in any
 release.
 
