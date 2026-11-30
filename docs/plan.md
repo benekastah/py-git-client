@@ -5,8 +5,9 @@ tool's typed git operations in as few git processes as git's batch forms allow, 
 result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
-`TypedConfig`, `WriteConfig`; see Config); `Push` (see Pushes); and planned, a family of nodes for
-each of the library's other typed functions. Its fields are nodes too (`lift` wraps a plain value),
+`TypedConfig`, `WriteConfig`; see Config); `Push` (see Pushes); the ref reads (`RevParse`,
+`RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); and
+planned, a family of nodes for each of the library's other typed functions. Its fields are nodes too (`lift` wraps a plain value),
 read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
 not done yet. A node's operation is the library's typed functions, called with the plan's client
 (`Plan.git`): never a command line (the raw runners are private), and never `env=`.
@@ -41,6 +42,12 @@ inputs haven't run (its resources aren't known yet).
   remotes after `insteadOf` rewriting, which the plan doesn't reimplement), or if the probe
   didn't read. Unknown, it may be any local ref under refs/ but a branch or tag, and overlaps
   every other remote's. Pushes to one remote never conflict through it.
+- `RefPattern(prefix)`: every ref whose full name starts with `prefix` (`refs/` every ref):
+  what a list of refs reads, or a read of a ref it can't name before it runs (a symbolic
+  ref's target, an upstream). It overlaps a `LocalRef` under it, a pattern either starts, and
+  a `TrackingRef` that may be under it.
+- `OBJECTS`: which objects the repository has, read by a name that may be an id (full or
+  abbreviated), written by what adds objects (no node does yet).
 - `Map` and `Value` read and write nothing.
 
 ## Config
@@ -97,6 +104,37 @@ inputs haven't run (its resources aren't known yet).
   `safe_hooks=False` it commutes with pushes, as they do among themselves.
 - **`Node.probes`** is the engine's: `order()` places a node's probes after its inputs, just
   before it, and `ran_before` covers them (Values aside).
+
+## Refs
+
+- **`RevParse(name, symbolic_full_name=False)`**: what a `Rev` names (its id, or its full ref
+  name), as `rev_parse` finds it. A round's RevParses of one mode are one `rev_parse`:
+  in-process under `Backend.SMART`, one git under `Backend.GIT` (with `symbolic_full_name`, git
+  takes a name a process). It reads what `rev_reads(rev)` says: each ref gitrevisions' rules
+  may find a name as (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
+  `refs/remotes/<name>/HEAD`), what a symbolic ref among them points at, `OBJECTS` for a name
+  that may be an id; for an upstream or push destination, its branch (or HEAD), `CONFIG` and
+  every ref (remote "." makes it a local one); `refs/replace/` for a parent, ancestor, peel or
+  path; HEAD and every ref for a reflog or previous branch of HEAD. An `IndexPath` declares
+  nothing (no resource is the index). For HEAD's branch (`branch --show-current`),
+  `RevParse("HEAD", symbolic_full_name=True)`: None on an unborn branch, "HEAD" detached.
+- **`RepositoryPath(which)`**: `git_dir`, `git_common_dir` or `show_toplevel`, one `rev_parse`
+  for a round's of one kind; it reads nothing a node writes.
+- **`ForEachRef(*patterns, ...)`**: `for_each_ref` with its filters and fields (all but
+  `count`). A round's ForEachRefs with the same patterns, filters and fields are one
+  `for_each_ref`, each given the whole answer: splitting one git's answer among different
+  patterns would port git's pattern rule. It reads its patterns' refs (a glob's, those under
+  its literal start), HEAD (the marker), `CONFIG` (upstreams), its filters' revisions
+  (`rev_reads`), `refs/replace/` where it reads commits (a filter, `track`, `push_track`,
+  `dates`, `ahead_behind`), and every ref with `track`, `push_track`, `ahead_behind` or
+  `short_names` (git shortens a name only while no other ref makes it ambiguous).
+- **`SymbolicRef(ref, short=False)`**: what a symbolic ref points at, as `symbolic_ref` reads
+  it (`git symbolic-ref`), a target that doesn't exist too; None for a ref that isn't
+  symbolic. A git each ref, as git takes one; a round's of one ref and `short` share it. It
+  reads the ref, and with `short` every ref.
+- **`CheckRefFormat(name)`** (`check_ref_format`, reading nothing) and **`Var(name)`** (the
+  client's `var`, reading `CONFIG` and HEAD): a git each name, as git takes one; a round's of
+  one name share it.
 
 ## The rules, as implemented
 
@@ -305,6 +343,11 @@ threshold says why.
   so nobody else writes during `execute()` or between a failure and its retry: hoisted
   reads, a known answer, and a retry that skips what its run reported done all presume it.
   Between two runs, the caller may change anything (`Plan.ran_before`).
+- **Only refs named HEAD are symbolic**, as git makes them: HEAD (pointing at any ref) and a
+  remote's `refs/remotes/<remote>/HEAD`, pointing under `refs/remotes/<remote>/` (as `git
+  clone` and `git remote set-head` make it). A `RevParse` or `ForEachRef` of another ref
+  doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it reads the
+  ref's own content.)
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 
 ## Before export

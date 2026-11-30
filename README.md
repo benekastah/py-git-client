@@ -865,7 +865,7 @@ responds to `["rev-parse", "--path-format=absolute", "--git-path", "index"]` wit
 ### Repositories, tags, remotes and the index
 
 `init` and `clone` make repositories, `tag` a tag, `remote_add` and `remote_set_head` a
-remote and its HEAD, and `symbolic_ref` a symbolic ref; `mv`, `update_index`,
+remote and its HEAD, and `symbolic_ref` a symbolic ref (or reads one); `mv`, `update_index`,
 `read_tree` and `write_tree` change an index or write its tree, the repository's or a
 `TemporaryIndex`:
 
@@ -894,6 +894,8 @@ remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing f
 # remote's HEAD says, asking it (over the network for a URL).
 remote_set_head(git, "origin", None, auto=True)
 symbolic_ref(git, "refs/heads/current", "refs/heads/main", message="for a test")
+# Without a target, where it points (short=True: "origin/main"), None if it isn't symbolic.
+print(symbolic_ref(git, "refs/heads/current"))  # refs/heads/main
 # A tree made in a temporary index, leaving the real one as it is: in a temporary directory
 # the block removes, or TemporaryIndex(git, path) (from the client's directory), kept.
 [blob] = hash_object(git, [b"print('hi')\n"], write=True)
@@ -1801,7 +1803,7 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, and push:
+rules. Its nodes so far read and write config, push, and read refs:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1835,6 +1837,24 @@ pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
 plan.add(Push("origin", "a"))
 plan.execute()
 print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
+```
+
+```python
+from git_client import Upstream
+from git_client.plan import ForEachRef, Plan, RevParse, SymbolicRef
+
+plan = Plan(Git("path/to/repo"))
+# A round's names are one rev_parse (in-process under Backend.SMART), each a Rev.
+tip = plan.add(RevParse("main"))
+current = plan.add(RevParse("HEAD", symbolic_full_name=True))
+upstream = plan.add(RevParse(Upstream("main"), symbolic_full_name=True))
+# A round's lists with the same filters are one for-each-ref, each given its patterns' refs.
+branches = plan.add(ForEachRef("refs/heads/", track=True))
+merged = plan.add(ForEachRef("refs/heads/", merged="main"))
+# As git symbolic-ref reads it: a git each ref. None if not symbolic.
+default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
+plan.execute()
+print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
 ```
 
 ### Errors

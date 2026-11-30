@@ -27,6 +27,7 @@ from git_client.plan import (
     ConflictingPushes,
     Effect,
     ExecutionException,
+    ForEachRef,
     LocalRef,
     Map,
     Node,
@@ -34,6 +35,7 @@ from git_client.plan import (
     Plan,
     Push,
     Resource,
+    RevParse,
     Value,
     WriteConfig,
 )
@@ -63,12 +65,16 @@ COST_REDUCTIONS = {
     "a read hoisted over pushes": 0.4,
     # a push to the remote a config read names: a push and an in-process read either way
     "a push it reads the remote of": 0.0,
+    "ref lists in one process": 0.7,  # 5 for-each-refs alike: 1 process, against 5
+    # 5 names, libgit2's (Backend.SMART): the repository opened once, against 5 times
+    "names in one read": 0.3,
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
     # A disk read as cheap as a node's own work: sharing it saves less (0.4 of the plan).
     ("in-process reads", "spawn:io 10000:1"): 0.3,
     ("config reads in one read", "spawn:io 10000:1"): 0.5,  # 0.6 of the plan
+    ("names in one read", "spawn:io 10000:1"): 0.2,  # 0.27 of the plan
 }
 
 # The weights the tests use: each system's, and two extremes of a process start against a
@@ -465,6 +471,12 @@ def cost_scenario(name: str, git: Git) -> Plan:
         plan.add(Push("origin", "e", force=ConfigValue("x.force").as_bool()))
     elif name == "a push it reads the remote of":
         plan.add(Push(ConfigValue("x.remote").or_default("origin"), "c"))
+    elif name == "ref lists in one process":
+        for _ in range(5):
+            plan.add(ForEachRef("refs/heads/", track=True))
+    elif name == "names in one read":
+        for branch in "abcde":
+            plan.add(RevParse(branch))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan

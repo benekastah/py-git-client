@@ -718,7 +718,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - `git_paths` takes a `timeout`, each of its git processes'.
 - `init` and `clone` (`bare`, `initial_branch`, `object_format`, `separate_git_dir`;
   `no_checkout`, `filter`), `tag` (lightweight, or annotated with `message`),
-  `remote_add` and `remote_set_head`, `symbolic_ref`, `mv` (`git mv`, many in one
+  `remote_add` and `remote_set_head`, `symbolic_ref` (and, with no target, its read, `short`
+  too), `mv` (`git mv`, many in one
   process), `update_index` (many `IndexEntry`s in one `update-index --index-info`), and
   `read_tree` and `write_tree` (each with `index_file=`, e.g. a temporary index). With
   them the library's tests run no command of their own for these; git-recommit's session
@@ -1282,7 +1283,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   what ran, failed, didn't run or was interrupted), and `execute()` again resumes. A
   `CostReport` weighs it, by system and by the client's backend (an in-process read costs no
   process). Its first git-backed nodes read and write config (`ConfigValue`, `TypedConfig`,
-  `WriteConfig`) and push (`Push`, many branches to a remote in one push). A round's
+  `WriteConfig`), push (`Push`, many branches to a remote in one push) and read refs (`RevParse`,
+  `ForEachRef`, `SymbolicRef`, ...). A round's
   independent groups that start processes run in threads where that pays; `with Plan(git) as
   plan:` logs at debug level the reads nothing used. See
   `docs/plan.md`. No tool has to change.
