@@ -237,10 +237,31 @@ threshold says why.
   (`Node.reported` False) is the plan's own and the caller can't reach it, so it's never named.
   This warning is also what would make elision sound later: once a caller can say a value isn't
   wanted, dropping that read is trivially correct.
-- Not planned: **config-read elision** (reads are cheap, under `Backend.SMART` in-process;
-  includes and other scopes would make it unsound), **dead-write elimination** (a write has
-  global side effects, so the plan may never drop one however little its result is read; git
-  performs both writes anyway), and cancelling writes.
+- **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer,
+  2026-11-29). A caller that needs a read performed, whether or not anything reads its result,
+  says so with `pure=False`; `pure=True` is the default. It's a flag on one class, not a class
+  of its own, because a group is keyed by `(type(node), batch_key)` and nodes of different
+  classes never share one: two classes could not collapse into the single `config_list` that
+  `ConfigValue` already reads every key with, so they would cost two processes to express one
+  distinction. `pure=False` opts out of being dropped and of nothing else — the node still
+  hoists and still collapses with the pure reads in its group, so it guarantees the read
+  happens, not where it happens.
+  Then, since the group reads every key in one process either way:
+  **a config-read group runs if any member is `pure=False` or wanted, and is dropped only when
+  every member is elidable and unread.** So one `pure=False` read pins its whole group, which
+  is the flag's real cost and belongs in the cost model; in exchange it is free whenever the
+  group would have run anyway. It also narrows the warning above rather than silencing it: the
+  group runs, so an unread pure result costs no git work, but it still holds memory until the
+  plan is discarded, which is what the warning is for. A `pure=False` read is never named by
+  it.
+  What it is *not* for: a read that must observe a config change a hook made. `safe_hooks`
+  already models that (its default assumes a hook "touches no unrelated ref or config", and
+  `safe_hooks=False` makes every hook-running node a barrier), and `pure=False` guarantees
+  nothing about ordering.
+- Not planned: **config-read elision** beyond the rule above (reads are cheap, under
+  `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
+  **dead-write elimination** (a write has global side effects, so the plan may never drop one
+  however little its result is read; git performs both writes anyway), and cancelling writes.
 
 ## Planned: threads (not decided)
 
