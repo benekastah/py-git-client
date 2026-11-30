@@ -233,9 +233,13 @@ def test_where_git_reads_the_system_config_is_asked_once_per_git(
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.fspath(Path(repo.directory) / "nowhere"))
     config_list(repo)
     assert not git_calls  # GIT_CONFIG_SYSTEM: both read it
-    monkeypatch.delenv("GIT_CONFIG_SYSTEM")
+    # Where git reads it, asked of git, which (old git included, reading the file to say where
+    # it is) reads this empty file, not the machine's own system config.
+    system = Path(repo.directory) / "system-gitconfig"
+    system.write_bytes(b"")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.fspath(system))
     found = batch._git_system_config(repo, {})  # pyright: ignore[reportPrivateUsage]
-    assert found is not None and found.endswith("gitconfig")
+    assert found is not None and Path(found).resolve() == system.resolve()
     git_calls.clear()
     assert batch._git_system_config(repo, {}) == found  # pyright: ignore[reportPrivateUsage]
     assert not git_calls
