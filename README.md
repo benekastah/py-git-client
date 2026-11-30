@@ -310,6 +310,15 @@ stops only a git the main thread runs. A git another thread runs goes on until i
 times out, and is orphaned if the tool is killed first; to have it stopped with the tool, give
 those commands no timeout, so git stays in the tool's group and gets the signal itself.
 
+On Linux and macOS, a tool started with SIGINT ignored (e.g. with `&` from a script, which
+leaves it ignored without job control) passes that on to git, which then can't be asked to
+stop: past a timeout, on an interrupt or `stop_running()`, it's killed 5 seconds later, with no
+chance to remove its lock files. Such a tool should take SIGINT back first:
+
+```python
+signal.signal(signal.SIGINT, signal.default_int_handler)  # Ctrl-C raises KeyboardInterrupt
+```
+
 `Git(..., process_groups=False)` keeps git in the tool's group whatever its timeout: past one,
 or on an interrupt, only git is stopped, and what it started runs on, as with a terminal. In
 exchange each command starts faster without a terminal: by about 50 µs on Linux, and more on

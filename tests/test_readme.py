@@ -85,10 +85,11 @@ def test_the_readmes_python_examples_run(
         "threading": threading,
     }
 
-    # Examples set os.environ["MY_TOOL_GIT"], as a conftest would, and a SIGTERM handler, as a
-    # tool would, which later tests in this process mustn't see.
+    # Examples set os.environ["MY_TOOL_GIT"], as a conftest would, and SIGTERM and SIGINT
+    # handlers, as a tool would, which later tests in this process mustn't see.
     environ = os.environ.copy()
     on_sigterm = signal.getsignal(signal.SIGTERM)
+    on_sigint = signal.getsignal(signal.SIGINT)
     try:
         for block in blocks:
             if not runs_on(textwrap.dedent(block), git_version):
@@ -98,6 +99,7 @@ def test_the_readmes_python_examples_run(
         os.environ.clear()
         os.environ.update(environ)
         signal.signal(signal.SIGTERM, on_sigterm)
+        signal.signal(signal.SIGINT, on_sigint)
 
     # The last thing "Using it" does.
     assert rev_parse(Git(Path("path", "to", "repo")), "refs/heads/old")[0] is None

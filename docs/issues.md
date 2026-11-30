@@ -52,11 +52,3 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   bare one), which `PROJECT_AGENTS.md` says not to do (git decides). Fix: keep the walk (git
   can't list repositories), but ask git of each candidate directory (`rev-parse --git-dir`)
   rather than guess from its files.
-- **A tool started with SIGINT ignored stops git only by killing it.** git inherits the
-  ignored SIGINT (e.g. from a tool started with `&` in a script, or under `nohup`-like
-  wrappers), so a timeout, an interrupt or `stop_running` asks it to stop in vain, waits the
-  whole 5 seconds, and kills it, with no chance to remove its lock files. The tests take
-  SIGINT back for the gits they start (`tests/test_timeouts.py`'s `gits_take_sigint`). Fix, if
-  a tool needs it: say in the README that such a tool should take SIGINT back
-  (`signal.signal(signal.SIGINT, signal.default_int_handler)`), or reset it for git without a
-  `preexec_fn`, which would cost `posix_spawn`.
