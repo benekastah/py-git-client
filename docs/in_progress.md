@@ -187,8 +187,27 @@ API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
   included, so it would silently repeat an interrupted `commit` that in fact landed.
 
 **To finish:**
-- The threads change (`stop_running()` is on `main`); then the unused-read warning.
-- Enough nodes to be worth exporting, and the "Before export" list in `docs/plan.md`.
+- On `main`: the engine, the config nodes (`plan/config.py`) and the push nodes
+  (`plan/pushing.py`). In review: `plan-threads` (independent groups in threads, sized by the
+  cost model; interrupts through `stop_running()`; `with Plan(git) as plan:` logging at DEBUG
+  the reads nothing used, as the maintainer chose).
+- **The Plan covers every git operation git-stack runs** (the maintainer, 2026-11-30). An
+  inventory of git-stack found 66 distinct operations; the node families, built in two waves:
+  - wave 1 (building): ref and revision reads (`rev_parse`, `for_each_ref`, symbolic refs,
+    `check_ref_format`, `var`), history reads (`merge_base`, `rev_list`, `reflog`,
+    `patch_id`, `merge_tree`, `diff_tree`, `ls_tree`, CatFile), and the typed functions git-stack
+    needs that don't exist yet (one side of a symmetric difference with `--cherry-pick`;
+    `apply --cached --3way` into a `TemporaryIndex` and a commit's binary patch; a stopped
+    rebase's branch and `--update-refs` list without reading git-dir files; a per-commit
+    name-status over a range; exporting `var`);
+  - wave 2: remotes (`fetch` of several remotes in one process, `ls_remote`, `remote`), ref
+    writes (`update_ref`, ref transactions, `branch` create/move/delete/set-upstream), and
+    porcelain and worktrees (`rebase` with `update_refs`, `cherry_pick`, `revert`, `switch`,
+    `reset`, `merge`, `status`, `worktree_*`, the in-progress reads).
+  Note: git sets one config key per process, so config writes can be ordered but not merged;
+  the batching gains are in the per-branch reads across a stack, and fetching several remotes
+  at once.
+- The "Before export" list in `docs/plan.md`, then export the Plan.
 - A fresh review of each branch, the full suite, push to `main`.
 - After the Plan: declared costs checked by tests (`roadmap.md`).
 - Designed, not built: commit points with rollback, the cost model's per-system costs, node
