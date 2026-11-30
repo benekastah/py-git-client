@@ -35,10 +35,26 @@ is done, remove it in the same change. What's wrong with what's built is in
     capture-then-print on stdout costs is only the ordering of a *result* against that
     progress, not the progress itself.
     Where a caller does want stdout live as well — a long `git log` or `diff` whose text they
-    also want parsed — the mechanism is to **tee it**: read the pipe in a loop, write each
-    chunk to the tool's stdout as it arrives, and accumulate the same bytes for the parser,
-    instead of `communicate()` returning it all at the end. That is the shape to build for
-    those; don't settle for printing afterwards.
+    also want parsed — **give git's stdout and stderr a file each and forward them as they
+    fill** (the maintainer's design): a thread reads from where it last got to and writes the
+    new bytes to the tool's real streams, and when git exits the library reads the files for
+    the results and returns them exactly as it does today. The caller never sees a file; the
+    return types don't change. No `tee` process, and none is needed — the alternative,
+    reading the pipes in a loop, starts nothing either. What files buy over pipes is that a
+    file never fills, so git is never blocked by a reader that hasn't drained it and there is
+    no deadlock to avoid between two streams, which is the whole reason `communicate()`
+    exists. Cost: two temporary files to make and clean up, outside any git directory.
+  - **Forwarding can't look like a shell, measured: git asks whether its output is a
+    terminal.** With stderr going to a file and no `--progress`, `git clone` printed **no
+    progress at all** (0 "Counting"/"Receiving" lines, against 12 with `--progress`), and
+    `git log --oneline --decorate` wrote **no colour** (0 escape sequences, against 1 under
+    `color.ui=always`). A pipe is no better: both are non-terminals. So a forwarding scheme
+    shows *less* than a shell does unless each command is also given `--progress` and colour
+    is forced — and not every command takes `--progress`. Giving git the real terminal is the
+    only way to get git's terminal behavior, which is what inheriting stderr already does.
+    So: inherit stderr for "let me watch git work", and keep the file-forwarding scheme for
+    where the same output must also be captured, passing `--progress` and forcing colour for
+    the commands that accept them.
   - **It does not cover stdin, and `inherit_output` does.** `git_passthrough` gives git the
     tool's input as well as its output, which is what lets a user answer a password prompt or
     use an editor. Quietness and interactivity are different questions, so either a separate
