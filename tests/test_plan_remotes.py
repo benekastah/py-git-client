@@ -222,6 +222,35 @@ def test_fetches_alike_that_follow_tags_still_share_a_git(
     assert tag.get() is not None
 
 
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_remote_fetched_again_after_another_is_fetched_again(
+    remotes: Git, git_calls: list[GitCall], reorder: bool
+) -> None:
+    tag_only_another_remote_follows(remotes)
+    git_calls.clear()
+    plan = Plan(remotes, reorder=reorder)
+    plan.add(Fetch("mirror"))
+    plan.add(Fetch("mirror"))  # right after: nothing new to fetch
+    plan.add(Fetch("origin"))
+    plan.add(Fetch("mirror"))  # follows ts, now that origin's fetch brought its commit
+    tag = plan.add(ReadRef("refs/tags/ts"))
+
+    plan.execute()
+
+    # A git for each run of remotes none of which repeats one an earlier fetched.
+    expected = (
+        [["mirror", "origin"], ["mirror"]]
+        if reorder
+        else [["mirror"]] * 2
+        + [
+            ["origin"],
+            ["mirror"],
+        ]
+    )
+    assert fetches(git_calls) == expected
+    assert tag.get() is not None
+
+
 def test_a_fetch_with_an_empty_remote_fails_alone(remotes: Git) -> None:
     plan = Plan(remotes)
     good = plan.add(Fetch("origin"))

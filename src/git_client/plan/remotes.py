@@ -53,6 +53,9 @@ class Fetch(Effect[None]):
     remotes (`--multiple`, which fetches them one after another, in the order given: program
     order), so they share it though each may change what the next does (the tags git follows
     from a remote are those whose objects are here once it has fetched): `batches_in_order`.
+    A remote right after itself is fetched once (the second would bring nothing new); one
+    again after another starts another `fetch`, after the first (see _runs), so a fetch of
+    it follows the tags the other's fetch made reachable.
     Fetches with other options never run in one round, nor pass each other. One alone: a
     fetch with refspecs (git takes refspecs for one remote only), one that writes FETCH_HEAD
     (fetched together, git leaves every remote's entries there, where one after another
@@ -143,11 +146,39 @@ class Fetch(Effect[None]):
             )
             return [None] * len(group)
 
-        run_isolated(nodes, plan, check, run)
+        for i, run_of in enumerate(_runs(nodes)):
+            if i and plan.aborting:  # each starts git: give up once the plan says so
+                return
+            run_isolated(run_of, plan, check, run)
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        # A git for each run of _runs, while the remotes are known (else one).
+        fetches = cast(Sequence[Fetch], nodes)
+        gits = len(_runs(fetches)) if all(node.remote.done for node in fetches) else 1
+        return gits * plan_cost.process_start() + plan_cost.node_base_cost * len(nodes)
 
     @override
     def __repr__(self) -> str:
         return f"Fetch({self.remote!r})"
+
+
+def _runs[F: Fetch](fetches: Sequence[F]) -> list[list[F]]:
+    """`fetches` (a group's), in order, as runs a git each fetches as fetching one at a time
+    would: a remote fetched again right after itself in the same run (fetched once, as the
+    second would bring nothing new), and one fetched again after another starting a run of
+    its own, as that other may have brought what changes what it fetches (the tags it
+    follows). git's `--multiple` fetches a remote named twice twice, but the library doesn't
+    rely on that of every git it supports."""
+    found: list[list[F]] = [[]]
+    for node in fetches:
+        remote = node.remote.get()
+        here = [other.remote.get() for other in found[-1]]
+        if here and here[-1] != remote and remote in here:
+            found.append([])
+        found[-1].append(node)
+    return found
 
 
 class LsRemote(Node[RemoteRefs]):

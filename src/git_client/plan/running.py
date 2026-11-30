@@ -370,8 +370,10 @@ class Plan:
             may_run = may_run[:1]
         reads = [node for node in may_run if (access := self._access[node]) and not access.writes]
         groups: dict[Hashable, list[Node[object]]] = {}
-        # The nodes that may run don't conflict with each other: only to let the writes wait
-        # for later ones to share their groups do the reads go first, unless nothing is later.
+        # The nodes that may run don't conflict with each other, but for those that joined an
+        # earlier one's group (_joins), which runs them in program order: only to let the
+        # writes wait for later ones to share their groups do the reads go first, unless
+        # nothing is later.
         for node in reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
         return list(groups.values())
