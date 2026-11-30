@@ -497,3 +497,57 @@ def test_no_thread_where_little_overlaps_the_calling_threads_work(repo: Git) -> 
     plan.execute()
 
     assert {step.thread for step in steps} == {threading.get_ident()}
+
+
+def test_no_thread_where_the_calling_threads_work_is_the_longest_part(repo: Git) -> None:
+    # The threads' cheap groups would overlap the calling thread's huge one: but the round
+    # takes as long as that, and they save less than starting them costs.
+    plan = Plan(repo)
+    steps = [plan.add(Huge("a")), plan.add(Cheap("b")), plan.add(Cheap("c"))]
+
+    plan.execute()
+
+    assert {step.thread for step in steps} == {threading.get_ident()}
+
+
+def test_ctrl_c_again_before_the_plan_notes_the_running_groups(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The second Ctrl-C arrives as the plan lists the nodes the first left without an
+    # outcome: the started groups' are interrupted all the same, and their thread abandoned.
+    started, release = threading.Event(), threading.Event()
+    armed: list[bool] = []
+    real = git_client.plan.running._without_outcome  # pyright: ignore[reportPrivateUsage]
+
+    def without_outcome(group: list[Node[object]]) -> list[Node[object]]:
+        if armed and threading.current_thread() is threading.main_thread():
+            armed.clear()
+            raise KeyboardInterrupt
+        return real(group)
+
+    monkeypatch.setattr(git_client.plan.running, "_without_outcome", without_outcome)
+
+    def ctrl_c() -> str:
+        assert started.wait(WAIT)
+        armed.append(True)
+        raise KeyboardInterrupt
+
+    def pure_python() -> str:
+        started.set()
+        assert release.wait(WAIT)
+        return "late"
+
+    plan = Plan(repo)
+    plan.add(Step("a", ctrl_c))
+    running = plan.add(Step("b", pure_python))
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+    release.set()
+    for thread in threading.enumerate():
+        if thread.name == "git_client.plan":
+            thread.join(WAIT)
+
+    assert not armed  # the second Ctrl-C came where meant
+    assert (running.done, running.error) == (False, None)
+    assert running in plan.state().interrupted
