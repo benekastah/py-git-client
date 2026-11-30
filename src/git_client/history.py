@@ -426,6 +426,7 @@ nor signature file, and no extra headers, To or Cc, whatever `format.signature`,
 `format.signatureFile`, `format.headers`, `format.to` and `format.cc` say."""
 
 
+@record_read("git")
 def format_patch(
     git: ReadOnlyGit, revisions: Revisions, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> bytes:
