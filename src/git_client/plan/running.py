@@ -512,9 +512,9 @@ class Plan:
         does), which it shows as running.
 
         Kept while the plan stays as it was (its client, settings and ops, a run, and its
-        nodes' inputs and outcomes, which another plan may change too), as optimized_cost, report() and __str__ each ask
-        for it, and order(), which it asks for again (a probe's cost), stays the same while it
-        runs: so a plan of n nodes, each waiting for the one before it (n rounds), is
+        nodes' inputs and outcomes, which another plan may change too), as optimized_cost,
+        report() and __str__ each ask for it, and order(), which it asks for again (a probe's
+        cost), stays the same while it runs: so a plan of n nodes, each waiting for the one before it (n rounds), is
         predicted in O(n²) cheap steps, not O(n²) orders of the plan."""
         order = self.order()
         version = (
