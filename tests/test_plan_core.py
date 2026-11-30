@@ -440,6 +440,34 @@ def test_a_node_whose_question_fails_lets_the_writes_before_it_run(repo: Git, ho
     assert cells == {"x": 2}
 
 
+@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes", "settle"])
+def test_a_node_whose_question_fails_waits_for_every_node_before_it(
+    repo: Git, hook: str, reorder: bool
+) -> None:
+    # The read waits for the first write: in program order it runs, as do both writes,
+    # before the broken node fails, though it's asked (or settles) before anything runs.
+    cells: dict[str, int] = {}
+    plan = Plan(repo, reorder=reorder)
+    written = plan.add(Put(cells, Value("x"), Value(1)))
+    other = plan.add(Put(cells, Value("y"), Value(1)))
+    read = plan.add(Take(cells, "x"))
+    broken = plan.add(Broken(hook))
+    later = plan.add(Put(cells, Value("z"), Value(1)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is broken
+    state = raised.value.state
+    assert (state.ran, list(state.failed), state.not_run) == (
+        (written, other, read),
+        [broken],
+        (later,),
+    )
+    assert (read.get(), cells) == (2, {"x": 2, "y": 2})
+
+
 class SettlesEmpty(Map[int]):
     """A Map whose settle says it settled, giving no outcome."""
 

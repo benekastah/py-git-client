@@ -49,8 +49,9 @@ class ExecutionException(PlanError):
     """A node failed, and the plan halted (see Plan): `node` is the first that failed in
     program order, and `group` the nodes it ran with; the exception is chained from its
     error. `state` says what ran, failed and didn't run (`failures` is its `failed`). A
-    node's `batch_key`, `reads` or `writes` that raises fails that node; what its `check`
-    or `settle` raises propagates out of `Plan.execute` as it is."""
+    node's `batch_key`, `reads` or `writes` that raises fails that node, once every node
+    before it in program order has finished; what its `check` or `settle` raises propagates
+    out of `Plan.execute` as it is."""
 
     def __init__(self, node: Node[object], group: Sequence[Node[object]], state: PlanState) -> None:
         super().__init__(f"{node!r} failed: {state.failed[node]}")

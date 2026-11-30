@@ -45,9 +45,10 @@ inputs haven't run (its resources aren't known yet).
 - **Failures.** A batched group fails as a whole. That differs from running its nodes one at
   a time, and is accepted by design.
 - **The first failure halts the plan.** Nothing more starts, not even the round's later
-  groups (a node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, as
-  the round is chosen, leaves out of it every node after it in program order, and runs every
-  node before it that may run, its writes too, as program order would). `execute()`
+  groups. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
+  found as a round is chosen, often before the nodes before it have run: it waits, nothing
+  after it in program order is chosen, and the rounds go on until every node before it has
+  finished, as program order would run them; then it fails, and the plan halts. `execute()`
   raises `ExecutionException`, for the first failure in program order, with a `PlanState`
   (also `Plan.state()`): the nodes that ran (with readable results), those that failed (with
   their errors), those that didn't run, and which of the ones that ran can't be undone

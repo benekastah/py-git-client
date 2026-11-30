@@ -114,6 +114,9 @@ class Plan:
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
         self._key: dict[Node[object], Hashable] = {}
+        # Nodes whose questions raised, or that settled as failed, in this run: they fail
+        # once every node before them has finished (see _round).
+        self._failing: dict[Node[object], Exception] = {}
         self._order: list[Node[object]] = []
         self._position: dict[Node[object], int] = {}
 
@@ -189,6 +192,7 @@ class Plan:
         for node in left:  # asked again, once their inputs are done: they may change
             self._access.pop(node, None)
             self._key.pop(node, None)
+            self._failing.pop(node, None)
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
         while left:
@@ -241,33 +245,25 @@ class Plan:
 
     def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
         """The groups to run now, of the nodes `left` (in program order): see Plan. Settles
-        a node that settle() gives an outcome. A node whose questions raise fails, as may one
-        settle() fails: nothing after it in program order is chosen, and the plan halts after
-        running what's before it, its writes too (no later round would run them)."""
+        a node that settle() gives an outcome. A node whose questions raise, or that settle()
+        fails, waits, and nothing after it in program order is chosen, until every node
+        before it has finished, as in program order; then it fails, and the plan halts."""
         may_run: list[Node[object]] = []
         before: list[Node[object]] = []  # the nodes left before this one
-        halting = False
         for node in left:
             if all(input.done for input in node.inputs()):
-                if not self._ask(node):
-                    halting = True
-                    break  # it failed: the first failure halts the plan
-                if not any(self._conflict(earlier, node) for earlier in before):
-                    self._giving = {node}
-                    try:
-                        settled = node.settle(self, self._order[: self._position[node]])
-                    finally:
-                        self._giving = set()
-                    if settled and not node.done and node.error is None:
-                        error = PlanError(f"{node!r} settled without an outcome")
-                        set_outcome(node, done=False, error=error)  # its class's bug
-                    if settled:
-                        if node.error is not None:
-                            halting = True
-                            break  # settled as failed: likewise
-                        self._cost += plan_cost.node_base_cost
+                self._ask(node)
+                if node not in self._failing and not any(
+                    self.conflicts(earlier, node) for earlier in before
+                ):
+                    if self._settle(node):
                         continue  # given its outcome: finished
-                    may_run.append(node)
+                    if node not in self._failing:
+                        may_run.append(node)
+                if node in self._failing:
+                    if not before:  # every node before it has finished: it fails now
+                        set_outcome(node, done=False, error=self._failing.pop(node))
+                    break  # the first failure halts the plan: nothing after it is chosen
             before.append(node)
         if not self.reorder:
             may_run = may_run[:1]
@@ -275,9 +271,29 @@ class Plan:
         groups: dict[Hashable, list[Node[object]]] = {}
         # The nodes that may run don't conflict with each other: only to let the writes wait
         # for later ones to share their groups do the reads go first, unless nothing is later.
-        for node in may_run if halting else reads or may_run:
+        for node in reads or may_run:
             groups.setdefault(self._key[node], []).append(node)
         return list(groups.values())
+
+    def _settle(self, node: Node[object]) -> bool:
+        """Ask settle() for the node's outcome: whether it gave one, and the node succeeded.
+        One it fails is kept to fail when the plan reaches it (see _round)."""
+        self._giving = {node}
+        try:
+            settled = node.settle(self, self._order[: self._position[node]])
+        finally:
+            self._giving = set()
+        if settled and not node.done and node.error is None:
+            error = PlanError(f"{node!r} settled without an outcome")
+            set_outcome(node, done=False, error=error)  # its class's bug
+        if not settled:
+            return False
+        if node.error is not None:
+            self._failing[node] = node.error
+            set_outcome(node, done=False)  # it fails once every node before it has finished
+            return False
+        self._cost += plan_cost.node_base_cost
+        return True
 
     @property
     def initial_cost(self) -> float:
@@ -325,29 +341,29 @@ class Plan:
                 pass
         return id(node)
 
-    def _ask(self, node: Node[object]) -> bool:
-        """Ask the node what the plan needs (once its inputs are done), or fail it with what
-        it raises: whether it can run."""
-        if node in self._key:
-            return True
+    def _ask(self, node: Node[object]) -> None:
+        """Ask the node what the plan needs (once its inputs are done), unless asked already
+        in this run. What it raises is its failure, kept until the plan reaches it (see
+        _round): asking fails nothing."""
+        if node in self._key or node in self._failing:
+            return
         try:
             key = (type(node), node.batch_key(self))
             reads, writes = node.reads(self), node.writes(self)
         # Whatever it raises is its failure.
         except Exception as error:  # noqa: BLE001
-            set_outcome(node, done=False, error=error)
-            return False
+            self._failing[node] = error
+            return
         self._key[node] = key
         self._access[node] = (
             None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
         )
-        return True
 
     def access(self, node: Node[object]) -> Access | None:
         """What a node declared it reads and writes, as it declared it when its inputs were
-        done (in this run or an earlier one); None if it declared nothing, or its inputs
-        haven't run."""
-        if node not in self._access and all(input.done for input in node.inputs()):
+        done (in this run or an earlier one); None if it declared nothing, its inputs haven't
+        run, or asking it raised (which fails it only when the plan reaches it)."""
+        if all(input.done for input in node.inputs()):
             self._ask(node)
         return self._access.get(node)
 

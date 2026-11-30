@@ -65,7 +65,8 @@ def fail() -> int:
 
 
 class Broken(Map[int]):
-    """A Map whose `hook` raises when the plan asks it."""
+    """A Map whose `hook` raises when the plan asks it, or that settles as failed, for the
+    hook "settle"."""
 
     def __init__(self, hook: str) -> None:
         super().__init__(int)
@@ -89,6 +90,13 @@ class Broken(Map[int]):
     def writes(self, plan: Plan) -> Iterable[Resource]:
         self._ask("writes")
         return super().writes(plan)
+
+    @override
+    def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
+        if self.hook != "settle":
+            return False
+        plan.fail(self, ZeroDivisionError("settle"))
+        return True
 
 
 @dataclass(frozen=True)
