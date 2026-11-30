@@ -2,7 +2,7 @@
 that git must answer instead, and what each backend does then."""
 
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -23,9 +23,12 @@ from git_client import (
     Push,
     ReadOnlyGit,
     RefUpdate,
+    TreePath,
     UnknownRevisionError,
+    add,
     branch,
     clone,
+    commit,
     encode,
     for_each_ref,
     hash_object,
@@ -33,6 +36,7 @@ from git_client import (
     mktree,
     native,
     pack_refs,
+    rebase,
     repack,
     replace,
     replace_delete,
@@ -41,6 +45,7 @@ from git_client import (
     tag,
     update_ref,
 )
+from git_client.client import git_run
 from git_client.config_file import ConfigSet
 from git_client.testing import FakeGit, GitCall
 
@@ -119,13 +124,16 @@ def test_process_environment_override_falls_back(
 
 
 def test_home_changed_since_libgit2_started_falls_back(
-    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
 ) -> None:
     commit = rev(repo, "HEAD")
     rev_parse(repo, commit)  # libgit2 has started
     monkeypatch.setenv("HOME", os.fspath(tmp_path))
     with pytest.raises(NeedsGitError, match="HOME"):
         rev_parse(Git(repo.directory, backend=Backend.LIBGIT2), commit)
+    git_calls.clear()
+    assert rev_parse(repo, commit) == [commit]
+    assert [call[:2] for call in git_calls] == [["cat-file", "--batch-check"]]
 
 
 @pytest.fixture
@@ -224,12 +232,20 @@ def test_what_libgit2_fails_at_is_gits_to_answer(repo: Git, backend: Backend) ->
     with (Path(repo.directory) / ".git" / "packed-refs").open("a", encoding="utf-8") as file:
         file.write("not a ref\n")
     client = Git(repo.directory, backend=backend)
-    if backend is Backend.LIBGIT2:
-        with pytest.raises(NeedsGitError, match="corrupted packed references"):
-            rev_parse(client, commit)
-    else:
-        with pytest.raises(GitError, match="unexpected line in .*packed-refs"):
-            rev_parse(client, commit)
+
+    def info() -> object:
+        with CatFile(client) as objects:
+            return objects.info(commit)
+
+    # rev_parse's libgit2 read takes names; CatFile's, for a full id, reads objects
+    # (read_local_objects).
+    for read in (lambda: rev_parse(client, commit), info):
+        if backend is Backend.LIBGIT2:
+            with pytest.raises(NeedsGitError, match="corrupted packed references"):
+                read()
+        else:
+            with pytest.raises(GitError, match="unexpected line in .*packed-refs"):
+                read()
 
 
 def test_a_read_libgit2_refuses_is_not_recorded_as_its(repo: Git) -> None:
@@ -353,3 +369,166 @@ def test_branch_heads_are_for_each_refs(repo: Git) -> None:
     expected = {name: ref.object for name, ref in for_each_ref(repo, "refs/heads/").items()}
 
     assert native.branch_heads(repo.directory, {}) == expected
+
+
+type Make = Callable[[Git, Path], Path]
+"""Makes one of CASES: changes `repo`, or makes another repository, and gives the directory to
+read from."""
+
+type Read = Callable[[Git], object]
+"""A read of a case's repository, which libgit2 can't answer as git does."""
+
+
+def unchanged(repo: Git, tmp_path: Path) -> Path:
+    """repo as it is: the name the read asks for is libgit2's to refuse, not the repository."""
+    return Path(repo.directory)
+
+
+def shallow_clone(repo: Git, tmp_path: Path) -> Path:
+    """A clone of repo with its history cut short, whose depth libgit2 doesn't read (git's
+    `--depth` is ignored for a path, so the clone is from a file:// URL)."""
+    url = f"file://{Path(repo.directory).as_posix()}"
+    git_run(repo, "clone", "--quiet", "--depth=1", url, os.fspath(tmp_path / "shallow"))
+    return tmp_path / "shallow"
+
+
+def promisor_remote(repo: Git, tmp_path: Path) -> Path:
+    """A remote git fetches the objects the repository lacks from. Written here rather than
+    cloned with a filter, which also sets extensions.partialclone at repositoryFormatVersion 1,
+    where libgit2 refuses to open the repository at all (test_partial_clone_is_left_to_git)."""
+    repo.write_configs(
+        ConfigSet("remote.origin.url", "../nowhere"), ConfigSet("remote.origin.promisor", "true")
+    )
+    return Path(repo.directory)
+
+
+def partial_clone_extension(repo: Git, tmp_path: Path) -> Path:
+    """repo with extensions.partialClone set at repositoryFormatVersion 0 (as a filter clone
+    would set it at 1), where libgit2 opens it and git still reads it."""
+    repo.write_configs(ConfigSet("extensions.partialClone", "origin"))
+    return Path(repo.directory)
+
+
+def sha1_object_format(repo: Git, tmp_path: Path) -> Path:
+    """repo with extensions.objectFormat set to the SHA-1 it already uses, at
+    repositoryFormatVersion 1, where git and libgit2 both read it (git refuses it at 0)."""
+    repo.write_configs(
+        ConfigSet("core.repositoryFormatVersion", "1"), ConfigSet("extensions.objectFormat", "sha1")
+    )
+    return Path(repo.directory)
+
+
+def committed_directory(repo: Git, tmp_path: Path) -> Path:
+    """repo with a directory committed in it, for a path to name with a trailing slash."""
+    (Path(repo.directory) / "sub").mkdir()
+    (Path(repo.directory) / "sub" / "b").write_bytes(b"b\n")
+    add(repo, ["sub"])
+    commit(repo, "a directory", quiet=True)
+    return Path(repo.directory)
+
+
+def abbreviated_id_branch(repo: Git, tmp_path: Path) -> Path:
+    """A branch named like HEAD's id abbreviated, which makes that abbreviation ambiguous: git
+    answers it, with a warning."""
+    update_ref(repo, [RefUpdate(f"refs/heads/{rev(repo, 'HEAD')[:7]}", "HEAD")])
+    return Path(repo.directory)
+
+
+def unresolvable_branch(repo: Git, tmp_path: Path) -> Path:
+    """A branch that's a symbolic ref to a ref that isn't there, which libgit2 can't resolve
+    and git leaves out of `for-each-ref`."""
+    symbolic_ref(repo, "refs/heads/alias", "refs/heads/no-such")
+    return Path(repo.directory)
+
+
+def head_by_abbreviated_id(git: Git) -> object:
+    """HEAD's object, asked for by the first 7 digits of its id (see abbreviated_id_branch)."""
+    with CatFile(git) as objects:
+        return objects.info(rev(git, "HEAD")[:7])
+
+
+_CHECK = ("cat-file", "--batch-check")
+
+# Each reason native.py has for leaving a read to git that no other test makes: what makes the
+# case, the read it changes, the reason the client gives for it, and the git command the client
+# then runs for it. A rebase reads the branches (porcelain's _branches) before it runs, which
+# is where libgit2 answers or doesn't.
+#
+# Left uncovered, for want of a case to make here: a config in Windows' ProgramData under
+# GIT_CONFIG_NOSYSTEM, which libgit2 reads on Windows alone (its search path for that level is
+# empty elsewhere); extensions.compatObjectFormat, which git itself refuses at
+# repositoryFormatVersion 0 ("v1-only extension found"), and at 1 libgit2 refuses to open the
+# repository for ("unsupported extension name", as it does extensions.partialClone at 1), an
+# earlier reason; and a NUL in an `ls_tree` name, a name libgit2 can't expand, and a tree
+# entry's mode libgit2 can't read again, each refused first by something earlier
+# (`check_name`, the ref the candidates found it by, and the tree the entry came from).
+CASES: list[tuple[Make, Read, str, tuple[str, ...]]] = [
+    (shallow_clone, lambda git: rev_parse(git, "HEAD"), "shallow clone", _CHECK),
+    (promisor_remote, lambda git: rev_parse(git, "HEAD"), "promisor remote", _CHECK),
+    (
+        partial_clone_extension,
+        lambda git: rev_parse(git, "HEAD"),
+        "sets extensions.partialclone",
+        _CHECK,
+    ),
+    (
+        sha1_object_format,
+        lambda git: rev_parse(git, "HEAD"),
+        "sets extensions.objectformat",
+        _CHECK,
+    ),
+    (unchanged, lambda git: rev_parse(git, "main.lock"), r"doesn't read 'main\.lock'", _CHECK),
+    (
+        committed_directory,
+        lambda git: rev_parse(git, TreePath("HEAD", "sub/")),
+        "'HEAD:sub/'",
+        _CHECK,
+    ),
+    (
+        abbreviated_id_branch,
+        head_by_abbreviated_id,
+        "where a ref has that name",
+        ("cat-file", "--batch-command"),
+    ),
+    (
+        unresolvable_branch,
+        lambda git: rebase(git, "main"),
+        "can't resolve refs/heads/alias",
+        ("for-each-ref",),
+    ),
+]
+
+IDS = [
+    "a shallow clone",
+    "a promisor remote",
+    "extensions.partialClone at version 0",
+    "extensions.objectFormat sha1 at version 1",
+    "a name ending in .lock",
+    "a path ending in a slash",
+    "a ref named like an abbreviated id",
+    "a branch libgit2 can't resolve",
+]
+
+
+@pytest.mark.parametrize(("make", "read", "reason", "fallback"), CASES, ids=IDS)
+def test_what_libgit2_cant_answer_as_git_does_is_left_to_git(
+    repo: Git,
+    tmp_path: Path,
+    git_calls: list[GitCall],
+    make: Make,
+    read: Read,
+    reason: str,
+    fallback: tuple[str, ...],
+) -> None:
+    """Backend.LIBGIT2 says why it can't answer each of CASES, which is what Backend.SMART
+    detects; the default client then runs git for the read (`fallback`, the command it starts
+    with) and answers what Backend.GIT answers (nothing, where that's git's answer, and git's
+    warning where it warns)."""
+    directory = make(repo, tmp_path)
+    with pytest.raises(NeedsGitError, match=reason):
+        read(Git(directory, backend=Backend.LIBGIT2))
+
+    expected = read(Git(directory, backend=Backend.GIT))
+    git_calls.clear()
+    assert read(Git(directory)) == expected
+    assert [call for call in git_calls if call[: len(fallback)] == list(fallback)]

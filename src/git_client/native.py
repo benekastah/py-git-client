@@ -229,6 +229,8 @@ def _read_object(
         return None
     try:
         if requested_type is not None:
+            # Peels to the requested type or raises (a GitError: an InvalidSpecError for a
+            # commit's ^{blob}), never to another type.
             oid = repository.revparse_single(name).id
         if contents:
             kind, content = repository.odb.read(oid)
@@ -238,10 +240,7 @@ def _read_object(
             content = b""
     except (pygit2.GitError, KeyError, ValueError, OSError) as error:
         raise Unanswerable(f"libgit2 can't read {name}: {error}") from error
-    object_type = kind.name.lower()
-    if requested_type is not None and requested_type != object_type:
-        raise Unanswerable(f"{name} peels to a {object_type}")
-    return NativeObject(str(oid), object_type, size, content)
+    return NativeObject(str(oid), kind.name.lower(), size, content)
 
 
 def _refuse_replace_refs(repository: pygit2.Repository) -> None:
