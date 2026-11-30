@@ -1,6 +1,7 @@
 import functools
 import os
 import re
+import subprocess
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import cast
@@ -10,19 +11,26 @@ from oracle import git_output
 
 from git_client import (
     CatFile,
+    CreateBranch,
     Git,
     ReadOnlyGit,
+    SetUpstream,
     add,
+    branch,
     commit,
     config_get,
     decode,
     find_git,
     init,
+    merge,
     parse_revision,
     repack,
     rev_parse,
+    switch,
+    tag,
     verify_pack,
 )
+from git_client.client import git_run
 from git_client.testing import RepoTemplates, real_git
 
 # These tests run git itself, rather than a wrapper on PATH, as a project's tests run its tool
@@ -126,6 +134,36 @@ def repo_from(repo_templates: RepoTemplates, tmp_path: Path) -> Callable[[str, C
     return copy
 
 
+def make_revisions(git: Git) -> None:
+    """On make_repo's first commit: main's `second` (adding src/b), then a merge of `side`
+    (its one commit, s1, from first); an annotated tag, `v1`, of the merge; `feat`, at
+    second, whose upstream is main and which pushes to origin/feat; HEAD switched from feat
+    back to main."""
+    switch(git, create="side", quiet=True)
+    commit(git, "s1", allow_empty=True, quiet=True)
+    switch(git, "main", quiet=True)
+    (Path(git.directory) / "src").mkdir()
+    (Path(git.directory) / "src" / "b").write_bytes(b"b\n")
+    add(git, ["src"])
+    commit(git, "second", quiet=True)
+    branch(git, create=CreateBranch("feat"))
+    merge(git, "side", quiet=True)
+    tag(git, "v1", annotate="v1")
+    git_run(git, "remote", "add", "origin", "https://example.com/never-reached.git")
+    git_run(git, "update-ref", "refs/remotes/origin/feat", "main~1")
+    git_run(git, "config", "push.default", "current")
+    git_run(git, "config", "branch.feat.pushRemote", "origin")
+    branch(git, set_upstream=SetUpstream("feat", "main"))
+    switch(git, "feat", quiet=True)
+    switch(git, "main", quiet=True)
+
+
+@pytest.fixture
+def revs(repo_from: Callable[[str, Changes], Git]) -> Git:
+    """A copy of make_revisions' repository, for one test, and a client for it."""
+    return repo_from("revisions", make_revisions)
+
+
 def corrupt_loose_commit(git: Git) -> None:
     """Make the commit at HEAD, a loose object, garbage, as a disk's damage could."""
     commit = rev(git, "HEAD")
@@ -156,6 +194,22 @@ def damaged_repo(request: pytest.FixtureRequest, repo_from: Callable[[str, Chang
     """make_repo's repository with its commit's object corrupt: loose, or in a pack."""
     corrupt: Changes = request.param
     return repo_from(corrupt.__name__, corrupt)
+
+
+def reads_git_in_german(
+    git: ReadOnlyGit, monkeypatch: pytest.MonkeyPatch, *args: str, english: bytes
+) -> None:
+    """Give the tests the environment of a user who reads git in German, and skip the test
+    if git's German translation isn't installed (it isn't everywhere the tests run): `args`
+    is a command whose message the test reads, run through git itself rather than the
+    library, which asks git for English, and `english` what git says of it untranslated."""
+    monkeypatch.setenv("LANGUAGE", "de")
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+    said = subprocess.run(
+        [git.program, "-C", git.directory, *args], capture_output=True, check=False
+    )
+    if english in said.stdout + said.stderr:
+        pytest.skip("git's German translation isn't installed")
 
 
 def rev(git: ReadOnlyGit, name: str) -> str:

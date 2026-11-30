@@ -2,11 +2,8 @@
 library resolves the parsed object to the same id (or lists the same commits); and Name's
 operators."""
 
-from collections.abc import Callable
-
 import pytest
 from oracle import git_result
-from test_revisions import make_revisions
 
 from git_client import (
     AllParents,
@@ -30,14 +27,6 @@ from git_client import (
     switch,
 )
 from git_client.client import git_run
-
-# The repo_from fixture's type (see conftest.py).
-RepoFrom = Callable[[str, Callable[[Git], None]], Git]
-
-
-@pytest.fixture
-def revs(repo_from: RepoFrom) -> Git:
-    return repo_from("revisions", make_revisions)
 
 
 def git_says(git: Git, text: str) -> str:

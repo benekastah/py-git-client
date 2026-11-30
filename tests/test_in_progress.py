@@ -3,13 +3,12 @@ against real git: each stopped state in a linked worktree of its own, of one rep
 once, read by both."""
 
 import os
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import make_repo, rev
+from conftest import make_repo, reads_git_in_german, rev
 
 from git_client import (
     Ancestor,
@@ -223,14 +222,9 @@ def test_git_status_is_one_process_and_libgit2_none(
 def test_git_status_is_in_english_whatever_the_users_language(
     stopped: Callable[[str], ReadOnlyGit], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("LANGUAGE", "de")
-    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     git = stopped("picking")
-    said = subprocess.run(
-        [git.program, "-C", git.directory, "status"], capture_output=True, check=False
-    ).stdout
-    if b"cherry-picking" in said:
-        pytest.skip("git's German translation isn't installed")
+    reads_git_in_german(git, monkeypatch, "status", english=b"cherry-picking")
+
     assert in_progress(git) == {"cherry-pick"}
 
 

@@ -21,16 +21,13 @@ from git_client import (
     RefUpdate,
     Rev,
     Revisions,
-    SetUpstream,
     SymmetricDifference,
     TreePath,
     Upstream,
-    add,
     bisect_start,
     blame,
     branch,
     cherry_pick,
-    commit,
     commit_tree,
     for_each_ref,
     hash_object,
@@ -53,39 +50,6 @@ from git_client import (
 from git_client.client import git_run
 from git_client.revisions import AllParents, revision_arg, walk_arg
 from git_client.testing import GitCall
-
-# The repo_from fixture's type (see conftest.py).
-RepoFrom = Callable[[str, Callable[[Git], None]], Git]
-
-
-def make_revisions(git: Git) -> None:
-    """On make_repo's first commit: main's `second` (adding src/b), then a merge of `side`
-    (its one commit, s1, from first); an annotated tag, `v1`, of the merge; `feat`, at
-    second, whose upstream is main and which pushes to origin/feat; HEAD switched from feat
-    back to main."""
-    switch(git, create="side", quiet=True)
-    commit(git, "s1", allow_empty=True, quiet=True)
-    switch(git, "main", quiet=True)
-    (Path(git.directory) / "src").mkdir()
-    (Path(git.directory) / "src" / "b").write_bytes(b"b\n")
-    add(git, ["src"])
-    commit(git, "second", quiet=True)
-    branch(git, create=CreateBranch("feat"))
-    merge(git, "side", quiet=True)
-    tag(git, "v1", annotate="v1")
-    git_run(git, "remote", "add", "origin", "https://example.com/never-reached.git")
-    git_run(git, "update-ref", "refs/remotes/origin/feat", "main~1")
-    git_run(git, "config", "push.default", "current")
-    git_run(git, "config", "branch.feat.pushRemote", "origin")
-    branch(git, set_upstream=SetUpstream("feat", "main"))
-    switch(git, "feat", quiet=True)
-    switch(git, "main", quiet=True)
-
-
-@pytest.fixture
-def revs(repo_from: RepoFrom) -> Git:
-    return repo_from("revisions", make_revisions)
-
 
 # Each object, and the syntax git reads as it.
 SYNTAX: list[tuple[Rev, str]] = [
