@@ -149,8 +149,9 @@ class Node[T]:
     @classmethod
     def starts_process(cls, plan: Plan) -> bool:
         """Whether running a group of the class starts a git process, for the plan's costs
-        (see plan.cost), and so whether it may run in a thread (see Plan): True by default. A read libgit2 answers in-process (under the
-        client's Backend.SMART or LIBGIT2) starts none."""
+        (see plan.cost), and so whether it may run in a thread (see Plan): True by default.
+        A read libgit2 answers in-process (under the client's Backend.SMART or LIBGIT2)
+        starts none."""
         del plan
         return True
 
@@ -182,7 +183,9 @@ class Node[T]:
         """Run the group (nodes of this class), through the library's typed functions with
         `plan.git`, and give each member its result (`plan.set_result`) or its own error
         (`plan.fail`). An exception it raises fails every member left without either. It may
-        run in a thread (see Plan), alongside groups that don't conflict with it."""
+        run in a thread (see Plan), alongside groups that don't conflict with it. It stops at
+        its first GitError, or, if it goes on to start another git, checks `plan.aborting`
+        before each and gives up once it says so (see Plan)."""
         raise NotImplementedError
 
     def get(self) -> T:

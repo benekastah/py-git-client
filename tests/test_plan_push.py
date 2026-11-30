@@ -809,6 +809,7 @@ def test_pushes_to_two_remotes_known_apart_run_in_one_round_in_two_threads(
     plan.execute()
 
     assert len(set(threads.values())) == 2
+    assert threading.get_ident() in threads.values()  # one in the calling thread
 
 
 def test_an_interrupted_push_may_have_pushed(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> None:

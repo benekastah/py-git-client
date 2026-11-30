@@ -3,12 +3,13 @@ failure among them leaves. Each test's outcome is decided by events, never by sl
 timeout only keeps a broken plan from hanging the suite."""
 
 import threading
-from collections.abc import Callable, Iterable, Sequence
-from typing import Any, override
+from collections.abc import Callable, Hashable, Iterable, Sequence
+from typing import Any, ClassVar, override
 
 import pytest
 
 import git_client.plan.cost
+import git_client.plan.running
 from git_client import Git
 from git_client.plan import Effect, ExecutionException, Node, Plan, Resource, Value
 from tests.plan_helpers import Cell, Put
@@ -87,22 +88,32 @@ def test_groups_that_start_processes_overlap_in_threads(repo: Git) -> None:
     plan.execute()
 
     assert (one.get(), two.get()) == ("first", "second")
-    assert threading.get_ident() not in (one.thread, two.thread)
+    assert one.thread == threading.get_ident() != two.thread  # the first in the caller's
 
 
-def test_the_calling_thread_takes_the_groups_that_start_no_process(repo: Git) -> None:
+def test_the_calling_thread_takes_one_process_and_those_that_start_none(repo: Git) -> None:
     started = threading.Event()
 
     def in_process() -> str:
         return waits_for(started)()
 
     plan = Plan(repo)
-    process = plan.add(Step("a", lambda: str(started.set())))
-    local = plan.add(InProcessStep("b", in_process))
+    first = plan.add(Step("a"))
+    process = plan.add(Step("b", lambda: str(started.set())))
+    local = plan.add(InProcessStep("c", in_process))
 
     plan.execute()
 
-    assert local.thread == threading.get_ident() != process.thread
+    assert first.thread == local.thread == threading.get_ident() != process.thread
+
+
+def test_one_group_that_starts_a_process_stays_in_the_calling_thread(repo: Git) -> None:
+    plan = Plan(repo)
+    steps = [plan.add(Step("a")), plan.add(InProcessStep("b"))]
+
+    plan.execute()
+
+    assert {step.thread for step in steps} == {threading.get_ident()}
 
 
 def test_a_round_that_starts_no_process_stays_in_the_calling_thread(repo: Git) -> None:
@@ -187,8 +198,8 @@ def test_an_interrupt_stops_the_rounds_threads_and_marks_them_interrupted(
 
     cells: dict[str, int] = {}
     plan = Plan(repo)
-    running = plan.add(Step("a", stopped_git))
-    calling = plan.add(InProcessStep("b", ctrl_c))
+    calling = plan.add(Step("a", ctrl_c))
+    running = plan.add(Step("b", stopped_git))
     later = plan.add(Put(cells, Value("c"), Value(0), after=[running]))
 
     with pytest.raises(interrupt):
@@ -196,8 +207,8 @@ def test_an_interrupt_stops_the_rounds_threads_and_marks_them_interrupted(
 
     state = plan.state()
     assert (state.ran, state.failed, state.not_run) == ((), {}, (later,))
-    assert state.interrupted == (running, calling)
-    assert state.irreversible == (running, calling)  # what its stopped git did is unknown
+    assert state.interrupted == (calling, running)
+    assert state.irreversible == (calling, running)  # what its stopped git did is unknown
     running.action = calling.action = lambda: "again"
     plan.execute()  # a retry runs them again
     assert (running.get(), calling.get(), later.get()) == ("again", "again", 1)
@@ -208,11 +219,209 @@ def test_an_interrupt_in_a_thread_reaches_the_caller(repo: Git) -> None:
         raise KeyboardInterrupt
 
     plan = Plan(repo)
-    interrupted = plan.add(Step("a", ctrl_c))
-    fine = plan.add(Step("b", lambda: "b"))
+    fine = plan.add(Step("a", lambda: "a"))  # in the calling thread
+    interrupted = plan.add(Step("b", ctrl_c))
 
     with pytest.raises(KeyboardInterrupt):
         plan.execute()
 
     state = plan.state()
     assert (state.ran, state.interrupted) == ((fine,), (interrupted,))
+
+
+class Bug(BaseException):
+    """Not an interrupt: a bug's."""
+
+
+def test_a_bug_in_a_thread_reaches_the_caller_and_interrupts_nothing(repo: Git) -> None:
+    def bug() -> str:
+        raise Bug
+
+    plan = Plan(repo)
+    fine = plan.add(Step("a", lambda: "a"))
+    buggy = plan.add(Step("b", bug))
+
+    with pytest.raises(Bug):
+        plan.execute()
+
+    state = plan.state()
+    assert (state.ran, state.interrupted, state.not_run) == ((fine,), (), (buggy,))
+
+
+class Batch(Step):
+    """Steps that run as one group, which (as one git per node would) fails a node whose git
+    raises Stopped and goes on with the next, unless the plan is aborting."""
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return "batch"
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        for node in nodes:
+            if plan.aborting:
+                return
+            try:
+                plan.set_result(node, node.action())
+            except Stopped as error:
+                plan.fail(node, error)
+
+
+def test_a_group_that_goes_on_after_a_stopped_git_starts_no_more_once_aborting(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, stopped = threading.Event(), threading.Event()
+    monkeypatch.setattr(repo, "stop_running", stopped.set)
+    gits: list[str] = []
+
+    def git(name: str) -> Callable[[], str]:
+        def run() -> str:
+            gits.append(name)
+            if name == "b":
+                started.set()
+                assert stopped.wait(WAIT)
+                raise Stopped
+            return name
+
+        return run
+
+    def ctrl_c() -> str:
+        assert started.wait(WAIT)
+        raise KeyboardInterrupt
+
+    plan = Plan(repo)
+    plan.add(Step("z", ctrl_c))
+    done, stopped_node, never = (plan.add(Batch(name, git(name))) for name in "abc")
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
+    assert gits == ["a", "b"]
+    state = plan.state()
+    assert done in state.ran  # given its outcome before the interrupt: kept
+    assert {stopped_node, never} <= set(state.interrupted)
+
+
+def test_the_plan_stops_gits_until_its_threads_finish(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = threading.Event()
+    stops = [threading.Event(), threading.Event()]
+    calls: list[int] = []
+
+    def stop_running() -> None:
+        stops[min(len(calls), 1)].set()
+        calls.append(1)
+
+    monkeypatch.setattr(repo, "stop_running", stop_running)
+
+    def two_gits() -> str:  # a second git, after the first is stopped
+        started.set()
+        for stop in stops:
+            assert stop.wait(WAIT)
+        raise Stopped
+
+    def ctrl_c() -> str:
+        assert started.wait(WAIT)
+        raise KeyboardInterrupt
+
+    plan = Plan(repo)
+    plan.add(Step("a", ctrl_c))
+    running = plan.add(Step("b", two_gits))
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+
+    assert len(calls) >= 2
+    assert running in plan.state().interrupted
+
+
+def test_a_second_ctrl_c_abandons_the_threads_whose_late_results_are_dropped(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A group in pure Python can't be stopped: Ctrl-C again leaves it running, and what it
+    # gives afterwards is dropped, its nodes left interrupted.
+    started = [threading.Event(), threading.Event()]
+    release = threading.Event()
+
+    def second_ctrl_c() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(repo, "stop_running", second_ctrl_c)
+
+    def ctrl_c() -> str:
+        assert all(event.wait(WAIT) for event in started)
+        raise KeyboardInterrupt
+
+    def pure_python(index: int, then: Callable[[], str]) -> Callable[[], str]:
+        def run() -> str:
+            started[index].set()
+            assert release.wait(WAIT)
+            return then()
+
+        return run
+
+    def stopped() -> str:
+        raise Stopped
+
+    plan = Plan(repo)
+    plan.add(Step("a", ctrl_c))
+    given = plan.add(Step("b", pure_python(0, lambda: "late")))  # a late result
+    failed = plan.add(Batch("c", pure_python(1, stopped)))  # a late failure
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+    release.set()
+    for thread in threading.enumerate():
+        if thread.name == "git_client.plan":
+            thread.join(WAIT)
+
+    state = plan.state()
+    assert [(node.done, node.error) for node in (given, failed)] == [(False, None)] * 2
+    assert {given, failed} <= set(state.interrupted)
+
+
+class DeferredThread:
+    """A thread that starts only when the test says so (`go`)."""
+
+    made: ClassVar[list[DeferredThread]] = []
+
+    def __init__(self, target: Callable[..., None], args: tuple[Any, ...], **_: object) -> None:
+        self.target, self.args = target, args
+        DeferredThread.made.append(self)
+
+    def start(self) -> None:
+        pass
+
+    def is_alive(self) -> bool:
+        return False
+
+    def join(self, timeout: float | None = None) -> None:
+        pass
+
+    def go(self) -> None:
+        self.target(*self.args)
+
+
+def test_a_group_whose_thread_starts_after_the_interrupt_doesnt_run(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(DeferredThread, "made", [])
+    monkeypatch.setattr(git_client.plan.running, "Thread", DeferredThread)
+
+    def ctrl_c() -> str:
+        raise KeyboardInterrupt
+
+    plan = Plan(repo)
+    interrupted = plan.add(Step("a", ctrl_c))
+    late = plan.add(Step("b", lambda: "b"))
+
+    with pytest.raises(KeyboardInterrupt):
+        plan.execute()
+    [thread] = DeferredThread.made
+    thread.go()
+
+    state = plan.state()
+    assert (state.interrupted, state.not_run) == ((interrupted,), (late,))
+    assert late.thread == 0  # it never ran

@@ -128,10 +128,10 @@ inputs haven't run (its resources aren't known yet).
 - **Independent groups overlap, in threads.** Each group is a call of a typed function,
   which starts its git process, waits for it and parses its answer as it would outside a
   plan. A round's groups never conflict, so where overlapping them pays, each group that
-  starts a process (`Node.starts_process`) runs in a thread of its own, all at once, and the
-  calling thread runs the rest, one after another. It pays where the saving, the groups'
-  costs' sum less the largest, beats `thread_start_cost` for each thread; a round whose
-  groups start no process stays in the calling thread, as does a round of one group. The
+  starts a process (`Node.starts_process`) but the first runs in a thread of its own, all at
+  once, and the calling thread runs the rest, one after another. It pays where what the
+  threads' groups weigh beats `thread_start_cost` for each thread; a round with one group
+  that starts a process, or none, stays in the calling thread. The
   round ends with its groups: no process is left running between rounds. Costs are added per
   group and in group order, so they don't depend on which thread finished first. A failure
   halts the plan as before, but the groups started in threads with it have all started: the
@@ -139,8 +139,13 @@ inputs haven't run (its resources aren't known yet).
   names the first failure in program order, whichever thread failed first.
 - **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
   reach the calling thread alone, the typed function running there stops its git as it
-  always does; no group of the round starts that hadn't, and the plan stops the gits the
-  threads wait on with `git.stop_running()` (again, until they have finished). The groups
+  always does; no group of the round starts that hadn't, `Plan.aborting` says so, and the
+  plan stops the gits the threads wait on with `git.stop_running()`, again every 0.05 s until
+  they have finished. So an `execute_group` stops at its first `GitError`, or, if it goes on
+  to start another git (one per node, say), checks `plan.aborting` before each and gives up
+  once it says so: else a git it starts between two stops may run, a write that truly lands
+  after Ctrl-C. A group running pure Python can't be stopped, so Ctrl-C waits for it; Ctrl-C
+  again abandons it, and what its thread gives from then on is dropped. The groups
   running then, or the node being settled, are `interrupted` in `Plan.state()`, but for a
   member they had given an outcome before: a node whose git the plan stopped is interrupted,
   not failed, as what it did is unknown (a push may have updated the remote, wholly or in
@@ -151,7 +156,8 @@ inputs haven't run (its resources aren't known yet).
   which the plan sees, and through the caller's `get()` after `execute()`, which it can't.
   Eliding on "no node consumes it" would make `get()` raise `NotExecuted` where the caller
   added the read to read it, and deferring it to `get()` would read the repository after the
-  plan's later writes. So `Node.get()` records that a result was read, and `with Plan(git) as
+  plan's later writes. So `Node.get()` records that a result was read (a `settle` copying
+  it with `copy_outcome` doesn't), and `with Plan(git) as
   plan:` logs at debug level (`git_client.plan.running`'s logger), as the block ends, the nodes
   that ran, declared no writes, and that neither another node consumed nor the caller read;
   not when the block raises, and never a node of the plan's own (`Node.reported` False). Only
