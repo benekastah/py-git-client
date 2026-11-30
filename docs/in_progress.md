@@ -188,10 +188,15 @@ CHANGELOG one entry for it.
 ## 8. Release 0.1.0 and the tools' migration
 
 **To finish:**
-- Step 7 first.
+- Step 7 first (done).
+- CI on `main` green again: branch `ci-fixes` (a draft PR) fixes the oldest-git job (tests of
+  git 2.38's `merge-tree --write-tree` and `rebase --update-refs`; old git's `fetch
+  --multiple` in the Plan's fetches) and Windows' time limit, which the Plan's tests passed.
+- Optional before the release: branch `plan-describe`, a Plan that prints its schedule
+  (batches, parallel groups, outcomes), from the same scheduling code `execute()` runs.
 - Date CHANGELOG's "## 0.1.0 (unreleased)" in a commit first: `dev.py release` refuses an
-  undated section, and (since `review-fixes`) refuses notes over GitHub's 125,000-character
-  limit, which the section is at 85% of.
+  undated section, and refuses notes over GitHub's 125,000-character limit (the section is
+  about 118,000).
 - The maintainer runs `python3 dev.py release 0.1.0` (an agent never does).
 - git-stack, git-recommit and move-forward re-pin and migrate, each a PR, following the
   CHANGELOG's "What a tool may need to change".
