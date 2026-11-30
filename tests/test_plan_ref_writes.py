@@ -77,16 +77,22 @@ def log_transactions(git: Git) -> Path:
     prepared, any transaction that touches refs/heads/forbidden.
 
     Groups in threads may run the hook at once, so each run appends under a lock (mkdir is
-    atomic on every system): with `>>` alone, Windows' sh lost a line of one of two hooks
-    appending at once, which Linux's atomic O_APPEND never does."""
+    atomic on every system). Each run also leaves a file of its own in transactions.runs,
+    beside the log: its state and lines, then "done" if it got to the end, so a failure can
+    show which runs started and finished (see run_hooked)."""
     log = Path(git.directory) / "transactions.log"
     lock = Path(git.directory) / "transactions.lock"
+    runs = Path(git.directory) / "transactions.runs"
+    runs.mkdir()
     hook = Path(git.directory) / ".git" / "hooks" / "reference-transaction"
     hook.write_text(
         "#!/bin/sh\nlines=$(cat)\n"
+        f"run='{runs.as_posix()}'/\"$1.$$\"\n"
+        'echo "$1 $lines" > "$run"\n'
         f"until mkdir '{lock.as_posix()}' 2>/dev/null; do :; done\n"
         f'echo "$lines" | while read -r line; do echo "$1 $line"; done >> \'{log.as_posix()}\'\n'
         f"rmdir '{lock.as_posix()}'\n"
+        'echo done >> "$run"\n'
         'if [ "$1" = prepared ]; then\n'
         '  case "$lines" in *refs/heads/forbidden*) exit 1;; esac\nfi\n',
         encoding="utf-8",
@@ -545,8 +551,12 @@ def hooked_plan(git: Git, **options: bool) -> tuple[Plan, list[Node[object]]]:
     return plan, nodes
 
 
-def run_hooked(remotes: Git, tmp_path: Path, name: str, **options: bool) -> tuple[Path, list[str]]:
-    """hooked_plan's run in a copy of `remotes`: the hook's log, and each node's outcome."""
+def run_hooked(
+    remotes: Git, tmp_path: Path, name: str, **options: bool
+) -> tuple[Path, list[str], str]:
+    """hooked_plan's run in a copy of `remotes`: the hook's log, each node's outcome, and a
+    diagnosis to show if the test fails: what the plan ran, each node's error, the branches
+    left, and each of the hook's runs (see log_transactions)."""
     copy = tmp_path / name
     shutil.copytree(remotes.directory, copy)
     git = Git(copy)
@@ -554,24 +564,46 @@ def run_hooked(remotes: Git, tmp_path: Path, name: str, **options: bool) -> tupl
     plan, nodes = hooked_plan(git, **options)
     with pytest.raises(ExecutionException):
         plan.execute()
-    return log, [outcome(node) for node in nodes]
+    errors = [f"  {node.describe()}: {outcome(node)} {node.error!s}" for node in nodes]
+    branches = sorted(ref for ref in for_each_ref(git) if ref.startswith("refs/heads/"))
+    runs = sorted((copy / "transactions.runs").iterdir(), key=lambda run: run.stat().st_mtime_ns)
+    diagnosis = "\n".join(
+        [
+            f"--- {name} ---",
+            str(plan),
+            "Nodes:",
+            *errors,
+            f"Branches after: {branches}",
+            f"Lock left: {(copy / 'transactions.lock').exists()}",
+            "Hook runs (by last write; 'done' if it got to the end):",
+            *(f"  {run.name}: {run.read_text(encoding='utf-8')!r}" for run in runs),
+            "Log:",
+            log.read_text(encoding="utf-8"),
+        ]
+    )
+    return log, [outcome(node) for node in nodes], diagnosis
 
 
 def test_the_reference_transaction_hook_runs_as_program_order_runs_it(
     remotes: Git, tmp_path: Path
 ) -> None:
-    in_order, in_order_outcomes = run_hooked(remotes, tmp_path, "in-order", reorder=False)
-    hooked, hooked_outcomes = run_hooked(remotes, tmp_path, "hooked", safe_hooks=False)
-    batched, batched_outcomes = run_hooked(remotes, tmp_path, "batched")
+    in_order, in_order_outcomes, in_order_why = run_hooked(
+        remotes, tmp_path, "in-order", reorder=False
+    )
+    hooked, hooked_outcomes, hooked_why = run_hooked(remotes, tmp_path, "hooked", safe_hooks=False)
+    batched, batched_outcomes, batched_why = run_hooked(remotes, tmp_path, "batched")
+    # Shown on a failure: on Windows, the batched run's log has at times lacked the
+    # committed delete of x, which no other system has shown.
+    why = f"{in_order_why}\n{hooked_why}\n{batched_why}"
 
     # Without safe hooks, every hook-running node is a barrier: the hook runs exactly so.
-    assert hooked.read_text(encoding="utf-8") == in_order.read_text(encoding="utf-8")
+    assert hooked.read_text(encoding="utf-8") == in_order.read_text(encoding="utf-8"), why
     # Batched, it sees fewer transactions, but the same updates committed, and its refusal
     # fails the same node.
-    assert committed(batched) == committed(in_order)
-    assert committed(in_order)  # it ran
-    assert batched_outcomes == hooked_outcomes == in_order_outcomes
-    assert in_order_outcomes[-1] == "failed: GitError"
+    assert committed(batched) == committed(in_order), why
+    assert committed(in_order), why  # it ran
+    assert batched_outcomes == hooked_outcomes == in_order_outcomes, why
+    assert in_order_outcomes[-1] == "failed: GitError", why
 
 
 def test_a_ref_overlaps_the_refs_its_name_is_under_or_over() -> None:
