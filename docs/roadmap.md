@@ -4,6 +4,25 @@ What's left to build in py-git-client. Only what's still to do lives here: when 
 is done, remove it in the same change. What's wrong with what's built is in
 [issues.md](issues.md).
 
+- **Drop `quiet`, and let a client stop suppressing output instead.** `quiet` is on five
+  functions (`switch`, `reset`, `merge`, `commit`, `pull`, all in `porcelain.py`) and asks git
+  to print less. But the library captures git's output and reads or discards it, so by default
+  there is nothing for `--quiet` to spare the caller: it can only matter where output isn't
+  captured, which is `inherit_output`. So the useful option is the other one — a client-level
+  "don't suppress", for a tool that wants git's output to show as it would from a shell, in
+  place of passing `inherit_output` to each call. `push` already takes no `quiet` and its
+  docstring says why (there, `--quiet` would make a `PushResult` wrong, not just terser).
+
+  Three things to settle when doing it, none of them assumed here:
+  - **`inherit_output` inherits stderr but still captures stdout**, so whether `quiet` can
+    ever matter depends on which stream each command's chatter uses. Measure it per command
+    against real git rather than reasoning about it; an attempt to measure it while writing
+    this entry gave results too inconsistent to record.
+  - **`--quiet` isn't uniformly about output in git.** `git diff --quiet` means "exit 1 if
+    there are differences" — a different operation. So a typed function must never map a
+    `quiet` parameter straight onto `--quiet`; check each command's own meaning.
+  - Removing a parameter from five public functions is a breaking change, so it goes in a
+    breaking release.
 - **Declared costs, checked by tests (after the Plan).** Each typed function declares what it
   costs, as a model rather than a number, since cost depends on the backend, the number of
   items and whether a repository needs a fallback: e.g. `@cost(git=Processes(1))` for a git
