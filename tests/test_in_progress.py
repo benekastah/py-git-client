@@ -363,12 +363,14 @@ def test_git_status_of_a_detached_head_and_a_stopped_rebase(
     stdout: str, expected: set[InProgress]
 ) -> None:
     git = FakeGit()
+    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(["-c", "status.displayCommentPrefix=false"], stdout=stdout)
     assert in_progress(git) == expected
 
 
 def test_fake_git_answers_with_git_statuss_lines() -> None:
     git = FakeGit()
+    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(
         ["-c", "status.displayCommentPrefix=false"],
         stdout="On branch main\nYou are currently bisecting.\nYou have unmerged paths.\n"
@@ -389,6 +391,7 @@ def test_fake_git_answers_with_git_statuss_lines() -> None:
 )
 def test_output_git_status_does_not_give_raises(stdout: str) -> None:
     git = FakeGit()
+    git.respond(["config", "--list"], b"")  # no filter driver to turn off
     git.respond(["-c", "status.displayCommentPrefix=false"], stdout=stdout)
     with pytest.raises(GitError):
         in_progress(git)
@@ -417,13 +420,23 @@ NEEDS_GIT: dict[str, frozenset[InProgress]] = {
     **dict.fromkeys(
         ["merging", "merged", "bisecting-merge"], frozenset({"revert", "cherry-pick", "bisect"})
     ),
-    **dict.fromkeys(["reverting"], frozenset({"cherry-pick", "bisect"})),
-    # A revert of several commits: git's sequencer state too.
-    "reverts": frozenset({"cherry-pick", "bisect"}),
+    # It sees a revert stopped, and looks for a cherry-pick after it: the sequencer state, if
+    # any, is the revert's.
+    **dict.fromkeys(["reverting", "reverts"], frozenset({"cherry-pick", "bisect"})),
     **dict.fromkeys(["picking", "picks"], frozenset({"bisect"})),
-    # The sequencer state alone.
+    # Neither a revert nor a cherry-pick stopped as libgit2 sees them: git's sequencer state,
+    # which libgit2 doesn't read, can say either is (as in the last three).
     **dict.fromkeys(
-        ["picks-committed", "picks-blocked", "reverts-blocked"],
+        [
+            "repo",
+            "squashing",
+            "picking-no-commit",
+            "pick-blocked",
+            "bisecting",
+            "picks-committed",
+            "picks-blocked",
+            "reverts-blocked",
+        ],
         frozenset({"revert", "cherry-pick"}),
     ),
 }
@@ -490,6 +503,7 @@ def test_an_operation_in_a_repository_libgit2_reads_unlike_git_is_gits(
     git = Git(tmp_path / "sha256")
     git_calls.clear()
     assert merge_in_progress(git) is None
-    assert len(git_calls) == 1
+    # The config, for the filter drivers to turn off (see status), and git status.
+    assert len(git_calls) == 2
     with pytest.raises(NeedsGitError):
         merge_in_progress(Git(git.directory, backend=Backend.LIBGIT2))

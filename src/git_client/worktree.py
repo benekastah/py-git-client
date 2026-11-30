@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from git_client import native
+from git_client.batch import config_list
 from git_client.bisect import Bisect
 from git_client.branches import CreateBranch, track_options
 from git_client.client import (
@@ -178,6 +179,7 @@ def status(
     ignore_submodules: Literal["none", "untracked", "dirty", "all"] | None = None,
     renames: bool | None = None,
     branch: bool = False,
+    filters: bool | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> Status:
     """The status of the client's worktree, from one `git status --porcelain=v2 -z`, with paths
@@ -190,10 +192,25 @@ def status(
     git runs with `--no-optional-locks`, so it doesn't refresh the index (git would write the
     files whose stat it found stale), which makes it a read a ReadOnlyGit offers; a
     ReadOnlyGit's `-c core.fsmonitor=false` (see ReadOnlyGit) keeps the fsmonitor hook from
-    speeding it up. So a FakeGit test responds to `["--no-optional-locks", "status",
-    "--porcelain=v2", "-z"]`. Raises GitError if git fails (e.g. in a bare repository), or
-    prints an entry its documentation doesn't describe; a header it doesn't describe is
-    skipped, as git says it may add some."""
+    speeding it up.
+
+    `filters` says whether git runs filter drivers' programs (`filter.<driver>.clean` or
+    `.process`, the driver a file's attributes name), which it runs to compare a file whose
+    stat changed. By default a Git (or a subclass of one) runs them, as git does, so status
+    answers exactly; a ReadOnlyGit (a Git's `read_only()` too), the client for a repository
+    the tool may not trust, runs none, so its status runs no program the repository names.
+    To run none, the drivers the config defines (config_list: in-process, or one `git config
+    --list`) are turned off (see filters_off); a file such a driver would change (e.g.
+    git-lfs's) is then compared as it is on disk, and may be reported modified where git,
+    filtering it, wouldn't. Submodules' own config isn't read: git's status of a submodule
+    (unless `ignore_submodules` is "dirty" or "all") still runs the drivers only it defines.
+
+    So a FakeGit test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]`,
+    and with `filters=False` to `["config", "--list"]` too (the status command then starts
+    with filters_off's `-c`s, if the config it gives defines a driver). Raises GitError if
+    git fails (e.g. in a bare repository), or prints an entry its documentation doesn't
+    describe, and as filters_off does; a header it doesn't describe is skipped, as git says
+    it may add some."""
     args = ("--no-optional-locks", "status", "--porcelain=v2", "-z")
     if untracked is not None:
         args += (f"--untracked-files={untracked}",)
@@ -205,8 +222,38 @@ def status(
         args += ("--renames" if renames else "--no-renames",)
     if branch:
         args += ("--branch",)
+    if not (isinstance(git, Git) if filters is None else filters):
+        args = (*filters_off(git, timeout), *args)
     fields = read_output(git, *args, timeout=timeout).split(b"\0")
     return Status(tuple(_entries(iter(fields), args)), _branch(fields) if branch else None)
+
+
+def filters_off(git: ReadOnlyGit, timeout: Timeout) -> tuple[str, ...]:
+    """The `-c`s that turn off each filter driver git's config gives a program (its `clean`
+    or `process`), for a git that compares files in the worktree (status) to run none: an
+    empty `clean` and `process` (which git takes as no program), and `required=false`
+    (else git fails on a file the driver, gone, didn't clean). Empty where none is defined.
+    The config is config_list's. Raises GitError for a driver whose name holds a "=", which
+    `-c` can't name (it would set another key, and leave the driver on)."""
+    names: set[str] = set()
+    for key in config_list(git, timeout=timeout):
+        # filter.<name>.<variable>, the name as written: git lowers only the others.
+        section, _, rest = key.partition(".")
+        name, dot, variable = rest.rpartition(".")
+        if section == "filter" and dot and variable in ("clean", "process"):
+            names.add(name)
+    args: list[str] = []
+    for name in sorted(names):
+        if "=" in name:
+            raise GitError(
+                ("config", "--list"),
+                0,
+                "",
+                message=f"the filter driver {name!r} can't be turned off: its name holds a '='",
+            )
+        for variable, value in (("clean", ""), ("process", ""), ("required", "false")):
+            args += ("-c", f"filter.{name}.{variable}={value}")
+    return tuple(args)
 
 
 def _branch(fields: list[bytes]) -> StatusBranch:
@@ -382,12 +429,16 @@ def in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> froze
     bisect with a merge stopped in it is both).
 
     git works out the worktree's status too, so this costs what `git status` costs (but for
-    untracked files, which it doesn't look for). Raises GitError for a line of git's that says
-    something is in progress but isn't one it knows, or a first line that isn't where HEAD is,
-    rather than say nothing is; and as git fails, e.g. NotARepositoryError, or a plain
-    GitError in a bare repository. A FakeGit test responds to `["-c",
+    untracked files, which it doesn't look for), and it runs no filter driver's program,
+    whatever the client (unlike `status`, whose `filters` see), which costs reading the config
+    and changes nothing it says here.
+    Raises GitError for a line of git's that says something is in progress but isn't one it
+    knows, or a first line that isn't where HEAD is, rather than say nothing is; as git
+    fails, e.g. NotARepositoryError, or a plain GitError in a bare repository; and as
+    filters_off does. A FakeGit test responds to `["config", "--list"]`, and to `["-c",
     "status.displayCommentPrefix=false", ...]` (the arguments in _STATUS) with git's output."""
-    lines = decode(read_output(git, *_STATUS, timeout=timeout)).splitlines()
+    args = (*filters_off(git, timeout), *_STATUS)
+    lines = decode(read_output(git, *args, timeout=timeout)).splitlines()
     if not lines or not _STATUS_HEAD.match(lines[0]):
         raise GitError(
             _STATUS,
@@ -414,9 +465,10 @@ def in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> froze
 # first it finds, and the operation each of its states is, as git status sees it: libgit2 and
 # git look for the same files (rebase-merge, rebase-apply and its `applying`, MERGE_HEAD,
 # REVERT_HEAD, CHERRY_PICK_HEAD, BISECT_LOG), but for the sequencer state alone, by which git
-# also sees a cherry-pick or revert. So libgit2's state answers for its own operation (True)
-# and those after it in this order (False), but not those before it: they're git's, as is a
-# cherry-pick or revert where there's a sequencer directory and libgit2 found neither.
+# also sees a cherry-pick or revert, and which libgit2 doesn't read. So libgit2's state answers
+# for its own operation (True) and those after it in this order (False), but not those before
+# it: they're git's, as is a cherry-pick or revert wherever libgit2 found neither (the
+# sequencer state, if any, is the one it found's).
 _LIBGIT2_ORDER: tuple[InProgress, ...] = (
     "rebase",
     "am",
@@ -444,7 +496,7 @@ _OPERATION_OF: dict[str, InProgress] = {
 def _libgit2_says(git: ReadOnlyGit, operation: InProgress) -> bool:
     """Whether `operation` is in progress, from libgit2 (see _LIBGIT2_ORDER). Raises
     Unanswerable where it can't tell as git would."""
-    state, sequencer = native.operation_state(git.directory, added_environment(git))
+    state = native.operation_state(git.directory, added_environment(git))
     found = _OPERATION_OF.get(state)
     if found == operation:
         return True
@@ -453,9 +505,8 @@ def _libgit2_says(git: ReadOnlyGit, operation: InProgress) -> bool:
             f"libgit2 gives one state, {state}, so it can't say whether a {operation} is in"
             " progress too"
         )
-    # A sequencer directory is a cherry-pick's or a revert's, the one libgit2 found, if any.
     sequenced = ("revert", "cherry-pick")
-    if sequencer and operation in sequenced and found not in sequenced:
+    if operation in sequenced and found not in sequenced:
         raise native.Unanswerable(f"git's sequencer state alone can say a {operation} is")
     return False
 
@@ -507,10 +558,11 @@ def revert_in_progress[C: ReadOnlyGit](
     git: C, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> StoppedRevert[C] | None:
     """The revert stopped in the client's worktree, as a `StoppedRevert` (see
-    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
-    rebase, `git am` or merge, where git has sequencer state (a revert of several commits may
-    leave only that), or in a repository libgit2 reads unlike git (see the client's
-    `backend`)."""
+    `rebase_in_progress`), or None. In-process where libgit2 sees a revert or cherry-pick
+    stopped (REVERT_HEAD or CHERRY_PICK_HEAD); else one `git status` (see `in_progress`), as
+    git's sequencer state alone, which libgit2 doesn't read, can say a revert is (one of
+    several commits may leave only that), and during a rebase, `git am` or merge, or in a
+    repository libgit2 reads unlike git (see the client's `backend`)."""
     return StoppedRevert(git) if _one_in_progress(git, "revert", timeout) else None
 
 
@@ -519,10 +571,11 @@ def cherry_pick_in_progress[C: ReadOnlyGit](
     git: C, *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> StoppedCherryPick[C] | None:
     """The cherry-pick stopped in the client's worktree, as a `StoppedCherryPick` (see
-    `rebase_in_progress`), or None. In-process; one `git status` (see `in_progress`) during a
-    rebase, `git am`, merge or revert, where git has sequencer state (a cherry-pick of several
-    commits may leave only that), or in a repository libgit2 reads unlike git (see the client's
-    `backend`)."""
+    `rebase_in_progress`), or None. In-process where libgit2 sees a cherry-pick stopped
+    (CHERRY_PICK_HEAD), or a revert (REVERT_HEAD: then there's none); else one `git status`
+    (see `in_progress`), as git's sequencer state alone, which libgit2 doesn't read, can say a
+    cherry-pick is (one of several commits may leave only that), and during a rebase, `git am`
+    or merge, or in a repository libgit2 reads unlike git (see the client's `backend`)."""
     return StoppedCherryPick(git) if _one_in_progress(git, "cherry-pick", timeout) else None
 
 

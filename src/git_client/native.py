@@ -187,7 +187,12 @@ def refuse_sha256() -> NoReturn:
 
 
 def read_local_objects(
-    directory: str, env: Mapping[str, str | bytes], names: Sequence[str], *, contents: bool
+    directory: str,
+    env: Mapping[str, str | bytes],
+    names: Sequence[str],
+    *,
+    contents: bool,
+    replace_refs_checked: bool = False,
 ) -> list[NativeObject | None]:
     """The object each of `names` (each a full SHA-1 id, maybe `^{<type>}` after it) names, or
     None where the repository has no object of that id, opening the repository once for all
@@ -195,7 +200,8 @@ def read_local_objects(
     differently from git (see open_repository): replace refs, a ref whose name is one of the
     ids (which git warns of), a peel to the wrong type or a damaged object (git says what's
     wrong), and anything libgit2 fails at (e.g. a corrupt packed-refs: git says what's
-    wrong)."""
+    wrong). With `replace_refs_checked`, the caller has found no replace refs already (see
+    CatFile), and they aren't looked for again."""
     matches = [_OBJECT_NAME.fullmatch(name) for name in names]
     if None in matches:
         raise ValueError(f"{names[matches.index(None)]!r} isn't a full SHA-1 id")
@@ -205,7 +211,8 @@ def read_local_objects(
         # Once for all the names: listing the refs costs time in proportion to how many
         # there are. A replacement ref can use any hex case, and peeling can meet a
         # replacement beyond the requested id, e.g. at a commit's tree.
-        _refuse_replace_refs(repository)
+        if not replace_refs_checked:
+            _refuse_replace_refs(repository)
         return [_read_object(repository, match, contents=contents) for match in matches if match]
     except (pygit2.GitError, KeyError, ValueError, OSError) as error:
         raise Unanswerable(f"libgit2 can't read the repository: {error}") from error
@@ -502,39 +509,41 @@ def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None
 
 
 @_answers
-def operation_state(directory: str, env: Mapping[str, str | bytes]) -> tuple[str, bool]:
+def operation_state(directory: str, env: Mapping[str, str | bytes]) -> str:
     """libgit2's `git_repository_state` of the client's worktree (pygit2's RepositoryState's
-    name, e.g. "MERGE"), and whether a `sequencer` directory is where libgit2 itself looks for
-    one (repository.c: the worktree's git directory), which git can be in the middle of a
-    cherry-pick or revert by alone. Raises Unanswerable where open_repository does, and
-    where git knows no worktree (a bare repository, or from in the git directory), where `git
-    status` fails, and where _real does."""
+    name, e.g. "MERGE"). Raises Unanswerable where open_repository does, and where git knows
+    no worktree (a bare repository, or from in the git directory), where `git status` fails,
+    and where _real does."""
     repository = open_repository(directory, env)
     git_dir = _real(repository.path)
     inside = Path(os.path.realpath(directory or "."))
     if repository.is_bare or inside == git_dir or git_dir in inside.parents:
         raise Unanswerable("git knows no worktree there, which git status needs")
-    return repository.state().name, (git_dir / "sequencer").is_dir()
+    return repository.state().name
 
 
 @_answers
 def read_object_info(
-    directory: str, env: Mapping[str, str | bytes], name: str
+    directory: str, env: Mapping[str, str | bytes], name: str, *, replace_refs_checked: bool = False
 ) -> NativeObject | None:
     """The object `name` names (its header: no content), as `git cat-file --batch-command`'s
     `info` finds it, or None if it names nothing. A full SHA-1 id is read_local_objects';
     another name is libgit2's revparse's, in the syntax it reads as git does (see _REVISION),
     for a name git would warn nothing of: a ref's name that's no hex (a short id may be read
     as one), and expands to one ref at most (else git warns that it's ambiguous). Raises
-    Unanswerable for the rest, and where rev_parse_names does."""
+    Unanswerable for the rest, and where rev_parse_names does. `replace_refs_checked` is
+    read_local_objects'."""
     if is_full_sha1_name(name):
-        return read_local_objects(directory, env, [name], contents=False)[0]
+        return read_local_objects(
+            directory, env, [name], contents=False, replace_refs_checked=replace_refs_checked
+        )[0]
     revision, match = _parse(name)
     base = "HEAD" if match["base"] == "@" else match["base"]
     if base is not None and re.fullmatch(r"[0-9a-fA-F]{4,}", base):
         raise Unanswerable(f"git warns of {base!r} where a ref has that name")
     repository = open_repository(directory, env)
-    _refuse_replace_refs(repository)
+    if not replace_refs_checked:
+        _refuse_replace_refs(repository)
     pygit2 = _pygit2()
     if base is not None and len(_candidates(repository, base)) > 1:
         raise Unanswerable(f"git warns that {base!r} is ambiguous")

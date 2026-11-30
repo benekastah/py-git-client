@@ -8,6 +8,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- A `ReadOnlyGit`'s `status`, and `in_progress`, run no filter driver's program
+  (`filter.<driver>.clean` or `.process`), which an untrusted repository's config could name:
+  they read the config and turn each driver off, so a file a driver (e.g. git-lfs's) changes may
+  be reported modified. A `Git`'s `status` runs them as before; `filters=` overrides either. A
+  `FakeGit` test of `in_progress` responds to `["config", "--list"]` too (e.g. `b""`).
+- `revert_in_progress` and `cherry_pick_in_progress` take a `git status` (`Backend.LIBGIT2`:
+  raise `NeedsGitError`) wherever libgit2 sees neither stopped, nothing in progress included:
+  the library no longer looks in the git directory for git's sequencer state.
 - A client can't be pickled or deep-copied: `pickle.dumps(git)` and `copy.deepcopy(git)` raise
   TypeError, where each gave a client with an empty cache before, and `GitCache` and
   `PerformanceRecorder` no longer define `__reduce__` or `__deepcopy__` (pickling one of those
@@ -1288,6 +1296,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - Starting git costs less, a command with a timeout most: the environment built for git is
   kept until `os.environ` changes, and whether the tool has a terminal is asked once per
   process and session (#52).
+- `patch_id` reads no user's or system's attributes (`-c core.attributesFile=`,
+  `GIT_ATTR_NOSYSTEM=1`), so its ids match across users; a `FakeGit` test responds to its
+  `log` with that `-c` after the others (see the README).
+- A `CatFile` looks for replace refs once until it's closed or its process starts, as its
+  process reads them once, where each in-process request listed every ref (about 8ms with
+  20,000 refs): one made after its first in-process answer is seen once it's closed.
+- Testing: the plugin clears what `git rev-parse --local-env-vars` lists, which
+  `GIT_ENVIRONMENT_VARIABLES` no longer repeats.
 
 ### Fixed
 
@@ -1386,6 +1402,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   changes with it, so a tool that holds an iterator passes `list(...)` of it to any
   `Sequence` parameter. A parameter typed `Iterable` (`push`'s and `update_ref`'s `updates`,
   `fetch`'s `refspecs`) is read once and still takes any iterable.
+- Testing: a template's repository inside a directory laid out as a bare repository, which git
+  doesn't read as one, has its remotes repointed too: git, not the layout, says which
+  directories are repositories.
 
 ## 0.0.2 (2026-11-17)
 

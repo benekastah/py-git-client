@@ -72,7 +72,7 @@ from git_client import (
 )
 from git_client.batch import _ahead_behind_alone  # pyright: ignore[reportPrivateUsage]
 from git_client.client import added_environment
-from git_client.diffs import PATCH_CONFIG
+from git_client.diffs import OWN_ATTRIBUTES_CONFIG, PATCH_CONFIG
 from git_client.revisions import revision_arg
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
@@ -889,6 +889,19 @@ def test_patch_ids_runs_no_textconv(repo_from: RepoFrom) -> None:
     assert patch_id(repo, TOPIC) == expected
 
 
+def test_patch_ids_read_no_attributes_file_of_the_users(
+    repo_from: RepoFrom, git_config: Path, tmp_path: Path
+) -> None:
+    repo = topic_changing(repo_from, "b.txt")
+    expected = patch_id(repo, TOPIC)
+    # Which would have b.txt hashed by its blobs' ids, as a binary file is.
+    (tmp_path / "attributes").write_text("* -diff\n", encoding="utf-8")
+    with git_config.open("a", encoding="utf-8") as config:
+        config.write(f"[core]\n\tattributesFile = {(tmp_path / 'attributes').as_posix()}\n")
+
+    assert patch_id(repo, TOPIC) == expected
+
+
 def test_patch_ids_checks_no_signature(
     repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -947,7 +960,7 @@ def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
 
     monkeypatch.setattr(git_client.diffs, "_resolve", resolve)
     git = FakeGit(object_id_length=40)
-    git.respond([*PATCH_CONFIG, "diff-tree"], output)
+    git.respond([*PATCH_CONFIG, *OWN_ATTRIBUTES_CONFIG, "diff-tree"], output)
 
     with pytest.raises(GitError, match="diff-tree printed"):
         patch_id(git, [DiffPatch(("a", "b")), DiffPatch("c")])
@@ -963,7 +976,7 @@ def test_patch_ids_raises_for_diff_tree_output_git_doesnt_document(
 )
 def test_patch_ids_raises_for_patch_id_output_git_doesnt_document(output: bytes) -> None:
     git = FakeGit(object_id_length=40)
-    git.respond([*PATCH_CONFIG, "log"], b"")
+    git.respond([*PATCH_CONFIG, *OWN_ATTRIBUTES_CONFIG, "log"], b"")
     git.respond(["patch-id"], output)
 
     with pytest.raises(GitError, match="patch-id"):

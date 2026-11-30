@@ -95,12 +95,16 @@ class Hook:
 
 def write_hook(repo: Git, script: str, *args: Path) -> None:
     """Make repo's pre-commit hook run `script` with Python (through sh, as git runs hooks on
-    every system), given `args`."""
+    every system), given `args`.
+
+    Without `site` (-S): under `dev.py coverage`, site would load coverage.py's .pth file, and
+    measure the hook, which has nothing to measure, but writes its data as it exits on SIGINT;
+    stopping git kills its group right after git exits, and would leave that data file empty,
+    which `coverage combine` warns about."""
     hooks = Path(repo.directory) / ".git" / "hooks"
     (hooks / "hook.py").write_text(script, encoding="utf-8")
-    command = " ".join(
-        f'"{path.as_posix()}"' for path in (Path(sys.executable), hooks / "hook.py", *args)
-    )
+    paths = " ".join(f'"{path.as_posix()}"' for path in (hooks / "hook.py", *args))
+    command = f'"{Path(sys.executable).as_posix()}" -S {paths}'
     (hooks / "pre-commit").write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
     (hooks / "pre-commit").chmod(0o755)
 

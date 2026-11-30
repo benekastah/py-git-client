@@ -310,6 +310,15 @@ stops only a git the main thread runs. A git another thread runs goes on until i
 times out, and is orphaned if the tool is killed first; to have it stopped with the tool, give
 those commands no timeout, so git stays in the tool's group and gets the signal itself.
 
+On Linux and macOS, a tool started with SIGINT ignored (e.g. with `&` from a script, which
+leaves it ignored without job control) passes that on to git, which then can't be asked to
+stop: past a timeout, on an interrupt or `stop_running()`, it's killed 5 seconds later, with no
+chance to remove its lock files. Such a tool should take SIGINT back first:
+
+```python
+signal.signal(signal.SIGINT, signal.default_int_handler)  # Ctrl-C raises KeyboardInterrupt
+```
+
 `Git(..., process_groups=False)` keeps git in the tool's group whatever its timeout: past one,
 or on an interrupt, only git is stopped, and what it started runs on, as with a terminal. In
 exchange each command starts faster without a terminal: by about 50 µs on Linux, and more on
@@ -698,12 +707,14 @@ submodule (each as the commits it moves between), with git's usual `a/` and `b/`
 renames, the context asked for (3 lines by default, and none more between hunks), the myers
 algorithm and no textconv, none for a merge, and a walk is the one `rev_list` takes: so the ids
 are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
-commit, a diff of it, and a reversed revert of it. The attributes git reads still apply (the
-worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes`
-and `core.attributesFile`): a file marked `binary` or `-diff` there is hashed by its blobs' ids.
-A `FakeGit` test of `CommitPatches` responds to `["-c", "diff.suppressBlankEmpty=false", "-c",
-"core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
-real repository, as `diff_tree` does.
+commit, a diff of it, and a reversed revert of it. The repository's attributes still apply (the
+worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', and
+`info/attributes`, which git can't be told to skip), but not the user's (`core.attributesFile`)
+or the system's: a file marked `binary` or `-diff` there is hashed by its blobs' ids, so a
+checkout whose attributes differ gets other ids. A `FakeGit` test of `CommitPatches` responds
+to `["-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true", "-c",
+"core.attributesFile=", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a real
+repository, as `diff_tree` does.
 
 ### Blame
 
@@ -1199,8 +1210,22 @@ git runs `status` with `--no-optional-locks`, so it doesn't refresh the index, a
 status` would, writing the stat information it found stale. That makes it a read, but a
 repository whose index is stale pays for that at each call. A `ReadOnlyGit`'s
 `-c core.fsmonitor=false` also keeps an fsmonitor from speeding it up; a `Git` keeps it.
-A `FakeGit` test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` and
-to `["worktree", "list", "--porcelain", "-z"]` with git's output.
+
+A file's filter driver (`filter.<driver>.clean` or `.process`, the driver its attributes name)
+is a program git runs to compare a file whose stat changed. A `Git`'s `status` runs them, as git
+does, so it answers exactly. A `ReadOnlyGit`'s (a `Git`'s `read_only()` too), the client for a
+repository the tool may not trust, runs none, nor does `in_progress` (whose answer doesn't
+depend on them): it reads the config (in-process, or one `git config --list`) and turns each
+driver it defines off with `-c`, and raises `GitError` for one whose name holds a `=`, which `-c`
+can't name. A file such a driver changes (e.g. git-lfs's) is then compared as it is on disk, so
+it may be reported modified where git wouldn't. Either client can choose: `filters=True` runs
+them, `filters=False` turns them off. A submodule's own config isn't read: git's status of a
+submodule (unless `ignore_submodules` is "dirty" or "all") still runs the drivers only it
+defines.
+
+A `FakeGit` test responds to `["--no-optional-locks", "status", "--porcelain=v2", "-z"]` (and
+with `filters=False` to `["config", "--list"]`, b"" for no driver) and to `["worktree", "list",
+"--porcelain", "-z"]` with git's output.
 
 `worktree_add`, `worktree_remove` and `worktree_prune` are `git worktree`'s writes, one process
 each, which take a `Git`:
@@ -1420,25 +1445,25 @@ interactive edits, and the operations' `--continue`.
 
 ### Operations in progress
 
-Three ways to ask what a worktree is in the middle of. `rebase_in_progress`,
-`am_in_progress`, `merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and
-`bisect_in_progress` each give that one operation if it's in progress, as git status would
-say, as its object (a `StoppedRebase`, ..., a `Bisect`: see "Porcelain writes"), holding the
-client to go on with it or abort it, or None; from libgit2, in-process, wherever libgit2 can
-tell as git would. libgit2 gives one
-state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in
-that order, so it can't say whether an operation it looks for earlier is in progress too; and
-it misses a cherry-pick or revert that git's sequencer state alone records. There, and where
-git knows no worktree (a bare repository, or from in the git directory), these take one `git
-status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
-status` (in English, its long format), and gives the set of operations it says are in
-progress: it sees every state git records, at the cost of a `git status`. `repository_state`
-gives libgit2's own answer, in-process, one `RepositoryState`, with libgit2's names. Each
-takes a `ReadOnlyGit` (or a `Git`). The objects the `*_in_progress` give hold the client
-given, and are generic over it (`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit`
-says what's stopped, but only one holding a `Git` (or a subclass: a tool's own, a `FakeGit`)
-goes on with it or aborts it. Its methods take a `self` holding a `Git`, so a type checker
-refuses them on the other, and they raise `TypeError` there at runtime:
+Three ways to ask what a worktree is in the middle of. `rebase_in_progress`, `am_in_progress`,
+`merge_in_progress`, `revert_in_progress`, `cherry_pick_in_progress` and `bisect_in_progress` each
+give that one operation if it's in progress, as git status would say, as its object (a
+`StoppedRebase`, ..., a `Bisect`: see "Porcelain writes"), holding the client to go on with it or
+abort it, or None; from libgit2, in-process, wherever libgit2 can tell as git would. libgit2 gives
+one state at a time, looking for a rebase, `git am`, merge, revert, cherry-pick and bisect in that
+order, so it can't say whether an operation it looks for earlier is in progress too; and it doesn't
+read git's sequencer state, which alone can record a cherry-pick or revert, so `revert_in_progress`
+and `cherry_pick_in_progress` are in-process only where libgit2 sees one of the two stopped. There,
+and where git knows no worktree (a bare repository, or from in the git directory), these take one
+`git status` (`Backend.LIBGIT2` raises `NeedsGitError`). `in_progress` asks git, with one `git
+status` (in English, its long format), and gives the set of operations it says are in progress: it
+sees every state git records, at the cost of a `git status`. `repository_state` gives libgit2's own
+answer, in-process, one `RepositoryState`, with libgit2's names. Each takes a `ReadOnlyGit` (or a
+`Git`). The objects the `*_in_progress` give hold the client given, and are generic over it
+(`StoppedRebase[ReadOnlyGit]`): one holding a `ReadOnlyGit` says what's stopped, but only one
+holding a `Git` (or a subclass: a tool's own, a `FakeGit`) goes on with it or aborts it. Its methods
+take a `self` holding a `Git`, so a type checker refuses them on the other, and they raise
+`TypeError` there at runtime:
 
 ```python
 reader = ReadOnlyGit("path/to/repo")
@@ -1496,7 +1521,8 @@ point git elsewhere than libgit2. It raises
 works. It reads the repository on disk even for a `FakeGit`, which fakes git's output alone:
 give the `FakeGit` the directory of a real one.
 `in_progress` raises `GitError` for a line of git's that says something is in
-progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to `["-c",
+progress that it doesn't know, rather than say nothing is. A `FakeGit` test responds to
+`["config", "--list"]` (see "Status and worktrees") and to `["-c",
 "status.displayCommentPrefix=false"]` (the start of its arguments) with git's output, e.g. `"On
 branch main\nYou have unmerged paths.\n"`.
 
@@ -1628,8 +1654,9 @@ fetched (git before 2.45 ignores it, but for the security releases 2.39.4 to 2.4
 raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before each command but
 `config --list`, so no `core.fsmonitor` hook runs as git reads the index for a name such as `:path`.
 Its diffs and `blame` run no textconv (the program a `diff.<driver>.textconv` names), nor an
-external diff; `status` can still run a `filter.<driver>.clean` program, which git runs to
-compare a file whose stat information changed (see `docs/issues.md`).
+external diff, and its `status` runs no filter driver's program (see "Status and worktrees"),
+but for a submodule's own; `ls_remote` runs what the config names to reach a remote (e.g.
+`core.sshCommand`; see `docs/issues.md`).
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
 environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name).
 
@@ -1658,28 +1685,28 @@ except NeedsGitError as error:
     print(error.reason)  # "libgit2 doesn't read '@{push}' as git does"
 ```
 
-So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD,
-`^`, `~`, `^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one
-where there are no linked worktrees, and the worktree's top; but not `git_path`), `CatFile`
-(names in that syntax that git warns nothing of), `merge_base` (`is_ancestor`,
-`independent`, and two commits where one is the other's ancestor or they share no history;
-not `fork_point`, `octopus` or more commits), `ls_tree` without paths, `config_list`, and
-`config_get` without a type (a config that includes others, or sets
-`extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
-`reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file
-`.git/foo` exists, which git would read first: a difference accepted as insignificant. With
-`Backend.LIBGIT2`, `NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}`
-of a branch with no upstream, `@{<n>}` past the reflog's start), and outside a repository.
-In-process answers aren't kept in a `GitCache`, but what one holds is used first. Once a
-`CatFile` starts its process, that answers every request after it, until it closes or
-exits. Each in-process read opens the repository afresh
-(once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
-process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
-client whose settings set a variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a
-process whose `HOME` changed since, has git answer. The library notes `HOME` as its first
-in-process read starts: if the tool imported `pygit2` itself and changed `HOME` before that,
-the change goes unseen. A timeout bounds git processes only. In-process reads start no process; `git_calls` sees
-each git process, fallbacks included, and a `PerformanceRecorder` each read.
+So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
+`^{<type>}` and `<rev>:<path>`; full ref names; the git directory, the common one where there are no
+linked worktrees, and the worktree's top; but not `git_path`), `CatFile` (names in that syntax that
+git warns nothing of), `merge_base` (`is_ancestor`, `independent`, and two commits where one is the
+other's ancestor or they share no history; not `fork_point`, `octopus` or more commits), `ls_tree`
+without paths, `config_list`, and `config_get` without a type (a config that includes others, or
+sets `extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
+`reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file `.git/foo`
+exists, which git would read first: a difference accepted as insignificant. With `Backend.LIBGIT2`,
+`NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}` of a branch with no
+upstream, `@{<n>}` past the reflog's start), and outside a repository. In-process answers aren't
+kept in a `GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that
+answers every request after it, until it closes or exits. A `CatFile` looks for replace refs once,
+as its process reads them once: a replace ref made after its first in-process answer is seen once
+it's closed. Each in-process read opens the repository afresh (once for all of a call's names), so
+it sees what git wrote before it. libgit2 reads only the process's environment, and `HOME`,
+`XDG_CONFIG_HOME` and the like once, as it starts: a client whose settings set a variable that
+changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a process whose `HOME`
+changed since, has git answer. The library notes `HOME` as its first in-process read starts: if the
+tool imported `pygit2` itself and changed `HOME` before that, the change goes unseen. A timeout
+bounds git processes only. In-process reads start no process; `git_calls` sees each git process,
+fallbacks included, and a `PerformanceRecorder` each read.
 
 ### Performance recording
 
@@ -1783,10 +1810,11 @@ takes any iterable.
   identity, `main` as the first branch, no background maintenance (which would otherwise start
   a process after each commit), and no global ignore or attributes file. What a test writes
   there (`git config --global`) no other test sees. The user's and the system's config don't
-  reach it, nor do git's variables that would win over it (e.g. `GIT_DIR`, `GIT_INDEX_FILE`,
-  `GIT_AUTHOR_NAME` and `GIT_TEMPLATE_DIR`, which a git hook running the tests would pass on,
-  or `GIT_DEFAULT_HASH`, which would make sha256 repositories; see
-  `GIT_ENVIRONMENT_VARIABLES`), for the whole session, session fixtures included. git gets
+  reach it, nor do git's variables that would win over it (those `git rev-parse
+  --local-env-vars` lists, e.g. `GIT_DIR` and `GIT_INDEX_FILE`, and `GIT_ENVIRONMENT_VARIABLES`,
+  e.g. `GIT_AUTHOR_NAME` and `GIT_TEMPLATE_DIR`, which a git hook running the tests would pass
+  on, or `GIT_DEFAULT_HASH`, which would make sha256 repositories), for the whole session,
+  session fixtures included. git gets
   `GIT_EDITOR=true` instead of the user's editor (`GIT_SEQUENCE_EDITOR` is cleared, so
   `rebase -i` uses it too), `GIT_ALLOW_PROTOCOL=file` (no network) and
   `GIT_TERMINAL_PROMPT=0` (no asking for a password; `GIT_ASKPASS` and `SSH_ASKPASS` are

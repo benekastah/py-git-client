@@ -21,6 +21,7 @@ from git_client.client import (
     FATAL,
     GIT_NEEDED,
     OBJECT_ID,
+    LocalObject,
     ReadOnlyGit,
     batch_line,
     check_names_nothing,
@@ -97,9 +98,10 @@ class CatFile:
 
     It sees refs and objects as they are when asked, even when other processes have changed them
     since it started, but for replace refs (`git replace`), which its process reads once, as it
-    starts: after changing them, `close` it, and the next request starts a process that sees
-    them. Requests libgit2 answers (full SHA-1 ids, see `rev_parse` and the client's `backend`)
-    are answered in-process until a request starts cat-file, which answers all after it.
+    starts, and libgit2 looks for once, as it first answers a request: after changing them,
+    `close` it, and the next request sees them. Requests libgit2 answers (full SHA-1 ids, see
+    `rev_parse` and the client's `backend`) are answered in-process until a request starts
+    cat-file, which answers all after it.
     Threads can share it. For some names (e.g. `@{u}` on a branch with no
     upstream), git cat-file exits rather than saying they name nothing; then that name resolves to
     nothing, and the next request starts another process. One that stopped between requests (killed,
@@ -134,6 +136,9 @@ class CatFile:
         # KeyboardInterrupt), its answer would answer the next request, which kills the
         # process first.
         self._unanswered = False
+        # Whether libgit2 has found no replace refs, which it then doesn't look for again until
+        # the process starts or stops (see _local).
+        self._replace_refs_checked = False
 
     @property
     def git(self) -> ReadOnlyGit:
@@ -179,10 +184,7 @@ class CatFile:
         name, line = _batch_line(rev)
         with self._lock:
             # Keep using an open process so its view of replace refs stays consistent.
-            if (
-                self._process is None
-                and (found := local_object(self.git, name, _COMMAND)) is not GIT_NEEDED
-            ):
+            if self._process is None and (found := self._local(name)) is not GIT_NEEDED:
                 return None if found is None else ObjectInfo(found.id, found.kind, found.size)
             reply, said = self._request(b"info " + line, name, self._deadline())
             self._unanswered = False
@@ -206,10 +208,7 @@ class CatFile:
         its own to find the reason: cat-file's own messages give it."""
         name, line = _batch_line(rev)
         with self._lock:
-            if (
-                self._process is None
-                and (found := local_object(self.git, name, _COMMAND)) is not GIT_NEEDED
-            ):
+            if self._process is None and (found := self._local(name)) is not GIT_NEEDED:
                 if found is None:
                     raise _failure(name, "", exited=False)
                 return found.id
@@ -239,8 +238,7 @@ class CatFile:
         with self._lock:
             if (
                 self._process is None
-                and (found := local_object(self.git, name, _COMMAND, contents=True))
-                is not GIT_NEEDED
+                and (found := self._local(name, contents=True)) is not GIT_NEEDED
             ):
                 if found is None:
                     raise _failure(name, "", exited=False)
@@ -274,6 +272,22 @@ class CatFile:
                     _COMMAND, 1, f"cat-file stopped after {len(content)} of its {size} bytes"
                 )
         return kind, content
+
+    def _local(self, name: str, *, contents: bool = False) -> LocalObject:
+        """local_object's answer, for a request while no process runs. Listing every ref, as
+        looking for replace refs does, costs time in proportion to how many there are, so it's
+        done once, as git's process reads them once: until a process starts, or it's closed.
+        Hold the lock."""
+        found = local_object(
+            self.git,
+            name,
+            _COMMAND,
+            contents=contents,
+            replace_refs_checked=self._replace_refs_checked,
+        )
+        if found is not GIT_NEEDED:
+            self._replace_refs_checked = True
+        return found
 
     def _request(self, command: bytes, name: str, deadline: float | None) -> tuple[bytes, str]:
         """Send command (a line, about `name`), and return the first line of the reply (empty
@@ -328,6 +342,7 @@ class CatFile:
                     file,
                     stopper,
                 )
+                self._replace_refs_checked = False  # the process reads them now
             elif self._stderr is not None:
                 _empty(self._stderr)  # What it said of earlier requests.
             process, output, stderr = self._process, self._output, self._stderr
@@ -416,6 +431,7 @@ class CatFile:
         stopper = self._stopper
         self._process = self._output = self._stderr = self._stopper = None
         self._unanswered = False
+        self._replace_refs_checked = False
         if stopper is not None:
             stopper()
 

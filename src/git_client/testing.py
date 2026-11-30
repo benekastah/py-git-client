@@ -69,14 +69,7 @@ global ignore or attributes file (`~/.config/git/ignore` and `attributes` would 
 still apply)."""
 
 GIT_ENVIRONMENT_VARIABLES = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_NAMESPACE",
-    "GIT_PREFIX",
     "GIT_QUARANTINE_PATH",
     "GIT_AUTHOR_NAME",
     "GIT_AUTHOR_EMAIL",
@@ -84,15 +77,7 @@ GIT_ENVIRONMENT_VARIABLES = (
     "GIT_COMMITTER_NAME",
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
     "GIT_REFLOG_ACTION",
-    "GIT_IMPLICIT_WORK_TREE",
-    "GIT_GRAFT_FILE",
-    "GIT_NO_REPLACE_OBJECTS",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_SHALLOW_FILE",
     "GIT_TEMPLATE_DIR",
     "GIT_DEFAULT_HASH",
     "GIT_DEFAULT_REF_FORMAT",
@@ -101,11 +86,13 @@ GIT_ENVIRONMENT_VARIABLES = (
     "SSH_ASKPASS",
 )
 """git's variables that the tests' git mustn't inherit (e.g. from a git hook that runs the
-tests), since they win over any config: which repository to use and what's in it (those `git
-rev-parse --local-env-vars` lists), who's committing, extra config, GIT_TEMPLATE_DIR, which
-would copy a user's hooks into each new repository, the object and ref formats of a new
-repository (GIT_DEFAULT_HASH, GIT_DEFAULT_REF_FORMAT: e.g. sha256 ids), the user's editor for
-`rebase -i`, and the programs git runs to ask for a username or password (GIT_ASKPASS, then
+tests), since they win over any config, beyond those `git rev-parse --local-env-vars` lists
+(which repository to use and what's in it, and extra config: GIT_DIR, GIT_INDEX_FILE,
+GIT_CONFIG_PARAMETERS, ...), which the plugin asks git for: the namespace and quarantine a
+hook runs in, who's committing, the reflog's message, GIT_TEMPLATE_DIR, which would copy a
+user's hooks into each new repository, the object and ref formats of a new repository
+(GIT_DEFAULT_HASH, GIT_DEFAULT_REF_FORMAT: e.g. sha256 ids), the user's editor for `rebase
+-i`, and the programs git runs to ask for a username or password (GIT_ASKPASS, then
 SSH_ASKPASS, which a desktop may set), even with GIT_TERMINAL_PROMPT=0."""
 
 GIT_SETTINGS = {"GIT_EDITOR": "true", "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"}
@@ -159,7 +146,8 @@ def git_client_isolation(
     """Cuts git off from the user's setup for the whole session, session fixtures included:
     its global config is the tests' own (git_config_text, in a file of the session's, which
     each test then swaps for its own: see git_config), with no system config, GIT_SETTINGS,
-    and none of GIT_ENVIRONMENT_VARIABLES, nor any GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n.
+    and none of the variables `git rev-parse --local-env-vars` lists (asked once per session),
+    GIT_ENVIRONMENT_VARIABLES, or any GIT_CONFIG_KEY_n or GIT_CONFIG_VALUE_n.
     And it finds no repository above a temporary directory (see _temporary_roots), even if
     they're in one. libgit2, which reads GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM as git does,
     but finds the XDG and ProgramData config files where HOME and the system said as it
@@ -173,8 +161,10 @@ def git_client_isolation(
     searched = {level: search_path[level] for level in levels}
     nowhere = os.fspath(tmp_path_factory.mktemp("libgit2-config"))
     counted = [n for n in os.environ if n.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))]
+    # It needs no repository, and none of those variables keeps it from answering.
+    local = git_run(Git(".", program=real_git()), "rev-parse", "--local-env-vars").split()
     with pytest.MonkeyPatch.context() as patch:
-        for name in [*GIT_ENVIRONMENT_VARIABLES, *counted]:
+        for name in [*local, *GIT_ENVIRONMENT_VARIABLES, *counted]:
             patch.delenv(name, raising=False)
         patch.setenv("GIT_CONFIG_GLOBAL", str(config))
         patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -299,55 +289,62 @@ def _remove(directory: Path) -> None:
     shutil.rmtree(directory, onexc=make_writable_and_retry)
 
 
-def _repositories(root: Path) -> Iterator[Path]:
-    """The git directory of each repository under root, root included, that's no submodule or
-    linked worktree: each `.git` directory, and each bare repository's (a directory with
-    `HEAD`, `config` and `objects`), which git then reads as one, or can't. A `.git` file
-    (a submodule's, or a linked worktree's) isn't followed, so a submodule's own repository
-    (under `.git/modules/`) isn't listed."""
-    for directory, subdirectories, files in os.walk(root):
-        if ".git" in subdirectories:
-            yield Path(directory) / ".git"
-            subdirectories.remove(".git")
-        elif (
-            ".git" not in files and {"HEAD", "config"} <= set(files) and "objects" in subdirectories
-        ):
-            yield Path(directory)
-            subdirectories.clear()
-
-
 # The keys of remotes' URLs, as `git config --get-regexp` takes them.
 _URL_KEYS = r"^remote\..*\.(push)?url$"
 
 
 def _remote_urls(root: Path) -> dict[Path, dict[str, list[str]]]:
     """The remotes' URLs (`url` and `pushurl`) in the config file of each repository under
-    root (see _repositories; not files it includes), by its git directory, relative to root,
-    then by key, in order, as git reads them: one `git config --get-regexp` per repository.
-    One git can't read (`rev-parse --git-dir` fails too) has none; raises GitError where git
-    fails otherwise (e.g. killed, or a usage error)."""
+    root, root included (not files it includes), by its git directory, relative to root, then
+    by key, in order, as git reads them.
+
+    git decides which directories are repositories: each `.git` directory, and each directory
+    with a `HEAD` file (a bare repository's, if it is one), is asked, with one `git config
+    --get-regexp` (which reads only a repository's git directory), and is one if git reads it.
+    One git can't read (`rev-parse --git-dir` fails too) has none, and the walk goes on into
+    it; raises GitError where git fails otherwise (e.g. killed, or a usage error). A `.git`
+    file (a submodule's, or a linked worktree's) isn't followed, so a submodule's own
+    repository (under `.git/modules/`) isn't asked."""
     found: dict[Path, dict[str, list[str]]] = {}
-    for git_dir in _repositories(root):
-        args = (f"--git-dir={git_dir}", "config", "--local", "-z", "--get-regexp", _URL_KEYS)
-        git = Git(root, program=real_git())
-        result = git_process(git, *args, capture_output=True)
-        if result.returncode == 1:
-            continue  # no URL
-        if result.returncode != 0:
-            if not git_succeeds(git, f"--git-dir={git_dir}", "rev-parse", "--git-dir"):
-                # git can't read it (e.g. a bad config line, or no repository), so its copy
-                # can't run git either: it's left as it is, for git to say so there.
-                continue
-            raise error_from(args, result)
-        urls: dict[str, list[str]] = {}
-        for entry in decode(result.stdout).split("\0"):
-            # A key, then its value after a newline; a key with no value has no newline.
-            key, newline, url = entry.partition("\n")
-            if newline:
-                urls.setdefault(key, []).append(url)
+    for directory, subdirectories, files in os.walk(root):
+        if ".git" in subdirectories:
+            subdirectories.remove(".git")
+            git_dir = Path(directory) / ".git"
+        elif "HEAD" in files:
+            git_dir = Path(directory)
+        else:
+            continue
+        urls = _config_urls(root, git_dir)
+        if urls is None:
+            continue
+        if git_dir == Path(directory):
+            subdirectories.clear()  # a bare repository's own directories
         if urls:
             found[git_dir.relative_to(root)] = urls
     return found
+
+
+def _config_urls(root: Path, git_dir: Path) -> dict[str, list[str]] | None:
+    """The remotes' URLs in git_dir's config file, by key, in order, or None if git reads no
+    repository there (see _remote_urls)."""
+    args = (f"--git-dir={git_dir}", "config", "--local", "-z", "--get-regexp", _URL_KEYS)
+    git = Git(root, program=real_git())
+    result = git_process(git, *args, capture_output=True)
+    if result.returncode == 1:
+        return {}  # a repository, with no URL
+    if result.returncode != 0:
+        if not git_succeeds(git, f"--git-dir={git_dir}", "rev-parse", "--git-dir"):
+            # git reads no repository there (e.g. a bad config line, or none at all), so a
+            # copy can't run git either: it's left as it is, for git to say so there.
+            return None
+        raise error_from(args, result)
+    urls: dict[str, list[str]] = {}
+    for entry in decode(result.stdout).split("\0"):
+        # A key, then its value after a newline; a key with no value has no newline.
+        key, newline, url = entry.partition("\n")
+        if newline:
+            urls.setdefault(key, []).append(url)
+    return urls
 
 
 def _repoint_remotes(urls: dict[Path, dict[str, list[str]]], source: Path, dest: Path) -> None:

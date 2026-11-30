@@ -164,6 +164,27 @@ def test_a_session_is_cut_off_from_the_users_git_setup(
     result.assert_outcomes(passed=1)
 
 
+def test_the_variables_git_names_local_to_a_repository_dont_reach_the_tests(
+    pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each variable git says is the repository's, as a hook running the tests would pass on.
+    local = git_output(tmp_path, "rev-parse", "--local-env-vars").split()
+    pytester.makepyfile(
+        f"""
+        import os
+
+        def test_inside() -> None:
+            assert [name for name in {local!r} if name in os.environ] == []
+        """
+    )
+    for name in local:
+        monkeypatch.setenv(name, str(tmp_path / "from-a-hook"))
+
+    result = pytester.runpytest_subprocess("-p", "git_client.testing", "-p", "no:xdist")
+
+    result.assert_outcomes(passed=1)
+
+
 def test_a_projects_own_git_config_fixture_keeps_the_isolation(
     pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -614,6 +635,27 @@ def test_a_repository_git_cant_read_is_copied_as_it_is(
 
     for file in ("fake.git/config", "broken/.git/config"):
         assert (copy / file).read_bytes() == (source / file).read_bytes()
+
+
+def make_repository_in_a_lookalike(directory: Path) -> None:
+    # Laid out as a bare repository is, but git reads none there (its HEAD names nothing).
+    (directory / "lookalike" / "objects").mkdir(parents=True)
+    (directory / "lookalike" / "HEAD").write_bytes(b"garbage\n")
+    (directory / "lookalike" / "config").write_bytes(b"")
+    init(Git(directory), str(directory / "origin.git"), bare=True)
+    init(Git(directory), str(directory / "lookalike" / "work"))
+    remote_add(Git(directory / "lookalike" / "work"), "origin", str(directory / "origin.git"))
+
+
+def test_repoints_a_repository_inside_a_directory_git_doesnt_read_as_one(
+    repo_templates: RepoTemplates, tmp_path: Path
+) -> None:
+    repo_templates.build("lookalike", make_repository_in_a_lookalike)
+
+    copy = repo_templates.copy("lookalike", tmp_path / "copy")
+
+    work = Git(copy / "lookalike" / "work")
+    assert Path(config_value(work, "remote.origin.url")) == copy / "origin.git"
 
 
 def test_a_build_raises_where_git_fails_on_a_repository_it_reads(

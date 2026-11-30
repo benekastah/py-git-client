@@ -43,7 +43,15 @@ from git_client.client import (
     where_command,
     where_questions,
 )
-from git_client.diffs import PATCH_CONFIG, Diff, diff_tree_lines, diff_tree_texts, of_commit
+from git_client.diffs import (
+    OWN_ATTRIBUTES_CONFIG,
+    OWN_ATTRIBUTES_ENV,
+    PATCH_CONFIG,
+    Diff,
+    diff_tree_lines,
+    diff_tree_texts,
+    of_commit,
+)
 from git_client.errors import (
     CORRUPT_OBJECT,
     MISSING_OBJECT,
@@ -974,10 +982,10 @@ def patch_id(
     textconv, with git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and
     none more between hunks) and the myers algorithm: the ids `git log -p | git patch-id
     --stable` gives with git's default config. A walk is as `rev_list` walks the Revisions,
-    checking no signatures. The attributes git reads still apply (the worktree's
-    `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes` and
-    `core.attributesFile`): a file marked `binary` or `-diff` there, or with a
-    `diff.<driver>.binary` driver, is hashed by its blobs' ids.
+    checking no signatures. The repository's attributes still apply (the worktree's
+    `.gitattributes`, uncommitted edits too, not the diffed commits', and `info/attributes`),
+    but not the user's (`core.attributesFile`) or the system's: a file marked `binary` or
+    `-diff` there, or with a `diff.<driver>.binary` driver, is hashed by its blobs' ids.
 
     One `git log -p` for each CommitPatches, one `git diff-tree -p --stdin` for the DiffPatches
     (one for each `reverse` and `context` among them), after a CatFile resolves their names
@@ -1000,7 +1008,12 @@ def patch_id(
             walk, input, env = walk_arguments(spec.revisions)
             settings = _diff_settings(spec.reverse, spec.context)
             full_diff = ["--full-diff"] if spec.full_diff else []
-            log = (*PATCH_CONFIG, "log", *settings, *_LOG_SETTINGS, *full_diff, *walk)
+            log = (
+                *PATCH_CONFIG,
+                *OWN_ATTRIBUTES_CONFIG,
+                *("log", *settings, *_LOG_SETTINGS, *full_diff, *walk),
+            )
+            env = {**(env or {}), **OWN_ATTRIBUTES_ENV}
             pieces.append(read_output(git, *log, input=input, env=env, timeout=timeout))
         pieces.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}".encode())
     args = ("patch-id", "--stable")

@@ -43,6 +43,7 @@ from git_client import (
     for_each_ref,
     hash_object,
     init,
+    native,
     replace,
     tag,
     update_ref,
@@ -539,6 +540,30 @@ def test_reads_replace_refs_once_until_closed(repo: Git) -> None:
         assert cat_file.read(head) == before
         cat_file.close()
         assert cat_file.read(head) == cat_file.read(replacement) != before
+
+
+def test_libgit2_looks_for_replace_refs_once_until_closed(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Listing every ref, as looking for them does, costs time in proportion to how many.
+    looks: list[object] = []
+    look = native._refuse_replace_refs  # pyright: ignore[reportPrivateUsage]
+
+    def counted(repository: Any) -> None:
+        looks.append(repository)
+        look(repository)
+
+    head = rev(repo, "HEAD")
+    monkeypatch.setattr(native, "_refuse_replace_refs", counted)
+
+    with CatFile(repo) as cat_file:
+        cat_file.read(head)
+        assert cat_file.resolve("HEAD") == head
+        assert cat_file.info(head) is not None
+        assert len(looks) == 1
+        cat_file.close()
+        cat_file.read(head)
+        assert len(looks) == 2
 
 
 def test_reads_an_objects_type_and_content(repo: Git) -> None:
