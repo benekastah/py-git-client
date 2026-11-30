@@ -4,7 +4,9 @@
 tool's typed git operations in as few git processes as git's batch forms allow, with the
 result running them one at a time would give.
 
-A node is a value or an operation (`Map`, `Value`, and the node families: see below); its
+A node is a value or an operation: `Map` and `Value` so far, and planned, a family of nodes
+for each of the library's typed functions, starting with the config nodes (`ConfigRead`,
+`ConfigValue`) on the next branch, `plan-config`. Its
 fields are nodes too (`lift` wraps a plain value), read with `get()` once they've run.
 `plan.add()` adds an op, and `plan.execute()` runs every node not done yet. A node's
 operation is the library's typed functions, called with the plan's client (`Plan.git`):
@@ -94,7 +96,7 @@ The prototype (PR #74) was built on the API before 0.1.0. Ported onto it:
   a group answered in-process weighs its disk reads instead (`Node.disk_reads`). A fallback
   isn't foreseen: the estimate takes libgit2 to answer. Batching in-process reads still pays
   (one read of the files for the group, not one per node), but much less: what was worth an
-  optional read to find out (see the node families) is decided by the costs, as before, and
+  optional read to find out (a probe; see Costs) is decided by the costs, as before, and
   comes out differently.
 
 ## Costs
@@ -112,7 +114,7 @@ weights, by system, are named in `plan/cost.py`:
   50,000 on macOS, 100,000 on Windows, all unmeasured;
 - `node_base_cost`, a node's own Python-level work: 100;
 - `thread_start_cost`: reserved, used by nothing until threads are decided (see Planned:
-  threads).
+  threads), so nothing exercises it yet.
 
 They are placeholders, to calibrate from measured durations of each kind of node
 (`PerformanceRecorder`). A plan's cost is a sum. `Plan.report()` (and `PlanState`) gives:
@@ -122,7 +124,9 @@ They are placeholders, to calibrate from measured durations of each kind of node
   the nodes not run yet (grouped where their batch keys are known); a retry adds what it
   runs again;
 - `probes`: reads made only to find out whether an optimization applies, kept apart, as they
-  may not pay off;
+  may not pay off: a node class that isn't `reported` (`Node.reported` False), run as a
+  group. No such node exists yet (`Value` isn't reported, but never runs), so `probes` is 0
+  and its path untested: the first are the config nodes' (next branch, `plan-config`);
 - `ratio` (optimized / initial) and `saved`, and `suspicious`: a plan of a process start or
   more, with nodes that could share a group that starts a process, optimized to more than
   9/10ths of its cost.
@@ -198,8 +202,9 @@ threshold says why.
 
 `git_client.plan` isn't exported from `git_client`. Before it is:
 
-- **The public API:** which of `git_client.plan`'s names `git_client` exports (some clash:
-  `git_client.ConfigValue` is a type, `git_client.Push` a revision), and whether node
+- **The public API:** which of `git_client.plan`'s names `git_client` exports (some of the
+  planned nodes' names clash: `git_client.ConfigValue` is a type, `git_client.Push` a
+  revision), and whether node
   classes outside the library are supported (they give results through `Plan.set_result`,
   `fail` and `copy_outcome`, which refuse a node the plan isn't running or settling now, or
   one with an outcome already, and read outcomes with `Node.done` and `error`).
@@ -244,7 +249,8 @@ threshold says why.
   This warning is also what would make elision sound later: once a caller can say a value isn't
   wanted, dropping that read is trivially correct.
 - **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer,
-  2026-11-29). A caller that needs a read performed, whether or not anything reads its result,
+  2026-11-29), with the config nodes (`ConfigRead`, `ConfigValue`), which don't exist yet:
+  they're the next branch's, `plan-config`. A caller that needs a read performed, whether or not anything reads its result,
   says so with `pure=False`; `pure=True` is the default. It's a flag on one class, not a class
   of its own, because a group is keyed by `(type(node), batch_key)` and nodes of different
   classes never share one: two classes could not collapse into the single `config_list` that
