@@ -196,11 +196,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - All Git subprocesses close extra inheritable file descriptors or handles. Remove the
   `close_fds` keyword from calls to `Git`, `ReadOnlyGit` and `FakeGit`, and remove imports
   of `CLOSE_FDS`.
-- `Git.resolve(name)` and `ReadOnlyGit.resolve(name)` are the function `resolve(git, *names)`,
-  which resolves many names with one `git cat-file --batch-check` and gives a list, in the
-  names' order, of an id or None each: `git.resolve(name)` becomes `resolve(git, name)[0]`,
-  and a tool that resolves several names in a row passes them all at once. move-forward's
-  `src/move_forward/plugins/git/actions.py:215` changes so; `CatFile.resolve` is unchanged.
+- `Git.resolve(name)` and `ReadOnlyGit.resolve(name)` are gone: `rev_parse` resolves many
+  names in one process (see its entry below), so `git.resolve(name)` becomes `rev_parse(git,
+  name)[0]`, and a tool that resolved several names in a row passes them all at once.
+  move-forward's `src/move_forward/plugins/git/actions.py:215` changes so; `CatFile.resolve`
+  is unchanged.
 - A `ReadOnlyGit` offers only the library's reads, each a command the library fixes:
   `var`, `prefix()`, `cdup()` and `object_id_length()`, and `resolve`, `refs`, `config`,
   `git_paths`, `git_paths_and_head`, `git_dir`, `git_common_dir` and `CatFile`, which take one.
@@ -208,15 +208,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `environment` were `Git`'s alone, and are private now (see the raw runners' entry below): a
   tool that ran a command through a `ReadOnlyGit` (e.g. `reader.run("log", ...)`) uses the
   typed function for it. A type checker flags each such call (#70).
-- `ReadOnlyError` is gone, as nothing is refused: a tool drops its `except ReadOnlyError`. A
-  `ReadOnlyGit` takes any `env`, as a `Git` does (#70).
-- A tool (or its tests) that patched `ReadOnlyGit.process` or `popen` to count or time git's
-  processes, as git-stack's tests do, patches `Git.process` and `Git.popen`, or in tests uses
-  `git_calls`, which sees every client's. Every process of a `Git` starts through them, the
-  library's reads' too (`config`, `refs`, `git_paths`, `prefix()`, `object_id_length()`, ...),
-  which went through `run` or `run_bytes`: a subclass that overrode those to see the reads
-  overrides `process` and `popen` instead. A `ReadOnlyGit`'s processes (a `read_only()`'s too)
-  go through neither (#70).
+- `ReadOnlyError` is gone, as nothing is refused: a tool drops its `except ReadOnlyError`
+  (#70).
 - `patch_ids` takes typed specs, not command lines: `patch_ids(git, *commands,
   paths_from_top=...)` becomes `patch_ids(git, [spec, ...])`, each spec a `CommitPatches` (a
   `Revisions` walked by `git log -p`, with `reverse`, `full_diff` and `context`) or a
@@ -264,9 +257,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `git.write_config("k", "v")` becomes `git.write_configs(ConfigSet("k", "v"))`, and
   `git.write_config("--unset", "k")` becomes `git.write_configs(ConfigUnset("k"))`, which
   returns `NOT_FOUND` (or `SEVERAL_VALUES`) where git exits 5, rather than raise. Raw
-  arguments raise `TypeError`, making no change. Other writes (`--add`, `--rename-section`,
-  ...) go through `git.run("config", ...)`, which doesn't try again while the file is locked
-  (#61, #64).
+  arguments raise `TypeError`, making no change (#61, #64).
 - Repository metadata caching is opt-in. On `Git`, `ReadOnlyGit`, and `FakeGit`,
   pass `cache=GitCache()` to reuse answers. Callers pinned to a development commit
   that used `remember_for=` should switch to the same cache argument.
@@ -487,18 +478,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `parse_revision` raises ValueError, naming the form, for what it doesn't read (a message
     search, a reflog date, `x^!`), which the tool reports as it does git's reason.
 
-  git-stack doesn't break: it gives git its syntax only through `Git.process` and `Git.run`
-  (e.g. `GitClient._resolve`, `git_stack/git.py:834`), which take any argument.
-- What git-stack, git-recommit and move-forward pass as git's syntax, and its objects, once
-  they call the typed function (most go through `Git.run` now, which takes any argument):
+  git-stack gives git its syntax through `Git.process` and `Git.run` (e.g.
+  `GitClient._resolve`, `git_stack/git.py:834`), which are private now (see the raw runners'
+  entry): those calls move to the typed functions, with the objects below.
+- What git-stack, git-recommit and move-forward pass as git's syntax, and its objects, as
+  they move from `Git.run` to the typed functions:
   - `f"{a}..{b}"` (git-stack's `core.py`, `git.py`, `stack.py`, `integrations.py`,
     `adapters/git.py`; git-recommit's `session.py`, `oldcommits.py:131`, `revisions.py`, and
     `edit_commit.py:16`'s `rev-list --merges f"{sha}..HEAD"`) → `Revisions(b, exclude=a)`
-    (`Revisions("HEAD", exclude=sha, merges=True)`); `--cherry-pick --right-only
-    f"{a}...{b}"` (git-stack's `core.py:953`, `adapters/github.py:940`) → `Revisions(b,
-    exclude=a, cherry_pick=True)`; `rev-list --left-right --count f"{a}...{b}"`
-    (move-forward's `plugins/git/client.py:436`) → `for_each_ref(git, a, ahead_behind=b)`
-    where `a` is a ref.
+    (`Revisions("HEAD", exclude=sha, merges=True)`); `rev-list --left-right --count
+    f"{a}...{b}"` (move-forward's `plugins/git/client.py:436`) → `for_each_ref(git, a,
+    ahead_behind=b)` where `a` is a ref.
   - `rev-list` or `log` with `x --not y z` (git-stack's `adapters/git.py:132,143,202`,
     `adapters/github.py:942,944`, `core.py:937`; move-forward's
     `plugins/git/client.py:394`) → `Revisions(x, exclude=[y, z])`.
@@ -521,8 +511,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - Every process a client starts (its typed reads', writes', `CatFile`'s and
   `ref_transaction`'s, and its raw runners') starts in its private `_process` or `_popen`,
   no longer in `Git.process` or `Git.popen`, which are gone (see the raw runners' entry
-  below): an override or patch of them no longer sees anything. To count or time them, give the client a `PerformanceRecorder`, or in tests use
-  the testing plugin's `git_calls` fixture, which sees every process, a `ReadOnlyGit`'s too.
+  below): an override or patch of them no longer sees anything. To count or time them, give
+  the client a `PerformanceRecorder`, or in tests use the testing plugin's `git_calls`
+  fixture, which sees every process, a `ReadOnlyGit`'s too.
   The tools' tests that patch `Git.process` change so: git-stack's `git_calls` fixture
   (`tests/conftest.py:211`) gives way to the plugin's (which it overrides), and
   `tests/operations.py:127` (recording each git with its `-C` directory, now a `GitCall`'s
@@ -1039,8 +1030,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   same with `--count` and `--max-count=1`. A tool replaces its raw `rev-list` and `log` calls
   that list, count or test ranges: e.g. `git.run("rev-list", "--max-count=1", "--merges",
   f"{base}..{tip}")` becomes `any_commit(git, Revisions(tip, exclude=base, merges=True))`,
-  `--format=%H%x00%an...` with `--date=raw` becomes the `Commit`'s fields, and `--cherry-pick
-  --right-only a...b` becomes `Revisions(b, exclude=a, cherry_pick=True)`. `author` matches
+  `--format=%H%x00%an...` with `--date=raw` becomes the `Commit`'s fields. `author` matches
   the author the commit records, with no mailmap, where `git log --author` reads one by default
   (log.mailmap); and the top of the worktree is the path `""`: `"."` matches nothing, so
   move-forward's derive.py, whose `PurePosixPath(path).parent` gives `"."` for top-level
@@ -1240,17 +1230,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Changed
 
-- A `ReadOnlyGit`'s reads but `config()` run with `-c core.fsmonitor=false`, so no
-  `core.fsmonitor` hook runs as git reads the index for a name such as `:path` (in `resolve`
-  and `CatFile`); `git_calls` records the command without it (#55, #70).
-- The subprocess path of `resolve` takes one process for all its names, and one more for the
-  names after each that cat-file exits on (e.g. `main@{upstream}` with no upstream), where a
-  name it exited on took a second process of its own (#54).
+- A `ReadOnlyGit`'s reads but `config_list` run with `-c core.fsmonitor=false`, so no
+  `core.fsmonitor` hook runs as git reads the index for a name such as `:path` (in
+  `rev_parse` and `CatFile`); `git_calls` records the command without it (#55, #70).
+- The subprocess path of `rev_parse` takes one process for all its names, and one more for
+  the names after each that cat-file exits on (e.g. `main@{upstream}` with no upstream),
+  where a name it exited on took a second process of its own (#54).
 - With a shared cache, threads that ask `object_id_length()` at the same time
   can reuse one Git process's answer (#54).
 - Starting git costs less, a command with a timeout most: the environment built for git is
-  kept until `os.environ`, the client's `env` or the command's changes, and whether the tool
-  has a terminal is asked once per process and session (#52).
+  kept until `os.environ` changes, and whether the tool has a terminal is asked once per
+  process and session (#52).
 
 ### Fixed
 
