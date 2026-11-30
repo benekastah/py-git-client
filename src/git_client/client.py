@@ -581,9 +581,10 @@ def start_process(
         env=environment,
         process_group=0 if own_group else None,
     ) as process:
-        if git._started(process, own_group, stops):  # pyright: ignore[reportPrivateUsage]
-            _stop(process, own_group, interrupted=True)  # stopped while it was launching
         try:
+            # Inside the try, so a second Ctrl-C as it waits for git still lets go of it.
+            if git._started(process, own_group, stops):  # pyright: ignore[reportPrivateUsage]
+                _stop(process, own_group, interrupted=True)  # stopped while it was launching
             output, errors = process.communicate(input, timeout=seconds)
         except subprocess.TimeoutExpired:
             _stop(process, own_group, interrupted=False)

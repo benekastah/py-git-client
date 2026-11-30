@@ -642,6 +642,39 @@ def test_a_git_stopped_while_it_was_launching_is_stopped_too(
     assert failures and isinstance(failures[0], GitError), "the commit was not stopped"
 
 
+def test_an_interrupt_while_stopping_a_git_caught_launching_still_forgets_it(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second Ctrl-C as the launching thread stops its git (see the test above) still lets
+    go of git's output and of the process, as one while git runs does."""
+    real_started = Git._started  # pyright: ignore[reportPrivateUsage]
+    real_wait = client._wait_for_exit  # pyright: ignore[reportPrivateUsage]
+    launched: list[subprocess.Popen[bytes]] = []
+    waits: list[None] = []
+
+    def raced(self: Git, process: subprocess.Popen[bytes], own_group: bool, stops: int) -> bool:
+        launched.append(process)
+        real_started(self, process, own_group, stops)
+        return True  # as if stop_running had run while it launched
+
+    def interrupted_once(process: subprocess.Popen[bytes], seconds: float) -> None:
+        if not waits:
+            waits.append(None)
+            raise KeyboardInterrupt
+        real_wait(process, seconds)
+
+    monkeypatch.setattr(Git, "_started", raced)
+    monkeypatch.setattr(client, "_wait_for_exit", interrupted_once)
+
+    with pytest.raises(KeyboardInterrupt):
+        git_run(repo, "rev-parse", "HEAD")
+
+    [process] = launched
+    assert process.poll() is not None
+    assert process.stdout is None  # let go of
+    assert not repo._flight.processes  # pyright: ignore[reportPrivateUsage]
+
+
 def test_a_client_can_be_copied_shallowly_and_shares_what_it_shares(repo: Git) -> None:
     """copy.copy keeps working: only pickling and deep copies are refused. A shallow copy
     shares the cache, as the README says, and the gits in flight."""
