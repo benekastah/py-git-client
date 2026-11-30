@@ -89,9 +89,8 @@ from git_client.plan.refs import (
     Var,
     rev_reads,
 )
-from git_client.plan.remotes import Fetch, FetchRefspecs, LsRemote, Remote
+from git_client.plan.remotes import Fetch, LsRemote, Remote
 from git_client.plan.resources import (
-    ADDED_OBJECTS,
     CONFIG,
     CONFIG_BESIDES_BRANCHES,
     OBJECTS,
@@ -99,11 +98,9 @@ from git_client.plan.resources import (
     WORKTREE,
     WORKTREES,
     Access,
-    Added,
     BranchConfig,
     Config,
     ConfigBesidesBranches,
-    FetchedRefs,
     LocalRef,
     Objects,
     RefPattern,
@@ -118,7 +115,6 @@ from git_client.plan.running import CostReport, Plan, PlanCostWarning
 from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
-    "ADDED_OBJECTS",
     "CONFIG",
     "CONFIG_BESIDES_BRANCHES",
     "OBJECTS",
@@ -126,7 +122,6 @@ __all__ = [
     "WORKTREE",
     "WORKTREES",
     "Access",
-    "Added",
     "AmInProgress",
     "BisectInProgress",
     "BranchConfig",
@@ -148,8 +143,6 @@ __all__ = [
     "Effect",
     "ExecutionException",
     "Fetch",
-    "FetchRefspecs",
-    "FetchedRefs",
     "ForEachRef",
     "ForkPoint",
     "HistoryRead",

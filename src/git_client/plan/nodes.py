@@ -91,6 +91,13 @@ class Node[T]:
     `Plan(safe_hooks=False)` (pushes: a batched push runs its pre-push hook once, which is
     accepted), as their declared resources say."""
 
+    batches_in_order: ClassVar[bool] = False
+    """Whether a group of the class runs its members in program order, so that two of one
+    batch key whose order matters (they conflict) may still share a group: a node joins the
+    group of an earlier one that may run in its round, though they conflict (else it waits
+    for it, as for any conflict). Its execute_group must then give the result running them
+    one at a time in program order would (Fetch's `--multiple`)."""
+
     _done: bool = False
     _error: Exception | None = None
     _result: object = None

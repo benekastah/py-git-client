@@ -1950,9 +1950,9 @@ plan = Plan(Git("path/to/repo"))
 # What a remote has (one git ls-remote a remote), and remotes' URLs: before the fetches below.
 heads = plan.add(LsRemote("origin", heads=True))
 urls = plan.add(Remote("origin", "upstream"))
-# A round's fetches with the same options are one git fetch of their remotes, once the
-# remotes' refspecs show they fetch into refs apart; one that fails fails alone. They leave
-# FETCH_HEAD as it was unless write_fetch_head=True. A read of what they fetched waits.
+# A round's fetches with the same options are one git fetch of their remotes, in the order
+# added; one that fails fails alone. They leave FETCH_HEAD as it was unless
+# write_fetch_head=True. A read of what they fetched waits.
 for name in ("origin", "upstream"):
     plan.add(Fetch(name, prune=True))
 fetched = plan.add(RevParse("refs/remotes/upstream/main"))
