@@ -279,6 +279,44 @@ def test_the_first_failure_is_the_earliest_in_program_order(repo: Git) -> None:
     assert list(raised.value.state.failed) == [earlier, later]
 
 
+class BatchedWrite(CellWrite):
+    """A CellWrite that runs in one group with the others of its class."""
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return "batched"
+
+
+@pytest.mark.parametrize("why", ["config", "cost"])
+def test_groups_that_take_turns_run_up_to_the_first_failure_in_program_order(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    # The round's groups run one after another in the calling thread: on Windows, beside a
+    # config writer; anywhere, where threads would cost more than they save. The batch runs
+    # first and fails at its later node: the group of a node before it still runs, as
+    # program order runs it, and the group after it doesn't, as in threads or not.
+    if why == "config":
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+        monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", True)
+    else:
+        system = git_client.plan.cost.system
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, system, 10**12)
+        monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", False)
+    plan = Plan(repo)
+    first = plan.add(BatchedWrite("a", lambda: "a"))
+    before = plan.add(ConfigStep("b", lambda: "b"))
+    failing = plan.add(BatchedWrite("c", lambda: str(1 / 0)))
+    after = plan.add(CellWrite("d", lambda: "d"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    state = plan.state()
+    assert (state.ran, list(state.failed), state.not_run) == ((first, before), [failing], (after,))
+    assert {node.thread for node in (first, before)} == {threading.get_ident()}
+
+
 class Stopped(Exception):
     """What a git the plan stopped raises (a GitError, in the library)."""
 

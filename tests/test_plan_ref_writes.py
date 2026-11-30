@@ -9,6 +9,7 @@ from conftest import rev
 
 import git_client
 import git_client.plan
+import git_client.plan.running
 from git_client import (
     Backend,
     ConfigSet,
@@ -564,19 +565,21 @@ def run_hooked(
     plan, nodes = hooked_plan(git, **options)
     with pytest.raises(ExecutionException):
         plan.execute()
-    errors = [f"  {node.describe()}: {outcome(node)} {node.error!s}" for node in nodes]
+    errors = [f"  {node.describe()}: {node.error!s}" for node in nodes if node.error is not None]
     branches = sorted(ref for ref in for_each_ref(git) if ref.startswith("refs/heads/"))
     runs = sorted((copy / "transactions.runs").iterdir(), key=lambda run: run.stat().st_mtime_ns)
+    unfinished = [
+        run.name for run in runs if not run.read_text(encoding="utf-8").endswith("done\n")
+    ]
     diagnosis = "\n".join(
         [
             f"--- {name} ---",
             str(plan),
-            "Nodes:",
+            "Errors:",
             *errors,
             f"Branches after: {branches}",
             f"Lock left: {(copy / 'transactions.lock').exists()}",
-            "Hook runs (by last write; 'done' if it got to the end):",
-            *(f"  {run.name}: {run.read_text(encoding='utf-8')!r}" for run in runs),
+            f"Hook runs: {len(runs)}, unfinished: {unfinished}",
             "Log:",
             log.read_text(encoding="utf-8"),
         ]
@@ -584,16 +587,24 @@ def run_hooked(
     return log, [outcome(node) for node in nodes], diagnosis
 
 
+@pytest.mark.parametrize(
+    "taking_turns",
+    sorted({git_client.plan.running._WRITING_CONFIG_STOPS_READS, True}),  # pyright: ignore[reportPrivateUsage]
+    ids=lambda taking_turns: "every-group-in-turn" if taking_turns else "own",
+)
 def test_the_reference_transaction_hook_runs_as_program_order_runs_it(
-    remotes: Git, tmp_path: Path
+    remotes: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taking_turns: bool
 ) -> None:
+    # As on Windows too, where the round's groups take turns beside the branch delete's
+    # config write, in the calling thread: the update-ref batch, failing at its last node,
+    # still leaves the delete before it in program order to run.
+    monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", taking_turns)
     in_order, in_order_outcomes, in_order_why = run_hooked(
         remotes, tmp_path, "in-order", reorder=False
     )
     hooked, hooked_outcomes, hooked_why = run_hooked(remotes, tmp_path, "hooked", safe_hooks=False)
     batched, batched_outcomes, batched_why = run_hooked(remotes, tmp_path, "batched")
-    # Shown on a failure: on Windows, the batched run's log has at times lacked the
-    # committed delete of x, which no other system has shown.
+    # Shown on a failure: what each run did.
     why = f"{in_order_why}\n{hooked_why}\n{batched_why}"
 
     # Without safe hooks, every hook-running node is a barrier: the hook runs exactly so.

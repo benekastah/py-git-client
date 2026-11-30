@@ -102,8 +102,10 @@ class Plan:
 
     With failures, batching changes which nodes fail: a group fails as a whole, where
     running its nodes one at a time would fail only some. So results equal program order's
-    only for plans that succeed. The first failure halts the plan (see execute); a round's
-    groups started in threads have all started by then.
+    only for plans that succeed. The first failure halts the plan (see execute): of the
+    round's groups not started, only those with a node before it in program order run, so
+    the outcome doesn't depend on which groups ran in threads, but for a group a thread had
+    started already.
 
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
@@ -157,6 +159,9 @@ class Plan:
         self._lock = threading.Lock()  # for _Run's flags, and _aborted
         # Whether the round was interrupted: its groups not started stay so (see aborting).
         self._aborted = False
+        # The program-order position of the round's first failed node so far, if any: a
+        # group not started whose nodes all follow it doesn't start (see _run).
+        self._halt: int | None = None
         self._probes = 0.0
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
@@ -283,9 +288,10 @@ class Plan:
         """Run every node not done yet, in program order among themselves (see Plan). Raises
         graphlib.CycleError, running nothing, if nodes read each other.
 
-        The first failure halts the plan: nothing more starts (not even the round's later
-        groups, but those started in threads with it: see Plan), and ExecutionException
-        names the first in program order, whichever thread failed first, and says where the
+        The first failure halts the plan: no later round starts, and of the round's groups
+        not started, only those with a node before the round's first failure in program
+        order, as program order would run them (see _run); ExecutionException names the
+        first failure in program order, whichever thread failed first, and says where the
         plan stands (`state`: what ran, failed and didn't run; see `state()`).
 
         Run again, it resumes: it runs what failed and what didn't run, and nodes added
@@ -822,11 +828,15 @@ class Plan:
 
     def _run(self, scheduled: _Round) -> None:
         """Run the round's groups, each by its class's execute_group: in the calling thread,
-        one after another up to the first that fails; or, where threads pay (see _workers),
-        those that start a process each in a thread of its own, at once, and the rest in the
-        calling thread, one after another up to the first of them that fails. Each group
-        started weighs its cost, added in group order, so the plan's costs don't depend on
-        which thread finished first.
+        one after another; or, where threads pay (see _workers), those that start a process
+        each in a thread of its own, at once, and the rest in the calling thread, one after
+        another. The groups are in program order of their first nodes. Once a group fails, a
+        group that hasn't started runs only if a node of it comes before the round's first
+        failed node in program order, as program order would have run it; the rest don't
+        start. So groups that take turns, or run in the calling thread, leave what threads
+        would, whichever of them runs first: only a group already running in a thread when
+        the failure comes finishes. Each group started weighs its cost, added in group order,
+        so the plan's costs don't depend on which thread finished first.
 
         On an interrupt (KeyboardInterrupt or SystemExit, which reach the calling thread
         alone), no group starts that hasn't, the client's gits are stopped (stop_running) until
@@ -839,6 +849,7 @@ class Plan:
             for run in workers
         ]
         self._aborted = False
+        self._halt = None
         try:
             for thread in threads:
                 thread.start()
@@ -847,8 +858,6 @@ class Plan:
                     self._run_group(run)
                     if run.raised is not None:
                         raise run.raised
-                    if any(node.error is not None for node in run.group):
-                        break  # the first failure halts the plan: nothing more starts
             _join(threads)
         except _INTERRUPTS:
             unknown: list[Node[object]] | None = None
@@ -950,10 +959,15 @@ class Plan:
                 run.config.release()
 
     def _run_group_now(self, run: _Run) -> None:
-        """_run_group's work, once the group's turn has come."""
+        """_run_group's work, once the group's turn has come: none if the round was
+        interrupted, or a node before all of the group's has failed (see _run)."""
         with self._lock:
             if self._aborted:
                 return
+            if self._halt is not None and all(
+                self._position[node] > self._halt for node in run.group
+            ):
+                return  # program order halts before it
             run.started = True
         group = run.group
         with self._lock:
@@ -984,6 +998,10 @@ class Plan:
                     error = PlanError(f"{node!r} was given no result")
                 set_outcome(node, done=False, error=error)
             run.finished = True
+            failed = [self._position[node] for node in group if node.error is not None]
+            if self._halt is not None:
+                failed.append(self._halt)
+            self._halt = min(failed, default=None)
 
     def _stop(self, threads: list[Thread]) -> None:
         """Stop the client's gits until the threads have finished: a group may start another
