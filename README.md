@@ -588,6 +588,7 @@ lines each adds and removes there (`output="numstat"`), or each diff's patch
 ```python
 from git_client import (
     ReadOnlyGit,
+    Revisions,
     diff_tree,
 )
 
@@ -605,6 +606,9 @@ for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]
 [counts] = diff_tree(reader, [("a", "main")], output="numstat", paths=["src", "README.md"])
 for count in counts:  # only those paths, literally; one list each diff
     count.path, count.added, count.removed  # both None for a binary file
+# Or each commit a walk lists, by its id (git log --raw): one git rev-list and the diff-tree.
+for commit_id, changes in diff_tree(reader, Revisions("a", exclude="main")).items():
+    [change.path for change in changes]  # [] for a merge, which isn't diffed
 ```
 
 A patch comes file by file, with the same processes and arguments, from the same `diff-tree`

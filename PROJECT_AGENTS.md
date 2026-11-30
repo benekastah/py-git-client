@@ -62,7 +62,8 @@ the shape of the code or a rule here changes.
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
 - `src/git_client/diffs.py`: `diff_tree`, one `git diff-tree --stdin` for many diffs (raw,
   numstat or a `Patch`), after a CatFile resolves their names (and libgit2, or one `git
-  rev-parse`, their `MergeBase`s' merge bases); and `ls_tree`, libgit2's (`native.ls_tree`)
+  rev-parse`, their `MergeBase`s' merge bases), or a `git rev-list` lists a walk's commits;
+  and `ls_tree`, libgit2's (`native.ls_tree`)
   or a `git ls-tree -z`. `PATCH_CONFIG`, `diff_tree_lines` and `diff_tree_texts` (and
   `_Output`'s splitting at headers) are `patch_id`'s too, and `OWN_ATTRIBUTES_CONFIG` its own:
   a change to them changes patch ids.
