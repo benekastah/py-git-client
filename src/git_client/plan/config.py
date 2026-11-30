@@ -20,9 +20,21 @@ _CONFIG_FILES = 3
 type Scope = Literal["local", "global", "system", "worktree"]
 
 
+def config_key(key: str) -> str:
+    """`key` in the form `config_list` gives keys: section and name in lower case, the
+    subsection (between the first and last ".") as written, as git's documented rule for a
+    key's case says (git-config, "Syntax"). A key that isn't one finds nothing."""
+    section, dot, rest = key.partition(".")
+    subsection, last, name = rest.rpartition(".")
+    if not dot:
+        return key.lower()
+    return f"{section.lower()}.{subsection}{last}{name.lower()}"
+
+
 class ConfigRead[T](Node[T]):
-    """A read of one config key (`key`, in the form git prints it: section and name in lower
-    case, the subsection as written; see `config_list`): ConfigValue's, or TypedConfig's.
+    """A read of one config key (`key`, in any case where git takes any: section and name,
+    not the subsection, which git matches as written; see `config_key`): ConfigValue's, or
+    TypedConfig's.
 
     `pure` (the default) says the read is wanted only for its result. With `pure=False`, the
     read must be made whether or not anything reads its result, and the plan never drops it,
@@ -78,7 +90,7 @@ class ConfigValue(ConfigRead[str | None]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         entries = config_list(plan.git)
         for node in nodes:
-            values = entries.get(node.key.get())
+            values = entries.get(config_key(node.key.get()))
             plan.set_result(node, (values[-1] or "") if values else None)
 
     def as_bool(self, default: bool = False) -> TypedConfig[bool]:
@@ -132,10 +144,10 @@ class TypedConfig[T](ConfigRead[T]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        keys = list(dict.fromkeys(node.key.get() for node in nodes))
+        keys = list(dict.fromkeys(config_key(node.key.get()) for node in nodes))
         values = config_get(plan.git, *keys, type=nodes[0].git_type)
         for node in nodes:
-            value = values[node.key.get()]
+            value = values[config_key(node.key.get())]
             plan.set_result(node, node.default if value is None else value)
 
     @override

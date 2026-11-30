@@ -136,17 +136,16 @@ group's failure keeps a member's own error, interrupts are marked wherever they 
 random tests include failing nodes and were mutation-checked). `docs/plan.md` describes it,
 with what's planned marked so. The prototype (PR #74, branch `plan-prototype`) can be closed.
 
-**How far it isn't:** the engine is built, and its first git-backed nodes are the config
-ones (`plan/config.py`: `ConfigValue`, `TypedConfig`, `WriteConfig`, with
-`ConfigRead(pure=False)`); the engine's own tests drive fake nodes from
-`tests/plan_helpers.py`. That's 3 typed functions as nodes (`config_list`, `config_get`,
-`write_configs`) against 88 public typed functions — or 38, if "the ones the tools use first" is the bar, since
-50 of the 88 are referenced by none of git-stack, git-recommit or move-forward (they're
-pre-migration, so that count is indicative, not exact). Since the Plan now ships in 0.1.0 it
-must also be *exported*, so `docs/plan.md`'s "Before export" list is release-blocking: the
-`ConfigValue` and `Push` name clashes with `git_client.ConfigValue` and `git_client.Push`,
-whether node classes outside the library are supported, and `issues.md` entries for the
-no-concurrent-writers and well-behaved-hooks assumptions. Exporting it also adds the Plan's
+**How far it isn't:** the engine is built, and its first git-backed nodes are the config ones
+(`plan/config.py`: `ConfigValue`, `TypedConfig`, `WriteConfig`, with `ConfigRead(pure=False)`); the
+engine's own tests drive fake nodes from `tests/plan_helpers.py`. That's 3 typed functions as nodes
+(`config_list`, `config_get`, `write_configs`) against 88 public typed functions — or 38, if "the
+ones the tools use first" is the bar, since 50 of the 88 are referenced by none of git-stack,
+git-recommit or move-forward (they're pre-migration, so that count is indicative, not exact). Since
+the Plan now ships in 0.1.0 it must also be *exported*, so `docs/plan.md`'s "Before export" list is
+release-blocking: the `ConfigValue` and `Push` name clashes with `git_client.ConfigValue` and
+`git_client.Push`, whether node classes outside the library are supported, and `issues.md` entries
+for the no-concurrent-writers and well-behaved-hooks assumptions. Exporting it also adds the Plan's
 API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
 
 **Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`, none built:**
@@ -170,13 +169,12 @@ API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
   consumed nor read, once the caller is done with the plan. Where "done" is, is the one open
   question: `with Plan(git) as plan` is the recommendation, for symmetry with the client, but
   it adds a context manager to the Plan's public API, which is now contract.
-- **`ConfigRead(pure=False)`** (built since: `ConfigRead.pure`): a config read the plan never
-  drops. A flag, not a class of its
-  own, because a group is keyed by `(type(node), batch_key)` and two classes could not
-  collapse into the single `config_list` the group already reads. It opts out of being dropped
-  and nothing else, so it still hoists and groups. Since the group reads every key either way:
-  a group runs if any member is `pure=False` or wanted, and is dropped only when every member
-  is elidable and unread — so one such read pins its whole group, which is its real cost. Not
+- **`ConfigRead(pure=False)`** (built since: `ConfigRead.pure`): a config read the plan never drops.
+  A flag, not a class of its own, because a group is keyed by `(type(node), batch_key)` and two
+  classes could not collapse into the single `config_list` the group already reads. It opts out of
+  being dropped and nothing else, so it still hoists and groups. Since the group reads every key
+  either way: a group runs if any member is `pure=False` or wanted, and is dropped only when every
+  member is elidable and unread — so one such read pins its whole group, which is its real cost. Not
   for a read that must see a hook's config change; that's `safe_hooks`.
 - **Node retryability goes to `roadmap.md`, not built.** Two states, not three: either we know
   a node can be run again or we don't, and uncertainty is as good as knowing it can't be. So a

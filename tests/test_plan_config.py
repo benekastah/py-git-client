@@ -26,6 +26,7 @@ from git_client.plan import (
     WriteConfig,
 )
 from git_client.testing import GitCall
+from tests.oracle import git_result
 from tests.plan_helpers import SwitchHead
 
 CONFIG_LIST = ["config", "--list", "-z"]
@@ -66,6 +67,40 @@ def test_a_key_can_be_a_nodes_value(repo: Git) -> None:
     plan.execute()
 
     assert named.get() == "v"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "init.defaultBranch",
+        "INIT.DEFAULTBRANCH",
+        "branch.Topic.pushRemote",
+        "Branch.Topic.PUSHREMOTE",
+        "branch.topic.pushremote",  # another subsection: git keeps its case
+        "branch.a.b.c.pushRemote",  # a subsection with dots
+        "Branch.A.B.C.pushremote",
+    ],
+)
+def test_a_key_is_found_as_git_config_get_finds_it(client: Git, key: str) -> None:
+    client.write_configs(
+        ConfigSet("init.defaultBranch", "trunk"),
+        ConfigSet("branch.Topic.pushRemote", "topic-remote"),
+        ConfigSet("branch.a.b.c.pushRemote", "dotted"),
+        ConfigSet("branch.A.B.C.pushRemote", "TRUE"),
+    )
+    expected = git_result(client.directory, "config", "--get", key)
+    plan = Plan(client)
+    value = plan.add(ConfigValue(key))
+    typed = plan.add(ConfigValue(key).as_type("bool-or-str"))
+
+    plan.execute()
+
+    if expected.returncode == 1:
+        assert (value.get(), typed.get()) == (None, None)
+    else:
+        found = expected.stdout.decode().removesuffix("\n")
+        assert value.get() == found
+        assert typed.get() == (True if found == "TRUE" else found)
 
 
 def test_a_key_with_no_value_reads_empty_as_config_get_gives_it(repo: Git) -> None:

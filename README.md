@@ -1762,7 +1762,7 @@ from git_client import ConfigSet, Git
 from git_client.plan import ConfigValue, Plan, WriteConfig
 
 plan = Plan(Git("path/to/repo"))
-# Keys as config_list() gives them. Every ConfigValue of a round is one config_list: in-process
+# Keys as git config --get takes them. Every ConfigValue of a round is one config_list: in-process
 # under Backend.SMART, one git under Backend.GIT. None if the key isn't set.
 remote = plan.add(ConfigValue("branch.main.remote"))
 # Read by git as a type (as config_get(type=...)): one git for each type, whatever the backend.
