@@ -98,6 +98,17 @@ class Node[T]:
         """The nodes this one reads, which run before it."""
         return ()
 
+    def probes(self) -> Iterable[Node[object]]:
+        """Reads the node doesn't wait for, made only to find out whether an optimization
+        applies (e.g. a push's of its remote's tracking refs, which may let pushes to two
+        remotes run together): placed just before it in program order (after its inputs), so
+        they read what it would, but not among its inputs, so that it's asked, and judged
+        against the nodes around it, without them. A class that has them declares what they
+        refine lazily (e.g. a resource that reads a probe's result once it's done in this run:
+        see `Plan.ran_before`), as what it declares is asked once. Not `reported`, so their
+        costs are `probes`. None by default."""
+        return ()
+
     def batch_key(self, plan: Plan) -> Hashable:
         """Nodes of this class with equal keys run as one group. Asked only once the inputs
         are done. By default, each node is a group of its own."""

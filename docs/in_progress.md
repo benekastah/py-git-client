@@ -137,15 +137,17 @@ random tests include failing nodes and were mutation-checked). `docs/plan.md` de
 with what's planned marked so. The prototype (PR #74, branch `plan-prototype`) can be closed.
 
 **How far it isn't:** the engine is built, and its first git-backed nodes are the config ones
-(`plan/config.py`: `ConfigValue`, `TypedConfig`, `WriteConfig`, with `ConfigRead(pure=False)`); the
-engine's own tests drive fake nodes from `tests/plan_helpers.py`. That's 3 typed functions as nodes
-(`config_list`, `config_get`, `write_configs`) against 88 public typed functions — or 38, if "the
-ones the tools use first" is the bar, since 50 of the 88 are referenced by none of git-stack,
-git-recommit or move-forward (they're pre-migration, so that count is indicative, not exact). Since
-the Plan now ships in 0.1.0 it must also be *exported*, so `docs/plan.md`'s "Before export" list is
-release-blocking: the `ConfigValue` and `Push` name clashes with `git_client.ConfigValue` and
-`git_client.Push`, whether node classes outside the library are supported, and `issues.md` entries
-for the no-concurrent-writers and well-behaved-hooks assumptions. Exporting it also adds the Plan's
+(`plan/config.py`: `ConfigValue`, `TypedConfig`, `WriteConfig`, with `ConfigRead(pure=False)`) and
+`Push` (`plan/pushing.py`, with its probe of the remotes' tracking refs, `Node.probes`); the
+engine's own tests drive fake nodes from `tests/plan_helpers.py`. That's 4 typed functions as nodes
+(`config_list`, `config_get`, `write_configs`, `push`) against 88 public typed functions — or 38,
+if "the ones the tools use first" is the bar, since 50 of the 88 are referenced by none of
+git-stack, git-recommit or move-forward (they're pre-migration, so that count is indicative, not
+exact). Since the Plan now ships in 0.1.0 it must also be *exported*, so `docs/plan.md`'s "Before
+export" list is release-blocking: the `ConfigValue` and `Push` name clashes with
+`git_client.ConfigValue` and `git_client.Push`, whether node classes outside the library are
+supported, and `issues.md` entries for the no-concurrent-writers and well-behaved-hooks
+assumptions. Exporting it also adds the Plan's
 API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
 
 **Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`, none built:**
@@ -185,11 +187,6 @@ API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
   included, so it would silently repeat an interrupted `commit` that in fact landed.
 
 **To finish:**
-- `plan-pushes`: `Push` through the typed `push` (per-node outcomes from
-  `PushRejectedError.result`; any other error fails the group), tracking refs and their
-  probe (nearly free under SMART), `ConflictingPushes`, repeat settling, the random real-git
-  test; re-check the prototype's repeat-check (b96d986) and push-by-URL (3f2a0f5) fixes;
-  push tests that relied on concurrency rewritten for sequential groups.
 - The threads change (`stop_running()` is on `main`); then the unused-read warning.
 - Enough nodes to be worth exporting, and the "Before export" list in `docs/plan.md`.
 - A fresh review of each branch, the full suite, push to `main`.

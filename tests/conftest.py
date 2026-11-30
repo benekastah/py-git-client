@@ -14,6 +14,7 @@ from git_client import (
     CatFile,
     CreateBranch,
     Git,
+    PushUpdate,
     ReadOnlyGit,
     SetUpstream,
     add,
@@ -25,6 +26,8 @@ from git_client import (
     init,
     merge,
     parse_revision,
+    push,
+    remote_add,
     repack,
     rev_parse,
     switch,
@@ -142,6 +145,24 @@ def repo_from(
         return Git(repo_templates.copy(template, tmp_path / "copy") / "repo")
 
     return copy
+
+
+def with_remotes(git: Git) -> None:
+    """Bare remotes origin and mirror beside the repository, with branches a and b at main's
+    second commit, as the repository has them."""
+    commit(git, "second", allow_empty=True, quiet=True)
+    for remote in ("origin", "mirror"):
+        init(git, f"../{remote}.git", bare=True)
+        remote_add(git, remote, f"../{remote}.git")
+        push(git, remote, [PushUpdate(f"refs/heads/{name}", "main") for name in "ab"])
+    for name in "ab":
+        branch(git, create=name)
+
+
+@pytest.fixture
+def remotes(repo_from: Callable[[str, Changes], Git]) -> Git:
+    """A copy of make_repo's repository with with_remotes' remotes, for one test."""
+    return repo_from("remotes", with_remotes)
 
 
 def make_revisions(git: Git) -> None:

@@ -1,0 +1,341 @@
+"""The node that pushes a branch, many to one remote in one push, and its probe of the
+remotes' tracking refs."""
+
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Self, override
+
+from git_client.batch import config_list
+from git_client.client import Backend
+from git_client.errors import PushRejectedError
+from git_client.plan import cost as plan_cost
+from git_client.plan.config import CONFIG_FILES
+from git_client.plan.nodes import Effect, Node, PlanError, lift
+from git_client.plan.resources import (
+    CONFIG,
+    Access,
+    LocalRef,
+    Refspecs,
+    RemoteRef,
+    Resource,
+    TrackingRef,
+)
+from git_client.pushing import PushRef, PushResult, PushStatus, PushUpdate, push
+
+if TYPE_CHECKING:
+    from git_client.plan.running import Plan
+
+# The statuses of a ref a push did, or found done.
+_PUSHED = {
+    PushStatus.FAST_FORWARD,
+    PushStatus.FORCED,
+    PushStatus.CREATED,
+    PushStatus.DELETED,
+    PushStatus.UP_TO_DATE,
+}
+
+
+class ConflictingPushes(PlanError):
+    """Two pushes of one ref of one remote that differ (force, lease or atomic), with
+    nothing between them that could change what they push: which to make is the plan's
+    author's to say. `first` and `second` are the pushes, in program order."""
+
+    def __init__(self, first: Push, second: Push) -> None:
+        super().__init__(f"{first!r} and {second!r} push one ref otherwise")
+        self.first = first
+        self.second = second
+
+
+class Push(Effect[tuple[PushRef, ...]]):
+    """Push the branch `branch` to the same branch of `remote` (a name or URL), forced if
+    `force` says so, or only if the remote's branch is at `lease` (see PushUpdate). Its
+    result is what git reported for the branch: a PushRef for each of the remote's push URLs.
+
+    The pushes to one remote that run at once, with the same `atomic`, are one `push` with
+    an update each: atomic, all or nothing (which pushes run at once is the plan's choice, so
+    an atomic push is outside its sequential semantics); else each branch succeeds or fails
+    alone: one git rejected (`PushRejectedError`, from the report on it) fails, with that
+    error, and so does one a destination didn't finish reporting, or didn't report pushed;
+    the others are done. Any other failure of git's (e.g. a remote it can't reach, or the
+    pre-push hook refusing) fails the whole group.
+
+    Pushes don't conflict with each other (see TrackingRef), but for two of one ref of any
+    remotes. Two of one ref of one remote with nothing between them that may change what they
+    push are one: the second is settled with the first's outcome if they're alike, and fails
+    with ConflictingPushes if they differ (raised before anything runs where `check` can tell).
+
+    It declares what git itself reads and writes for it, not what it may run or push
+    besides: the pre-push hook (any program), and the tags `push.followTags` and the
+    submodules `push.recurseSubmodules` push. A plan assumes those touch nothing its other
+    nodes read or write.
+    """
+
+    # pre-push, and reference-transaction as it updates the remote-tracking ref.
+    runs_hooks = True
+    commute_class = "push"
+    irreversible = True
+
+    def __init__(
+        self,
+        remote: str | Node[str],
+        branch: str | Node[str],
+        *,
+        force: bool | Node[bool] = False,
+        lease: str | None | Node[str | None] = None,
+        atomic: bool = False,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.remote = lift(remote)
+        self.branch = lift(branch)
+        self.force = lift(force)
+        self.lease = lift(lease)
+        self.atomic = atomic
+        self.refspecs = RemoteRefspecs()
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.remote, self.branch, self.force, self.lease)
+
+    @override
+    def probes(self) -> Iterable[Node[object]]:
+        return (self.refspecs,)
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return self.remote.get(), self.atomic
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        # The remote's config (and HEAD: config depends on its branch, through includeIf
+        # "onbranch:"), and the local branch.
+        return CONFIG, LocalRef("HEAD"), LocalRef(self._ref())
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        # A probe of an earlier run read the config before what the caller did since.
+        source = None if plan.ran_before(self.refspecs) else self.refspecs
+        return RemoteRef(self.remote.get(), self._ref()), TrackingRef(
+            self.remote.get(), self._ref(), source
+        )
+
+    @override
+    def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
+        found = self._repeats(plan, before)
+        if found is not None and found._parameters() != self._parameters():
+            raise ConflictingPushes(found, self)
+
+    @override
+    def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
+        found = self._repeats(plan, before)
+        if found is None:
+            return False
+        if found._parameters() != self._parameters():
+            plan.fail(self, ConflictingPushes(found, self))
+        else:
+            plan.copy_outcome(self, found)
+        return True
+
+    def _repeats(self, plan: Plan, before: Sequence[Node[object]]) -> Push | None:
+        """The nearest earlier Push of this ref of this remote in this run, if nothing
+        between them may have changed what they push, where, or what git leaves in this
+        push's remote-tracking ref (it sets it even when the remote is up to date): no node
+        that may conflict with this one (one that writes the branch, the remote's ref, a ref
+        the tracking ref may be, or config such as the remote's URL, or whose resources
+        aren't known), nor one done before this run. It judges as if no remote's tracking
+        refs were known, so its answer doesn't depend on whether the plan read them; and
+        leaves out another push's tracking-ref write: one it shares with this push's is set
+        to the same branch's commit (a refspec maps a branch to a tracking ref by name),
+        which nothing between them changed."""
+        here = (self.remote.get(), self._ref())
+        for earlier in reversed(before):
+            if plan.ran_before(earlier):
+                # What the caller did since, the plan can't see: so a retried push isn't
+                # settled from an earlier run's, but runs again (up to date, if nothing moved).
+                return None
+            if (
+                isinstance(earlier, Push)
+                and plan.access(earlier) is not None
+                and (earlier.remote.get(), earlier._ref()) == here
+            ):
+                return earlier
+            if self._may_change(plan, earlier):
+                return None
+        return None
+
+    def _may_change(self, plan: Plan, earlier: Node[object]) -> bool:
+        """Whether `earlier` may change what this push does: Plan.conflicts, as if no
+        remote's tracking refs were known, and without another push's tracking-ref write."""
+        mine, theirs = plan.access(self), plan.access(earlier)
+        if mine is None or theirs is None:
+            return True
+        if not plan.safe_hooks and type(earlier).commute_class != Push.commute_class:
+            return True  # its hooks, or this push's, may change anything
+        mine = _as_unknown_tracking(mine, drop=False)
+        theirs = _as_unknown_tracking(theirs, drop=isinstance(earlier, Push))
+        return mine.conflicts(theirs)
+
+    def _parameters(self) -> tuple[object, ...]:
+        """What the push makes: its remote, ref, force, lease and atomic."""
+        return self.remote.get(), self._ref(), self.force.get(), self.lease.get(), self.atomic
+
+    def _ref(self) -> str:
+        return f"refs/heads/{self.branch.get()}"
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        updates = dict.fromkeys(
+            PushUpdate(node._ref(), node._ref(), force=node.force.get(), lease=node.lease.get())
+            for node in nodes
+        )
+        try:
+            result = push(plan.git, nodes[0].remote.get(), updates, atomic=nodes[0].atomic)
+        except PushRejectedError as rejected:
+            result = rejected.result
+            for node in nodes:
+                if pushed(result, node._ref()):
+                    plan.set_result(node, _refs(result, node._ref()))
+                else:
+                    plan.fail(node, rejected)
+            return
+        for node in nodes:
+            plan.set_result(node, _refs(result, node._ref()))
+
+    @override
+    def __repr__(self) -> str:
+        return f"Push({self.remote!r}, {self.branch!r})"
+
+
+def _refs(result: PushResult, target: str) -> tuple[PushRef, ...]:
+    """What git reported of `target`, at each destination."""
+    return tuple(ref for d in result.destinations for ref in d.refs if ref.target == target)
+
+
+def pushed(result: PushResult, target: str) -> bool:
+    """Whether every destination git reported finished its report (PushDestination.done)
+    and pushed `target`, or found it done."""
+    return bool(result.destinations) and all(
+        destination.done
+        and any(ref.target == target and ref.status in _PUSHED for ref in destination.refs)
+        for destination in result.destinations
+    )
+
+
+def _as_unknown_tracking(access: Access, *, drop: bool) -> Access:
+    """`access` with the TrackingRefs it writes as if their prefixes weren't known, or
+    without them if `drop`."""
+    writes = (
+        r if not isinstance(r, TrackingRef) else None if drop else replace(r, source=None)
+        for r in access.writes
+    )
+    return Access(access.reads, frozenset(r for r in writes if r is not None))
+
+
+class RemoteRefspecs(Node[Refspecs]):
+    """A Push's probe (see Node.probes): every configured remote's fetch refspecs, read with
+    `config_list` (in-process under the client's Backend.SMART, one git under Backend.GIT),
+    as where a push to each updates remote-tracking refs (tracking_prefixes), so pushes to
+    two remotes may run together. The probes of a round are one read, and that only where it
+    may pay: where the pushes left, in program order, would run in more groups than they
+    have remotes, by more than the read weighs (see plan.cost), and the plan reorders. Else,
+    or if the read fails (the push says why, as it reads the config too), its result is None:
+    the pushes' tracking refs stay unknown, which costs only order."""
+
+    reported = False
+    # With Plan(safe_hooks=False), it commutes with pushes as they do among themselves: a
+    # pre-push hook that changes a remote's refspecs isn't modelled, as a batched push's
+    # hooks aren't.
+    commute_class = Push.commute_class
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        # Config depends on HEAD's branch, through includeIf "onbranch:".
+        return CONFIG, LocalRef("HEAD")
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return None
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return plan.git.backend is Backend.GIT
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        read = cls._read_cost(plan) if cls._pays(plan) else 0
+        return read + plan_cost.node_base_cost * len(nodes)
+
+    @classmethod
+    def _read_cost(cls, plan: Plan) -> float:
+        if cls.starts_process(plan):
+            return plan_cost.process_start()
+        return plan_cost.disk_io() * CONFIG_FILES
+
+    @classmethod
+    def _pays(cls, plan: Plan) -> bool:
+        """Whether reading the refspecs may save more than it weighs: whether the pushes
+        left whose probes haven't run, grouped by batch key, would run in more groups in
+        program order (one each run of a key) than known apart (one each key), by more
+        process starts than the read weighs. A heuristic: it counts every such push, a push
+        by URL too (whose tracking refs stay unknown), and no node between them."""
+        if not plan.reorder:
+            return False  # one node at a time: nothing runs together
+        keys = [
+            (node.remote.get(), node.atomic)
+            for node in plan.order()
+            if isinstance(node, Push)
+            and not node.refspecs.done
+            and not node.done
+            and node.error is None
+            and node.remote.done
+        ]
+        runs = sum(1 for i, key in enumerate(keys) if i == 0 or key != keys[i - 1])
+        return (runs - len(set(keys))) * plan_cost.process_start() > cls._read_cost(plan)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        found: Refspecs = None
+        if cls._pays(plan):
+            try:
+                found = tracking_prefixes(config_list(plan.git))
+            # An optional read: whatever it raises, the push it's for reads the config too.
+            except Exception:  # noqa: BLE001
+                found = None
+        for node in nodes:
+            plan.set_result(node, found)
+
+    @override
+    def __repr__(self) -> str:
+        return "RemoteRefspecs()"
+
+
+def tracking_prefixes(entries: Mapping[str, list[str | None]]) -> dict[str, frozenset[str]]:
+    """Where a push to each configured remote, by its name, updates remote-tracking refs
+    (TrackingRef's prefixes), from config_list's entries: the literal start (before any `*`)
+    of each of its fetch refspecs' destinations (remote.<name>.fetch, all of them), but
+    negative ones (`^`), which fetch nothing. A bound for the plan's ordering, not git's
+    refspec matching. A push by a URL isn't here: git updates the tracking refs of the
+    remotes whose URL it matches after rewriting both (insteadOf), which the plan doesn't
+    reimplement."""
+    found: dict[str, set[str]] = {}
+    for key, values in entries.items():
+        section, _, rest = key.partition(".")
+        name, _, variable = rest.rpartition(".")
+        if section != "remote" or not name:
+            continue
+        prefixes = found.setdefault(name, set())
+        if variable != "fetch":
+            continue
+        for value in values:
+            source, colon, destination = (value or "").removeprefix("+").partition(":")
+            if colon and destination and not source.startswith("^"):
+                prefixes.add(destination.split("*", 1)[0])
+    return {name: frozenset(prefixes) for name, prefixes in found.items()}

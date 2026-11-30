@@ -31,7 +31,16 @@ from git_client.plan.nodes import (
     Value,
     lift,
 )
-from git_client.plan.resources import CONFIG, Access, Config, LocalRef, Resource
+from git_client.plan.pushing import ConflictingPushes, Push, RemoteRefspecs
+from git_client.plan.resources import (
+    CONFIG,
+    Access,
+    Config,
+    LocalRef,
+    RemoteRef,
+    Resource,
+    TrackingRef,
+)
 from git_client.plan.running import CostReport, Plan, PlanCostWarning
 
 __all__ = [
@@ -40,6 +49,7 @@ __all__ = [
     "Config",
     "ConfigRead",
     "ConfigValue",
+    "ConflictingPushes",
     "CostReport",
     "Effect",
     "ExecutionException",
@@ -51,7 +61,11 @@ __all__ = [
     "PlanCostWarning",
     "PlanError",
     "PlanState",
+    "Push",
+    "RemoteRef",
+    "RemoteRefspecs",
     "Resource",
+    "TrackingRef",
     "TypedConfig",
     "Value",
     "WriteConfig",

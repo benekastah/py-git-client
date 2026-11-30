@@ -5,11 +5,11 @@ tool's typed git operations in as few git processes as git's batch forms allow, 
 result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
-`TypedConfig`, `WriteConfig`; see Config); and planned, a family of nodes for each of the library's
-typed functions, pushes next (branch `plan-pushes`). Its fields are nodes too (`lift` wraps a plain
-value), read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every
-node not done yet. A node's operation is the library's typed functions, called with the plan's
-client (`Plan.git`): never a command line (the raw runners are private), and never `env=`.
+`TypedConfig`, `WriteConfig`; see Config); `Push` (see Pushes); and planned, a family of nodes for
+each of the library's other typed functions. Its fields are nodes too (`lift` wraps a plain value),
+read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
+not done yet. A node's operation is the library's typed functions, called with the plan's client
+(`Plan.git`): never a command line (the raw runners are private), and never `env=`.
 
 ## Semantics
 
@@ -33,6 +33,14 @@ inputs haven't run (its resources aren't known yet).
 - `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`.
 - `CONFIG`: git's config, whole: every file git reads, included ones too, since which file a
   key is read from is git's to say.
+- `RemoteRef(remote, ref)`: a ref at a remote, as a push names it (a name or a URL). It
+  overlaps the same ref at any remote: a name and a URL, or two URLs, may be one repository.
+- `TrackingRef(remote, ref, source)`: the remote-tracking ref a push updates, somewhere under
+  the remote's fetch refspecs' destinations (`prefixes`), known once the push's probe
+  (`source`) has read them in this run; unknown before, for a push by URL (git matches it to
+  remotes after `insteadOf` rewriting, which the plan doesn't reimplement), or if the probe
+  didn't read. Unknown, it may be any local ref under refs/ but a branch or tag, and overlaps
+  every other remote's. Pushes to one remote never conflict through it.
 - `Map` and `Value` read and write nothing.
 
 ## Config
@@ -55,6 +63,40 @@ inputs haven't run (its resources aren't known yet).
   would declare `CONFIG` written too.
 - **`ConfigRead`** is their base, with `pure` (below). Groups are keyed by class, so a
   ConfigValue and a TypedConfig never share a group.
+
+## Pushes
+
+- **`Push(remote, branch, force=, lease=, atomic=False)`**: the pushes to one remote with one
+  `atomic` that run in a round are one typed `push`, an update each. Each node's result is
+  what git reported of its branch at each destination. Where git rejects some
+  (`PushRejectedError`), each node is done or not from its `result`: done where every
+  destination finished its report and pushed the branch, else failed with that error, so a
+  retry pushes only the rest. Any other failure of git's (a remote it can't reach, the
+  pre-push hook) fails the whole group. It reads `CONFIG`, `HEAD` and the branch, and writes
+  the `RemoteRef` and the `TrackingRef`. It runs hooks (pre-push, reference-transaction) but
+  commutes with other pushes (`commute_class`), and can't be undone (`irreversible`).
+- **Repeats.** A push of one ref of one remote with nothing between it and an earlier one that
+  may change what it pushes, where, or what git leaves in its tracking ref (`Push.settle`) is
+  settled with the earlier one's outcome if they're alike, and fails with `ConflictingPushes`
+  if they differ (force, lease, atomic): raised before anything runs (`Push.check`) where the
+  pushes' inputs are known then. It judges as if no tracking refs were known, so its answer
+  doesn't depend on whether the probe read them, and leaves out another push's tracking-ref
+  write (set to the same branch's commit), but not its own: git sets it even when the remote
+  is up to date, so a push after a move of its tracking ref isn't a repeat. Nothing done in
+  an earlier run counts (`Plan.ran_before`): a push retried, or added, after a run that made
+  the same push isn't settled from it, but runs again (an up-to-date push, if nothing moved).
+- **The probe, `RemoteRefspecs`.** Each push has one (`Node.probes`): placed just before it in
+  program order, so it reads the config the push would, but not an input, so the push is
+  asked, and judged against its neighbours, without waiting for it; its `TrackingRef` reads
+  the probe's result lazily. A round's probes are one `config_list` (in-process under
+  `Backend.SMART`), made only where it may pay: where the pushes left, in program order, run in
+  more groups than they have batch keys, by more process starts than the read weighs. So under
+  `Backend.SMART` nearly any saving pays for it; under `Backend.GIT` it must save two
+  processes. A read that fails leaves the tracking refs unknown, which costs only order. A
+  probe done in an earlier run tells nothing (the caller may have changed the refspecs). With
+  `safe_hooks=False` it commutes with pushes, as they do among themselves.
+- **`Node.probes`** is the engine's: `order()` places a node's probes after its inputs, just
+  before it, and `ran_before` covers them (Values aside).
 
 ## The rules, as implemented
 
@@ -120,6 +162,12 @@ The prototype (PR #74) was built on the API before 0.1.0. Ported onto it:
   (one read of the files for the group, not one per node), but much less: what was worth an
   optional read to find out (a probe; see Costs) is decided by the costs, as before, and
   comes out differently.
+- **Pushes' probes are nodes.** The prototype's plan read the remotes' refspecs itself (and
+  took them from any ConfigValue's `config --list`), forgetting them after a config write, and
+  asked the pushes again; now each push has a probe (`Node.probes`), which the rules order
+  like any read, and whose result its `TrackingRef` reads lazily, so the engine knows no node
+  class. `Plan(atomic_pushes=)` is gone: `Push(atomic=)` says, False by default.
+- **Tests set repositories up with typed functions**, not command lines.
 
 ## Costs
 
@@ -147,9 +195,8 @@ They are placeholders, to calibrate from measured durations of each kind of node
   runs again;
 - `probes`: reads made only to find out whether an optimization applies, kept apart, as they
   may not pay off: a node class that isn't `reported` (`Node.reported` False), run as a
-  group. No such node exists yet (`Value` isn't reported, but never runs; config nodes need
-  none), so `probes` is 0 and its path untested: the first will be the pushes' read of their
-  remotes' tracking refs (branch `plan-pushes`);
+  group: today `RemoteRefspecs`, the pushes' probe (see Pushes), which weighs its read only
+  where it makes it;
 - `ratio` (optimized / initial) and `saved`, and `suspicious`: a plan of a process start or
   more, with nodes that could share a group that starts a process, optimized to more than
   9/10ths of its cost.
@@ -185,7 +232,9 @@ measuring the per-check cost.
 
 ## Testing
 
-The randomized tests compare `reorder=True` with `reorder=False` on random plans, run and then
+The randomized tests compare `reorder=True` with `reorder=False` on random plans (of fake
+nodes, and of real pushes, config reads and writes and ref moves against real remotes, with
+`Push.settle` and `check` off for program order, so git answers each push), run and then
 retried with more nodes: among them a barrier that declares nothing but reads and writes
 cells, and nodes whose questions (or `settle`) fail once, so a halt and its retry are
 compared too (a failure found as a round is chosen; groups never fail there, since a failed

@@ -1,8 +1,12 @@
 """What a plan's nodes declare they read and write, so the plan knows which it may run
 earlier (see Plan): typed, so that two names for one thing can't miss each other."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, override
+
+if TYPE_CHECKING:
+    from git_client.plan.nodes import Node
 
 
 @dataclass(frozen=True)
@@ -30,6 +34,83 @@ class LocalRef(Resource):
     """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD")."""
 
     ref: str
+
+
+@dataclass(frozen=True)
+class RemoteRef(Resource):
+    """A ref at a remote (as a push names it: a name or a URL), by its full name there. It
+    overlaps the same ref at any remote: a remote's name and its URL, or two URLs, may be
+    one repository, which only git (or the server) could say."""
+
+    remote: str
+    ref: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return isinstance(other, RemoteRef) and other.ref == self.ref
+
+
+type Refspecs = Mapping[str, frozenset[str]] | None
+"""Where a push to each configured remote, by its name, updates remote-tracking refs: the
+literal starts of its fetch refspecs' destinations (see pushing.tracking_prefixes); None
+where they weren't read."""
+
+
+@dataclass(frozen=True)
+class TrackingRef(Resource):
+    """The remote-tracking ref git updates as it pushes `ref` to `remote`, which the remote's
+    fetch refspecs say: somewhere under `prefixes`, the literal starts of their destinations
+    (`refs/remotes/origin/` for `+refs/heads/*:refs/remotes/origin/*`).
+
+    They're known once `source`, the push's probe of every remote's refspecs, has read them
+    in this run (a push asks it lazily, as the probe runs after the push is asked: see
+    Node.probes); until then, or if it didn't read them, or `remote` isn't a configured
+    remote's name (a URL: git updates the tracking refs of the remotes whose URL matches it
+    after rewriting, which the plan doesn't reimplement), they're unknown (None).
+
+    Pushes to one remote don't conflict through it (git refuses to fetch two refs into one
+    remote-tracking ref). Those to two remotes do while either's prefixes aren't known, or if
+    they're prefix-related: a conservative bound, not git's refspec matching, whose false
+    positives cost only reordering. Until its prefixes are known, it may be any local ref
+    under refs/ but a branch or tag: a plan assumes no fetch refspec maps a ref onto a
+    branch or tag but one of the same name (a mirror's maps each onto itself), which a push
+    leaves where it was."""
+
+    remote: str
+    ref: str
+    source: Node[Refspecs] | None = None
+
+    @property
+    def prefixes(self) -> frozenset[str] | None:
+        """The starts of the refs it may be, if known (see the class)."""
+        if self.source is None or not self.source.done:
+            return None
+        known = self.source.get()
+        return None if known is None else known.get(self.remote)
+
+    @property
+    def unknown(self) -> bool:
+        """Whether its prefixes aren't known (yet)."""
+        return self.prefixes is None
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        prefixes = self.prefixes
+        if isinstance(other, TrackingRef):
+            if other.remote == self.remote:
+                return False
+            theirs = other.prefixes
+            if prefixes is None or theirs is None:
+                return True
+            return any(a.startswith(b) or b.startswith(a) for a in prefixes for b in theirs)
+        if not isinstance(other, LocalRef):
+            return False
+        if prefixes is not None:
+            return other.ref.startswith(tuple(prefixes))
+        return (
+            other.ref.startswith("refs/")  # not HEAD, which a fetch refspec can't name
+            and not other.ref.startswith(("refs/heads/", "refs/tags/"))
+        )
 
 
 def overlap(these: Iterable[Resource], those: Iterable[Resource]) -> bool:

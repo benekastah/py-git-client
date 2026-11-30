@@ -18,10 +18,10 @@ from tests.plan_helpers import (
 @pytest.mark.parametrize("profile", COST_PROFILES)
 @pytest.mark.parametrize("scenario", COST_REDUCTIONS)
 def test_the_optimizer_keeps_its_cost_reductions(
-    repo: Git, monkeypatch: pytest.MonkeyPatch, scenario: str, profile: str
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, scenario: str, profile: str
 ) -> None:
     use_profile(monkeypatch, profile)
-    plan = cost_scenario(scenario, repo)
+    plan = cost_scenario(scenario, remotes)
     estimate = plan.report()
 
     plan.execute()
