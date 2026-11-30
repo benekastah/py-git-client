@@ -1,0 +1,195 @@
+"""Nodes that read and write git's config: the reads of a round in one read of it."""
+
+from collections.abc import Hashable, Iterable, Sequence
+from typing import TYPE_CHECKING, Literal, Self, override
+
+from git_client.batch import ConfigType, config_get, config_list
+from git_client.batch import ConfigValue as TypedValue
+from git_client.client import Backend
+from git_client.config_file import ConfigChange, ConfigResult
+from git_client.plan.nodes import Effect, Map, Node, lift
+from git_client.plan.resources import CONFIG, LocalRef, Resource
+
+if TYPE_CHECKING:
+    from git_client.plan.running import Plan
+
+# The config files an in-process read of the config reads (the system's, the user's, the
+# repository's), for the plan's costs: unmeasured.
+_CONFIG_FILES = 3
+
+type Scope = Literal["local", "global", "system", "worktree"]
+
+
+def config_key(key: str) -> str:
+    """`key` in the form `config_list` gives keys: section and name in lower case, the
+    subsection (between the first and last ".") as written, as git's documented rule for a
+    key's case says (git-config, "Syntax"). A key that isn't one finds nothing."""
+    section, dot, rest = key.partition(".")
+    subsection, last, name = rest.rpartition(".")
+    if not dot:
+        return key.lower()
+    return f"{section.lower()}.{subsection}{last}{name.lower()}"
+
+
+class ConfigRead[T](Node[T]):
+    """A read of one config key (`key`, in any case where git takes any: section and name,
+    not the subsection, which git matches as written; see `config_key`): ConfigValue's, or
+    TypedConfig's.
+
+    `pure` (the default) says the read is wanted only for its result. With `pure=False`, the
+    read must be made whether or not anything reads its result, and the plan never drops it,
+    nor its group, which reads every key at once either way: a group of config reads runs if
+    any member is `pure=False` or wanted (see docs/plan.md, ConfigRead(pure=False)). It
+    changes nothing else: the read still runs as early as it may, and in a group with the
+    others. Today the plan drops no read, so every config read runs. It doesn't order the read
+    after a hook's change of config: that's `Plan(safe_hooks=False)`'s."""
+
+    def __init__(self, key: str | Node[str], *, pure: bool = True) -> None:
+        self.key = lift(key)
+        self.pure = pure
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.key,)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        # Config depends on HEAD's branch, through includeIf "onbranch:".
+        return CONFIG, LocalRef("HEAD")
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+
+class ConfigValue(ConfigRead[str | None]):
+    """A config key's value as git reads it (the last one, for a key with several), or None
+    if it's not set; a key with no value (`[core]` then `bare`) gives "", as `config_get`
+    does. A key that isn't one (e.g. "nodot", "a.", "a b.c"), which `git config --get`
+    refuses, finds nothing (None), with no error. The ConfigValues that run at once are read
+    by one `config_list`, however many keys: in-process under the client's Backend.SMART (or
+    one git process where libgit2 would read the config unlike git, e.g. one with includes),
+    one `git config --list -z` under Backend.GIT."""
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return None
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        # The estimate takes libgit2 to answer where it may: a fallback isn't foreseen.
+        return plan.git.backend is Backend.GIT
+
+    @override
+    @classmethod
+    def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
+        return 0 if cls.starts_process(plan) else _CONFIG_FILES
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        entries = config_list(plan.git)
+        for node in nodes:
+            values = entries.get(config_key(node.key.get()))
+            plan.set_result(node, (values[-1] or "") if values else None)
+
+    def as_bool(self, default: bool = False) -> TypedConfig[bool]:
+        """A node of the value as git reads a bool (`--type=bool`: "yes", "on", "1", no
+        value...), or `default` if it's not set, as pure as this one. It reads nothing until
+        a plan runs it."""
+        return TypedConfig(self.key, "bool", default, pure=self.pure)
+
+    def as_int(self, default: int = 0) -> TypedConfig[int]:
+        """A node of the value as git reads an int (`--type=int`: "1k" is 1024), or
+        `default`, as `as_bool`."""
+        return TypedConfig(self.key, "int", default, pure=self.pure)
+
+    def as_type(self, type: ConfigType) -> TypedConfig[TypedValue | None]:
+        """A node of the value as git reads `type` (any of `config_get`'s), or None if it's
+        not set, as `as_bool`."""
+        return TypedConfig[TypedValue | None](self.key, type, None, pure=self.pure)
+
+    def or_default(self, default: str) -> Node[str]:
+        """A node of the value, or `default` if it's not set."""
+
+        def value_or_default(value: str | None) -> str:
+            return default if value is None else value
+
+        return Map(value_or_default, self)
+
+    @override
+    def __repr__(self) -> str:
+        return f"ConfigValue({self.key!r})"
+
+
+class TypedConfig[T](ConfigRead[T]):
+    """A config key's value as git reads a `git_type` (`config_get(type=...)`), or `default`
+    if it's not set: made by ConfigValue's `as_bool`, `as_int` and `as_type`. The
+    TypedConfigs of one type that run at once are read by one `config_get`, a git process
+    whatever the client's backend: git, not Python or libgit2, reads values as a type. A
+    value git can't read as the type fails that process, and so every read of the group (see
+    Plan)."""
+
+    def __init__(
+        self, key: str | Node[str], git_type: ConfigType, default: T, *, pure: bool = True
+    ) -> None:
+        super().__init__(key, pure=pure)
+        self.git_type: ConfigType = git_type
+        self.default: T = default
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return self.git_type
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        keys = list(dict.fromkeys(config_key(node.key.get()) for node in nodes))
+        values = config_get(plan.git, *keys, type=nodes[0].git_type)
+        for node in nodes:
+            value = values[config_key(node.key.get())]
+            plan.set_result(node, node.default if value is None else value)
+
+    @override
+    def __repr__(self) -> str:
+        return f"TypedConfig({self.key!r}, {self.git_type!r})"
+
+
+class WriteConfig(Effect[ConfigResult]):
+    """Make `change` (a ConfigSet, ConfigUnset, ConfigAdd or ConfigRenameSection) to the
+    repository's config, or `scope`'s, with `Git.write_configs` (one `git config`, tried again
+    while the file is locked), giving what it did (a ConfigResult: an unset that removes
+    nothing isn't a failure). Anything else git refuses fails it. Each is a group of its own:
+    git config makes one change a process, so grouping them would save nothing."""
+
+    def __init__(
+        self,
+        change: ConfigChange,
+        *,
+        scope: Scope | None = None,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.change = change
+        self.scope: Scope | None = scope
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        # Any scope's file may be read with the repository's (git reads them all).
+        return (CONFIG,)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            [result] = plan.git.write_configs(node.change, scope=node.scope)
+            plan.set_result(node, result)
+
+    @override
+    def __repr__(self) -> str:
+        return f"WriteConfig({self.change!r})"

@@ -19,6 +19,7 @@ A read is always git's (or libgit2's, where it answers as git does): the plan do
 in Python what git would answer.
 """
 
+from git_client.plan.config import ConfigRead, ConfigValue, TypedConfig, WriteConfig
 from git_client.plan.nodes import (
     Effect,
     ExecutionException,
@@ -30,11 +31,15 @@ from git_client.plan.nodes import (
     Value,
     lift,
 )
-from git_client.plan.resources import Access, LocalRef, Resource
+from git_client.plan.resources import CONFIG, Access, Config, LocalRef, Resource
 from git_client.plan.running import CostReport, Plan, PlanCostWarning
 
 __all__ = [
+    "CONFIG",
     "Access",
+    "Config",
+    "ConfigRead",
+    "ConfigValue",
     "CostReport",
     "Effect",
     "ExecutionException",
@@ -47,6 +52,8 @@ __all__ = [
     "PlanError",
     "PlanState",
     "Resource",
+    "TypedConfig",
     "Value",
+    "WriteConfig",
     "lift",
 ]

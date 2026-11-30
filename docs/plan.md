@@ -4,13 +4,12 @@
 tool's typed git operations in as few git processes as git's batch forms allow, with the
 result running them one at a time would give.
 
-A node is a value or an operation: `Map` and `Value` so far, and planned, a family of nodes
-for each of the library's typed functions, starting with the config nodes (`ConfigRead`,
-`ConfigValue`) on the next branch, `plan-config`. Its
-fields are nodes too (`lift` wraps a plain value), read with `get()` once they've run.
-`plan.add()` adds an op, and `plan.execute()` runs every node not done yet. A node's
-operation is the library's typed functions, called with the plan's client (`Plan.git`):
-never a command line (the raw runners are private), and never `env=`.
+A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
+`TypedConfig`, `WriteConfig`; see Config); and planned, a family of nodes for each of the library's
+typed functions, pushes next (branch `plan-pushes`). Its fields are nodes too (`lift` wraps a plain
+value), read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every
+node not done yet. A node's operation is the library's typed functions, called with the plan's
+client (`Plan.git`): never a command line (the raw runners are private), and never `env=`.
 
 ## Semantics
 
@@ -32,7 +31,30 @@ writes. A node that declares nothing (`None`) conflicts with everything, and so 
 inputs haven't run (its resources aren't known yet).
 
 - `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`.
+- `CONFIG`: git's config, whole: every file git reads, included ones too, since which file a
+  key is read from is git's to say.
 - `Map` and `Value` read and write nothing.
+
+## Config
+
+- **`ConfigValue(key)`**: a key's value as git reads it (the last, `""` for a key with no
+  value, None if unset). Every ConfigValue of a round is one `config_list`: in-process under
+  `Backend.SMART` (one git where libgit2 would read the config unlike git, e.g. with includes),
+  one `git config --list -z` under `Backend.GIT`. It reads `CONFIG` and `HEAD` (includeIf
+  "onbranch:"). `as_bool`, `as_int`, `as_type` and `or_default` derive nodes of it. A key is
+  found as `git config --get` finds it: section and name in any case, the subsection as
+  written (`config_key`, git's documented rule for a key's case, applied before the lookup).
+- **`TypedConfig`** (from `as_bool`, `as_int`, `as_type`): read by git as a type, through
+  `config_get(type=...)`, one git process for each type of a round, whatever the backend:
+  libgit2 doesn't read values as git does. A value git can't type fails its group.
+- **`WriteConfig(change, scope=None)`**: one `write_configs` change, writing `CONFIG`; a group
+  of its own, as git config makes one change a process. A read never moves past it: no
+  config read is known from the plan's own write, since an include may override it. It takes
+  no `file=` (write_configs' `--file`), on purpose: no node needs one yet, and a file outside
+  the repository's config may still be one git reads (an include), so a node that took one
+  would declare `CONFIG` written too.
+- **`ConfigRead`** is their base, with `pure` (below). Groups are keyed by class, so a
+  ConfigValue and a TypedConfig never share a group.
 
 ## The rules, as implemented
 
@@ -125,8 +147,9 @@ They are placeholders, to calibrate from measured durations of each kind of node
   runs again;
 - `probes`: reads made only to find out whether an optimization applies, kept apart, as they
   may not pay off: a node class that isn't `reported` (`Node.reported` False), run as a
-  group. No such node exists yet (`Value` isn't reported, but never runs), so `probes` is 0
-  and its path untested: the first are the config nodes' (next branch, `plan-config`);
+  group. No such node exists yet (`Value` isn't reported, but never runs; config nodes need
+  none), so `probes` is 0 and its path untested: the first will be the pushes' read of their
+  remotes' tracking refs (branch `plan-pushes`);
 - `ratio` (optimized / initial) and `saved`, and `suspicious`: a plan of a process start or
   more, with nodes that could share a group that starts a process, optimized to more than
   9/10ths of its cost.
@@ -248,28 +271,26 @@ threshold says why.
   (`Node.reported` False) is the plan's own and the caller can't reach it, so it's never named.
   This warning is also what would make elision sound later: once a caller can say a value isn't
   wanted, dropping that read is trivially correct.
-- **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer,
-  2026-11-29), with the config nodes (`ConfigRead`, `ConfigValue`), which don't exist yet:
-  they're the next branch's, `plan-config`. A caller that needs a read performed, whether or not anything reads its result,
-  says so with `pure=False`; `pure=True` is the default. It's a flag on one class, not a class
-  of its own, because a group is keyed by `(type(node), batch_key)` and nodes of different
-  classes never share one: two classes could not collapse into the single `config_list` that
-  `ConfigValue` already reads every key with, so they would cost two processes to express one
-  distinction. `pure=False` opts out of being dropped and of nothing else — the node still
-  hoists and still collapses with the pure reads in its group, so it guarantees the read
-  happens, not where it happens.
-  Then, since the group reads every key in one process either way:
-  **a config-read group runs if any member is `pure=False` or wanted, and is dropped only when
-  every member is elidable and unread.** So one `pure=False` read pins its whole group, which
-  is the flag's real cost and belongs in the cost model; in exchange it is free whenever the
-  group would have run anyway. It also narrows the warning above rather than silencing it: the
-  group runs, so an unread pure result costs no git work, but it still holds memory until the
-  plan is discarded, which is what the warning is for. A `pure=False` read is never named by
-  it.
-  What it is *not* for: a read that must observe a config change a hook made. `safe_hooks`
-  already models that (its default assumes a hook "touches no unrelated ref or config", and
-  `safe_hooks=False` makes every hook-running node a barrier), and `pure=False` guarantees
-  nothing about ordering.
+- **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer, 2026-11-29).
+  Built as the flag (`ConfigValue(key, pure=False)`, and the TypedConfigs made from it;
+  `ConfigRead.pure`); the rule below has nothing to act on until the plan drops reads, and the
+  warning above is to skip such a read. A caller that needs a read performed, whether or not
+  anything reads its result, says so with `pure=False`; `pure=True` is the default. It's a flag on
+  one class, not a class of its own, because a group is keyed by `(type(node), batch_key)` and nodes
+  of different classes never share one: two classes could not collapse into the single `config_list`
+  that `ConfigValue` already reads every key with, so they would cost two processes to express one
+  distinction. `pure=False` opts out of being dropped and of nothing else — the node still hoists
+  and still collapses with the pure reads in its group, so it guarantees the read happens, not where
+  it happens. Then, since the group reads every key in one process either way: **a config-read group
+  runs if any member is `pure=False` or wanted, and is dropped only when every member is elidable
+  and unread.** So one `pure=False` read pins its whole group, which is the flag's real cost and
+  belongs in the cost model; in exchange it is free whenever the group would have run anyway. It
+  also narrows the warning above rather than silencing it: the group runs, so an unread pure result
+  costs no git work, but it still holds memory until the plan is discarded, which is what the
+  warning is for. A `pure=False` read is never named by it. What it is *not* for: a read that must
+  observe a config change a hook made. `safe_hooks` already models that (its default assumes a hook
+  "touches no unrelated ref or config", and `safe_hooks=False` makes every hook-running node a
+  barrier), and `pure=False` guarantees nothing about ordering.
 - Not planned: **config-read elision** beyond the rule above (reads are cheap, under
   `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
   **dead-write elimination** (a write has global side effects, so the plan may never drop one

@@ -16,6 +16,16 @@ class Resource:
 
 
 @dataclass(frozen=True)
+class Config(Resource):
+    """Git's config, all of it, every file git reads (included ones too): CONFIG. Whole,
+    as which file a key is read from is git's to say (includes, includeIf)."""
+
+
+CONFIG = Config()
+"""What a node that reads or writes git's config declares."""
+
+
+@dataclass(frozen=True)
 class LocalRef(Resource):
     """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD")."""
 

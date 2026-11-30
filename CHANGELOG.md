@@ -1281,7 +1281,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   one group. The first failure halts the plan (`ExecutionException`, with a `PlanState` of
   what ran, failed, didn't run or was interrupted), and `execute()` again resumes. A
   `CostReport` weighs it, by system and by the client's backend (an in-process read costs no
-  process). See `docs/plan.md`. No tool has to change.
+  process). Its first git-backed nodes read and write config (`ConfigValue`, `TypedConfig`,
+  `WriteConfig`). See `docs/plan.md`. No tool has to change.
 
 ### Changed
 
