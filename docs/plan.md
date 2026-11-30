@@ -452,8 +452,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   git reads the config as it starts, and there a read fails while another git renames
   config.lock over the config (`unable to access '.git/config': Permission denied`), where
   elsewhere the rename is atomic. Groups that take turns are weighed one after another, so a
-  round of them starts no threads that would buy nothing. The round ends with its groups: no process is left running between rounds. Costs are added per group and in
-  group order, so they don't depend on which thread finished first. A failure halts the plan as
+  round of them starts no threads that would buy nothing. The round ends with its groups: no
+  process is left running between rounds. Costs are added per group and in group order, so
+  they don't depend on which thread finished first. A failure halts the plan as
   before, but the groups started in threads with it have all started: the calling thread stops
   at the first of its own groups to fail, and `ExecutionException` names the first failure in
   program order, whichever thread failed first.
