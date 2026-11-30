@@ -409,10 +409,6 @@ class Plan:
         commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
         return hooked and not commute
 
-    def _conflict(self, earlier: Node[object], node: Node[object]) -> bool:
-        """Whether `node` must wait for `earlier`, as the round is chosen."""
-        return self.conflicts(earlier, node)
-
     def set_result(self, node: Node[object], result: object) -> None:
         """Give the node its result (from its class's execute_group, or settle). Raises
         PlanError unless this plan is running the node (or settling it) now, and the node
