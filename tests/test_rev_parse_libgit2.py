@@ -345,6 +345,29 @@ def test_a_linked_worktrees_common_directory_is_gits(repo: Git, tmp_path: Path) 
     )
 
 
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "main"])
+def test_the_top_a_worktrees_own_config_moves_is_gits(
+    repo: Git, tmp_path: Path, linked: bool
+) -> None:
+    """core.worktree in a worktree's own config (config.worktree) moves its top, for git; libgit2
+    reads it for the main worktree only, but pygit2 can't tell a linked worktree from the main
+    one, so both are git's."""
+    worktree_add(repo, str(tmp_path / "linked"), "HEAD")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    repo.write_configs(ConfigSet("extensions.worktreeConfig", "true"))
+    place = tmp_path / "linked" if linked else Path(repo.directory)
+    Git(place).write_configs(ConfigSet("core.worktree", str(elsewhere)), scope="worktree")
+    with pytest.raises(NeedsGitError, match="core.worktree"):
+        rev_parse(Git(place, backend=Backend.LIBGIT2), show_toplevel=True)
+    expected = Path(git_output(place, "rev-parse", "--show-toplevel"))
+    assert expected == real(elsewhere)
+    assert rev_parse(Git(place), show_toplevel=True) == expected
+    assert rev_parse(Git(place, backend=Backend.LIBGIT2), git_dir=True) == real(
+        git_output(place, "rev-parse", "--path-format=absolute", "--git-dir")
+    )
+
+
 def test_the_top_from_a_git_directory_is_gits(repo: Git) -> None:
     inside = Path(repo.directory) / ".git"
     with pytest.raises(NeedsGitError, match="in the git directory"):

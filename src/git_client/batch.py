@@ -695,8 +695,9 @@ def rev_parse(
       prints it: an absolute path, with symlinks resolved, also where the directory is outside
       the worktree git knows (e.g. GIT_WORK_TREE names it); None where git knows none (a bare
       repository, or a git directory). Raises GitError if git fails otherwise (e.g.
-      NotARepositoryError). In-process, but from in a git directory, or a repository libgit2
-      reads unlike git: then one process of its own, as git fails `--show-toplevel` where it
+      NotARepositoryError). In-process, but from in a git directory, where a worktree's own
+      config sets core.worktree (see native.show_toplevel), or in a repository libgit2 reads
+      unlike git: then one process of its own, as git fails `--show-toplevel` where it
       knows no worktree, which would fail the other questions asked with it (see `cdup()`);
       with a cache, kept for the client's location.
     """
