@@ -23,6 +23,14 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   is hashed by its blobs' ids, not its lines: the same change gets another id in a checkout
   whose attributes differ. The user's and the system's are overridden. Fix, if a tool needs
   ids that match across checkouts: a git option to come.
+
+- **A plan's `Push` may take a branch for pushed that a push URL never got.** Where git
+  rejects some branch, a node is done if every destination git reported finished its report
+  and pushed the branch; but git stops at a push URL it can't reach, so the URLs after it
+  aren't in the report at all, and a branch pushed to the ones before is taken for done, and
+  not pushed again on a retry. Knowing which URLs git would have tried means reading the
+  remote's push URLs (`remote`'s `RemoteUrls`) before the push: the same config, read by git.
+
 - **`repository_state` reads what libgit2 reads, which isn't always what git does.** It
   misses a cherry-pick or revert of several commits that git keeps only in its sequencer
   state, gives one state where git has several (a merge during a bisect), and reads a

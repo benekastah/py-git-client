@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 # The config files an in-process read of the config reads (the system's, the user's, the
 # repository's), for the plan's costs: unmeasured.
-_CONFIG_FILES = 3
+CONFIG_FILES = 3
 
 type Scope = Literal["local", "global", "system", "worktree"]
 
@@ -84,7 +84,7 @@ class ConfigValue(ConfigRead[str | None]):
     @override
     @classmethod
     def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
-        return 0 if cls.starts_process(plan) else _CONFIG_FILES
+        return 0 if cls.starts_process(plan) else CONFIG_FILES
 
     @override
     @classmethod

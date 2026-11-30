@@ -607,3 +607,50 @@ def test_a_bug_as_a_group_runs_isnt_an_interrupt(repo: Git) -> None:
 
     state = plan.state()
     assert (state.interrupted, state.not_run) == ((), (node,))
+
+
+class Hint(Take):
+    """A read of a cell made only to find something out: the plan's own (not reported)."""
+
+    reported = False
+
+
+class HintedPut(Put):
+    """A Put with a Hint, its probe, which it doesn't wait for."""
+
+    def __init__(self, cells: dict[str, int], name: str, hint: Hint) -> None:
+        super().__init__(cells, Value(name), Value(0))
+        self.hint = hint
+
+    @override
+    def probes(self) -> Iterable[Node[object]]:
+        return (self.hint,)
+
+
+def test_a_probe_runs_before_its_node_which_doesnt_wait_for_it(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    hint = Hint(cells, "x")
+    put = HintedPut(cells, "y", hint)
+    plan = Plan(repo)
+    plan.add(put)
+    later = plan.add(Take(cells, "z"))
+
+    # Placed before the node, after its inputs; but the node is asked, and judged, at once:
+    # the read after it hoists in the first round, with the probe.
+    assert plan.order()[-3:] == [hint, put, later]
+    rounds: list[list[Node[object]]] = []
+    run = Plan._run  # pyright: ignore[reportPrivateUsage]
+
+    def noting(self: Plan, groups: list[list[Node[object]]]) -> None:
+        rounds.append([node for group in groups for node in group])
+        run(self, groups)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Plan, "_run", noting)
+        plan.execute()
+
+    assert rounds == [[hint, later], [put]]
+    assert put not in plan.state().not_run and hint not in plan.state().ran
+    plan.add(Take(cells, "y"))
+    plan.execute()
+    assert plan.ran_before(hint)  # a probe of an earlier run tells nothing of this one

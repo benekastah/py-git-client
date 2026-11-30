@@ -138,8 +138,9 @@ the shape of the code or a rule here changes.
   batch key into one `execute_group`, which calls the library's typed functions; what every
   node has, `Map`, `Value` and `Effect` (`nodes`); the resources nodes declare (`resources`);
   what a node weighs, by system and by the client's backend (`cost`); and the git-backed
-  nodes, each module a typed function's family: config reads and writes (`config`). Not
-  exported from `git_client`, whose names some of its nodes share (`ConfigValue`).
+  nodes, each module a typed function's family: config reads and writes (`config`), pushes
+  and their probe of the remotes' tracking refs (`pushing`). Not exported from `git_client`,
+  whose names some of its nodes share (`ConfigValue`, `Push`).
   `docs/plan.md` has its design and rules.
 - `src/git_client/testing.py`: a pytest plugin for projects that use the library: the tests'
   git config and isolation, the real git, repository templates, fixtures (`git_calls`,

@@ -1755,7 +1755,7 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config:
+rules. Its nodes so far read and write config, and push:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1774,6 +1774,21 @@ written = plan.add(ConfigValue("example.key"))
 plan.add(ConfigValue("core.bare", pure=False))
 plan.execute()  # ExecutionException, saying what ran, if a node fails
 print(remote.get(), sign.get(), written.get())  # origin False value
+```
+
+```python
+from git_client.plan import Plan, Push
+
+plan = Plan(Git("path/to/repo"))
+# The pushes to one remote of a round are one git push, each branch done or failed alone
+# (atomic=True: all or nothing); lease= and force= as PushUpdate's. A node's result is what
+# git reported of its branch at each push URL. execute() again pushes only what failed.
+pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
+# A push of the same branch with nothing between that changes it is the first's; one that
+# differs (force, lease) raises ConflictingPushes before anything runs.
+plan.add(Push("origin", "a"))
+plan.execute()
+print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
 ```
 
 ### Errors

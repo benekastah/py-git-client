@@ -4,7 +4,7 @@ import graphlib
 import itertools
 import logging
 import warnings
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterator
 from dataclasses import dataclass
 
 from git_client.client import Git
@@ -15,6 +15,7 @@ from git_client.plan.nodes import (
     Node,
     PlanError,
     PlanState,
+    Value,
     set_outcome,
 )
 from git_client.plan.resources import Access
@@ -148,14 +149,15 @@ class Plan:
 
     def order(self) -> list[Node[object]]:
         """Every node the ops reach, once each, in program order: the ops in the order they
-        were added, each after the nodes it reads (`inputs`, in their order) that aren't
-        before it already. Raises graphlib.CycleError if nodes read each other."""
+        were added, each after the nodes it reads (`inputs`, in their order), then its
+        `probes`, that aren't before it already. Raises graphlib.CycleError if nodes read
+        each other."""
         order: list[Node[object]] = []
         placed: set[Node[object]] = set()
         for op in self._ops:
             if op in placed:
                 continue
-            stack = [(op, iter(op.inputs()))]
+            stack = [(op, _placed_before(op))]
             reading = {op}  # the nodes on the stack
             while stack:
                 node, inputs = stack[-1]
@@ -168,7 +170,7 @@ class Plan:
                 elif input in reading:
                     raise graphlib.CycleError("nodes read each other", [*reading, input])
                 else:
-                    stack.append((input, iter(input.inputs())))
+                    stack.append((input, _placed_before(input)))
                     reading.add(input)
         return order
 
@@ -190,9 +192,9 @@ class Plan:
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
         left = [node for node in order if not node.done]
-        # What ran in earlier runs (not a Value, done from the start).
+        # What ran in earlier runs (not a Value, done from the start), probes too.
         self._interrupted.clear()
-        self._done_before = {node for node in order if node.done and type(node).reported}
+        self._done_before = {node for node in order if node.done and not isinstance(node, Value)}
         for node in left:
             set_outcome(node, done=False)
         for node in left:  # asked again, once their inputs are done: they may change
@@ -438,8 +440,8 @@ class Plan:
             raise error
 
     def ran_before(self, node: Node[object]) -> bool:
-        """Whether the node was done before this run: what the caller did since, the plan
-        can't see."""
+        """Whether the node (a probe too, not a Value) was done before this run: what the
+        caller did since, the plan can't see."""
         return node in self._done_before
 
     def _run(self, groups: list[list[Node[object]]]) -> None:
@@ -465,6 +467,11 @@ class Plan:
                     set_outcome(node, done=False, error=error)
             if any(node.error is not None for node in group):
                 break  # the first failure halts the plan: nothing more starts
+
+
+def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
+    """The nodes program order places before `node`: its inputs, then its probes."""
+    return itertools.chain(node.inputs(), node.probes())
 
 
 def _fail_group(group: list[Node[object]], error: Exception) -> None:

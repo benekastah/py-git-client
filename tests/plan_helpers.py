@@ -4,14 +4,27 @@ import contextlib
 import random
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Self, override
+from pathlib import Path
+from typing import Any, Self, cast, override
 
 import pytest
 
 import git_client.plan.cost
-from git_client import Git, switch
+from git_client import (
+    ConfigSet,
+    ConfigUnset,
+    Git,
+    PushRef,
+    RefUpdate,
+    for_each_ref,
+    parse_revision,
+    rev_parse,
+    switch,
+    update_ref,
+)
 from git_client.plan import (
     ConfigValue,
+    ConflictingPushes,
     Effect,
     ExecutionException,
     LocalRef,
@@ -19,9 +32,15 @@ from git_client.plan import (
     Node,
     NotExecuted,
     Plan,
+    Push,
     Resource,
     Value,
+    WriteConfig,
 )
+from git_client.testing import GitCall
+
+PUSH = ["-c", "core.abbrev=no", "push", "--porcelain"]
+"""What every push of the plan's starts with."""
 
 # Cost reductions the optimizer must keep: scenario -> the least share of a plan's initial
 # cost it saves, on every profile's weights (COST_REDUCTIONS_BY_PROFILE where a profile's
@@ -38,6 +57,12 @@ COST_REDUCTIONS = {
     "in-process reads": 0.7,
     # 5 config reads, libgit2's (Backend.SMART): one read of the config files, against 5
     "config reads in one read": 0.7,
+    "pushes to one remote": 0.7,  # 5 pushes: 1 process, against 5
+    # 3 pushes, the last forced as a typed config read says: the read first, then 1 push,
+    # against 4 (without hoisting the read first: the read and 2 pushes, then 1: 3)
+    "a read hoisted over pushes": 0.4,
+    # a push to the remote a config read names: a push and an in-process read either way
+    "a push it reads the remote of": 0.0,
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
@@ -387,11 +412,14 @@ def run_random_plan(
 
 
 def outcome(node: Node[object]) -> str:
-    """What became of a node: its result, its error, or that it didn't run."""
+    """What became of a node: its result (a push's statuses), its error, or that it didn't
+    run."""
     try:
         result = node.get()
     except NotExecuted as failed:
         return f"failed: {type(failed.__cause__).__name__}" if failed.__cause__ else "not run"
+    if isinstance(node, Push):
+        return repr([ref.status for ref in cast(tuple[PushRef, ...], result)])
     return repr(result)
 
 
@@ -407,8 +435,11 @@ def assert_cost_reduced(plan: Plan, at_least: float) -> None:
 
 
 def cost_scenario(name: str, git: Git) -> Plan:
-    """The plan of a COST_REDUCTIONS scenario: of fake nodes, or of real ones, on `git`."""
+    """The plan of a COST_REDUCTIONS scenario: of fake nodes, or of real ones, on `git`
+    (with_remotes' repository, for pushes)."""
     cells: dict[str, int] = {}
+    for branch in "cde":
+        git_branch(git, branch)
     plan = Plan(git)
     if name == "reads in one process":
         for cell in "abcde":
@@ -423,6 +454,208 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "config reads in one read":
         for key in "abcde":
             plan.add(ConfigValue(f"example.{key}"))
+    elif name == "pushes to one remote":
+        for branch in "abcde":
+            plan.add(Push("origin", branch))
+    elif name == "a read hoisted over pushes":
+        plan.add(Push("origin", "c"))
+        plan.add(Push("origin", "d"))
+        plan.add(Push("origin", "e", force=ConfigValue("x.force").as_bool()))
+    elif name == "a push it reads the remote of":
+        plan.add(Push(ConfigValue("x.remote").or_default("origin"), "c"))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan
+
+
+def remote_tip(git: Git, remote: str, branch: str) -> str:
+    """The object id of `branch` at the bare remote `remote` beside `git`'s repository."""
+    [tip] = rev_parse(Git(Path(git.directory).parent / f"{remote}.git"), f"refs/heads/{branch}")
+    assert tip is not None
+    return tip
+
+
+def pushes(calls: list[GitCall]) -> list[GitCall]:
+    """The pushes among git_calls'."""
+    return [call for call in calls if call[:4] == PUSH]
+
+
+class MoveRef(Effect[None]):
+    """Points a ref of the repository at `to` (git's syntax, e.g. "HEAD~1"): declares that
+    it writes the ref."""
+
+    def __init__(self, ref: str, to: str, after: Iterable[Node[object]] = ()) -> None:
+        super().__init__(after)
+        self.ref, self.to = ref, to
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef(self.ref),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            update_ref(plan.git, [RefUpdate(node.ref, parse_revision(node.to))])
+            plan.set_result(node, None)
+
+
+class ReadRef(Node[str | None]):
+    """A ref's object id (`rev_parse`), or None: declares that it reads the ref."""
+
+    def __init__(self, ref: str, after: Iterable[Node[object]] = ()) -> None:
+        self.ref, self._after = ref, tuple(after)
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return self._after
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef(self.ref),)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node, found in zip(nodes, rev_parse(plan.git, *(n.ref for n in nodes)), strict=True):
+            plan.set_result(node, found)
+
+
+class Undeclared(Node[None]):
+    """Reads HEAD after `input`, declaring nothing of what it reads or writes."""
+
+    def __init__(self, input: Node[object]) -> None:
+        self.input = input
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.input,)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            rev_parse(plan.git, "HEAD")
+            plan.set_result(node, None)
+
+
+def refusing_branch_d(git: Git) -> None:
+    """Make a push of d, and so any push with it, fail in the pre-push hook (which git runs
+    in its sh on every system)."""
+    hook = Path(git.directory) / ".git" / "hooks" / "pre-push"
+    hook.write_text(
+        '#!/bin/sh\nwhile read lref lsha rref rsha; do\n  case "$rref" in\n'
+        "    refs/heads/d) exit 1;;\n  esac\ndone\n",
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+
+
+def interleaved_pushes_nodes() -> list[Node[object]]:
+    """Pushes to origin and mirror, in turn: c, x, d, y, e."""
+    return [
+        Push("origin" if remote == "o" else "mirror", branch)
+        for remote, branch in zip("omomo", "cxdye", strict=True)
+    ]
+
+
+def interleaved_pushes(git: Git) -> Plan:
+    """A plan of interleaved_pushes_nodes(), with their branches."""
+    for name in "cdexy":
+        git_branch(git, name)
+    plan = Plan(git)
+    for node in interleaved_pushes_nodes():
+        plan.add(node)
+    return plan
+
+
+def git_branch(git: Git, name: str, at: str = "HEAD") -> None:
+    """Point the branch `name` at `at` (git's syntax), making it if need be."""
+    update_ref(git, [RefUpdate(f"refs/heads/{name}", parse_revision(at))])
+
+
+def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
+    """A random push (by name, by URL, or to a remote read from config; after an earlier
+    node, at times), change of the remote's URL or of the config's remote, move of a
+    branch or of origin's tracking ref, read of that ref, or config write or read (typed,
+    which a "maybe" fails)."""
+    after: list[Node[object]] = [n for n in nodes if isinstance(n, Effect) and rng.random() < 0.15]
+    kind = rng.random()
+    if kind < 0.35:
+        remote: str | Node[str] = rng.choice(["origin", "origin", "../origin.git"])
+        if rng.random() < 0.25:
+            remote = ConfigValue("x.remote").or_default("origin")
+        return Push(remote, rng.choice("acc"), force=rng.random() < 0.3, after=after)
+    if kind < 0.5:
+        url = rng.choice(["../origin.git", "../mirror.git"])
+        return WriteConfig(ConfigSet("remote.origin.url", url), after=after)
+    if kind < 0.55:
+        return WriteConfig(ConfigSet("x.remote", rng.choice(["origin", "mirror"])), after=after)
+    if kind < 0.65:
+        return MoveRef("refs/heads/c", rng.choice(["HEAD", "HEAD~1"]), after=after)
+    if kind < 0.75:
+        value = rng.choice(["yes", "no", "no", "maybe"])
+        return WriteConfig(ConfigSet("x.k", value), after=after)
+    if kind < 0.8:
+        return WriteConfig(ConfigUnset("x.k"), after=after)
+    if kind < 0.83:
+        return ConfigValue("x.k")
+    if kind < 0.87:  # a push sets it again, even one with nothing to push
+        return MoveRef("refs/remotes/origin/c", rng.choice(["HEAD", "HEAD~1"]), after=after)
+    if kind < 0.91:
+        return ReadRef("refs/remotes/origin/c", after=after)
+    return ConfigValue("x.k").as_bool()
+
+
+def run_random_git_plan(
+    seed: int, git: Git, reorder: bool
+) -> tuple[list[str | None], list[str], list[list[tuple[str, str]]], list[Node[object]]]:
+    """A random plan of random_git_node, run, then given more nodes and run again: what
+    each run raised, each node's outcome, the remotes' refs, and the nodes."""
+    rng = random.Random(seed)
+    plan = Plan(git, reorder=reorder)
+    nodes: list[Node[object]] = []
+    raised: list[str | None] = []
+    for count in (7, 3):
+        for _ in range(count):
+            nodes.append(plan.add(random_git_node(rng, nodes)))
+        try:
+            plan.execute()
+            raised.append(None)
+        except (ExecutionException, ConflictingPushes) as error:
+            raised.append(type(error).__name__)
+        if not any(raised):
+            assert plan.optimized_cost <= plan.initial_cost, seed
+    return raised, [outcome(node) for node in nodes], remote_refs(git), nodes
+
+
+def remote_refs(git: Git) -> list[list[tuple[str, str]]]:
+    """Each of the bare remotes origin and mirror's refs, and where they point."""
+    return [
+        [
+            (ref.name, ref.object)
+            for ref in for_each_ref(Git(Path(git.directory).parent / f"{name}.git")).values()
+        ]
+        for name in ("origin", "mirror")
+    ]
+
+
+def kind_of(outcome: str) -> str:
+    """Whether an outcome() is a result, a failure or a skip."""
+    return next((kind for kind in ("failed", "not run") if outcome.startswith(kind)), "result")
+
+
+def never_settles(node: Node[object], plan: Plan, before: Sequence[Node[object]]) -> bool:
+    return False
+
+
+def never_checks(node: Node[object], plan: Plan, before: Sequence[Node[object]]) -> None:
+    pass
