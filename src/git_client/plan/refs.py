@@ -1,7 +1,7 @@
 """Nodes that read refs and what names them: `rev_parse` (RevParse, RepositoryPath),
 `for_each_ref` (ForEachRef), `symbolic_ref` (SymbolicRef), `check_ref_format`
-(CheckRefFormat) and `git var` (Var), each a round's members in as few reads as the typed function allows; and `rev_reads`,
-what reading a revision reads."""
+(CheckRefFormat) and `git var` (Var), each a round's members in as few reads as the typed
+function allows; and `rev_reads`, what reading a revision reads."""
 
 import re
 from collections.abc import Hashable, Iterable, Sequence

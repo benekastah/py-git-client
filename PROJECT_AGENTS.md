@@ -106,7 +106,8 @@ the shape of the code or a rule here changes.
 - `src/git_client/branches.py`: `branch`, one `git branch` in the mode it's given (`create`,
   `delete`, `move` or `set_upstream`: a name, or a `CreateBranch`, `DeleteBranches`,
   `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take `CreateBranch` too),
-  `symbolic_ref` (`git symbolic-ref`), and `check_ref_format`, a `git check-ref-format --branch`.
+  `symbolic_ref` (`git symbolic-ref`, which reads one too, given no target), and
+  `check_ref_format`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
   `git update-ref --stdin` (reading its replies with `cat_file.Output`).
 - `src/git_client/porcelain.py`: the porcelain writes (`switch`, `reset`, `merge`,
