@@ -11,11 +11,14 @@ import pytest
 
 import git_client.plan.cost
 from git_client import (
+    Ancestor,
+    CommitPatches,
     ConfigSet,
     ConfigUnset,
     Git,
     PushRef,
     RefUpdate,
+    Revisions,
     for_each_ref,
     parse_revision,
     rev_parse,
@@ -25,15 +28,20 @@ from git_client import (
 from git_client.plan import (
     ConfigValue,
     ConflictingPushes,
+    DiffTree,
     Effect,
     ExecutionException,
     ForEachRef,
+    IsAncestor,
     LocalRef,
     Map,
+    MergeTree,
     Node,
     NotExecuted,
+    PatchId,
     Plan,
     Push,
+    Reflog,
     Resource,
     RevParse,
     Value,
@@ -68,6 +76,12 @@ COST_REDUCTIONS = {
     "ref lists in one process": 0.7,  # 5 for-each-refs alike: 1 process, against 5
     # 5 names, libgit2's (Backend.SMART): the repository opened once, against 5 times
     "names in one read": 0.3,
+    # 3 ancestry questions: in-process each (libgit2 opens the repository for each)
+    "ancestry reads each alone": 0.0,
+    "reflogs in one git": 0.7,  # 5 reflogs: 1 process, against 5
+    "patch ids in one patch-id": 0.25,  # 3 walks: 3 logs and 1 patch-id, against 6
+    "merge trees in one git": 0.7,  # 5 merges: 1 process, against 5
+    "diff trees in one git": 0.7,  # 5 diffs: 1 diff-tree (names in-process), against 5
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
@@ -477,6 +491,23 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "names in one read":
         for branch in "abcde":
             plan.add(RevParse(branch))
+    elif name == "ancestry reads each alone":
+        for branch in "cde":
+            plan.add(IsAncestor(branch, "main"))
+    elif name == "reflogs in one git":
+        for branch in "abcde":
+            plan.add(Reflog(f"refs/heads/{branch}"))
+    elif name == "patch ids in one patch-id":
+        for branch in "cde":
+            plan.add(PatchId(CommitPatches(Revisions(branch, exclude=Ancestor(branch, 1)))))
+    elif name == "merge trees in one git":
+        [main, first] = rev_parse(git, "main", Ancestor("main", 1))
+        assert main is not None and first is not None
+        for _ in range(5):
+            plan.add(MergeTree((main, first)))
+    elif name == "diff trees in one git":
+        for branch in "abcde":
+            plan.add(DiffTree(branch))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan

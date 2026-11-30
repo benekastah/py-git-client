@@ -150,6 +150,40 @@ class TrackingRef(Resource):
         )
 
 
+@dataclass(frozen=True)
+class RefsUnder(Resource):
+    """Every ref of the repository whose full name starts with `prefix`: with "" every one,
+    HEAD and other pseudo-refs too (ALL_REFS), what a read through a name declares, as which
+    ref git finds for a name is git's to say (a short name's rules, a symbolic ref, which may
+    point at any ref); with "refs/replace/", the replace refs (REPLACE_REFS), which change
+    the objects and history git sees by an id. It overlaps each ref it holds (a LocalRef, a
+    TrackingRef that may be one), and another RefsUnder whose refs may be some of its."""
+
+    prefix: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        if isinstance(other, LocalRef):
+            return other.ref.startswith(self.prefix)
+        if isinstance(other, RefsUnder):
+            return other.prefix.startswith(self.prefix) or self.prefix.startswith(other.prefix)
+        if isinstance(other, TrackingRef):
+            prefixes = other.prefixes
+            if prefixes is not None:
+                return any(p.startswith(self.prefix) or self.prefix.startswith(p) for p in prefixes)
+            # Any ref under refs/ but a branch or tag (see TrackingRef).
+            under_refs = "refs/".startswith(self.prefix) or self.prefix.startswith("refs/")
+            return under_refs and not self.prefix.startswith(("refs/heads/", "refs/tags/"))
+        return False
+
+
+ALL_REFS = RefsUnder("")
+"""Every ref, HEAD too: what a read through a name declares (see RefsUnder)."""
+
+REPLACE_REFS = RefsUnder("refs/replace/")
+"""The replace refs, which every read of objects or history declares (see RefsUnder)."""
+
+
 def overlap(these: Iterable[Resource], those: Iterable[Resource]) -> bool:
     """Whether any of these resources may be one of those."""
     those = list(those)

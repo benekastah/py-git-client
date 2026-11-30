@@ -1283,8 +1283,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   what ran, failed, didn't run or was interrupted), and `execute()` again resumes. A
   `CostReport` weighs it, by system and by the client's backend (an in-process read costs no
   process). Its first git-backed nodes read and write config (`ConfigValue`, `TypedConfig`,
-  `WriteConfig`), push (`Push`, many branches to a remote in one push) and read refs (`RevParse`,
-  `ForEachRef`, `SymbolicRef`, ...). A round's
+  `WriteConfig`), push (`Push`, many branches to a remote in one push), read refs (`RevParse`,
+  `ForEachRef`, `SymbolicRef`, ...), and read history and trees (`IsAncestor`, `RevList`,
+  `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, ...). A round's
   independent groups that start processes run in threads where that pays; `with Plan(git) as
   plan:` logs at debug level the reads nothing used. See
   `docs/plan.md`. No tool has to change.

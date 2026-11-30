@@ -1803,7 +1803,7 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, push, and read refs:
+rules. Its nodes so far read and write config, push, and read refs, history and trees:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1855,6 +1855,23 @@ merged = plan.add(ForEachRef("refs/heads/", merged="main"))
 default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
 plan.execute()
 print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
+```
+
+```python
+from git_client import CommitPatches, Git, Revisions, TreePath
+from git_client.plan import IsAncestor, PatchId, Plan, ReadObject, Reflog, RevCount
+
+plan = Plan(Git("path/to/repo"))
+# In-process under Backend.SMART (libgit2's), one git merge-base each under Backend.GIT.
+merged = [plan.add(IsAncestor(name, "main")) for name in ("a", "b")]
+# A round's reflogs are one git log --walk-reflogs, its patch ids one git patch-id, its
+# ReadObjects one CatFile. A read of full ids runs before ref writes; one by name, after.
+logs = [plan.add(Reflog(f"refs/heads/{name}")) for name in ("a", "b")]
+ids = plan.add(PatchId(CommitPatches(Revisions("main"))))
+ahead = plan.add(RevCount(Revisions("a", exclude="main")))
+readme = plan.add(ReadObject(TreePath("main", "README.md")))
+plan.execute()
+print([m.get() for m in merged], ahead.get(), readme.get() is not None)  # [True, True] 0 True
 ```
 
 ### Errors
