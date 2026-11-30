@@ -2,12 +2,15 @@
 fails."""
 
 import http.server
+import os
 import pickle
 import socket
+import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import rev
@@ -42,7 +45,7 @@ from git_client import (
     status,
     switch,
 )
-from git_client.client import git_run
+from git_client.client import Arg, git_run
 
 
 def test_a_directory_with_no_repository(tmp_path: Path) -> None:
@@ -146,6 +149,11 @@ def test_a_corrupt_object(damaged_repo: Git) -> None:
         git_run(damaged_repo, "rev-parse", "--verify", "main^{tree}")
 
 
+NO_LOCK_WAIT = {"core.configLockTimeout": "0"}
+"""A client's config for failing on a locked config file at once, without git's retries for a
+second first (git 2.56 and newer)."""
+
+
 def test_a_locked_config_file(repo: Git) -> None:
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
@@ -159,9 +167,31 @@ def test_a_locked_config_file(repo: Git) -> None:
 # fails at once rather than adding a second to the suite for each such test.
 _NO_LOCK_WAIT = {"core.configLockTimeout": "0"}
 
+
+def test_a_locked_config_file_for_a_client_that_reports_one_command_line(repo: Git) -> None:
+    class OneCommandLine(Git):
+        """A client whose processes report their command line as one string, as subprocess
+        does for a command given as one, rather than as the arguments git was started with."""
+
+        def _process(self, *args: Arg, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            done = super()._process(*args, **kwargs)
+            line = " ".join(os.fsdecode(arg) for arg in self._command(*args))
+            return subprocess.CompletedProcess(line, done.returncode, done.stdout, done.stderr)
+
+    # The library has no arguments to tell git's own diagnostic from a performance summary's
+    # command line, and takes what git said whole.
+    git = OneCommandLine(repo.directory, config=_NO_LOCK_WAIT)
+    (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
+
+    with pytest.raises(ConfigLockedError):
+        git.write_configs(ConfigSet("x.y", "z"), wait=0)
+
+
 _TRACE2_TARGETS = ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF")
-_TRACING_OFF = dict.fromkeys(("GIT_TRACE_PERFORMANCE", *_TRACE2_TARGETS), "0")
+_TRACING_OFF: dict[str, str] = dict.fromkeys(("GIT_TRACE_PERFORMANCE", *_TRACE2_TARGETS), "0")
 _PERFORMANCE_SHAPED_LINE = "01:23:45.123456 trace.c:412 performance: 0.12345 s: git command: config"
+# The same line with no command after it, which a config path can end with.
+_PERFORMANCE_SHAPED_PREFIX = _PERFORMANCE_SHAPED_LINE.removesuffix("config")
 
 
 def _setenv(monkeypatch: pytest.MonkeyPatch, variables: dict[str, str]) -> None:
@@ -206,6 +236,25 @@ def test_a_config_alias_reports_a_busy_lock_with_performance_traces(
             env=dict.fromkeys(_TRACE2_TARGETS, trace2)
             | {"GIT_TRACE_PERFORMANCE": "1", "GIT_TRACE_BARE": bare},
         )
+
+
+def test_a_config_alias_that_cant_lock_for_another_reason_is_another_failure(repo: Git) -> None:
+    # The alias's child says why in a diagnostic of its own, between the two performance
+    # summaries: "could not lock config file no-such-directory/x: No such file or directory".
+    with pytest.raises(GitError) as raised:
+        git_run(
+            repo,
+            "-c",
+            "alias.cx=config",
+            "cx",
+            "--file",
+            "no-such-directory/x",
+            "x.y",
+            "z",
+            env=_TRACING_OFF | {"GIT_TRACE_PERFORMANCE": "1"},
+        )
+
+    assert type(raised.value) is GitError
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
@@ -258,6 +307,41 @@ def test_a_locked_config_path_can_contain_a_performance_summary(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
+def test_a_locked_config_path_whose_quote_isnt_closed_is_a_busy_lock(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The path looks like the beginning of a performance summary whose command line leaves a
+    # quote open, so it can't be read as one: git's diagnostic is taken whole.
+    config_path = tmp_path / f"real busy\n{_PERFORMANCE_SHAPED_LINE} 'unclosed"
+    config_path.with_name(config_path.name + ".lock").write_bytes(b"")
+    _setenv(monkeypatch, _TRACING_OFF)
+
+    with pytest.raises(ConfigLockedError):
+        Git(repo.directory, config=NO_LOCK_WAIT).write_configs(
+            ConfigSet("x.y", "z"), file=config_path, wait=0
+        )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
+def test_a_locked_config_path_that_ends_a_performance_summary_is_another_failure(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The path ends where a performance summary's command line would begin, so the summary
+    # names no command; git gave no reason for the lock (a rename of a section), so it's no
+    # busy lock.
+    config_path = tmp_path / f"real busy\n{_PERFORMANCE_SHAPED_PREFIX}"
+    config_path.with_name(config_path.name + ".lock").write_bytes(b"")
+    _setenv(monkeypatch, _TRACING_OFF)
+
+    with pytest.raises(GitError) as raised:
+        Git(repo.directory, config=NO_LOCK_WAIT).write_configs(
+            ConfigRenameSection("x", "renamed"), file=config_path, wait=0
+        )
+
+    assert type(raised.value) is GitError
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows paths cannot contain newlines")
 @pytest.mark.parametrize("trace", ["0", "1"])
 @pytest.mark.parametrize(
     "directory",
@@ -286,6 +370,9 @@ def test_a_locked_config_file_is_another_failure_when_git_gives_no_reason(repo: 
     (Path(repo.directory) / ".git" / "config.lock").write_bytes(b"")
 
     with pytest.raises(GitError) as raised:
+        Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
+
+
         Git(repo.directory, config=_NO_LOCK_WAIT).write_configs(
             ConfigRenameSection("x", "renamed"), wait=0
         )
