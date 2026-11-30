@@ -37,6 +37,43 @@ class LocalRef(Resource):
 
 
 @dataclass(frozen=True)
+class RefPattern(Resource):
+    """Every ref of the repository whose full name starts with `prefix`: "refs/heads/" the
+    branches, "refs/" every ref (HEAD's target too), "" HEAD and pseudo-refs besides. What a
+    read of many refs (`for-each-ref`'s patterns), or of a ref it can't name before it runs
+    (a symbolic ref's target, an upstream), declares."""
+
+    prefix: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        if isinstance(other, LocalRef):
+            return other.ref.startswith(self.prefix)
+        if isinstance(other, RefPattern):
+            return other.prefix.startswith(self.prefix) or self.prefix.startswith(other.prefix)
+        if isinstance(other, TrackingRef):
+            if (prefixes := other.prefixes) is not None:
+                return any(p.startswith(self.prefix) or self.prefix.startswith(p) for p in prefixes)
+            # Unknown, it may be any ref under refs/ but a branch or tag (see TrackingRef).
+            if self.prefix.startswith(("refs/heads/", "refs/tags/")):
+                return False
+            return self.prefix.startswith("refs/") or "refs/".startswith(self.prefix)
+        return False
+
+
+@dataclass(frozen=True)
+class Objects(Resource):
+    """Which objects the repository has: OBJECTS. A read of a name that may be an object's id,
+    full or abbreviated, depends on it (an id of no object names nothing; an abbreviation may
+    become ambiguous); what adds objects (fetch, `write_trees`, `write_commit`) writes it.
+    Objects never change, so a read of one by what names it reads nothing else of them."""
+
+
+OBJECTS = Objects()
+"""What a node that reads or adds to the repository's objects declares."""
+
+
+@dataclass(frozen=True)
 class RemoteRef(Resource):
     """A ref at a remote (as a push names it: a name or a URL), by its full name there. It
     overlaps the same ref at any remote: a remote's name and its URL, or two URLs, may be

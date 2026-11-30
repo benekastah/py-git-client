@@ -141,7 +141,8 @@ the shape of the code or a rule here changes.
   node has, `Map`, `Value` and `Effect` (`nodes`); the resources nodes declare (`resources`);
   what a node weighs, by system and by the client's backend (`cost`); and the git-backed
   nodes, each module a typed function's family: config reads and writes (`config`), pushes
-  and their probe of the remotes' tracking refs (`pushing`). Not exported from `git_client`,
+  and their probe of the remotes' tracking refs (`pushing`), reads of refs and what names them
+  (`refs`: `rev_parse`, `for_each_ref`, `check_ref_format`, `git var`). Not exported from `git_client`,
   whose names some of its nodes share (`ConfigValue`, `Push`).
   `docs/plan.md` has its design and rules.
 - `src/git_client/testing.py`: a pytest plugin for projects that use the library: the tests'

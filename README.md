@@ -1801,7 +1801,7 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, and push:
+rules. Its nodes so far read and write config, push, and read refs:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1835,6 +1835,23 @@ pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
 plan.add(Push("origin", "a"))
 plan.execute()
 print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
+```
+
+```python
+from git_client import Upstream
+from git_client.plan import ForEachRef, Plan, RevParse, SymbolicRef
+
+plan = Plan(Git("path/to/repo"))
+# A round's names are one rev_parse (in-process under Backend.SMART), each a Rev.
+tip = plan.add(RevParse("main"))
+current = plan.add(RevParse("HEAD", symbolic_full_name=True))
+upstream = plan.add(RevParse(Upstream("main"), symbolic_full_name=True))
+# A round's lists with the same filters are one for-each-ref, each given its patterns' refs.
+branches = plan.add(ForEachRef("refs/heads/", track=True))
+merged = plan.add(ForEachRef("refs/heads/", merged="main"))
+default = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))  # None if not symbolic
+plan.execute()
+print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
 ```
 
 ### Errors
