@@ -1,9 +1,9 @@
 import contextlib
 import random
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, Self, cast, override
 
 import pytest
 from conftest import rev
@@ -19,6 +19,7 @@ from git_client import (
     IndexPath,
     Merge,
     MergeBase,
+    MergeTreeResult,
     Patch,
     Peel,
     RefUpdate,
@@ -48,6 +49,7 @@ from git_client import ForkPoint as ForkPointQuestion
 from git_client.plan import (
     ALL_REFS,
     CONFIG,
+    OBJECTS,
     REPLACE_REFS,
     DiffTree,
     ExecutionException,
@@ -64,6 +66,7 @@ from git_client.plan import (
     ReadObject,
     Reflog,
     RefsUnder,
+    Resource,
     RevCount,
     RevList,
     TrackingRef,
@@ -82,7 +85,8 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 def make_history(git: Git) -> None:
     """On make_repo's first commit (main, file `a`): main's second (file `b`); `topic`, from
     the first, t1 (file `c`) then t2 (file `d`), whose upstream is main; `other`, a commit on
-    the first that changes `a`; and `old`, at the first, then moved to main."""
+    the first that changes `a`, and `rival`, one that changes it otherwise; `orphan`, a root
+    commit; `old`, at the first, then moved to main; and the tag `v`, which has no reflog."""
     first = rev(git, "main")
     (Path(git.directory) / "b").write_bytes(b"b\n")
     add(git, ["b"])
@@ -90,10 +94,14 @@ def make_history(git: Git) -> None:
     t1 = _commit(git, first, "t1", {"c": b"c\n"})
     t2 = _commit(git, t1, "t2", {"d": b"d\n"})
     other = _commit(git, first, "other", {"a": b"changed\n"})
-    for ref, target in [("topic", t1), ("topic", t2), ("other", other)]:
+    rival = _commit(git, first, "rival", {"a": b"rival\n"})
+    orphan = commit_tree(git, Peel(first, "tree"), [], "orphan\n")
+    branches = [("topic", t1), ("topic", t2), ("other", other), ("rival", rival)]
+    for ref, target in [*branches, ("orphan", orphan)]:
         update_ref(git, [RefUpdate(f"refs/heads/{ref}", target)])
     for target in (first, rev(git, "main")):
         update_ref(git, [RefUpdate("refs/heads/old", target)])
+    update_ref(git, [RefUpdate("refs/tags/v", first)])
     git.write_configs(
         ConfigSet("branch.topic.remote", "."), ConfigSet("branch.topic.merge", "refs/heads/main")
     )
@@ -199,14 +207,34 @@ def test_a_rounds_reflogs_are_one_git(client: Git, git_calls: list[GitCall]) -> 
     assert [entry.id for entry in logs[0].get()] == [rev(client, "main"), rev(client, "main~1")]
 
 
-def test_a_reflog_that_names_nothing_fails_its_group(history: Git) -> None:
+def test_a_reflog_that_names_nothing_fails_alone(history: Git) -> None:
     plan = Plan(history)
-    good, bad = plan.add(Reflog("refs/heads/old")), plan.add(Reflog("refs/heads/nothing"))
+    good = plan.add(Reflog("refs/heads/old"))
+    missing = plan.add(Reflog("refs/heads/nothing"))
+    short = plan.add(Reflog("old"))  # not a full name, which reflog refuses
+    none = plan.add(Reflog("refs/tags/v"))
 
     with pytest.raises(ExecutionException):
         plan.execute()
 
-    assert (outcome(good), outcome(bad)) == ("failed: UnknownRevisionError",) * 2
+    assert (outcome(missing), outcome(short)) == (
+        "failed: UnknownRevisionError",
+        "failed: ValueError",
+    )
+    assert len(good.get()) == 2
+    assert none.get() == []  # a ref with no reflog
+
+
+def test_a_reflog_of_head_waits_for_a_write_of_its_branch(history: Git) -> None:
+    # HEAD is main: a write of main adds to HEAD's reflog, which names no branch.
+    topic = rev(history, "topic")
+    plan = Plan(history)
+    plan.add(MoveRef("refs/heads/main", topic))
+    head = plan.add(Reflog("HEAD"))
+
+    plan.execute()
+
+    assert head.get()[0].id == topic
 
 
 def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCall]) -> None:
@@ -234,9 +262,11 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
 
 def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[GitCall]) -> None:
     main, topic, other = (rev(client, name) for name in ("main", "topic", "other"))
+    rival, orphan = rev(client, "rival"), rev(client, "orphan")
     pairs: list[tuple[str, str] | Merge] = [
         (main, topic),
-        (main, other),
+        (other, rival),
+        (main, orphan),
         Merge(main, topic, base=rev(client, "topic~1")),
     ]
     plan = Plan(client)
@@ -246,9 +276,28 @@ def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[Gi
     plan.execute()
     ran = commands(git_calls)
 
-    assert ran == ["merge-tree"]
-    assert [m.get() for m in merges] == merge_tree(client, pairs)
-    assert [m.get().clean for m in merges] == [True, True, True]
+    # One, and one more for the pairs after one git can't merge (unrelated histories).
+    assert ran == ["merge-tree"] * 2
+
+    def fields(result: MergeTreeResult) -> tuple[object, ...]:
+        return result.clean, result.tree, result.conflicts, str(result.error)
+
+    assert [fields(m.get()) for m in merges] == [fields(r) for r in merge_tree(client, pairs)]
+    assert [m.get().clean for m in merges] == [True, False, None, True]
+    assert merges[1].get().conflicts == ("a",)
+
+
+def test_a_merge_tree_of_names_fails_alone(history: Git) -> None:
+    main, topic = rev(history, "main"), rev(history, "topic")
+    plan = Plan(history)
+    named = plan.add(MergeTree(("main", topic)))
+    merged = plan.add(MergeTree((main, topic)))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert outcome(named) == "failed: ValueError"
+    assert merged.get().clean
 
 
 @pytest.mark.parametrize("output", ["raw", "numstat", Patch()], ids=["raw", "numstat", "patch"])
@@ -268,6 +317,19 @@ def test_a_rounds_diff_trees_of_one_kind_are_one_diff_tree(
     assert ran == ["rev-parse", *["cat-file"] * by_git(client), "diff-tree"]
     expected = diff_tree(client, diffs, output=cast(Literal["raw"], output))
     assert [f.get() for f in found] == expected
+
+
+def test_a_diff_tree_git_fails_fails_alone(history: Git, git_calls: list[GitCall]) -> None:
+    plan = Plan(history)
+    found = plan.add(DiffTree("topic"))
+    missing = plan.add(DiffTree("nothing"))
+    git_calls.clear()
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert outcome(missing) == "failed: UnknownRevisionError"
+    assert [c.path for c in found.get()] == ["d"]
 
 
 def test_diff_trees_of_other_options_are_other_groups(
@@ -338,12 +400,16 @@ def test_an_object_read_of_the_wrong_type_fails_alone(history: Git) -> None:
 
 def test_revisions_by_id_read_no_ref() -> None:
     commit = "1" * 40
-    by_id = {CONFIG, LocalRef("HEAD"), REPLACE_REFS}
+    # An id may name an object a later write adds: they read the objects.
+    by_id = {CONFIG, LocalRef("HEAD"), REPLACE_REFS, OBJECTS}
     assert set(revision_reads(commit, Ancestor(Peel(commit, "commit"), 2)) or ()) == by_id
     assert set(revision_reads(Revisions(commit, exclude=commit), (commit, commit)) or ()) == by_id
     assert set(revision_reads(TreePath(commit, "a"), None) or ()) == by_id
     for named in ["main", "1" * 39, "HEAD", Upstream(), MergeBase(commit, "main")]:
         assert set(revision_reads(commit, named) or ()) == by_id | {ALL_REFS}
+    # A name that may be an abbreviated id reads them; one that can't be, not.
+    assert OBJECTS in set(revision_reads("beef") or ())
+    assert set(revision_reads("main", Upstream()) or ()) == by_id - {OBJECTS} | {ALL_REFS}
     assert revision_reads(IndexPath("a")) is None
 
 
@@ -388,6 +454,30 @@ def test_a_read_by_id_runs_before_a_ref_write_a_read_by_name_waits_for(
     assert moved.get()[0].id == main
 
 
+def test_a_replace_ref_write_orders_a_read_by_id(history: Git) -> None:
+    t2, t1, other = (rev(history, name) for name in ("topic", "topic~1", "other"))
+    plan = Plan(history)
+    before = plan.add(RevList(Revisions(t2)))
+    plan.add(MoveRef(f"refs/replace/{t1}", other))
+    after = plan.add(RevList(Revisions(t2)))
+
+    plan.execute()
+
+    assert [c.subject for c in before.get()] == ["t2", "t1", "first"]
+    assert [c.subject for c in after.get()] == ["t2", "other", "first"]
+
+
+def test_a_read_by_id_waits_for_a_write_of_objects(history: Git) -> None:
+    [blob] = hash_object(history, [b"new\n"])  # its id, not written yet
+    plan = Plan(history)
+    plan.add(WriteBlob(b"new\n"))
+    read = plan.add(ReadObject(blob))
+
+    plan.execute()
+
+    assert read.get() == ("blob", b"new\n")
+
+
 def test_a_config_write_orders_every_history_read(history: Git, git_calls: list[GitCall]) -> None:
     main = rev(history, "main")
     plan = Plan(history)
@@ -402,8 +492,35 @@ def test_a_config_write_orders_every_history_read(history: Git, git_calls: list[
     assert count.get() == 2
 
 
-def random_history_node(rng: random.Random, ids: dict[str, str]) -> Node[object]:
-    """A random move of a branch, or read of history by name or by id."""
+class WriteBlob(Node[str]):
+    """Writes a blob of `content` (`hash_object`): declares that it writes the objects."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (OBJECTS,)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            [blob] = hash_object(plan.git, [node.content], write=True)
+            plan.set_result(node, blob)
+
+
+# What the random plans' blobs hold, which they write, and read by id, in either order.
+BLOBS = [b"x\n", b"y\n"]
+
+
+def random_history_node(rng: random.Random, ids: dict[str, str], blobs: list[str]) -> Node[object]:
+    """A random move of a branch, write of a blob, or read of history by name or by id (of
+    objects that may be written later too)."""
     name = rng.choice(["topic", "old", "other"])
     target = rng.choice(["main", "main~1", "topic", "other"])
     by_name = rng.random() < 0.5
@@ -414,6 +531,12 @@ def random_history_node(rng: random.Random, ids: dict[str, str]) -> Node[object]
         return Ancestor("main", 1) if name == "main~1" else name
 
     kind = rng.random()
+    if kind < 0.07:
+        return WriteBlob(rng.choice(BLOBS))
+    if kind < 0.14:
+        return ReadObject(rng.choice(blobs))
+    if kind < 0.2:
+        return MergeTree((ids[rng.choice(["main", "other"])], ids[rng.choice(["topic", "rival"])]))
     if kind < 0.3:
         return MoveRef(f"refs/heads/{name}", target)
     if kind < 0.45:
@@ -434,16 +557,17 @@ def test_reordering_history_reads_gives_what_program_order_gives(
     history: Git, tmp_path: Path, backend: Backend
 ) -> None:
     merged = 0
-    for seed in range(40):
+    for seed in range(60):
         results: list[list[str]] = []
         for reorder in (False, True):
             copy = tmp_path / f"{seed}-{reorder}"
             shutil.copytree(history.directory, copy)
             git = Git(copy, backend=backend)
-            ids = {n: rev(git, n) for n in ("main", "main~1", "topic", "other")}
+            ids = {n: rev(git, n) for n in ("main", "main~1", "topic", "other", "rival")}
+            blobs = hash_object(git, BLOBS)  # their ids, not written yet
             rng = random.Random(seed)
             plan = Plan(git, reorder=reorder)
-            nodes = [plan.add(random_history_node(rng, ids)) for _ in range(12)]
+            nodes = [plan.add(random_history_node(rng, ids, blobs)) for _ in range(12)]
             with contextlib.suppress(ExecutionException):
                 plan.execute()
             results.append([outcome(node) for node in nodes])

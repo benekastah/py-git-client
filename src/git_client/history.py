@@ -360,6 +360,13 @@ class ReflogEntry:
     message: str
 
 
+def check_reflog_ref(name: str) -> None:
+    """Raises ValueError unless `reflog` takes `name` (see reflog), before any git starts."""
+    full = name == "HEAD" or name.startswith("refs/")
+    if not full or any(part in name for part in ("~", "^", ":", "..", "@{", "\0")):
+        raise ValueError(f"not a full ref name: {name!r}")
+
+
 @record_read("git")
 def reflog(
     git: ReadOnlyGit, *refs: str, timeout: Timeout = CLIENT_TIMEOUT
@@ -379,9 +386,7 @@ def reflog(
     names nothing (failing them all)."""
     names = list(dict.fromkeys(refs))
     for name in names:
-        full = name == "HEAD" or name.startswith("refs/")
-        if not full or any(part in name for part in ("~", "^", ":", "..", "@{", "\0")):
-            raise ValueError(f"not a full ref name: {name!r}")
+        check_reflog_ref(name)
     found: dict[str, list[ReflogEntry]] = {name: [] for name in names}
     if not names:
         return found

@@ -2,7 +2,8 @@
 lists (`rev_list`), reflogs (`reflog`, a round's in one git) and patch ids (`patch_id`, a
 round's in one call); and what a revision read declares it reads (`revision_reads`)."""
 
-from collections.abc import Hashable, Iterable, Sequence
+import re
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Self, override
 
 from git_client import revisions as revs
@@ -11,12 +12,20 @@ from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
 from git_client.client import OBJECT_ID, Backend
-from git_client.history import Commit, ReflogEntry, Revisions, rev_list
+from git_client.errors import GitError
+from git_client.history import Commit, ReflogEntry, Revisions, check_reflog_ref, rev_list
 from git_client.history import reflog as read_reflogs
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
 from git_client.plan.nodes import Node, lift
-from git_client.plan.resources import ALL_REFS, CONFIG, REPLACE_REFS, LocalRef, Resource
+from git_client.plan.resources import (
+    ALL_REFS,
+    CONFIG,
+    OBJECTS,
+    REPLACE_REFS,
+    LocalRef,
+    Resource,
+)
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -33,52 +42,99 @@ def revision_reads(*given: object) -> tuple[Resource, ...] | None:
 
     Every one reads git's config (CONFIG, and HEAD, through includeIf "onbranch:") and the
     replace refs (REPLACE_REFS), which change the objects and history git sees by an id. A
-    revision of full object ids only (and operators on them, e.g. `Ancestor(<id>, 2)`) reads
-    nothing more: objects can't change, so it reads only what its id names, whatever the
-    plan writes (an id the plan's own write makes comes from that node's result). Any other
-    name (a ref's, short or full, an abbreviated id, "HEAD", `Upstream()`, a `Reflog`...)
-    reads every ref (ALL_REFS): what git finds for it is git's to say (a short name's rules,
-    a symbolic ref, which may point at any ref, HEAD's branch). An `IndexPath` reads the
-    index, which no resource names: None, undeclared, so nothing moves past it."""
-    reads: list[Resource] = [CONFIG, LocalRef("HEAD"), REPLACE_REFS]
-    names = False
+    name that may be an object's id, full or abbreviated (4 hex digits or more), reads the
+    objects (OBJECTS), as one a later node adds (e.g. a fetch's) names nothing before it: so
+    such a read waits for an earlier write of objects. A revision of full object ids only (and
+    operators on them, e.g. `Ancestor(<id>, 2)`) reads nothing more: an object never changes,
+    so it hoists past every ref write. Any other name (a ref's, short or full, "HEAD",
+    `Upstream()`, a `Reflog`...) reads every ref (ALL_REFS): what git finds for it is git's to
+    say (a short name's rules, a symbolic ref, which may point at any ref, HEAD's branch). An
+    `IndexPath` reads the index, which no resource names: None, undeclared, so nothing moves
+    past it."""
+    found: set[Resource] = {CONFIG, LocalRef("HEAD"), REPLACE_REFS}
     for item in given:
-        found = _names(item)
-        if found is None:
+        if not _scan(item, found):
             return None
-        names = names or found
-    return (*reads, ALL_REFS) if names else tuple(reads)
+    return tuple(sorted(found, key=repr))
 
 
-def _names(given: object) -> bool | None:
-    """Whether `given` names something by a ref (True), or by object ids only (False); None
-    for the index."""
+# A name that may be an object's id, full or abbreviated (git takes 4 hex digits at least).
+_HEX = re.compile(r"[0-9a-fA-F]{4,64}")
+
+
+def _scan(given: object, found: set[Resource]) -> bool:
+    """Add what reading `given` reads to `found`; False for the index, which no resource
+    names."""
     match given:
         case None:
-            return False
+            return True
         case str():
-            return OBJECT_ID.fullmatch(given) is None
+            if not OBJECT_ID.fullmatch(given):
+                found.add(ALL_REFS)
+            if _HEX.fullmatch(given):
+                found.add(OBJECTS)
+            return True
         case revs.Parent() | revs.Ancestor() | revs.Peel() | revs.TreePath() | revs.AllParents():
-            return _names(given.rev)
+            return _scan(given.rev, found)
         case revs.SymmetricDifference() | revs.MergeBase():
-            return _any_names((given.a, given.b))
+            return _scan(given.a, found) and _scan(given.b, found)
         case revs.IndexPath():
-            return None
+            return False
         case Revisions():
-            return _any_names((*given.include, *given.exclude))
+            return all(_scan(item, found) for item in (*given.include, *given.exclude))
         case CommitPatches():
-            return _names(given.revisions)
+            return _scan(given.revisions, found)
         case DiffPatch():
-            return _names(given.diff)
+            return _scan(given.diff, found)
         case tuple():
-            return _any_names(given)  # pyright: ignore[reportUnknownArgumentType]
-        case _:  # Upstream, Push, Reflog, PreviousBranch: refs, and config
+            items: tuple[object, ...] = given  # pyright: ignore[reportUnknownVariableType]
+            return all(_scan(item, found) for item in items)
+        case revs.PreviousBranch():
+            found.update((ALL_REFS, OBJECTS))  # HEAD's reflog names a branch, or a commit
+            return True
+        case _:  # Upstream, Push, Reflog: refs, and config
+            found.add(ALL_REFS)
             return True
 
 
-def _any_names(items: Iterable[object]) -> bool | None:
-    found = [_names(item) for item in items]
-    return None if None in found else any(found)
+def run_isolated[N: Node[object], R](
+    nodes: Sequence[N],
+    plan: Plan,
+    check: Callable[[N], None],
+    run: Callable[[Sequence[N]], Sequence[R]],
+) -> None:
+    """Run a group of `nodes` with one call, `run` (its results in order), so that one member
+    that would fail it fails alone: first each is checked (`check`, which raises ValueError or
+    TypeError, as the typed function would, before any git starts) and one that doesn't pass
+    fails with that error; then if git fails the call (a GitError), each member runs again
+    alone, failing or not on its own, which costs more only where a group fails."""
+    valid: list[N] = []
+    for node in nodes:
+        try:
+            check(node)
+        except (ValueError, TypeError) as error:
+            plan.fail(node, error)
+        else:
+            valid.append(node)
+    if not valid:
+        return
+    try:
+        found = run(valid)
+    except GitError:
+        if len(valid) == 1:
+            raise
+        for node in valid:
+            if plan.aborting:  # each starts git: give up once the plan says so
+                return
+            try:
+                [result] = run([node])
+            except GitError as error:
+                plan.fail(node, error)
+            else:
+                plan.set_result(node, result)
+        return
+    for node, result in zip(valid, found, strict=True):
+        plan.set_result(node, result)
 
 
 class HistoryRead[T](Node[T]):
@@ -317,7 +373,8 @@ class RevCount(HistoryRead[int]):
 class Reflog(HistoryRead[list[ReflogEntry]]):
     """The reflog of the ref `ref` (a full name, as `reflog` takes it), newest first; [] for a
     ref with none. A round's Reflogs are one `reflog`, one `git log --walk-reflogs` for all
-    of them, which a ref that names nothing (or a name `reflog` refuses) fails as a whole.
+    of them. A name `reflog` refuses fails alone, and where git fails the call (a ref that
+    names nothing), each runs again alone (see run_isolated).
     It reads every ref: HEAD's reflog grows as its branch moves, and a name that isn't a
     ref's is read as git's rules for a short one say."""
 
@@ -339,9 +396,14 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        found = read_reflogs(plan.git, *(node.ref.get() for node in nodes))
-        for node in nodes:
-            plan.set_result(node, found[node.ref.get()])
+        def check(node: Self) -> None:
+            check_reflog_ref(node.ref.get())
+
+        def run(group: Sequence[Self]) -> list[list[ReflogEntry]]:
+            found = read_reflogs(plan.git, *(node.ref.get() for node in group))
+            return [found[node.ref.get()] for node in group]
+
+        run_isolated(nodes, plan, check, run)
 
     @override
     def __repr__(self) -> str:
@@ -353,7 +415,8 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
     `patch_id` gives them. A round's PatchIds are one `patch_id` call: one `git patch-id` for
     all of them, with a `git log -p` for each CommitPatches, and for the DiffPatches a
     `git diff-tree -p --stdin` for each `reverse` and `context` among them, after a CatFile
-    (in-process under Backend.SMART) resolves their names. One that fails fails the group.
+    (in-process under Backend.SMART) resolves their names. Where git fails the call, each
+    runs again alone (see run_isolated).
     It reads the repository's attributes too (the worktree's `.gitattributes`), which only
     nodes that declare nothing write."""
 
@@ -388,9 +451,13 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        found = patch_id(plan.git, [node.spec.get() for node in nodes])
-        for node, ids in zip(nodes, found, strict=True):
-            plan.set_result(node, ids)
+        def check(node: Self) -> None:
+            del node  # a spec checks itself as it's made
+
+        def run(group: Sequence[Self]) -> list[list[tuple[str, str]]]:
+            return patch_id(plan.git, [node.spec.get() for node in group])
+
+        run_isolated(nodes, plan, check, run)
 
     @override
     def __repr__(self) -> str:
