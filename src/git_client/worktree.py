@@ -429,8 +429,9 @@ def in_progress(git: ReadOnlyGit, *, timeout: Timeout = CLIENT_TIMEOUT) -> froze
     bisect with a merge stopped in it is both).
 
     git works out the worktree's status too, so this costs what `git status` costs (but for
-    untracked files, which it doesn't look for), and it runs no filter driver's program, as
-    `status` runs none (which costs reading the config, and changes nothing it says here).
+    untracked files, which it doesn't look for), and it runs no filter driver's program,
+    whatever the client (unlike `status`, whose `filters` see), which costs reading the config
+    and changes nothing it says here.
     Raises GitError for a line of git's that says something is in progress but isn't one it
     knows, or a first line that isn't where HEAD is, rather than say nothing is; as git
     fails, e.g. NotARepositoryError, or a plain GitError in a bare repository; and as
