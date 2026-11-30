@@ -158,8 +158,12 @@ measuring the per-check cost.
 
 ## Testing
 
-The randomized tests compare `reorder=True` with `reorder=False` on plans that succeed, and
-check `optimized <= initial` for each, on every cost profile. `tests/plan_helpers.py` names the
+The randomized tests compare `reorder=True` with `reorder=False` on random plans, run and then
+retried with more nodes: among them a barrier that declares nothing but reads and writes
+cells, and nodes whose questions (or `settle`) fail once, so a halt and its retry are
+compared too (a failure found as a round is chosen; groups never fail there, since a failed
+group differs from program order by design). They check `optimized <= initial` for each, on
+every cost profile, running the plans once more per profile. `tests/plan_helpers.py` names the
 profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
 a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
 and the representative scenarios with the least share of their initial cost the optimizer

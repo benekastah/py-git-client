@@ -1,5 +1,6 @@
 """Fake nodes, plans and checks the plan's tests share."""
 
+import contextlib
 import random
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ import git_client.plan.cost
 from git_client import Git
 from git_client.plan import (
     Effect,
+    ExecutionException,
     Map,
     Node,
     NotExecuted,
@@ -65,15 +67,24 @@ def fail() -> int:
 
 
 class Broken(Map[int]):
-    """A Map whose `hook` raises when the plan asks it, or that settles as failed, for the
-    hook "settle"."""
+    """A Map (int of its input, if any) whose `hook` raises when the plan asks it, or that
+    settles as failed, for the hook "settle": each time, or with `once`, the first time
+    only."""
 
-    def __init__(self, hook: str) -> None:
-        super().__init__(int)
+    def __init__(self, hook: str, *inputs: Node[int], once: bool = False) -> None:
+        super().__init__(int, *inputs)
         self.hook = hook
+        self.once = once
+        self.failed = False
+
+    def _fails(self, name: str) -> bool:
+        if name != self.hook or (self.once and self.failed):
+            return False
+        self.failed = True
+        return True
 
     def _ask(self, name: str) -> None:
-        if name == self.hook:
+        if self._fails(name):
             raise ZeroDivisionError(name)
 
     @override
@@ -93,7 +104,7 @@ class Broken(Map[int]):
 
     @override
     def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
-        if self.hook != "settle":
+        if not self._fails("settle"):
             return False
         plan.fail(self, ZeroDivisionError("settle"))
         return True
@@ -229,13 +240,24 @@ class Stamp(Effect[int]):
 
 
 class Barrier(Effect[int]):
-    """Declares nothing, so it may conflict with everything: 0."""
+    """Declares nothing, so it may conflict with everything: 0, or, given cells, sets cell x
+    to cell y's value plus 10 (so a node moved past it reads or writes the wrong value)."""
+
+    def __init__(
+        self, cells: dict[str, int] | None = None, after: Iterable[Node[object]] = ()
+    ) -> None:
+        super().__init__(after)
+        self.cells = cells
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            plan.set_result(node, 0)
+            if node.cells is None:
+                plan.set_result(node, 0)
+            else:
+                node.cells["x"] = node.cells.get("y", 0) + 10
+                plan.set_result(node, node.cells["x"])
 
 
 class Lasting(Barrier):
@@ -286,7 +308,8 @@ def random_node(
     rng: random.Random, cells: dict[str, int], nodes: list[Node[object]], numbers: list[Node[int]]
 ) -> None:
     """Add to `nodes` a random put (to a cell named by an earlier node, at times), take,
-    stamp or barrier, after earlier nodes at times."""
+    stamp, barrier, or node that fails once as the plan asks it, after earlier nodes at
+    times."""
     name = rng.choice("xy")
     after: list[Node[object]] = [node for node in nodes if rng.random() < 0.2]
     kind = rng.random()
@@ -299,10 +322,14 @@ def random_node(
         node = Put(cells, named, rng.choice([*numbers, Value(rng.randrange(10))]), after)
     elif kind < 0.6:
         node = Take(cells, name, after)
-    elif kind < 0.9:
+    elif kind < 0.85:
         node = Stamp(cells, name, rng.randrange(2), after)
+    elif kind < 0.95:
+        node = Barrier(cells, after)
     else:
-        node = Barrier(after)
+        hook = rng.choice(["batch_key", "reads", "writes", "settle"])
+        inputs = [rng.choice(numbers)] if numbers and rng.random() < 0.5 else []
+        node = Broken(hook, *inputs, once=True)
     nodes.append(node)
     numbers.append(node)
 
@@ -310,8 +337,8 @@ def random_node(
 def run_random_plan(
     seed: int, git: Git, reorder: bool
 ) -> tuple[list[str], dict[str, int], list[str], dict[str, int]]:
-    """A plan of random nodes, added in a random order, run, then given more and run again:
-    each node's outcome and the cells after each run."""
+    """A plan of random nodes, added in a random order, run, then given more and run again
+    (which runs again what failed): each node's outcome and the cells after each run."""
     rng = random.Random(seed)
     cells: dict[str, int] = {}
     nodes: list[Node[object]] = []
@@ -324,7 +351,8 @@ def run_random_plan(
             random_node(rng, cells, nodes, numbers)
         for node in rng.sample(nodes[added:], len(nodes) - added):
             plan.add(node)
-        plan.execute()
+        with contextlib.suppress(ExecutionException):
+            plan.execute()
         assert plan.optimized_cost <= plan.initial_cost, seed
         runs.append(([outcome(node) for node in nodes], dict(cells)))
     return runs[0][0], runs[0][1], runs[1][0], runs[1][1]
