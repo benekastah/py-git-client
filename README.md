@@ -350,8 +350,9 @@ git.stop_running()  # and the gits other threads are waiting on stop now
 
 The command whose git is stopped raises `GitError`, as it does for a git any other process
 killed, so a tool that means to stop work tells its threads so itself rather than reading the
-error. A `CatFile`'s process is stopped too, and started again by its next request. Called
-with nothing running, it does nothing.
+error. A `CatFile`'s process is stopped too, and started again by its next request; the
+request whose process it stops as it starts raises `GitError`. Called with nothing running, it
+does nothing.
 
 A client is a context manager, which bounds the gits it starts: leaving the block stops the
 ones still in flight and starts no more, so a tool that leaves by an exception leaves no git

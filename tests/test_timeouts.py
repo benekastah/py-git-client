@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from git_client import (
+    Backend,
     CatFile,
     ConfigSet,
     Git,
@@ -594,10 +595,34 @@ def test_a_read_only_view_shares_its_clients_with_block(repo: Git) -> None:
 
 
 def test_stop_running_stops_a_long_lived_read(repo: Git) -> None:
-    with CatFile(repo) as cat_file:
+    git = Git(repo.directory, backend=Backend.GIT)  # else libgit2 answers, with no process
+    with CatFile(git) as cat_file:
         assert cat_file.info("HEAD") is not None  # its process is running
 
-        repo.stop_running()
+        git.stop_running()
+
+        assert cat_file.info("HEAD") is not None  # started again for the next request
+
+
+def test_a_long_lived_read_stopped_while_it_was_launching_raises(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CatFile whose process a stop raced (see the test below) says so, rather than take
+    the process that never answered for one that exited on a name that names nothing."""
+    real_started = Git._started  # pyright: ignore[reportPrivateUsage]
+    raced: list[bool] = []
+
+    def once(self: Git, process: subprocess.Popen[bytes], own_group: bool, stops: int) -> bool:
+        stopped = real_started(self, process, own_group, stops)
+        if raced:
+            return stopped
+        raced.append(True)
+        return True  # as if stop_running had run while it launched
+
+    monkeypatch.setattr(Git, "_started", once)
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:  # not in-process
+        with pytest.raises(GitError, match="stopped"):
+            cat_file.info("HEAD")
 
         assert cat_file.info("HEAD") is not None  # started again for the next request
 

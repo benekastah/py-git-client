@@ -683,7 +683,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   waits on used to run on until it finished or timed out; a tool that runs commands in threads
   now stops them with this, alongside a `stopping` that keeps the next from starting. The
   command whose git is stopped raises `GitError`, as it does for a git any other process
-  killed. A `CatFile`'s process is stopped too, and started again by its next request.
+  killed. A `CatFile`'s process is stopped too, and started again by its next request; the
+  request whose process it stops as it starts raises `GitError`.
 - `MergeKind`, `MergeResult` and `RebaseResult`, what `merge`, `pull` and `rebase` return (see
   "What a tool may need to change"), and `GoingOn`, the actions that go on with a stopped
   operation ("continue" and "skip"), which the writes' types use.
