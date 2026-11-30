@@ -22,6 +22,7 @@ from git_client import (
     Git,
     GitCache,
     GitError,
+    GitTimeoutError,
     IndexEntry,
     IndexPath,
     NotARepositoryError,
@@ -43,6 +44,8 @@ from git_client import (
     cherry_pick,
     clone,
     commit,
+    config_get,
+    config_get_colorbool,
     config_list,
     decode,
     fetch,
@@ -89,6 +92,20 @@ def test_config_gives_every_value_of_each_key_in_order(repo: Git) -> None:
     ]
     assert entries["branch.main.description"] == ["line one\nline two"]
     assert entries["user.name"] == ["Test"]
+
+
+def test_a_fixed_reads_own_timeout_takes_the_clients_place(repo: Git) -> None:
+    # These reads run a command the library fixes, so a test can't have git wait on an alias:
+    # a client timeout of 0 stops whatever git runs, and each call's own timeout replaces it.
+    impatient = ReadOnlyGit(repo.directory, timeout=0, backend=Backend.GIT)
+
+    assert config_list(impatient, timeout=None)["user.name"] == ["Test"]
+    assert config_get(impatient, "user.name", timeout=None) == {"user.name": "Test"}
+    assert not config_get_colorbool(impatient, "color.ui", stdout_is_tty=False, timeout=None)
+    assert set(for_each_ref(impatient, "refs/heads/", timeout=None)) == {"refs/heads/main"}
+
+    with pytest.raises(GitTimeoutError):
+        config_list(impatient)
 
 
 def test_config_tells_a_key_with_no_value_from_an_empty_one(repo: Git) -> None:

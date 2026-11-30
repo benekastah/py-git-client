@@ -1229,6 +1229,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   change.
 - `TemporaryIndex(git, path=None)`: an index other than the repository's for `add`,
   `update_index`, `read_tree` and `write_tree` (see "What a tool may need to change").
+- `config_list`, `config_get`, `config_get_colorbool`, `for_each_ref` and `merge_tree` take
+  `timeout=`, the seconds each git process they start may run, in place of the client's, as
+  every other typed function does.
 
 ### Changed
 
