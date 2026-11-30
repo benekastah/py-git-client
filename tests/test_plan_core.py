@@ -538,3 +538,17 @@ def test_a_node_settle_gave_an_outcome_is_settled_whatever_it_says(repo: Git) ->
     plan.execute()
 
     assert (node.get(), ran) == (7, [])
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
+def test_asking_what_a_node_accesses_fails_nothing(repo: Git, hook: str) -> None:
+    plan = Plan(repo)
+    broken = plan.add(Broken(hook))
+    plan.add(Map(str, Value(1)))
+    state = plan.state()
+
+    assert plan.access(broken) is None  # unknown: it conflicts with everything
+    assert (broken.error, plan.state()) == (None, state)
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()  # it fails as the plan reaches it
+    assert raised.value.node is broken
