@@ -1,8 +1,10 @@
 import functools
 import os
 import re
+import subprocess
 from collections.abc import Callable, Generator
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 import pytest
@@ -10,19 +12,26 @@ from oracle import git_output
 
 from git_client import (
     CatFile,
+    CreateBranch,
     Git,
     ReadOnlyGit,
+    SetUpstream,
     add,
+    branch,
     commit,
     config_get,
     decode,
     find_git,
     init,
+    merge,
     parse_revision,
     repack,
     rev_parse,
+    switch,
+    tag,
     verify_pack,
 )
+from git_client.client import git_run
 from git_client.testing import RepoTemplates, real_git
 
 # These tests run git itself, rather than a wrapper on PATH, as a project's tests run its tool
@@ -111,19 +120,58 @@ def repo(repo_templates: RepoTemplates, tmp_path: Path) -> Git:
 
 
 @pytest.fixture
-def repo_from(repo_templates: RepoTemplates, tmp_path: Path) -> Callable[[str, Changes], Git]:
-    """Gives a copy, for one test, of make_repo's repository with `changes` made to it (each
-    a template, `name`, built once per session), and a client for it."""
+def repo_from(
+    request: pytest.FixtureRequest, repo_templates: RepoTemplates, tmp_path: Path
+) -> Callable[[str, Changes], Git]:
+    """Gives a copy, for one test, of make_repo's repository with `changes` made to it, and a
+    client for it.
+
+    Each `name` is a template of the test's module, built once per session by the first of
+    its tests to ask: another module's `name` is another template, so two modules can each
+    build a name their own way. Within a module, a name is one template, whatever `changes`
+    later tests give (nothing tells two `changes` apart): a module gives each its own name."""
 
     def copy(name: str, changes: Changes) -> Git:
         def make(directory: Path) -> None:
             make_repo(directory)
             changes(Git(directory / "repo"))
 
-        repo_templates.build(name, make)
-        return Git(repo_templates.copy(name, tmp_path / "copy") / "repo")
+        # The plugin's template names are the session's; this keys them on the module too.
+        template = f"{cast(ModuleType, request.module).__name__}.{name}"
+        repo_templates.build(template, make)
+        return Git(repo_templates.copy(template, tmp_path / "copy") / "repo")
 
     return copy
+
+
+def make_revisions(git: Git) -> None:
+    """On make_repo's first commit: main's `second` (adding src/b), then a merge of `side`
+    (its one commit, s1, from first); an annotated tag, `v1`, of the merge; `feat`, at
+    second, whose upstream is main and which pushes to origin/feat; HEAD switched from feat
+    back to main."""
+    switch(git, create="side", quiet=True)
+    commit(git, "s1", allow_empty=True, quiet=True)
+    switch(git, "main", quiet=True)
+    (Path(git.directory) / "src").mkdir()
+    (Path(git.directory) / "src" / "b").write_bytes(b"b\n")
+    add(git, ["src"])
+    commit(git, "second", quiet=True)
+    branch(git, create=CreateBranch("feat"))
+    merge(git, "side", quiet=True)
+    tag(git, "v1", annotate="v1")
+    git_run(git, "remote", "add", "origin", "https://example.com/never-reached.git")
+    git_run(git, "update-ref", "refs/remotes/origin/feat", "main~1")
+    git_run(git, "config", "push.default", "current")
+    git_run(git, "config", "branch.feat.pushRemote", "origin")
+    branch(git, set_upstream=SetUpstream("feat", "main"))
+    switch(git, "feat", quiet=True)
+    switch(git, "main", quiet=True)
+
+
+@pytest.fixture
+def revs(repo_from: Callable[[str, Changes], Git]) -> Git:
+    """A copy of make_revisions' repository, for one test, and a client for it."""
+    return repo_from("revisions", make_revisions)
 
 
 def corrupt_loose_commit(git: Git) -> None:
@@ -156,6 +204,22 @@ def damaged_repo(request: pytest.FixtureRequest, repo_from: Callable[[str, Chang
     """make_repo's repository with its commit's object corrupt: loose, or in a pack."""
     corrupt: Changes = request.param
     return repo_from(corrupt.__name__, corrupt)
+
+
+def reads_git_in_german(
+    git: ReadOnlyGit, monkeypatch: pytest.MonkeyPatch, *args: str, english: bytes
+) -> None:
+    """Give the tests the environment of a user who reads git in German, and skip the test
+    if git's German translation isn't installed (it isn't everywhere the tests run): `args`
+    is a command whose message the test reads, run through git itself rather than the
+    library, which asks git for English, and `english` what git says of it untranslated."""
+    monkeypatch.setenv("LANGUAGE", "de")
+    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+    said = subprocess.run(
+        [git.program, "-C", git.directory, *args], capture_output=True, check=False
+    )
+    if english in said.stdout + said.stderr:
+        pytest.skip("git's German translation isn't installed")
 
 
 def rev(git: ReadOnlyGit, name: str) -> str:

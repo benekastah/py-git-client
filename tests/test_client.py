@@ -12,7 +12,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import ALLOW_FILE_PROTOCOL, config_value, read_blob, rev
+from conftest import (
+    ALLOW_FILE_PROTOCOL,
+    config_value,
+    read_blob,
+    reads_git_in_german,
+    rev,
+)
 from oracle import git_bytes, git_output, git_result
 
 import git_client
@@ -1167,15 +1173,14 @@ def test_text_reaches_git_as_utf8_whatever_the_locales_encoding(repo: Git) -> No
 @pytest.fixture
 def german(repo: Git, monkeypatch: pytest.MonkeyPatch) -> None:
     """A user who reads git in German, if git's translations are installed."""
-    monkeypatch.setenv("LANGUAGE", "de")
-    monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
-    said = subprocess.run(
-        [repo.program, "-C", repo.directory, "rev-parse", "--verify", "no-such-branch"],
-        capture_output=True,
-        check=False,
-    ).stderr
-    if b"Needed a single revision" in said:
-        pytest.skip("git's German translation isn't installed")
+    reads_git_in_german(
+        repo,
+        monkeypatch,
+        "rev-parse",
+        "--verify",
+        "no-such-branch",
+        english=b"Needed a single revision",
+    )
 
 
 @pytest.mark.usefixtures("german")

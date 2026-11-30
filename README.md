@@ -1765,7 +1765,12 @@ without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStarte
   index keeps the template's stat data: the first command that refreshes the index (`git
   status`, `git diff`) makes it match the copy's files, but until then plumbing that doesn't
   (`git diff-index HEAD`, `git diff-files`) reports every file as modified, so a test of a
-  tool that uses it runs `git update-index -q --refresh` first.
+  tool that uses it runs `git update-index -q --refresh` first. A name is one template for
+  the session (in each xdist worker), whichever module asks: `build` calls `make` only for a
+  name not yet built and never compares one `make` with another, so two tests that each build
+  a name their own way share whichever built it first, and fail under some orders alone. Give
+  each template a name of its own; a fixture that builds templates for many modules can put
+  the test's module in it (`request.module.__name__`).
 
   ```python
   def make_origin_and_clone(directory: Path) -> None:
