@@ -112,6 +112,30 @@ def test_a_stopped_rebase_skips_the_commit_it_stopped_at(repo: Git) -> None:
     assert rev(repo, "b") == rev(repo, "main")
 
 
+@pytest.mark.parametrize("apply", [False, True], ids=["merge backend", "apply backend"])
+def test_a_stopped_rebase_names_the_branch_it_rebases(repo: Git, apply: bool) -> None:
+    with pytest.raises(ConflictError):
+        rebase(repo, "main", "b", apply=apply)
+
+    assert StoppedRebase(repo.read_only()).branch() == "b"
+
+
+def test_a_stopped_rebase_of_a_detached_head_names_no_branch(repo: Git) -> None:
+    switch(repo, "b", detach=True, quiet=True)
+    with pytest.raises(ConflictError):
+        rebase(repo, "main")
+
+    assert StoppedRebase(repo).branch() is None
+
+
+def test_a_rebase_branch_where_none_is_in_progress_raises(repo: Git) -> None:
+    with pytest.raises(GitError, match="no rebase in progress"):
+        StoppedRebase(repo).branch()
+    switch(repo, "b", detach=True, quiet=True)
+    with pytest.raises(GitError, match="no rebase in progress"):
+        StoppedRebase(repo).branch()
+
+
 def test_a_stopped_cherry_pick_skips_and_goes_on(repo: Git) -> None:
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")

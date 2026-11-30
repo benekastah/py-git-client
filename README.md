@@ -1512,8 +1512,12 @@ assert in_progress(reader) == frozenset()
 assert rebase_in_progress(reader) is None  # in-process here
 # Or, during a rebase, its StoppedRebase, e.g. to abort it, holding a Git:
 if stopped := rebase_in_progress(Git("path/to/repo")):
+    stopped.branch()  # the branch it rebases ("feat"), or None for a detached HEAD
     stopped.abort()
 ```
+
+A `StoppedRebase`'s `branch()` is the branch it rebases (one `git branch`, which says so of
+HEAD). git says nothing of the other branches a rebase with `--update-refs` will move.
 
 Each worktree has its own: an operation stopped in one isn't seen from another. Outside a
 repository, each raises `NotARepositoryError`; in a bare repository, `repository_state` says

@@ -40,3 +40,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   `GitError`, where git reads it. It reads the repository `GIT_DIR` names, but refuses
   GIT_COMMON_DIR and GIT_WORK_TREE (ValueError). The README says to use `in_progress` where that
   matters. Fix, if a tool needs it: ask libgit2 for the sequencer state too, once pygit2 offers it.
+
+- **No read of the branches a stopped rebase's `--update-refs` will move.** git keeps them in
+  `rebase-merge/update-refs`, which the library doesn't read (it reads no git-directory file),
+  and no git command lists them: `git status` shows only the last todo lines done and the next
+  ones, `git branch` and `for-each-ref`'s `%(worktreepath)` mark none of them, and libgit2
+  opens no rebase of git's merge backend ("interactive rebase is not supported"). git refuses
+  to move or delete them itself (`git branch -f` and `-d` say "used by worktree at ..."), so a
+  tool (git-stack's `rebasing_in`) relies on those refusals, or records the branches it passed
+  to its own `rebase(update_refs=True)`; `StoppedRebase.branch()` gives the rebased branch.
+  Fix: a git command that lists them, if git adds one.

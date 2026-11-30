@@ -131,7 +131,7 @@ the shape of the code or a rule here changes.
   over it, whose methods call porcelain's `continue_`, `abort` and `skip`, returning what those
   do: only one holding a `Git` writes (its methods take such a `self`, and `client.writer`
   raises TypeError otherwise); making
-  one reads nothing.
+  one reads nothing, and `StoppedRebase.branch()` reads what `git branch` says of HEAD.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
