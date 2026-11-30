@@ -26,6 +26,7 @@ from git_client import (
     GitError,
     GitTimeoutError,
     NotStartedError,
+    client,
     commit,
 )
 from git_client.client import (
@@ -51,6 +52,22 @@ while not release.exists() and time.monotonic() < deadline:
     time.sleep(0.01)
 finished.touch()
 """
+
+
+@pytest.fixture(autouse=True)
+def gits_take_sigint() -> Iterator[None]:
+    """Let the gits these tests start take SIGINT, as a command started from a shell does.
+    A process started with SIGINT ignored (e.g. with `&` in a script) passes that on to what
+    it starts, and Python then leaves it ignored: git would then take no SIGINT, and stop
+    only when killed, after _GRACE. Python's handler is reset to the default in git."""
+    if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+        yield  # Windows stops git without signals; and only the main thread sets handlers.
+        return
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 @dataclass(frozen=True)
@@ -593,21 +610,32 @@ def test_a_git_stopped_while_it_was_launching_is_stopped_too(
     launch returns having stopped nothing, and the command runs to the end."""
     registering = threading.Event()
     stopped = threading.Event()
-    real = Git._started  # pyright: ignore[reportPrivateUsage]
+    stopped_late = threading.Event()
+    real_started = Git._started  # pyright: ignore[reportPrivateUsage]
+    real_stop = client._stop  # pyright: ignore[reportPrivateUsage]
 
     def late(self: Git, process: object, own_group: bool, stops: int) -> bool:
         """Register only once the test has called stop_running: the window itself."""
         registering.set()
         assert stopped.wait(10)
-        return real(self, process, own_group, stops)  # pyright: ignore[reportArgumentType]
+        return real_started(self, process, own_group, stops)  # pyright: ignore[reportArgumentType]
+
+    def stop(process: subprocess.Popen[bytes], own_group: bool, *, interrupted: bool) -> None:
+        real_stop(process, own_group, interrupted=interrupted)
+        stopped_late.set()
 
     monkeypatch.setattr(Git, "_started", late)
+    monkeypatch.setattr(client, "_stop", stop)
     worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
     assert registering.wait(10)
 
     repo.stop_running()  # the process exists, but nothing has registered it
     stopped.set()
 
+    # Only once the launching thread has stopped git: released sooner, the hook could let
+    # the commit finish first. The hook outlives git and holds its stdout, which the commit
+    # waits for (see test_stop_running_stops_a_git_another_thread_is_waiting_on).
+    assert stopped_late.wait(10), "the launching thread didn't stop its git"
     hook.release.touch()
     worker.join(timeout=10)
     assert not worker.is_alive()
