@@ -10,9 +10,16 @@ from typing import TYPE_CHECKING, Literal, Self, override
 
 from git_client.batch import Ref, SortKey, for_each_ref, rev_parse
 from git_client.branches import check_ref_format, symbolic_ref
-from git_client.client import Backend
+from git_client.client import OBJECT_ID, Backend
 from git_client.plan.nodes import Node, lift
-from git_client.plan.resources import CONFIG, OBJECTS, LocalRef, RefPattern, Resource
+from git_client.plan.resources import (
+    CONFIG,
+    OBJECTS,
+    REPLACE_REFS,
+    LocalRef,
+    RefPattern,
+    Resource,
+)
 from git_client.revisions import (
     Ancestor,
     IndexPath,
@@ -35,9 +42,6 @@ type Revs = Rev | Sequence[Rev]
 
 # The refs a symbolic ref may point at, or an upstream be: any (HEAD points under refs/).
 _ANY_REF = RefPattern("refs/")
-# What replaces objects as git reads them (`git replace`): a read past a name (a parent, a
-# peel, a path in a tree, a walk) reads them.
-_REPLACE = RefPattern("refs/replace/")
 # HEAD, and the ref it points at, which may be any.
 _HEAD = frozenset({LocalRef("HEAD"), _ANY_REF})
 # A name that may be an object's id, full or abbreviated (git takes 4 hex digits at least).
@@ -60,7 +64,10 @@ def _name_reads(name: str) -> frozenset[Resource]:
     each ref gitrevisions' rules may find it as, in turn (`<name>`, `refs/<name>`,
     `refs/tags/<name>`, `refs/heads/<name>`, `refs/remotes/<name>`,
     `refs/remotes/<name>/HEAD`), as which exists decides; and the objects, for a name that
-    may be an id."""
+    may be an id. A full object id is read as one, never as a ref's name (git reads it so;
+    see docs/plan.md, Assumptions): it reads the objects alone."""
+    if OBJECT_ID.fullmatch(name):
+        return frozenset({OBJECTS})
     candidates = ("", "refs/", "refs/tags/", "refs/heads/", "refs/remotes/")
     found = {r for prefix in candidates for r in _ref_reads(prefix + name)}
     found |= _ref_reads(f"refs/remotes/{name}/HEAD")
@@ -83,7 +90,7 @@ def rev_reads(rev: Rev) -> frozenset[Resource] | None:
             return branch_reads | {CONFIG, _ANY_REF}
         case Parent(base) | Ancestor(base) | Peel(base) | TreePath(base):
             inner = rev_reads(base)
-            return None if inner is None else inner | {_REPLACE}
+            return None if inner is None else inner | {REPLACE_REFS}
         case Reflog(ref):
             # A ref's reflog changes with it: what names the ref names its reflog.
             return _HEAD if ref is None else _name_reads(ref)
@@ -316,7 +323,7 @@ class ForEachRef(Node[dict[str, Ref]]):
             return None
         found |= rev_resources
         if revs or self.track or self.push_track or self.dates:
-            found.add(_REPLACE)
+            found.add(REPLACE_REFS)
         if self.track or self.push_track or base is not None or self.short_names:
             found.add(_ANY_REF)
         return found

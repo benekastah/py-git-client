@@ -196,6 +196,13 @@ def test_what_reading_a_revision_reads() -> None:
     # HEAD points at any ref; an id may name an object; a peel reads replace refs.
     assert reads("HEAD", LocalRef("refs/heads/x"), LocalRef("HEAD")) == [True, True]
     assert reads("abc123", OBJECTS) == [True]
+    # A full id is read as one, not as a ref's name: it reads the objects alone.
+    full = "1" * 40
+    assert reads(full, OBJECTS, LocalRef(full), LocalRef(f"refs/heads/{full}")) == [
+        True,
+        False,
+        False,
+    ]
     assert reads(Peel("refs/heads/a"), LocalRef("refs/replace/x"), LocalRef("refs/heads/b")) == [
         True,
         False,

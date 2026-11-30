@@ -1,27 +1,25 @@
 """Nodes that read history: how commits are related (`merge_base`'s modes), the commits a walk
 lists (`rev_list`), reflogs (`reflog`, a round's in one git) and patch ids (`patch_id`, a
-round's in one call); and what a revision read declares it reads (`revision_reads`)."""
+round's in one call); and what a read of history declares it reads (`history_reads`)."""
 
-import re
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from typing import TYPE_CHECKING, Self, override
+from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client import revisions as revs
 from git_client.ancestry import ForkPoint as ForkPointQuestion
 from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
-from git_client.client import OBJECT_ID, Backend
+from git_client.client import Backend
 from git_client.errors import GitError
 from git_client.history import Commit, ReflogEntry, Revisions, check_reflog_ref, rev_list
 from git_client.history import reflog as read_reflogs
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
 from git_client.plan.nodes import Node, lift
+from git_client.plan.refs import rev_reads
 from git_client.plan.resources import (
-    ALL_REFS,
     CONFIG,
-    OBJECTS,
     REPLACE_REFS,
     LocalRef,
     Resource,
@@ -35,51 +33,33 @@ IN_PROCESS_READS = CONFIG_FILES + 2
 the repository afresh (its config files), then reads refs and objects. Unmeasured."""
 
 
-def revision_reads(*given: object) -> tuple[Resource, ...] | None:
-    """What a read of `given` (revisions, `Rev`s, or what holds them: a `Revisions`, a
-    `CommitPatches`, a `DiffPatch`, a diff's pair or `MergeBase`, an `AllParents` or a
-    `SymmetricDifference`; None, nothing) declares it reads.
+def history_reads(*given: object) -> frozenset[Resource] | None:
+    """What a read of history through `given` declares it reads: `Rev`s (see `rev_reads`),
+    or what holds them (a `Revisions`, a `CommitPatches`, a `DiffPatch`, a diff's pair or
+    `MergeBase`, an `AllParents` or a `SymmetricDifference`; None, nothing).
 
-    Every one reads git's config (CONFIG, and HEAD, through includeIf "onbranch:") and the
-    replace refs (REPLACE_REFS), which change the objects and history git sees by an id. A
-    name that may be an object's id, full or abbreviated (4 hex digits or more), reads the
-    objects (OBJECTS), as one a later node adds (e.g. a fetch's) names nothing before it: so
-    such a read waits for an earlier write of objects. A revision of full object ids only (and
-    operators on them, e.g. `Ancestor(<id>, 2)`) reads nothing more: an object never changes,
-    so it hoists past every ref write. Any other name (a ref's, short or full, "HEAD",
-    `Upstream()`, a `Reflog`...) reads every ref (ALL_REFS): what git finds for it is git's to
-    say (a short name's rules, a symbolic ref, which may point at any ref, HEAD's branch). An
-    `IndexPath` reads the index, which no resource names: None, undeclared, so nothing moves
-    past it."""
+    Every one reads git's config (CONFIG, and HEAD, through includeIf "onbranch:"), which
+    changes what such a command answers (e.g. `diff.renameLimit`, `core.abbrev`), and the
+    replace refs (REPLACE_REFS), as it reads objects and history past its names; and what
+    `rev_reads` says each revision reads: the refs a name may be found as, the objects for one
+    that may be an id (a full id reads nothing else, so it hoists past every ref write). None,
+    undeclared, for an `IndexPath` (no resource is the index)."""
     found: set[Resource] = {CONFIG, LocalRef("HEAD"), REPLACE_REFS}
     for item in given:
         if not _scan(item, found):
             return None
-    return tuple(sorted(found, key=repr))
-
-
-# A name that may be an object's id, full or abbreviated (git takes 4 hex digits at least).
-_HEX = re.compile(r"[0-9a-fA-F]{4,64}")
+    return frozenset(found)
 
 
 def _scan(given: object, found: set[Resource]) -> bool:
-    """Add what reading `given` reads to `found`; False for the index, which no resource
-    names."""
+    """Add what reading `given` reads to `found`; False where it's undeclared."""
     match given:
         case None:
             return True
-        case str():
-            if not OBJECT_ID.fullmatch(given):
-                found.add(ALL_REFS)
-            if _HEX.fullmatch(given):
-                found.add(OBJECTS)
-            return True
-        case revs.Parent() | revs.Ancestor() | revs.Peel() | revs.TreePath() | revs.AllParents():
+        case revs.AllParents():
             return _scan(given.rev, found)
         case revs.SymmetricDifference() | revs.MergeBase():
             return _scan(given.a, found) and _scan(given.b, found)
-        case revs.IndexPath():
-            return False
         case Revisions():
             return all(_scan(item, found) for item in (*given.include, *given.exclude))
         case CommitPatches():
@@ -89,11 +69,11 @@ def _scan(given: object, found: set[Resource]) -> bool:
         case tuple():
             items: tuple[object, ...] = given  # pyright: ignore[reportUnknownVariableType]
             return all(_scan(item, found) for item in items)
-        case revs.PreviousBranch():
-            found.update((ALL_REFS, OBJECTS))  # HEAD's reflog names a branch, or a commit
-            return True
-        case _:  # Upstream, Push, Reflog: refs, and config
-            found.add(ALL_REFS)
+        case _:
+            reads = rev_reads(cast(revs.Rev, given))
+            if reads is None:
+                return False
+            found.update(reads)
             return True
 
 
@@ -139,11 +119,11 @@ def run_isolated[N: Node[object], R](
 
 class HistoryRead[T](Node[T]):
     """A read of history: it writes nothing, and reads what its revisions name (see
-    `revision_reads`), which `_revisions` gives once its inputs are done."""
+    `history_reads`), which `_revisions` gives once its inputs are done."""
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
-        return revision_reads(*self._revisions())
+        return history_reads(*self._revisions())
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -375,8 +355,8 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
     ref with none. A round's Reflogs are one `reflog`, one `git log --walk-reflogs` for all
     of them. A name `reflog` refuses fails alone, and where git fails the call (a ref that
     names nothing), each runs again alone (see run_isolated).
-    It reads every ref: HEAD's reflog grows as its branch moves, and a name that isn't a
-    ref's is read as git's rules for a short one say."""
+    It reads what `history_reads` says of its ref: the refs git's rules may find it as; for
+    HEAD, every ref too, as HEAD's reflog grows as its branch moves."""
 
     def __init__(self, ref: str | Node[str]) -> None:
         self.ref = lift(ref)
@@ -384,10 +364,6 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
     @override
     def inputs(self) -> Iterable[Node[object]]:
         return (self.ref,)
-
-    @override
-    def reads(self, plan: Plan) -> Iterable[Resource]:
-        return CONFIG, LocalRef("HEAD"), REPLACE_REFS, ALL_REFS
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:

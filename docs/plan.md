@@ -48,28 +48,25 @@ inputs haven't run (its resources aren't known yet).
 - `RefPattern(prefix)`: every ref whose full name starts with `prefix` (`refs/` every ref):
   what a list of refs reads, or a read of a ref it can't name before it runs (a symbolic
   ref's target, an upstream). It overlaps a `LocalRef` under it, a pattern either starts, and
-  a `TrackingRef` that may be under it.
+  a `TrackingRef` that may be under it. `REPLACE_REFS` (`RefPattern("refs/replace/")`): the
+  replace refs, which a read past a name (a parent, a peel, a path, a walk, a diff) declares.
 - `OBJECTS`: which objects the repository has, read by a name that may be an id (full or
-  abbreviated), written by what adds objects (no node does yet).
-- `RefsUnder(prefix)`: every ref whose full name starts with `prefix`. `ALL_REFS`
-  (`RefsUnder("")`, HEAD and pseudo-refs too) is what a read through a name declares;
-  `REPLACE_REFS` (`refs/replace/`) what every read of objects or history declares. It overlaps
-  each `LocalRef` it holds, a `TrackingRef` that may be one of them, and another `RefsUnder`
-  whose prefix is related.
+  abbreviated), written by what adds objects whose ids a caller may know beforehand (no node
+  does yet; see Assumptions for `MergeTree`).
 - `Map` and `Value` read and write nothing.
 
 ## History and trees
 
-- **What a revision reads (`revision_reads`).** Every history read reads `CONFIG` and `HEAD`
-  (git's config, includeIf "onbranch:") and `REPLACE_REFS`, which change the objects and history
-  git sees by an id. A name that may be an object's id, full or abbreviated (4 hex digits or
-  more), reads `OBJECTS`: one a later node adds (a fetch's) names nothing before it, so the
-  read waits for an earlier write of objects. A revision of full object ids alone (and
-  operators on them, e.g. `Ancestor(<id>, 2)`, `TreePath(<id>, "a")`) reads nothing more:
-  objects never change, so such a read hoists past every ref write. Any other name (short or full ref, abbreviated id,
-  `HEAD`, `Upstream()`, ...) reads `ALL_REFS`: which ref git finds for it is git's to say (a
-  short name's rules, a symbolic ref, which may point anywhere, HEAD's branch), so it waits for
-  every earlier ref write. An `IndexPath` declares nothing (no resource names the index). The
+- **What a read of history reads (`history_reads`).** `CONFIG` and `HEAD` (git's config,
+  which changes what these commands answer, e.g. `diff.renameLimit`; includeIf "onbranch:"),
+  `REPLACE_REFS` (it reads objects and history past its names), and what `rev_reads` says of
+  each revision in it (see Refs), walks' and diffs' too: a name, the refs gitrevisions' rules
+  may find it as (and what HEAD, or a remote's HEAD, points at); a name that may be an
+  object's id, full or abbreviated (4 hex digits or more), `OBJECTS`, as one a later node
+  adds (a fetch's) names nothing before it. A full object id is read as an id, never a ref's
+  name, so it reads `OBJECTS` alone: a read of ids (and operators on them, e.g. `Ancestor(<id>,
+  2)`, `TreePath(<id>, "a")`) hoists past every ref write. An `IndexPath` declares nothing (no
+  resource names the index). The
   repository's attributes (the worktree's `.gitattributes`), which diffs, patch ids and merges
   read, are written only by nodes that declare nothing.
 - **Ancestry** (`merge_base`'s modes): `IsAncestor(ancestor, descendant)`,
@@ -83,8 +80,8 @@ inputs haven't run (its resources aren't known yet).
 - **Walks:** `RevList(revisions, ...)` and `RevCount(revisions, max_count=)`, one `git
   rev-list` each (git takes one walk a process).
 - **`Reflog(ref)`:** a round's Reflogs are one `reflog`, one `git log --walk-reflogs` ([] for
-  a ref with no reflog). It reads `ALL_REFS`: HEAD's reflog grows as its branch
-  moves.
+  a ref with no reflog). It reads what `rev_reads` says of its ref: for HEAD every ref too,
+  as HEAD's reflog grows as its branch moves.
 - **`PatchId(spec)`:** a round's are one `patch_id`: one `git patch-id`, a `git log -p` each
   `CommitPatches`, and for the `DiffPatch`es a `git diff-tree` for each `reverse` and
   `context` among them, after a CatFile (in-process under `Backend.SMART`).
@@ -173,7 +170,7 @@ inputs haven't run (its resources aren't known yet).
   takes a name a process). It reads what `rev_reads(rev)` says: each ref gitrevisions' rules
   may find a name as (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
   `refs/remotes/<name>/HEAD`), what a symbolic ref among them points at, `OBJECTS` for a name
-  that may be an id; for an upstream or push destination, its branch (or HEAD), `CONFIG` and
+  that may be an id (a full id reads it alone, as git reads it as an id, not a ref); for an upstream or push destination, its branch (or HEAD), `CONFIG` and
   every ref (remote "." makes it a local one); `refs/replace/` for a parent, ancestor, peel or
   path; HEAD and every ref for a reflog or previous branch of HEAD. An `IndexPath` declares
   nothing (no resource is the index). For HEAD's branch (`branch --show-current`),
@@ -408,8 +405,8 @@ threshold says why.
   Between two runs, the caller may change anything (`Plan.ran_before`).
 - **Only refs named HEAD are symbolic**, as git makes them: HEAD (pointing at any ref) and a
   remote's `refs/remotes/<remote>/HEAD`, pointing under `refs/remotes/<remote>/` (as `git
-  clone` and `git remote set-head` make it). A `RevParse` or `ForEachRef` of another ref
-  doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it reads the
+  clone` and `git remote set-head` make it). A `RevParse`, `ForEachRef` or history read of
+  another ref doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it reads the
   ref's own content.)
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 - **What a merge writes is read only through its result.** A node that adds objects whose ids

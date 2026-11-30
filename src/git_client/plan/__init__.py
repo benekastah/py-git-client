@@ -31,7 +31,6 @@ from git_client.plan.history import (
     Reflog,
     RevCount,
     RevList,
-    revision_reads,
 )
 from git_client.plan.nodes import (
     Effect,
@@ -55,7 +54,6 @@ from git_client.plan.refs import (
     rev_reads,
 )
 from git_client.plan.resources import (
-    ALL_REFS,
     CONFIG,
     OBJECTS,
     REPLACE_REFS,
@@ -64,7 +62,6 @@ from git_client.plan.resources import (
     LocalRef,
     Objects,
     RefPattern,
-    RefsUnder,
     RemoteRef,
     Resource,
     TrackingRef,
@@ -73,7 +70,6 @@ from git_client.plan.running import CostReport, Plan, PlanCostWarning
 from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
-    "ALL_REFS",
     "CONFIG",
     "OBJECTS",
     "REPLACE_REFS",
@@ -110,7 +106,6 @@ __all__ = [
     "ReadObject",
     "RefPattern",
     "Reflog",
-    "RefsUnder",
     "RemoteRef",
     "RemoteRefspecs",
     "RepositoryPath",
@@ -126,5 +121,4 @@ __all__ = [
     "WriteConfig",
     "lift",
     "rev_reads",
-    "revision_reads",
 ]

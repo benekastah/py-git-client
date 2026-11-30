@@ -9,6 +9,7 @@ import pytest
 from conftest import rev
 
 from git_client import (
+    AllParents,
     Ancestor,
     Backend,
     CommitPatches,
@@ -25,6 +26,7 @@ from git_client import (
     RefUpdate,
     Rev,
     Revisions,
+    SymmetricDifference,
     TemporaryIndex,
     TreePath,
     Upstream,
@@ -47,10 +49,8 @@ from git_client import (
 )
 from git_client import ForkPoint as ForkPointQuestion
 from git_client.plan import (
-    ALL_REFS,
     CONFIG,
     OBJECTS,
-    REPLACE_REFS,
     DiffTree,
     ExecutionException,
     ForkPoint,
@@ -65,15 +65,14 @@ from git_client.plan import (
     Plan,
     ReadObject,
     Reflog,
-    RefsUnder,
+    RemoteRef,
     Resource,
     RevCount,
     RevList,
-    TrackingRef,
     Value,
     WriteConfig,
-    revision_reads,
 )
+from git_client.plan.history import history_reads
 from git_client.plan.resources import overlap
 from git_client.testing import GitCall
 from tests.plan_helpers import MoveRef, outcome
@@ -398,60 +397,63 @@ def test_an_object_read_of_the_wrong_type_fails_alone(history: Git) -> None:
     assert right.get() == ("blob", b"c\n")
 
 
-def test_revisions_by_id_read_no_ref() -> None:
+def test_what_a_read_of_history_reads() -> None:
+    def reads(*given: object) -> list[bool]:
+        found = history_reads(*given)
+        assert found is not None
+        return [overlap(found, [resource]) for resource in RESOURCES]
+
     commit = "1" * 40
-    # An id may name an object a later write adds: they read the objects.
-    by_id = {CONFIG, LocalRef("HEAD"), REPLACE_REFS, OBJECTS}
-    assert set(revision_reads(commit, Ancestor(Peel(commit, "commit"), 2)) or ()) == by_id
-    assert set(revision_reads(Revisions(commit, exclude=commit), (commit, commit)) or ()) == by_id
-    assert set(revision_reads(TreePath(commit, "a"), None) or ()) == by_id
-    for named in ["main", "1" * 39, "HEAD", Upstream(), MergeBase(commit, "main")]:
-        assert set(revision_reads(commit, named) or ()) == by_id | {ALL_REFS}
-    # A name that may be an abbreviated id reads them; one that can't be, not.
-    assert OBJECTS in set(revision_reads("beef") or ())
-    assert set(revision_reads("main", Upstream()) or ()) == by_id - {OBJECTS} | {ALL_REFS}
-    assert revision_reads(IndexPath("a")) is None
+    # Config, HEAD and replace refs always; a full id, the objects alone, and no ref.
+    by_id = [True, True, True, True, False, False, False]
+    assert reads(commit, Ancestor(Peel(commit, "commit"), 2)) == by_id
+    assert reads(Revisions(commit, exclude=AllParents(commit)), (commit, commit), None) == by_id
+    assert reads(TreePath(commit, "a"), MergeBase(commit, commit)) == by_id
+    assert reads(SymmetricDifference(commit, commit), DiffPatch(commit)) == by_id
+    # A short name, the refs git's rules may find it as (not another branch), and no objects.
+    assert reads("main") == [True, True, True, False, True, False, False]
+    # HEAD, every ref (it may point at any); an abbreviated id, the objects too.
+    assert reads("HEAD", "beef") == [True, True, True, True, True, True, False]
+    # An upstream, every ref its config may name; a walk of a name as the name.
+    assert reads(Upstream("a")) == [True, True, True, False, True, True, False]
+    assert reads(CommitPatches(Revisions("main", exclude=commit))) == [True] * 5 + [False] * 2
+    assert history_reads(IndexPath("a")) is None
+    assert history_reads(Revisions(commit), DiffPatch(IndexPath("a"))) is None
 
 
-def test_refs_under_a_prefix_overlap_what_they_hold() -> None:
-    replace = REPLACE_REFS
-    assert replace.overlaps(LocalRef("refs/replace/" + "1" * 40))
-    assert not replace.overlaps(LocalRef("refs/heads/main"))
-    assert ALL_REFS.overlaps(LocalRef("HEAD")) and ALL_REFS.overlaps(replace)
-    assert replace.overlaps(ALL_REFS) and not replace.overlaps(RefsUnder("refs/heads/"))
-    assert not replace.overlaps(CONFIG)
-    # A tracking ref whose prefixes aren't known may be any ref under refs/ but a branch's or
-    # a tag's.
-    unknown = TrackingRef("origin", "refs/heads/a")
-    assert overlap([replace], [unknown]) and overlap([ALL_REFS], [unknown])
-    assert not overlap([RefsUnder("refs/heads/")], [unknown])
-    assert not overlap([RefsUnder("refs/tags/v")], [unknown])
+# What test_what_a_read_of_history_reads asks of each read, in order: config, HEAD, a replace
+# ref, the objects, main, another branch, and a remote's push destination.
+RESOURCES = [
+    CONFIG,
+    LocalRef("HEAD"),
+    LocalRef("refs/replace/" + "2" * 40),
+    OBJECTS,
+    LocalRef("refs/heads/main"),
+    LocalRef("refs/heads/other"),
+    RemoteRef("origin", "refs/heads/main"),
+]
 
 
-def test_a_read_by_id_runs_before_a_ref_write_a_read_by_name_waits_for(
+def test_reads_of_other_refs_and_ids_run_before_a_ref_write_one_of_its_name_waits_for(
     history: Git, git_calls: list[GitCall]
 ) -> None:
     main, first = rev(history, "main"), rev(history, "main~1")
     plan = Plan(history)
     plan.add(Reflog("refs/heads/topic"))
     plan.add(MoveRef("refs/heads/topic", "main"))
-    moved = plan.add(Reflog("refs/heads/old"))  # of a name: it waits
+    other = plan.add(Reflog("refs/heads/old"))  # another ref's: it runs before, with the first
     count_by_id = plan.add(RevCount(Revisions(main, exclude=first)))
-    count_by_name = plan.add(RevCount(Revisions("topic", exclude=first)))
+    count_by_name = plan.add(RevCount(Revisions("topic", exclude=first)))  # it waits
     git_calls.clear()
 
     plan.execute()
     ran = commands(git_calls)
 
-    # The count by ids ran with the reflog before the write; the reads by name after it (each
-    # round's two groups at once, in threads, in either order).
-    assert (sorted(ran[:2]), ran[2], sorted(ran[3:])) == (
-        ["log", "rev-list"],
-        "update-ref",
-        ["log", "rev-list"],
-    )
+    # The reflogs (one git) and the count by ids before the write, at once, in threads, in
+    # either order; the count by the written ref's name after it.
+    assert (sorted(ran[:2]), ran[2:]) == (["log", "rev-list"], ["update-ref", "rev-list"])
     assert (count_by_id.get(), count_by_name.get()) == (1, 1)
-    assert moved.get()[0].id == main
+    assert other.get()[0].id == main
 
 
 def test_a_replace_ref_write_orders_a_read_by_id(history: Git) -> None:

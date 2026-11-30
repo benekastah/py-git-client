@@ -1865,7 +1865,8 @@ plan = Plan(Git("path/to/repo"))
 # In-process under Backend.SMART (libgit2's), one git merge-base each under Backend.GIT.
 merged = [plan.add(IsAncestor(name, "main")) for name in ("a", "b")]
 # A round's reflogs are one git log --walk-reflogs, its patch ids one git patch-id, its
-# ReadObjects one CatFile. A read of full ids runs before ref writes; one by name, after.
+# ReadObjects one CatFile. A read of full ids runs before ref writes; one by name, after a
+# write of a ref the name may be.
 logs = [plan.add(Reflog(f"refs/heads/{name}")) for name in ("a", "b")]
 ids = plan.add(PatchId(CommitPatches(Revisions("main"))))
 ahead = plan.add(RevCount(Revisions("a", exclude="main")))
