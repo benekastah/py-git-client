@@ -1851,7 +1851,8 @@ upstream = plan.add(RevParse(Upstream("main"), symbolic_full_name=True))
 # A round's lists with the same filters are one for-each-ref, each given its patterns' refs.
 branches = plan.add(ForEachRef("refs/heads/", track=True))
 merged = plan.add(ForEachRef("refs/heads/", merged="main"))
-default = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))  # None if not symbolic
+# As git symbolic-ref reads it: a git each ref. None if not symbolic.
+default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
 plan.execute()
 print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
 ```

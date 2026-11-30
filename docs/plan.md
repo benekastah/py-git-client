@@ -121,16 +121,17 @@ inputs haven't run (its resources aren't known yet).
 - **`RepositoryPath(which)`**: `git_dir`, `git_common_dir` or `show_toplevel`, one `rev_parse`
   for a round's of one kind; it reads nothing a node writes.
 - **`ForEachRef(*patterns, ...)`**: `for_each_ref` with its filters and fields (all but
-  `count`). A round's ForEachRefs with the same filters and fields are one `for_each_ref` of
-  all their patterns, each given what its own keep by git's rule for a literal pattern (whole,
-  or up to a slash, git-for-each-ref's documented rule); one with a glob pattern shares only
-  with the same patterns. Different filters can't share a git. It reads its patterns' refs
-  (the literal start of a glob), HEAD (the marker), `CONFIG` (upstreams), its filters'
-  revisions (`rev_reads`, and `refs/replace/`), and every ref with `track`, `push_track` or
-  `ahead_behind`.
-- **`SymbolicRef(ref)`**: the full name a symbolic ref under `refs/` points at (e.g. a remote's
-  HEAD), or None, from the `symref` of one `for_each_ref` of a round's refs. Unlike `git
-  symbolic-ref`, it gives None for one whose target doesn't exist (for-each-ref skips it).
+  `count`). A round's ForEachRefs with the same patterns, filters and fields are one
+  `for_each_ref`, each given the whole answer: splitting one git's answer among different
+  patterns would port git's pattern rule. It reads its patterns' refs (a glob's, those under
+  its literal start), HEAD (the marker), `CONFIG` (upstreams), its filters' revisions
+  (`rev_reads`), `refs/replace/` where it reads commits (a filter, `track`, `push_track`,
+  `dates`, `ahead_behind`), and every ref with `track`, `push_track`, `ahead_behind` or
+  `short_names` (git shortens a name only while no other ref makes it ambiguous).
+- **`SymbolicRef(ref, short=False)`**: what a symbolic ref points at, as `symbolic_ref` reads
+  it (`git symbolic-ref`), a target that doesn't exist too; None for a ref that isn't
+  symbolic. A git each ref, as git takes one; a round's of one ref and `short` share it. It
+  reads the ref, and with `short` every ref.
 - **`CheckRefFormat(name)`** (`check_ref_format`, reading nothing) and **`Var(name)`** (the
   client's `var`, reading `CONFIG` and HEAD): a git each name, as git takes one; a round's of
   one name share it.
@@ -344,8 +345,9 @@ threshold says why.
   Between two runs, the caller may change anything (`Plan.ran_before`).
 - **Only refs named HEAD are symbolic**, as git makes them: HEAD (pointing at any ref) and a
   remote's `refs/remotes/<remote>/HEAD`, pointing under `refs/remotes/<remote>/` (as `git
-  clone` and `git remote set-head` make it). A read of another ref doesn't declare what it
-  might point at.
+  clone` and `git remote set-head` make it). A `RevParse` or `ForEachRef` of another ref
+  doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it reads the
+  ref's own content.)
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 
 ## Before export

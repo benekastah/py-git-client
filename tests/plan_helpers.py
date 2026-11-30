@@ -65,7 +65,7 @@ COST_REDUCTIONS = {
     "a read hoisted over pushes": 0.4,
     # a push to the remote a config read names: a push and an in-process read either way
     "a push it reads the remote of": 0.0,
-    "ref lists in one process": 0.7,  # 5 for-each-refs of one filter: 1 process, against 5
+    "ref lists in one process": 0.7,  # 5 for-each-refs alike: 1 process, against 5
     # 5 names, libgit2's (Backend.SMART): the repository opened once, against 5 times
     "names in one read": 0.3,
 }
@@ -472,8 +472,8 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "a push it reads the remote of":
         plan.add(Push(ConfigValue("x.remote").or_default("origin"), "c"))
     elif name == "ref lists in one process":
-        for branch in "abcde":
-            plan.add(ForEachRef(f"refs/heads/{branch}"))
+        for _ in range(5):
+            plan.add(ForEachRef("refs/heads/", track=True))
     elif name == "names in one read":
         for branch in "abcde":
             plan.add(RevParse(branch))

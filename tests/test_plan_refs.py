@@ -1,6 +1,8 @@
 import contextlib
 import random
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Self, override
 
 import pytest
 from conftest import make_repo, rev, with_remotes
@@ -17,6 +19,7 @@ from git_client import (
     Peel,
     PreviousBranch,
     Upstream,
+    check_ref_format,
     for_each_ref,
     rev_parse,
     symbolic_ref,
@@ -25,6 +28,7 @@ from git_client.plan import (
     CONFIG,
     OBJECTS,
     CheckRefFormat,
+    Effect,
     ExecutionException,
     ForEachRef,
     LocalRef,
@@ -32,6 +36,7 @@ from git_client.plan import (
     Plan,
     RefPattern,
     RepositoryPath,
+    Resource,
     RevParse,
     SymbolicRef,
     TrackingRef,
@@ -42,7 +47,6 @@ from git_client.plan import (
 )
 from git_client.plan.resources import overlap
 from git_client.testing import GitCall, RepoTemplates
-from tests.oracle import git_bytes
 from tests.plan_helpers import MoveRef, SwitchHead, git_branch, outcome
 
 FOR_EACH_REF = "for-each-ref"
@@ -53,6 +57,29 @@ def client(request: pytest.FixtureRequest, remotes: Git) -> Git:
     """`remotes`' client under each backend: libgit2's reads in-process, or git's."""
     backend: Backend = request.param
     return Git(remotes.directory, backend=backend)
+
+
+class MakeSymbolic(Effect[None]):
+    """Makes `ref` a symbolic ref to `target` (`symbolic_ref`): declares that it writes it."""
+
+    def __init__(self, ref: str, target: str) -> None:
+        super().__init__()
+        self.ref, self.target = ref, target
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (LocalRef(self.ref),)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            symbolic_ref(plan.git, node.ref, node.target)
+            plan.set_result(node, None)
 
 
 def counted(calls: list[GitCall], command: str) -> int:
@@ -165,6 +192,7 @@ def test_what_reading_a_revision_reads() -> None:
         )
         == [True] * 5 + [False] * 3
     )
+    assert reads("tags/x", LocalRef("refs/tags/x")) == [True]  # as refs/<name>
     # HEAD points at any ref; an id may name an object; a peel reads replace refs.
     assert reads("HEAD", LocalRef("refs/heads/x"), LocalRef("HEAD")) == [True, True]
     assert reads("abc123", OBJECTS) == [True]
@@ -195,31 +223,64 @@ def test_what_a_pattern_of_refs_overlaps() -> None:
     assert not RefPattern("HEAD").overlaps(unknown)
 
 
-def test_ref_lists_with_one_filter_are_one_for_each_ref(
-    remotes: Git, git_calls: list[GitCall]
-) -> None:
+def test_ref_lists_alike_are_one_for_each_ref(remotes: Git, git_calls: list[GitCall]) -> None:
     git_branch(remotes, "ab")
     git_calls.clear()
     plan = Plan(remotes)
-    heads = plan.add(ForEachRef("refs/heads/"))
+    heads = [plan.add(ForEachRef("refs/heads/")) for _ in range(2)]
     a = plan.add(ForEachRef("refs/heads/a"))
-    remote = plan.add(ForEachRef("refs/remotes/origin", "refs/heads/b"))
     everything = plan.add(ForEachRef())
-    glob = plan.add(ForEachRef("refs/heads/a*"))
+    glob = [plan.add(ForEachRef(Value("refs/heads/a*"))) for _ in range(2)]
     merged = plan.add(ForEachRef("refs/heads/", merged=Ancestor("HEAD", 1)))
-    again = plan.add(ForEachRef("refs/remotes/", merged=Value(Ancestor("HEAD", 1))))
+    again = plan.add(ForEachRef("refs/heads/", merged=Value(Ancestor("HEAD", 1))))
 
     plan.execute()
 
-    # One for the unfiltered literal patterns, one for the glob, one for the filtered.
-    assert counted(git_calls, FOR_EACH_REF) == 3
-    assert heads.get() == for_each_ref(remotes, "refs/heads/")
-    assert list(a.get()) == ["refs/heads/a"]  # not ab: a literal name matches whole or to a /
-    assert remote.get() == for_each_ref(remotes, "refs/remotes/origin", "refs/heads/b")
+    # One for each set of patterns and options: the heads, a, every ref, the glob, merged.
+    assert counted(git_calls, FOR_EACH_REF) == 5
+    assert [node.get() for node in heads] == [for_each_ref(remotes, "refs/heads/")] * 2
+    assert a.get() == for_each_ref(remotes, "refs/heads/a")
     assert everything.get() == for_each_ref(remotes)
-    assert list(glob.get()) == ["refs/heads/a", "refs/heads/ab"]
-    assert merged.get() == for_each_ref(remotes, "refs/heads/", merged=Ancestor("HEAD", 1))
-    assert again.get() == for_each_ref(remotes, "refs/remotes/", merged=Ancestor("HEAD", 1))
+    assert [node.get() for node in glob] == [for_each_ref(remotes, "refs/heads/a*")] * 2
+    expected = for_each_ref(remotes, "refs/heads/", merged=Ancestor("HEAD", 1))
+    assert (merged.get(), again.get()) == (expected, expected)
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_list_of_short_names_sees_a_write_that_makes_one_ambiguous(
+    remotes: Git, reorder: bool
+) -> None:
+    plan = Plan(remotes, reorder=reorder)
+    before = plan.add(ForEachRef("refs/heads/a", short_names=True))
+    plan.add(MoveRef("refs/tags/a", "HEAD"))
+    after = plan.add(ForEachRef("refs/heads/a", short_names=True))
+
+    plan.execute()
+
+    # git shortens a name only while it's unambiguous against every ref.
+    assert before.get()["refs/heads/a"].short_name == "a"
+    assert after.get()["refs/heads/a"].short_name == "heads/a"
+
+
+def test_what_a_ref_list_reads() -> None:
+    def reads(node: ForEachRef, resource: object) -> bool:
+        found = node.reads(Plan(Git(".")))
+        assert found is not None
+        return overlap(found, [resource])  # pyright: ignore[reportArgumentType]
+
+    other = LocalRef("refs/remotes/o/x")
+    replaced = LocalRef("refs/replace/x")
+    assert not reads(ForEachRef("refs/heads/"), other)
+    assert not reads(ForEachRef("refs/heads/"), replaced)
+    track = ForEachRef("refs/heads/", track=True)
+    push_track = ForEachRef("refs/heads/", push_track=True)
+    counts = ForEachRef("refs/heads/", ahead_behind="main")
+    for node in (track, push_track, counts, ForEachRef("refs/heads/", short_names=True)):
+        assert reads(node, other), node
+    # What reads a commit reads the replace refs too.
+    dates = ForEachRef("refs/heads/", dates=True)
+    for node in (track, push_track, counts, dates, ForEachRef("refs/heads/", merged="main")):
+        assert reads(node, replaced), node
 
 
 @pytest.mark.parametrize("reorder", [True, False])
@@ -252,55 +313,42 @@ def test_a_ref_list_sees_the_writes_under_its_patterns(
     assert counted(git_calls, FOR_EACH_REF) == (4 if reorder else 5)
 
 
-def test_a_symbolic_refs_target_is_read_with_the_rounds_others(
-    remotes: Git, git_calls: list[GitCall]
+@pytest.mark.parametrize("short", [False, True])
+def test_a_symbolic_ref_is_read_as_git_reads_it_once_a_ref(
+    remotes: Git, git_calls: list[GitCall], short: bool
 ) -> None:
     symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/a")
     symbolic_ref(remotes, "refs/remotes/mirror/HEAD", "refs/remotes/mirror/gone")
     git_calls.clear()
     plan = Plan(remotes)
-    origin = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))
-    dangling = plan.add(SymbolicRef("refs/remotes/mirror/HEAD"))
-    plain = plan.add(SymbolicRef("refs/heads/a"))
-    missing = plan.add(SymbolicRef(Value("refs/remotes/nowhere/HEAD")))
+    refs = ["refs/remotes/origin/HEAD", "refs/remotes/mirror/HEAD", "refs/heads/a", "HEAD"]
+    refs += ["refs/remotes/nowhere/HEAD", "refs/remotes/origin/HEAD"]
+    nodes = [plan.add(SymbolicRef(Value(ref), short=short)) for ref in refs]
 
     plan.execute()
 
-    assert counted(git_calls, FOR_EACH_REF) == 1
-    expected = git_bytes(remotes.directory, "symbolic-ref", "refs/remotes/origin/HEAD")
-    assert (origin.get(), dangling.get(), plain.get(), missing.get()) == (
-        "refs/remotes/origin/a",
-        None,
-        None,
-        None,
-    )
-    assert expected.decode().strip() == origin.get()
+    # A git each ref (git symbolic-ref takes one), a dangling one named too.
+    assert counted(git_calls, "symbolic-ref") == 5
+    assert [node.get() for node in nodes] == [
+        symbolic_ref(remotes, ref, short=short) for ref in refs
+    ]
+    assert nodes[1].get() == ("mirror/gone" if short else "refs/remotes/mirror/gone")
 
 
 @pytest.mark.parametrize("reorder", [True, False])
-def test_a_symbolic_ref_read_sees_its_remotes_refs_written_before_it(
-    remotes: Git, reorder: bool
-) -> None:
-    symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/new")
+def test_a_symbolic_ref_read_sees_the_writes_before_it(remotes: Git, reorder: bool) -> None:
     plan = Plan(remotes, reorder=reorder)
     before = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))
-    plan.add(MoveRef("refs/remotes/origin/new", "HEAD"))
+    plan.add(MakeSymbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/a"))
     after = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))
+    short = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
+    plan.add(MoveRef("refs/tags/origin/a", "HEAD"))  # origin/a is ambiguous now
+    ambiguous = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
 
     plan.execute()
 
-    assert (before.get(), after.get()) == (None, "refs/remotes/origin/new")
-
-
-def test_a_symbolic_ref_outside_refs_fails_alone(repo: Git) -> None:
-    plan = Plan(repo)
-    head = plan.add(SymbolicRef("HEAD"))
-
-    with pytest.raises(ExecutionException) as raised:
-        plan.execute()
-
-    assert raised.value.node is head
-    assert isinstance(raised.value.__cause__, ValueError)
+    assert (before.get(), after.get()) == (None, "refs/remotes/origin/a")
+    assert (short.get(), ambiguous.get()) == ("origin/a", "remotes/origin/a")
 
 
 def test_branch_names_are_checked_a_process_each_name(repo: Git, git_calls: list[GitCall]) -> None:
@@ -360,18 +408,33 @@ def random_ref_node(rng: random.Random, commits: list[str]) -> Node[object]:
     if kind < 0.3:
         return SwitchHead(rng.choice(["a", "main"]))
     if kind < 0.35:
-        return WriteConfig(
-            ConfigSet("branch.a.merge", rng.choice(["refs/heads/a", "refs/heads/b"]))
+        key, values = rng.choice(
+            [("branch.a.merge", ["refs/heads/a", "refs/heads/b"]), ("core.editor", ["ed", "vi"])]
         )
-    if kind < 0.7:
+        return WriteConfig(ConfigSet(key, rng.choice(values)))
+    if kind < 0.65:
         names = ["HEAD", "a", "main", "refs/heads/b", "t", Upstream("a"), Name("HEAD").parent()]
+        names += [commits[1], commits[0][:7]]  # an id, and an abbreviated one
         return RevParse(rng.choice(names), symbolic_full_name=rng.random() < 0.2)
-    if kind < 0.9:
+    if kind < 0.85:
         patterns = rng.choice(
-            [(), ("refs/heads/",), ("refs/heads/a",), ("refs/remotes/", "refs/tags/")]
+            [
+                (),
+                ("refs/heads/",),
+                ("refs/heads/a",),
+                ("refs/remotes/", "refs/tags/"),
+                ("refs/*/a",),
+            ]
         )
-        return ForEachRef(*patterns, track=rng.random() < 0.3)
-    return SymbolicRef("refs/remotes/origin/HEAD")
+        return ForEachRef(
+            *patterns,
+            track=rng.random() < 0.3,
+            short_names=rng.random() < 0.3,
+            ahead_behind="main" if rng.random() < 0.2 else None,
+        )
+    if kind < 0.9:
+        return Var("GIT_EDITOR")
+    return SymbolicRef("refs/remotes/origin/HEAD", short=rng.random() < 0.5)
 
 
 def run_random_ref_plan(seed: int, git: Git, reorder: bool) -> list[str]:
@@ -407,6 +470,46 @@ def test_reordering_ref_reads_gives_what_program_order_gives(
         reordered = run_random_ref_plan(seed, copies[0], reorder=True)
         in_order = run_random_ref_plan(seed, copies[1], reorder=False)
         assert reordered == in_order, seed
+
+
+def test_each_node_answers_as_its_typed_function(remotes: Git) -> None:
+    symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/a")
+    remotes.write_configs(
+        ConfigSet("branch.a.remote", "origin"), ConfigSet("branch.a.merge", "refs/heads/a")
+    )
+    plan = Plan(remotes)
+    names = ["HEAD", "a", "origin", Upstream("a"), Peel("main", "tree"), rev(remotes, "main")[:7]]
+    ids = [plan.add(RevParse(name)) for name in names]
+    full = [plan.add(RevParse(name, symbolic_full_name=True)) for name in names[:4]]
+    lists = [
+        plan.add(ForEachRef("refs/heads/", track=True, short_names=True, dates=True)),
+        plan.add(ForEachRef("refs/remotes/", "refs/heads/*", ahead_behind="main")),
+        plan.add(ForEachRef(contains=Ancestor("main", 1), remotes=True, push_track=True)),
+    ]
+    head = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
+    checked = plan.add(CheckRefFormat("a"))
+    ident = plan.add(Var("GIT_COMMITTER_IDENT"))
+    top = plan.add(RepositoryPath("show_toplevel"))
+
+    plan.execute()
+
+    assert [node.get() for node in ids] == rev_parse(remotes, *names)
+    assert [node.get() for node in full] == rev_parse(remotes, *names[:4], symbolic_full_name=True)
+    assert lists[0].get() == for_each_ref(
+        remotes, "refs/heads/", track=True, short_names=True, dates=True
+    )
+    assert lists[1].get() == for_each_ref(
+        remotes, "refs/remotes/", "refs/heads/*", ahead_behind="main"
+    )
+    assert lists[2].get() == for_each_ref(
+        remotes, contains=Ancestor("main", 1), remotes=True, push_track=True
+    )
+    assert head.get() == symbolic_ref(remotes, "refs/remotes/origin/HEAD", short=True)
+    assert checked.get() == check_ref_format(remotes, "a")
+    assert (ident.get() or "").split(">")[0] == (remotes.var("GIT_COMMITTER_IDENT") or "").split(
+        ">"
+    )[0]
+    assert top.get() == rev_parse(remotes, show_toplevel=True)
 
 
 def test_the_plans_ref_nodes_dont_shadow_git_clients_names() -> None:

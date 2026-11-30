@@ -1,6 +1,6 @@
 """Nodes that read refs and what names them: `rev_parse` (RevParse, RepositoryPath),
-`for_each_ref` (ForEachRef, SymbolicRef), `check_ref_format` (CheckRefFormat) and `git var`
-(Var), each a round's members in as few reads as the typed function allows; and `rev_reads`,
+`for_each_ref` (ForEachRef), `symbolic_ref` (SymbolicRef), `check_ref_format`
+(CheckRefFormat) and `git var` (Var), each a round's members in as few reads as the typed function allows; and `rev_reads`,
 what reading a revision reads."""
 
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Self, override
 
 from git_client.batch import Ref, SortKey, for_each_ref, rev_parse
-from git_client.branches import check_ref_format
+from git_client.branches import check_ref_format, symbolic_ref
 from git_client.client import Backend
 from git_client.plan.nodes import Node, lift
 from git_client.plan.resources import CONFIG, OBJECTS, LocalRef, RefPattern, Resource
@@ -215,16 +215,8 @@ class RepositoryPath(Node[Path | None]):
         return f"RepositoryPath({self.which!r})"
 
 
-# What makes a for-each-ref pattern a glob (wildmatch's), not a literal name.
+# Where a for-each-ref pattern's literal start ends (a glob's first special character).
 _GLOB = re.compile(r"[*?\[\\]")
-
-
-def _matches(pattern: str, name: str) -> bool:
-    """Whether the literal (not glob) `pattern` keeps the ref `name`, as git-for-each-ref says:
-    it matches "completely or from the beginning up to a slash"."""
-    if name == pattern:
-        return True
-    return name.startswith(pattern) and (pattern.endswith("/") or name[len(pattern)] == "/")
 
 
 def _pattern_reads(pattern: str) -> frozenset[Resource]:
@@ -242,14 +234,15 @@ def _pattern_reads(pattern: str) -> frozenset[Resource]:
 class ForEachRef(Node[dict[str, Ref]]):
     """The refs `patterns` keep (every ref under refs/ if none), by full name, in git's
     order, as `for_each_ref` gives them with these filters and fields (see it; all of them
-    but `count`). The ForEachRefs of a round with the same filters and fields are one
-    `for_each_ref` of all their patterns, each given the refs its own keep, by git's rule for
-    a literal pattern (a name, matched whole or up to a slash): one with a glob pattern
-    (`*`, `?`, `[`) shares only with those of the same patterns. A process each, whatever
-    the client's backend (for_each_ref is git's). It reads its patterns' refs, HEAD (the HEAD
-    marker), config (upstreams), what the filters' revisions read (as `rev_reads`) and the
-    replace refs where a filter or a count walks the commits, and every ref where a field
-    reads what each ref tracks (`track`, `push_track`, `ahead_behind`)."""
+    but `count`). The ForEachRefs of a round with the same patterns, filters and fields are
+    one `for_each_ref`, each given its whole answer: which of a list's refs another's patterns
+    keep is git's to say. A process each, whatever the client's backend (for_each_ref is
+    git's). It reads its patterns' refs (those under a glob's literal start), HEAD (the HEAD
+    marker), config (upstreams), what the filters' revisions read (as `rev_reads`), the
+    replace refs where it reads commits (a filter, `track`, `push_track`, `dates`,
+    `ahead_behind`), and every ref where a field reads what each ref tracks (`track`,
+    `push_track`, `ahead_behind`) or is shortened (`short_names`: git shortens a name only
+    while no other ref makes it ambiguous)."""
 
     def __init__(
         self,
@@ -309,9 +302,7 @@ class ForEachRef(Node[dict[str, Ref]]):
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
-        patterns = self._patterns()
-        globs = patterns if any(_GLOB.search(pattern) for pattern in patterns) else None
-        return self._options(), globs
+        return self._patterns(), self._options()
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
@@ -324,9 +315,9 @@ class ForEachRef(Node[dict[str, Ref]]):
         if (rev_resources := _all_reads(revs)) is None:
             return None
         found |= rev_resources
-        if revs:
+        if revs or self.track or self.push_track or self.dates:
             found.add(_REPLACE)
-        if self.track or self.push_track or base is not None:
+        if self.track or self.push_track or base is not None or self.short_names:
             found.add(_ANY_REF)
         return found
 
@@ -339,12 +330,9 @@ class ForEachRef(Node[dict[str, Ref]]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         first = nodes[0]
         contains, no_contains, merged, no_merged, points_at = first._filters()
-        asked = [node._patterns() for node in nodes]
-        # No patterns lists every ref: so does the group, if a member asks that.
-        patterns = () if () in asked else dict.fromkeys(p for ps in asked for p in ps)
         found = for_each_ref(
             plan.git,
-            *patterns,
+            *first._patterns(),
             contains=contains,
             no_contains=no_contains,
             merged=merged,
@@ -358,12 +346,8 @@ class ForEachRef(Node[dict[str, Ref]]):
             ahead_behind=first.ahead_behind.get(),
             short_names=first.short_names,
         )
-        for node, own in zip(nodes, asked, strict=True):
-            if not own or tuple(dict.fromkeys(own)) == tuple(patterns):
-                plan.set_result(node, dict(found))
-            else:  # literal patterns, as glob ones share only with the same patterns
-                kept = {n: ref for n, ref in found.items() if any(_matches(p, n) for p in own)}
-                plan.set_result(node, kept)
+        for node in nodes:
+            plan.set_result(node, dict(found))
 
     @override
     def __repr__(self) -> str:
@@ -371,35 +355,30 @@ class ForEachRef(Node[dict[str, Ref]]):
 
 
 class SymbolicRef(Node[str | None]):
-    """The full name of the ref the symbolic ref `ref` points at (e.g. "refs/remotes/origin/
-    main" for "refs/remotes/origin/HEAD"), or None where `ref` isn't symbolic, doesn't exist,
-    or points at a ref that doesn't exist (which `git symbolic-ref` would name): what
-    `for_each_ref` gives as its `symref`. `ref` is a full name under refs/ (ValueError
-    otherwise, which fails the node): for HEAD's branch, `RevParse("HEAD",
-    symbolic_full_name=True)`. The SymbolicRefs of a round are one `for_each_ref` of all
-    their refs, a git process whatever the client's backend."""
+    """What the symbolic ref `ref` (e.g. "refs/remotes/origin/HEAD", "HEAD") points at, as
+    `symbolic_ref` reads it (`git symbolic-ref`): the ref's full name, or with `short`, as git
+    shortens it ("origin/main"), whether or not that ref exists; None where `ref` isn't
+    symbolic or doesn't exist. A git each ref (git takes one), and one for a round's nodes of
+    one ref and `short`. It reads the ref alone (where it points is in it, whether or not the
+    target exists), and with `short`, every ref, as git shortens a name only while no other
+    makes it ambiguous."""
 
-    def __init__(self, ref: str | Node[str]) -> None:
+    def __init__(self, ref: str | Node[str], *, short: bool = False) -> None:
         self.ref = lift(ref)
+        self.short = short
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
         return (self.ref,)
 
-    def _ref(self) -> str:
-        ref = self.ref.get()
-        if not ref.startswith("refs/") or _GLOB.search(ref):
-            raise ValueError(f"SymbolicRef reads a ref by its full name under refs/: {ref!r}")
-        return ref
-
     @override
     def batch_key(self, plan: Plan) -> Hashable:
-        self._ref()  # fails the node, not its group
-        return None
+        return self.ref.get(), self.short
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        return _ref_reads(self._ref())
+        ref = LocalRef(self.ref.get())
+        return (ref, _ANY_REF) if self.short else (ref,)
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -408,10 +387,9 @@ class SymbolicRef(Node[str | None]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        found = for_each_ref(plan.git, *dict.fromkeys(node._ref() for node in nodes))
+        found = symbolic_ref(plan.git, nodes[0].ref.get(), short=nodes[0].short)
         for node in nodes:
-            ref = found.get(node._ref())
-            plan.set_result(node, None if ref is None else ref.symref or None)
+            plan.set_result(node, found)
 
     @override
     def __repr__(self) -> str:
