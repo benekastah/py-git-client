@@ -141,3 +141,31 @@ is done, remove it in the same change. What's wrong with what's built is in
   What 0.1.0 changed). Overlapping their processes (pushes to two remotes, say) needs typed
   functions that start git and return before it ends, or threads; decide by the costs
   ([plan.md](plan.md), Planned: threads), measuring first.
+- **Which nodes are safe to run again.** A plan can't say, so `execute()`'s resume runs
+  everything without an outcome, interrupted nodes included, and the caller decides whether
+  that's safe from `PlanState`'s `failed`, `interrupted` and `irreversible`. With the
+  knowledge, a retry could be automatic and tunable (on by default, a per-node override,
+  how many times), which it can't be safely now: re-running an interrupted `commit` that
+  in fact landed would make a second commit.
+
+  `irreversible` isn't the answer: it says an operation can't be undone, not that running it
+  again does harm. A push of the same refs is irreversible and yet effectively idempotent; an
+  interrupted `commit` is irreversible and must not be repeated; `write_configs` is a write
+  that is safe, being "made whole or not at all"; every read is safe.
+
+  **Two states, not three** (the maintainer, 2026-11-29): T, we know the node can be run
+  again, and F, we don't. Uncertainty is as good as knowing it can't be: both lead to the same
+  decision, so there's nothing to gain by telling them apart. F is the default, and only
+  positive knowledge gives T, so no one has to enumerate failure modes correctly to be safe,
+  and a node, an error or a backend nobody thought about is F on its own.
+
+  What raises a node to T is its class, the error it raised, or both: a read is T whatever the
+  error; a write is T only for errors that are known to leave nothing changed (a
+  `ConfigLockedError`, a `PushRejectedError`, any refusal raised before git ran). A
+  `GitTimeoutError`, an interrupt, or a git the plan stopped itself is F. So the shape is a
+  predicate, `retry_safe(error) -> bool`, defaulting to False — not a classification of
+  failures.
+
+  This is only about the automatic decision. `PlanState` should still report `failed`,
+  `interrupted` and `irreversible` separately, since a tool (or a person) recovering by hand
+  wants to know which of them it's looking at.
