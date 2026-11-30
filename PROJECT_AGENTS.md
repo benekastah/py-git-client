@@ -294,7 +294,8 @@ the shape of the code or a rule here changes.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
-  its own, runs only on that git or newer). They depend on
+  its own, runs only on that git or newer; a `print(...)` alone on its line followed by `#
+  Prints:` and comment lines is checked to print those lines). They depend on
   `git+https://github.com/benekastah/py-git-client@main` (or a tag), locked to a commit by
   their uv.lock.
 - **Versions** are 0.Y.Z (0.1.0, after 0.0.2, by the maintainer's choice, as the API changed

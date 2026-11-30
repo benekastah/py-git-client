@@ -1950,6 +1950,7 @@ for name in ("a", "b"):
     plan.add(Push("origin", name))
 plan.add(Push("upstream", "main", atomic=True))
 print(plan)
+# Prints:
 # Plan (predicted)
 #   Batch: git push origin
 #     Push a to origin
@@ -1957,6 +1958,7 @@ print(plan)
 #   Push main to upstream --atomic
 plan.execute()
 print(plan)
+# Prints:
 # Plan
 #   Batch: git push origin
 #     Push a to origin: ok
