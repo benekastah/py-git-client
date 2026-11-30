@@ -14,4 +14,4 @@ project_name: py-git-client
 rapid_development: true
 test_shards_linux: 1
 test_shards_macos: 1
-test_shards_windows: 2
+test_shards_windows: 3

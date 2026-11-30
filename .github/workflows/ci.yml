@@ -124,8 +124,9 @@ jobs:
         include:
           - {os: ubuntu-latest, python: "3.15", shard: 1, shards: 1}
           - {os: macos-latest, python: "3.15", shard: 1, shards: 1}
-          - {os: windows-latest, python: "3.15", shard: 1, shards: 2}
-          - {os: windows-latest, python: "3.15", shard: 2, shards: 2}
+          - {os: windows-latest, python: "3.15", shard: 1, shards: 3}
+          - {os: windows-latest, python: "3.15", shard: 2, shards: 3}
+          - {os: windows-latest, python: "3.15", shard: 3, shards: 3}
     # "windows-latest, Python 3.11", and " (2/3)" after it for the second of three shards.
     name: >-
       ${{ matrix.os }}, Python ${{ matrix.python }}${{ matrix.shards > 1 &&

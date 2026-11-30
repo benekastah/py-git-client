@@ -367,8 +367,9 @@ the shape of the code or a rule here changes.
   151 seconds of it, plus checkout and setup), and runs were cancelled at 3 minutes by the
   old limit, with no one slow test to fix (the slowest is 2 seconds on Linux). The Plan's
   tests (about 2,150 tests to 2,580, late November 2026) took Windows past 4 minutes (cancelled
-  at 66% of its tests): so Windows runs in two shards (`test_shards_windows: 2`), each well
-  under the limit. Where an update changes one of those lines, keep this project's limit.
+  at 66% of its tests), and in two shards each still took 3.4 to 3.9 minutes (pytest 171 to
+  193 seconds, plus about 25 seconds collecting), with the randomized plan tests already split
+  into parts: so Windows runs in three shards (`test_shards_windows: 3`). Where an update changes one of those lines, keep this project's limit.
   `project.yml`'s
   `oldest-git` has 2 too: about a minute when it builds git, 15 seconds from its cache.
 - **`project.yml`'s `oldest-git` job runs the tests with git 2.36**, the oldest the README
