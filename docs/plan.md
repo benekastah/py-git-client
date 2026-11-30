@@ -586,8 +586,9 @@ a round stops scanning the nodes left at the first that keeps all after it from 
 (one whose resources aren't known: `_bars`), in the run too, which asks a node no sooner than
 it did; `order()` stays the plan's while it predicts, and a node class's question that reads
 the whole plan (the push probe's `_pays`) is asked once (`Plan.kept`); and the prediction is
-kept while the plan stays as it was (its ops, a run, its nodes' outcomes), as `report()`,
-`optimized_cost` and `str(plan)` each ask for it. 600 such nodes take about 0.03 s.
+kept while the plan stays as it was (its client, `reorder` and `safe_hooks`, its ops, a
+run, its nodes' inputs and outcomes), as `report()`, `optimized_cost` and `str(plan)` each
+ask for it. 600 such nodes take about 0.03 s.
 
 ## Complexity
 

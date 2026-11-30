@@ -48,7 +48,10 @@ def checking_prints(block: str) -> str:
         printed = "\n".join(line.removeprefix(" ") for line in lines)
         return f"{indent}print_checked({value}, {printed!r})\n"
 
-    return PRINTS.sub(check, block)
+    checked = PRINTS.sub(check, block)
+    if re.search(r"^ *# Prints:$", checked, re.MULTILINE):
+        raise ValueError("a `# Prints:` after something other than a print alone on its line")
+    return checked
 
 
 def print_checked(value: object, printed: str) -> None:
@@ -153,3 +156,9 @@ def test_a_print_checks_what_its_comments_say_it_prints() -> None:
     exec(checked, {"print_checked": print_checked})  # noqa: S102
     with pytest.raises(AssertionError):
         exec(checking_prints("print(2)\n# Prints:\n# 3\n"), {"print_checked": print_checked})  # noqa: S102
+
+
+def test_a_print_that_says_what_it_prints_stands_alone() -> None:
+    # Else it would go unchecked.
+    with pytest.raises(ValueError, match="Prints"):
+        checking_prints("print(2)  # 2\n# Prints:\n# 2\n")

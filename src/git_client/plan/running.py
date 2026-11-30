@@ -511,13 +511,20 @@ class Plan:
         for a plan whose inputs are known, but for a node that settles (as a repeated push
         does), which it shows as running.
 
-        Kept while the plan stays as it was (its ops, a run, and its nodes' outcomes, which
-        another plan's run may change too), as optimized_cost, report() and __str__ each ask
+        Kept while the plan stays as it was (its client, settings and ops, a run, and its
+        nodes' inputs and outcomes, which another plan may change too), as optimized_cost, report() and __str__ each ask
         for it, and order(), which it asks for again (a probe's cost), stays the same while it
         runs: so a plan of n nodes, each waiting for the one before it (n rounds), is
         predicted in O(n²) cheap steps, not O(n²) orders of the plan."""
         order = self.order()
-        version = (self._version, tuple(order), tuple((n.done, n.error) for n in order))
+        version = (
+            self._version,
+            (self.git, self.reorder, self.safe_hooks),
+            tuple(order),
+            # A node's inputs change as it's ordered after another (Plan.sequence, `after`),
+            # in any plan it's in; its outcome, as any plan runs it.
+            tuple((tuple(n.inputs()), n.done, n.error) for n in order),
+        )
         if self._prediction is not None and self._prediction[0] == version:
             return self._prediction[1], self._prediction[2]
         sim = _Simulation()
