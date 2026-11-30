@@ -26,6 +26,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   plan moved before or after it gives, so its result differs from running the nodes in order.
   Fix: `Plan(git, safe_hooks=False)` for repositories whose hooks aren't known, which makes
   every node that can run one a barrier, or `no_verify` where a node takes it.
+- **On Windows, `stop_running` waits 5 seconds for nothing, then leaves git's lock files.**
+  It stops each git as an interrupt does (`client._stop`, `interrupted=True`), which on
+  Windows waits the grace for git to exit on the Ctrl-C it shares the console for; but outside
+  an interrupt (a tool stopping its threads' gits) nothing reached git, which is then killed
+  with taskkill, its lock files (e.g. index.lock) left behind, as for a timeout. Its docstring's
+  "git is asked to stop first" holds on Linux and macOS only. Fix: say whether an interrupt is
+  being handled (the Plan knows), and kill at once otherwise; and say so in the docstring.
 - **A plan weighs a fetch as one git where git before 2.41 takes two.** `fetch` tries
   `--porcelain` (git 2.41's) first, and an older git refuses it, so each of `Fetch`'s runs
   starts a second git, which `Fetch.group_cost` doesn't count: the plan's costs on such a git

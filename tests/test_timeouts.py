@@ -534,7 +534,10 @@ def test_stop_running_stops_a_git_another_thread_is_waiting_on(repo: Git, hook: 
     worker.join(timeout=10)
     assert not worker.is_alive(), "the commit ran on after stop_running"
     assert failures and isinstance(failures[0], GitError)
-    assert not index_lock(repo).exists(), "git got no chance to remove index.lock"
+    # Windows has no signal to ask git to stop: it's killed (see client._stop and
+    # docs/issues.md), and its index.lock stays.
+    if sys.platform != "win32":
+        assert not index_lock(repo).exists(), "git got no chance to remove index.lock"
 
 
 def test_stop_running_leaves_another_clients_git_alone(repo: Git, hook: Hook) -> None:
