@@ -38,10 +38,6 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   a `sequencer` directory exists, against the rule that the library never reads files in a
   git directory. Fix: ask libgit2 for the sequencer state, once pygit2 offers it, or leave
   those cases to git.
-- **`RepoTemplates.build` reuses a template of the same name silently.** Two test modules
-  that each build a template `name` with a different `make` share whichever ran first in that
-  worker, so a test fails only under some orders (it happened with two "submodule"s). Fix:
-  remember each name's `make` and raise when another asks for the name.
 - **`dev.py coverage` warns that a data file "isn't a coverage data file".** With
   `patch = ["subprocess"]`, each Python process the tests start is measured, and the tests in
   `tests/test_timeouts.py` kill some (the tools and hooks under a timeout or a signal) before

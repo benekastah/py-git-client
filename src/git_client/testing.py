@@ -234,6 +234,13 @@ class RepoTemplates:
     with one or more repositories (e.g. `origin.git` and a clone of it), with `config` as
     git's global config, whichever test asks first; `copy(name, dest)` copies them for a
     test.
+
+    A name is one template for the whole session (in each xdist worker), whichever module
+    asks: `build` calls a `make` only for a name not yet built, and never looks at it again,
+    so two tests that each build a name their own way share whichever built it first, and
+    one of them fails under some orders alone. Give each template a name no other test's
+    template has: a fixture that builds templates for many modules (one taking the `make` as
+    an argument, say) can put its test's module in the name (`request.module.__name__`).
     """
 
     def __init__(self, root: Path, config: Path) -> None:
@@ -246,7 +253,8 @@ class RepoTemplates:
         """The directory `make` filled, making it the first time `name` is asked for, then
         deleting git's sample hooks (`hooks/*.sample`), and reading its remotes' URLs, for
         `copy` to repoint. If `make` fails, nothing is kept, so the next build tries again and
-        fails as it did."""
+        fails as it did. Once `name` is built, `make` isn't called or compared: the name is
+        the template (see RepoTemplates)."""
         directory = self.root / name
         if name not in self._built:
             directory.mkdir(parents=True)

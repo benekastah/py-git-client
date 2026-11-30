@@ -4,6 +4,7 @@ import re
 import subprocess
 from collections.abc import Callable, Generator
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 import pytest
@@ -119,17 +120,26 @@ def repo(repo_templates: RepoTemplates, tmp_path: Path) -> Git:
 
 
 @pytest.fixture
-def repo_from(repo_templates: RepoTemplates, tmp_path: Path) -> Callable[[str, Changes], Git]:
-    """Gives a copy, for one test, of make_repo's repository with `changes` made to it (each
-    a template, `name`, built once per session), and a client for it."""
+def repo_from(
+    request: pytest.FixtureRequest, repo_templates: RepoTemplates, tmp_path: Path
+) -> Callable[[str, Changes], Git]:
+    """Gives a copy, for one test, of make_repo's repository with `changes` made to it, and a
+    client for it.
+
+    Each `name` is a template of the test's module, built once per session by the first of
+    its tests to ask: another module's `name` is another template, so two modules can each
+    build a name their own way. Within a module, a name is one template, whatever `changes`
+    later tests give (nothing tells two `changes` apart): a module gives each its own name."""
 
     def copy(name: str, changes: Changes) -> Git:
         def make(directory: Path) -> None:
             make_repo(directory)
             changes(Git(directory / "repo"))
 
-        repo_templates.build(name, make)
-        return Git(repo_templates.copy(name, tmp_path / "copy") / "repo")
+        # The plugin's template names are the session's; this keys them on the module too.
+        template = f"{cast(ModuleType, request.module).__name__}.{name}"
+        repo_templates.build(template, make)
+        return Git(repo_templates.copy(template, tmp_path / "copy") / "repo")
 
     return copy
 
