@@ -1288,6 +1288,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - Starting git costs less, a command with a timeout most: the environment built for git is
   kept until `os.environ` changes, and whether the tool has a terminal is asked once per
   process and session (#52).
+- A `CatFile` looks for replace refs once until it's closed or its process starts, as its
+  process reads them once, where each in-process request listed every ref (about 8ms with
+  20,000 refs): one made after its first in-process answer is seen once it's closed.
 - Testing: the plugin clears what `git rev-parse --local-env-vars` lists, which
   `GIT_ENVIRONMENT_VARIABLES` no longer repeats.
 

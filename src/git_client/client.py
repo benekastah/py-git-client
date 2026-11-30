@@ -976,16 +976,34 @@ def libgit2_read[T](
     return found
 
 
+type LocalObject = NativeObject | None | Literal[_UseGit.NEEDED]
+"""What local_object answers."""
+
+
 def local_object(
-    git: ReadOnlyGit, name: str, args: Sequence[Arg], *, contents: bool = False
-) -> NativeObject | None | Literal[_UseGit.NEEDED]:
+    git: ReadOnlyGit,
+    name: str,
+    args: Sequence[Arg],
+    *,
+    contents: bool = False,
+    replace_refs_checked: bool = False,
+) -> LocalObject:
     """The object `name` names, from libgit2 (see libgit2_read), or None if it names nothing;
     or GIT_NEEDED where git is to answer. With `contents` (its content too), only a full SHA-1
     id, maybe with `^{<type>}`, is libgit2's (read_local_objects'), and any other name is
-    git's whatever the backend; without, any name (read_object_info's)."""
+    git's whatever the backend; without, any name (read_object_info's). An answer that isn't
+    GIT_NEEDED found no replace refs, unless `replace_refs_checked` said not to look (see
+    read_local_objects)."""
     if not contents:
         return libgit2_read(
-            git, args, lambda: read_object_info(git.directory, added_environment(git), name)
+            git,
+            args,
+            lambda: read_object_info(
+                git.directory,
+                added_environment(git),
+                name,
+                replace_refs_checked=replace_refs_checked,
+            ),
         )
     if is_full_sha256_name(name):
         # Which libgit2 can't read: Backend.LIBGIT2 raises NeedsGitError, as it never runs git.
@@ -995,7 +1013,13 @@ def local_object(
     found = libgit2_read(
         git,
         args,
-        lambda: read_local_objects(git.directory, added_environment(git), [name], contents=True),
+        lambda: read_local_objects(
+            git.directory,
+            added_environment(git),
+            [name],
+            contents=True,
+            replace_refs_checked=replace_refs_checked,
+        ),
     )
     return found if found is GIT_NEEDED else found[0]
 

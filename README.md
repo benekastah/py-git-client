@@ -1681,7 +1681,8 @@ not `fork_point`, `octopus` or more commits), `ls_tree` without paths, `config_l
 of a branch with no upstream, `@{<n>}` past the reflog's start), and outside a repository.
 In-process answers aren't kept in a `GitCache`, but what one holds is used first. Once a
 `CatFile` starts its process, that answers every request after it, until it closes or
-exits. Each in-process read opens the repository afresh
+exits. A `CatFile` looks for replace refs once, as its process reads them once: a replace ref
+made after its first in-process answer is seen once it's closed. Each in-process read opens the repository afresh
 (once for all of a call's names), so it sees what git wrote before it. libgit2 reads only the
 process's environment, and `HOME`, `XDG_CONFIG_HOME` and the like once, as it starts: a
 client whose settings set a variable that changes what git reads (`GIT_DIR`, `GIT_CONFIG_GLOBAL`, `HOME`, ...), or a

@@ -174,14 +174,18 @@ def test_replace_refs_fall_back_or_raise(
             assert [call[:2] for call in git_calls] == [["cat-file", "--batch-command"]]
 
 
-def test_replace_ref_uses_git_even_when_added_after_an_in_process_read(
+def test_a_replace_ref_added_after_an_in_process_read_is_seen_once_closed(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
+    # As git's process reads them once, as it starts: libgit2 looks for them once too.
     original, replacement = blob(repo, "original"), blob(repo, "replacement")
     with CatFile(repo) as objects:
         assert objects.read(original) == ("blob", b"original")
         replace(repo, original, replacement)
         git_calls.clear()
+        assert objects.read(original) == ("blob", b"original")
+        assert not git_calls
+        objects.close()
         assert objects.read(original) == ("blob", b"replacement")
         assert [call[:2] for call in git_calls] == [["cat-file", "--batch-command"]]
         replace_delete(repo, [original])
