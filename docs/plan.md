@@ -83,7 +83,8 @@ inputs haven't run (its resources aren't known yet).
   doesn't depend on whether the probe read them, and leaves out another push's tracking-ref
   write (set to the same branch's commit), but not its own: git sets it even when the remote
   is up to date, so a push after a move of its tracking ref isn't a repeat. Nothing done in
-  an earlier run counts (`Plan.ran_before`).
+  an earlier run counts (`Plan.ran_before`): a push retried, or added, after a run that made
+  the same push isn't settled from it, but runs again (an up-to-date push, if nothing moved).
 - **The probe, `RemoteRefspecs`.** Each push has one (`Node.probes`): placed just before it in
   program order, so it reads the config the push would, but not an input, so the push is
   asked, and judged against its neighbours, without waiting for it; its `TrackingRef` reads

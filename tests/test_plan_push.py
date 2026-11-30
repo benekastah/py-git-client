@@ -834,8 +834,9 @@ def test_reordering_gives_what_program_order_gives_with_git(
 
     repo_templates.build("plan-remotes-c", make)
     untouched = remote_refs(copy("untouched"))
-    seen = {"compared": 0, "a repeat": 0}
-    for seed in range(14):
+    # Pushes to two remotes known apart (their probe read the refspecs), and repeats.
+    seen = {"compared": 0, "a repeat": 0, "known apart": 0}
+    for seed in range(20):
         reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), reorder=True)
         with monkeypatch.context() as unsettled:  # program order, as git answers each push
             unsettled.setattr(Push, "settle", never_settles)
@@ -856,7 +857,11 @@ def test_reordering_gives_what_program_order_gives_with_git(
                 assert got == expected, seed
         seen["compared"] += 1
         seen["a repeat"] += reordered[1] != raw[1]
-    assert seen["compared"] >= 6 and all(seen.values()), seen
+        seen["known apart"] += any(
+            isinstance(node, Push) and node.refspecs.done and node.refspecs.get() is not None
+            for node in reordered[3]
+        )
+    assert seen["compared"] >= 10 and all(seen.values()), seen
 
 
 def test_the_plans_push_doesnt_shadow_git_clients() -> None:

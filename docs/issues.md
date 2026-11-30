@@ -26,9 +26,10 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
 
 - **A plan's `Push` may take a branch for pushed that a push URL never got.** Where git
   rejects some branch, a node is done if every destination git reported finished its report
-  and pushed the branch; but git stops at a push URL it can't reach, so the URLs after it
-  aren't in the report at all, and a branch pushed to the ones before is taken for done, and
-  not pushed again on a retry. Knowing which URLs git would have tried means reading the
+  and pushed the branch; but a push URL can be left out of the report altogether: one git
+  can't reach (git stops there, so the URLs after it are left out too), or one whose pre-push
+  hook refused it (git goes on to the next). A branch pushed to the others is then taken for
+  done, and not pushed again on a retry. Knowing which URLs git tried means reading the
   remote's push URLs (`remote`'s `RemoteUrls`) before the push: the same config, read by git.
 
 - **`repository_state` reads what libgit2 reads, which isn't always what git does.** It

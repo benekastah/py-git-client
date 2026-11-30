@@ -150,7 +150,9 @@ class Push(Effect[tuple[PushRef, ...]]):
         here = (self.remote.get(), self._ref())
         for earlier in reversed(before):
             if plan.ran_before(earlier):
-                return None  # what the caller did since, the plan can't see
+                # What the caller did since, the plan can't see: so a retried push isn't
+                # settled from an earlier run's, but runs again (up to date, if nothing moved).
+                return None
             if (
                 isinstance(earlier, Push)
                 and plan.access(earlier) is not None

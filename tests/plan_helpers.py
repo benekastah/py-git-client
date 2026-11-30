@@ -590,7 +590,9 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
     after: list[Node[object]] = [n for n in nodes if isinstance(n, Effect) and rng.random() < 0.15]
     kind = rng.random()
     if kind < 0.35:
-        remote: str | Node[str] = rng.choice(["origin", "origin", "../origin.git"])
+        remote: str | Node[str] = rng.choice(
+            ["origin", "origin", "origin", "mirror", "../origin.git"]
+        )
         if rng.random() < 0.25:
             remote = ConfigValue("x.remote").or_default("origin")
         return Push(remote, rng.choice("acc"), force=rng.random() < 0.3, after=after)
