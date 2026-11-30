@@ -14,13 +14,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   for a file a filter or eol conversion changes. Fix, if a tool reads untrusted
   repositories: an option for that, refusing such repositories, or a git option to come.
 
-- **`patch_id` ids change with the attributes git reads.** git reads them from the worktree's
-  `.gitattributes` (uncommitted edits too, not the diffed commits'), `info/attributes` and
-  `core.attributesFile`, so a file marked `binary` or `-diff` there (or with a
-  `diff.<driver>.binary` driver) is hashed by its blobs' ids, not its lines: the same change
-  gets another id than under git's defaults, and another in another checkout. The ones from
-  outside the repository could be overridden (e.g. `-c core.attributesFile=`), if a tool needs
-  ids that match across users.
+- **`patch_id` ids change with the repository's attributes.** git reads them from the
+  worktree's `.gitattributes` (uncommitted edits too, not the diffed commits') and
+  `info/attributes`, which no option skips (`--attr-source`, git 2.40, replaces only the
+  first), so a file marked `binary` or `-diff` there (or with a `diff.<driver>.binary` driver)
+  is hashed by its blobs' ids, not its lines: the same change gets another id in a checkout
+  whose attributes differ. The user's and the system's are overridden. Fix, if a tool needs
+  ids that match across checkouts: a git option to come.
 - **`repository_state` reads what libgit2 reads, which isn't always what git does.** It
   misses a cherry-pick or revert of several commits that git keeps only in its sequencer
   state, gives one state where git has several (a merge during a bisect), and reads a

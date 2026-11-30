@@ -1291,6 +1291,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - Starting git costs less, a command with a timeout most: the environment built for git is
   kept until `os.environ` changes, and whether the tool has a terminal is asked once per
   process and session (#52).
+- `patch_id` reads no user's or system's attributes (`-c core.attributesFile=`,
+  `GIT_ATTR_NOSYSTEM=1`), so its ids match across users; a `FakeGit` test responds to its
+  `log` with that `-c` after the others (see the README).
 - A `CatFile` looks for replace refs once until it's closed or its process starts, as its
   process reads them once, where each in-process request listed every ref (about 8ms with
   20,000 refs): one made after its first in-process answer is seen once it's closed.

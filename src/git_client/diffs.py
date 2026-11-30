@@ -55,6 +55,13 @@ config it reads that changes a patch, and so its id: a blank line of context pri
 empty line, with no " " before it (which patch-id doesn't count as the hunk's, so it hashes the
 next file's header in), and a path with a byte past ASCII unquoted."""
 
+OWN_ATTRIBUTES_CONFIG = ("-c", "core.attributesFile=")
+OWN_ATTRIBUTES_ENV = {"GIT_ATTR_NOSYSTEM": "1"}
+"""What patch_id's git gets (config before the command, and in its environment), so that the
+attributes that change a patch (e.g. `-diff`) are the repository's alone (its worktree's
+`.gitattributes` and `info/attributes`, which git can't be told to skip): not the user's
+(`core.attributesFile`, or else `~/.config/git/attributes`) or the system's."""
+
 
 @dataclass(frozen=True)
 class TreeChange:
@@ -371,11 +378,18 @@ def diff_tree_texts(
     git: ReadOnlyGit, lines: Sequence[bytes], options: Sequence[str], timeout: Timeout
 ) -> list[bytes]:
     """What one `git diff-tree --stdin` with `options` (without -z) prints for each of `lines`
-    (from diff_tree_lines), after the header it prints back, with PATCH_CONFIG. Raises
-    GitError where a header isn't where it should be."""
-    args = (*PATCH_CONFIG, "diff-tree", "--stdin", "--root", "--always", *options)
+    (from diff_tree_lines), after the header it prints back, with PATCH_CONFIG and the
+    repository's own attributes alone (see OWN_ATTRIBUTES_CONFIG): patch_id's. Raises GitError
+    where a header isn't where it should be."""
+    args = (
+        *PATCH_CONFIG,
+        *OWN_ATTRIBUTES_CONFIG,
+        *("diff-tree", "--stdin", "--root", "--always", *options),
+    )
     input = b"".join(line + b"\n" for line in lines)
-    result = read_process(git, *args, capture_output=True, input=input, timeout=timeout)
+    result = read_process(
+        git, *args, capture_output=True, input=input, env=OWN_ATTRIBUTES_ENV, timeout=timeout
+    )
     # Each header is the line given, ended by a newline.
     output = _Output(
         stdout_of(args, result), [line + b"\n" for line in lines], args, decode(result.stderr)

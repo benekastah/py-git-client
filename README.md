@@ -707,12 +707,14 @@ submodule (each as the commits it moves between), with git's usual `a/` and `b/`
 renames, the context asked for (3 lines by default, and none more between hunks), the myers
 algorithm and no textconv, none for a merge, and a walk is the one `rev_list` takes: so the ids
 are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
-commit, a diff of it, and a reversed revert of it. The attributes git reads still apply (the
-worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', `info/attributes`
-and `core.attributesFile`): a file marked `binary` or `-diff` there is hashed by its blobs' ids.
-A `FakeGit` test of `CommitPatches` responds to `["-c", "diff.suppressBlankEmpty=false", "-c",
-"core.quotePath=true", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a
-real repository, as `diff_tree` does.
+commit, a diff of it, and a reversed revert of it. The repository's attributes still apply (the
+worktree's `.gitattributes`, uncommitted edits too, not the diffed commits', and
+`info/attributes`, which git can't be told to skip), but not the user's (`core.attributesFile`)
+or the system's: a file marked `binary` or `-diff` there is hashed by its blobs' ids, so a
+checkout whose attributes differ gets other ids. A `FakeGit` test of `CommitPatches` responds
+to `["-c", "diff.suppressBlankEmpty=false", "-c", "core.quotePath=true", "-c",
+"core.attributesFile=", "log"]` and `["patch-id", "--stable"]`; a `DiffPatch` needs a real
+repository, as `diff_tree` does.
 
 ### Blame
 
