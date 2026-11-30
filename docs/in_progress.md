@@ -143,34 +143,12 @@ supported yet (documented as the library's own, `docs/plan.md`'s "The public API
 Plans is user documentation, `docs/issues.md` has the plan's standing assumptions, and the
 CHANGELOG one entry for it.
 
-**Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`, none built:**
-- **Independent groups overlap again, with threads**, not non-blocking typed functions, which
-  would tie the plan's timing to the backend. The pool is sized from the costs: one worker per
-  group expected to start a process (`Node.starts_process`), the calling thread taking the
-  rest, and only where the saving (the group costs' sum less the largest) beats
-  `thread_start_cost` per worker; a round whose groups start no process stays wholly in the
-  calling thread. `_round` already guarantees the nodes it picks don't conflict with each
-  other, so `reads`, `writes` and `conflicts` don't change. What does: `_giving` per group;
-  `_cost` and `_probes` added per group and merged in group order, so costs don't depend on
-  scheduling (the 300-seed tests); the first failure defined as the node earliest in program
-  order, not whichever thread lost; and the interrupt path through `client-stop-running`'s
-  `stop_running()`, since KeyboardInterrupt reaches the main thread alone. **A node whose git
-  the plan stopped must be marked interrupted, not failed** — `irreversible` is read from
-  `ran + interrupted`, so a half-finished push recorded as a plain failure vanishes from what
-  a caller is told it can't undo.
-- **A warning for a read nothing used.** The plan can't *elide* one (a result is observable
-  through another node's `inputs()`, which it sees, or the caller's `get()`, which it can't),
-  so `Node.get()` records that a result was read and the warning names the nodes neither
-  consumed nor read, once the caller is done with the plan. Where "done" is, is the one open
-  question: `with Plan(git) as plan` is the recommendation, for symmetry with the client, but
-  it adds a context manager to the Plan's public API, which is now contract.
-- **`ConfigRead(pure=False)`** (built since: `ConfigRead.pure`): a config read the plan never drops.
-  A flag, not a class of its own, because a group is keyed by `(type(node), batch_key)` and two
-  classes could not collapse into the single `config_list` the group already reads. It opts out of
-  being dropped and nothing else, so it still hoists and groups. Since the group reads every key
-  either way: a group runs if any member is `pure=False` or wanted, and is dropped only when every
-  member is elidable and unread — so one such read pins its whole group, which is its real cost. Not
-  for a read that must see a hook's config change; that's `safe_hooks`.
+**Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`:**
+- Built: a round's independent groups that start a git run in threads, where the saving beats
+  the threads' cost; a node whose git the plan stopped is interrupted, not failed.
+- Built: `with Plan(git) as plan:` logs at debug level, as the block ends, the reads nothing
+  used (the plan can't elide them: the caller's `get()` is invisible to it).
+- Built: `ConfigRead(pure=False)`, a config read the plan never drops (it pins its group).
 - **Node retryability goes to `roadmap.md`, not built.** Two states, not three: either we know
   a node can be run again or we don't, and uncertainty is as good as knowing it can't be. So a
   predicate defaulting to False, lifted by the node's class (a read, whatever the error) or by

@@ -505,3 +505,7 @@ if not TYPE_CHECKING:
 
             return getattr(git_client.plan, name)
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    def __dir__() -> list[str]:
+        """The module's names, the Plan's not imported yet too (see _PLAN_NAMES)."""
+        return sorted(globals().keys() | _PLAN_NAMES)

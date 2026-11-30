@@ -675,7 +675,8 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
   from `git_client.plan`. `git_client` exports only `Plan` and what a caller catches or reads
   of it (`PlanError`, `ExecutionException`, `NotExecuted`, `PlanState`, `OperationStopped`,
   `ConflictingPushes`, `CostReport`), imported on first use so that `import git_client`
-  doesn't load the plan's modules.
+  doesn't load the plan's modules. `PlanCostWarning`, the warning a plan that optimized to
+  more than its initial cost gives, is `git_client.plan`'s alone.
 - **Node classes outside the library aren't supported yet.** The hooks a node class
   implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`, `execute_group`,
   `group_cost`, ...), the `Plan` methods they call (`set_result`, `fail`, `leave`,

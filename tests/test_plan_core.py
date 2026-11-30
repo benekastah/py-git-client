@@ -688,6 +688,15 @@ def test_the_plans_public_names_are_its_and_git_clients() -> None:
         getattr(git_client, missing)
 
 
+def test_git_clients_names_list_the_plans_and_star_imports_them() -> None:
+    assert set(GIT_CLIENT_PLAN_NAMES) <= set(dir(git_client))
+    assert "rev_parse" in dir(git_client)
+    names: dict[str, object] = {}
+    exec("from git_client import *", names)  # noqa: S102 (what a star import gives)
+    assert names["Plan"] is git_client.plan.Plan
+    assert set(git_client.__all__) <= names.keys()
+
+
 def test_importing_git_client_leaves_the_plan_till_it_is_used() -> None:
     # A process of its own: this one has imported the plan already.
     script = (

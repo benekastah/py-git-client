@@ -1925,7 +1925,9 @@ hook.
 **Costs, threads and the debug log.** `plan.report()` is a `CostReport`: what the nodes weigh
 each alone in order (`initial`) and as the plan runs them (`optimized`: an estimate before
 `execute()`), in nanoseconds for this system and the client's backend (an in-process read
-starts no process), and their `ratio` and `saved`. A round's groups that start a git and don't
+starts no process), and their `ratio` and `saved`. A plan that optimizes to more than its
+`initial` warns with `PlanCostWarning` (a bug of the library's: a test suite can make it an
+error with `filterwarnings`). A round's groups that start a git and don't
 conflict run in threads where overlapping them saves more than the threads cost; each round
 ends with its gits. `with Plan(git) as plan:` logs at debug level (the
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results
