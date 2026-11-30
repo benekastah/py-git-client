@@ -1,11 +1,14 @@
+import random
+
 import pytest
 
 from git_client import Git
-from git_client.plan import Plan, Value
+from git_client.plan import Node, Plan, Value
 from tests.plan_helpers import (
     COST_PROFILES,
     COST_REDUCTIONS,
     COST_REDUCTIONS_BY_PROFILE,
+    Barrier,
     Peek,
     Put,
     Take,
@@ -55,3 +58,34 @@ def test_in_process_reads_that_could_batch_but_didnt_arent_flagged(repo: Git) ->
     plan.execute()
 
     assert not plan.report().suspicious
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("seed", range(20))
+def test_the_estimate_is_what_runs_where_the_inputs_are_known(
+    repo: Git, seed: int, reorder: bool
+) -> None:
+    # The estimate is the plan's own choice of rounds and groups, made ahead: where every
+    # node's inputs are known up front, and none settles, it's what the plan then runs.
+    rng = random.Random(seed)
+    cells: dict[str, int] = {}
+    nodes: list[Node[object]] = []
+    plan = Plan(repo, reorder=reorder)
+    for _ in range(12):
+        after = [node for node in nodes if rng.random() < 0.2]
+        kind, name = rng.random(), rng.choice("xy")
+        node: Node[object]
+        if kind < 0.35:
+            node = Put(cells, Value(name), Value(rng.randrange(10)), after)
+        elif kind < 0.7:
+            node = Take(cells, name, after)
+        elif kind < 0.85:
+            node = Peek(cells, name, after)
+        else:
+            node = Barrier(cells, after)
+        nodes.append(plan.add(node))
+    estimate = plan.report().optimized
+
+    plan.execute()
+
+    assert estimate == plan.optimized_cost, seed

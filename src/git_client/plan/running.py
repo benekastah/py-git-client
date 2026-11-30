@@ -346,53 +346,128 @@ class Plan:
             interrupted=tuple(node for node in left if node in self._interrupted),
         )
 
-    def _round(self, left: list[Node[object]]) -> list[list[Node[object]]]:
+    def _round(
+        self, left: list[Node[object]], sim: _Simulation | None = None
+    ) -> list[list[Node[object]]]:
         """The groups to run now, of the nodes `left` (in program order): see Plan. Settles
         a node that settle() gives an outcome. A node whose questions raise, or that settle()
         fails, waits, and nothing after it in program order is chosen, until every node
-        before it has finished, as in program order; then it fails, and the plan halts."""
+        before it has finished, as in program order; then it fails, and the plan halts.
+
+        With `sim`, the same choice for a run the plan predicts (see _predict), changing
+        nothing: the nodes `sim` holds finished count as done, a node is asked nothing until
+        its inputs have really run (till then it runs alone, and conflicts with every node),
+        none settles (it runs where it would if it didn't), and none fails."""
         may_run: list[Node[object]] = []
         running: set[Node[object]] = set()  # may_run's
         before: list[Node[object]] = []  # the nodes left before this one
+
+        def failing(node: Node[object]) -> bool:
+            return sim is None and node in self._failing
+
         for node in left:
-            if all(input.done for input in node.inputs()):
-                self._ask(node)
-                if node not in self._failing and not any(
-                    self.conflicts(earlier, node) and not self._joins(earlier, node, running)
+            if all(
+                input.done or (sim is not None and input in sim.finished) for input in node.inputs()
+            ):
+                self._known(node, sim)  # asked now, as a node is once its inputs are done
+                if not failing(node) and not any(
+                    self._conflict(earlier, node, sim)
+                    and not self._joins(earlier, node, running, sim)
                     for earlier in before
                 ):
-                    if self._settle(node):
+                    if sim is None and self._settle(node):
                         continue  # given its outcome: finished
-                    if node not in self._failing:
+                    if not failing(node):
                         may_run.append(node)
                         running.add(node)
-                if node in self._failing:
+                if failing(node):
                     if not before:  # every node before it has finished: it fails now
                         set_outcome(node, done=False, error=self._failing.pop(node))
                     break  # the first failure halts the plan: nothing after it is chosen
             before.append(node)
         if not self.reorder:
             may_run = may_run[:1]
-        reads = [node for node in may_run if (access := self._access[node]) and not access.writes]
+        reads = [
+            node
+            for node in may_run
+            if (known := self._known(node, sim)) and known[1] and not known[1].writes
+        ]
         groups: dict[Hashable, list[Node[object]]] = {}
         # The nodes that may run don't conflict with each other, but for those that joined an
         # earlier one's group (_joins), which runs them in program order: only to let the
         # writes wait for later ones to share their groups do the reads go first, unless
         # nothing is later.
         for node in reads or may_run:
-            groups.setdefault(self._key[node], []).append(node)
+            known = self._known(node, sim)
+            groups.setdefault(id(node) if known is None else known[0], []).append(node)
         return list(groups.values())
 
-    def _joins(self, earlier: Node[object], node: Node[object], running: set[Node[object]]) -> bool:
+    def _joins(
+        self,
+        earlier: Node[object],
+        node: Node[object],
+        running: set[Node[object]],
+        sim: _Simulation | None,
+    ) -> bool:
         """Whether `node` may share the group of `earlier`, which may run this round, though
         they conflict: their class runs a group in program order (Node.batches_in_order), and
         they have one batch key."""
-        return (
-            type(node).batches_in_order
-            and type(earlier) is type(node)
-            and earlier in running
-            and self._key.get(earlier) == self._key.get(node)
-        )
+        if not (type(node).batches_in_order and type(earlier) is type(node) and earlier in running):
+            return False
+        mine, theirs = self._known(node, sim), self._known(earlier, sim)
+        return mine is not None and theirs is not None and mine[0] == theirs[0]
+
+    def _known(
+        self, node: Node[object], sim: _Simulation | None
+    ) -> tuple[Hashable, Access | None] | None:
+        """The node's group key and what it declared it accesses (see `access`), asked once
+        its inputs are done (see _ask); None till then, or if asking raised. With `sim`, once
+        they're done or `sim` takes them to have finished, asked but kept only in `sim`,
+        failing nothing, as a prediction changes nothing (see _peek)."""
+        if sim is None:
+            if all(input.done for input in node.inputs()):
+                self._ask(node)
+            return (self._key[node], self._access[node]) if node in self._key else None
+        if not all(input.done or input in sim.finished for input in node.inputs()):
+            return None
+        if node not in sim.asked:
+            sim.asked[node] = self._peek(node)
+        return sim.asked[node]
+
+    def _peek(self, node: Node[object]) -> tuple[Hashable, Access | None] | None:
+        """What _ask would keep of the node, without keeping it: None if the inputs it reads
+        haven't run, or asking raised (which fails it only when the plan runs it). An
+        Effect's `after` only orders it: its questions don't read them, so they needn't have
+        run, as the plan asks it once they have."""
+        reads = node._reads() if isinstance(node, Effect) else node.inputs()  # pyright: ignore[reportPrivateUsage]
+        if not all(input.done for input in reads):
+            return None
+        try:
+            key = (type(node), node.batch_key(self))
+            reads, writes = node.reads(self), node.writes(self)
+        # Whatever it raises, it raises again when the plan runs it.
+        except Exception:  # noqa: BLE001
+            return None
+        if reads is None or writes is None:
+            return key, None
+        return key, Access(frozenset(reads), frozenset(writes))
+
+    def _predict(self) -> list[_Round]:
+        """The rounds the plan would run now (see Plan), each of its groups and which run in
+        threads, as `_round` and `_runs` choose them when the plan runs, changing nothing:
+        what's left (a retry's too: what failed or didn't run), each node of a group taken to
+        succeed. Where a node's inputs haven't run, it runs alone, after every node before it
+        (see _round's `sim`): an estimate that's exact for a plan whose inputs are known, but
+        for a node that settles (as a repeated push does), which it shows as running."""
+        sim = _Simulation()
+        left = [node for node in self.order() if not node.done]
+        rounds: list[_Round] = []
+        while left:
+            groups = self._round(left, sim)
+            rounds.append(self._runs(groups))
+            sim.finished.update(node for group in groups for node in group)
+            left = [node for node in left if node not in sim.finished]
+        return rounds
 
     def _settle(self, node: Node[object]) -> bool:
         """Ask settle() for the node's outcome: whether it gave one, and the node succeeded.
@@ -422,15 +497,17 @@ class Plan:
     @property
     def optimized_cost(self) -> float:
         """What the groups the plan ran weighed (a node settled without running,
-        node_base_cost), and what the nodes not run yet would, grouped where their batch
-        keys are known now (else each alone): an estimate before execute(), what ran after.
-        A retry adds what it runs again. It changes nothing: a node whose batch_key raises
-        is counted alone, and fails only when the plan runs."""
-        groups: dict[Hashable, list[Node[object]]] = {}
-        for node in self.order():
-            if not node.done and node.error is None and type(node).reported:
-                groups.setdefault(self._peek_key(node), []).append(node)
-        return self._cost + sum(type(group[0]).group_cost(group, self) for group in groups.values())
+        node_base_cost), and what the nodes not run yet would, in the rounds and groups the
+        plan would choose for them now (_predict, as it chooses them when it runs): an
+        estimate before execute(), what ran after. A retry adds what it runs again. It
+        changes nothing: a node whose questions raise is counted alone, and fails only when
+        the plan runs."""
+        left = 0.0
+        for predicted in self._predict():
+            for run in predicted.runs:
+                group = [node for node in run.group if node.error is None and type(node).reported]
+                left += type(group[0]).group_cost(group, self) if group else 0
+        return self._cost + left
 
     def report(self) -> CostReport:
         """The plan's costs (see CostReport)."""
@@ -445,19 +522,6 @@ class Plan:
             if type(node).reported and node in self._key and type(node).starts_process(self)
         ]
         return len(keys) > len(set(keys))
-
-    def _peek_key(self, node: Node[object]) -> Hashable:
-        """The node's group key if it's known now (its inputs done, and its batch_key doesn't
-        raise), else one of its own; asking, but keeping and failing nothing."""
-        if node in self._key:
-            return self._key[node]
-        if all(input.done for input in node.inputs()):
-            try:
-                return (type(node), node.batch_key(self))
-            # Whatever it raises, it raises again when the plan runs it.
-            except Exception:  # noqa: BLE001, S110
-                pass
-        return id(node)
 
     def _ask(self, node: Node[object]) -> None:
         """Ask the node what the plan needs (once its inputs are done), unless asked already
@@ -500,10 +564,14 @@ class Plan:
         node that declared nothing, or whose inputs haven't run, conflicting with every
         other. Without `safe_hooks`, so does a node that runs hooks (Node.runs_hooks), but
         with one of its own commute class, as declared."""
-        a, b = self.access(first), self.access(then)
-        if a is None or b is None:
+        return self._conflict(first, then, None)
+
+    def _conflict(self, first: Node[object], then: Node[object], sim: _Simulation | None) -> bool:
+        """`conflicts`, or, with `sim`, as a prediction knows them (see _round)."""
+        a, b = self._known(first, sim), self._known(then, sim)
+        if a is None or b is None or a[1] is None or b[1] is None:
             return True
-        return self._hooked(first, then) or a.conflicts(b)
+        return self._hooked(first, then) or a[1].conflicts(b[1])
 
     def _hooked(self, first: Node[object], then: Node[object]) -> bool:
         """Whether, without safe_hooks, either runs hooks and they don't commute."""
@@ -589,8 +657,8 @@ class Plan:
         the threads are done, and the nodes of the groups running then that it left with no
         outcome of their own are interrupted, not failed: what a git the plan stopped did is
         unknown."""
-        runs = [_Run(group, type(group[0]).group_cost(group, self)) for group in groups]
-        workers = self._workers(runs)
+        scheduled = self._runs(groups)
+        runs, workers = scheduled.runs, scheduled.workers
         threads = [
             Thread(target=self._run_group, args=(run,), name="git_client.plan", daemon=True)
             for run in workers
@@ -647,6 +715,12 @@ class Plan:
                 if isinstance(run.raised, _INTERRUPTS):
                     self._mark_interrupted(list(_without_outcome(run.group)))
                 raise run.raised
+
+    def _runs(self, groups: list[list[Node[object]]]) -> _Round:
+        """The round's groups as runs, each with what it weighs, and those to run in threads
+        (see _workers)."""
+        runs = [_Run(group, type(group[0]).group_cost(group, self)) for group in groups]
+        return _Round(runs, self._workers(runs))
 
     def _workers(self, runs: list[_Run]) -> list[_Run]:
         """The groups to run each in a thread of its own: those that start a process but the
@@ -727,6 +801,26 @@ class _Run:
     finished: bool = False  # it gave every member an outcome
     raised: BaseException | None = field(default=None, repr=False)  # not an Exception
     abandoned: bool = False  # by the calling thread, after an interrupt (see Plan._run)
+
+
+@dataclass(eq=False)
+class _Round:
+    """A round's groups, as runs, and those it runs each in a thread of its own (see
+    Plan._run): what it ran, or would (see Plan._predict)."""
+
+    runs: list[_Run]
+    workers: list[_Run]
+
+
+@dataclass(eq=False)
+class _Simulation:
+    """A run the plan predicts (see Plan._predict): the nodes it takes to have finished, and
+    what it asked of each (see Plan._known)."""
+
+    finished: set[Node[object]] = field(default_factory=set[Node[object]])
+    asked: dict[Node[object], tuple[Hashable, Access | None] | None] = field(
+        default_factory=dict[Node[object], tuple[Hashable, Access | None] | None]
+    )
 
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:

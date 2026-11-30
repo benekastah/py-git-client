@@ -540,8 +540,11 @@ They are placeholders, to calibrate from measured durations of each kind of node
 
 - `initial`: the nodes each alone, in program order (no batching, hoisting or settling);
 - `optimized`: the groups the plan ran (a settled node weighs the base), and an estimate for
-  the nodes not run yet (grouped where their batch keys are known); a retry adds what it
-  runs again;
+  the nodes not run yet: the rounds and groups the plan would run them in, chosen by the
+  code that chooses them as it runs (`Plan._round`, given a simulation of what has finished:
+  `Plan._predict`), where a node whose inputs haven't run yet runs alone, after every node
+  before it, and a node that would settle runs; so it's exact for a plan whose inputs are
+  known and that settles nothing; a retry adds what it runs again;
 - `probes`: reads made only to find out whether an optimization applies, kept apart, as they
   may not pay off: a node class that isn't `reported` (`Node.reported` False), run as a
   group: today `RemoteRefspecs`, the pushes' probe (see Pushes), which weighs its read only
