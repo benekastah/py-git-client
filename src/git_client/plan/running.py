@@ -22,6 +22,11 @@ from git_client.plan.resources import Access
 _log = logging.getLogger(__name__)
 
 
+# What stops a run from outside: Ctrl-C, and SIGTERM made an exception as Git's docstring
+# says. A node running or settling then is interrupted: what it did is unknown.
+_INTERRUPTS = (KeyboardInterrupt, SystemExit)
+
+
 class PlanCostWarning(RuntimeWarning):
     """A plan optimized to a higher cost than running its nodes in program order: a bug."""
 
@@ -97,8 +102,9 @@ class Plan:
 
     Every git process starts through `git`, by the typed functions the nodes call, so its
     timeout, `stopping`, backend and `performance` recorder apply as to any call. On
-    Ctrl-C, the typed function running stops its git as it always does, and execute()
-    raises KeyboardInterrupt, the group it was running `interrupted` (see PlanState).
+    Ctrl-C (or SIGTERM turned into SystemExit, as Git says), the typed function running
+    stops its git as it always does, and execute() raises it, the group it was running, or
+    the node it was settling, `interrupted` (see PlanState).
     """
 
     def __init__(self, git: Git, *, reorder: bool = True, safe_hooks: bool = True) -> None:
@@ -195,19 +201,29 @@ class Plan:
             self._failing.pop(node, None)
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
-        while left:
-            groups = self._round(left)
-            for group in groups:
-                groups_of.update((node, group) for node in group)
-            self._run(groups)
-            if any(node.error is not None for node in left):
-                break  # the first failure halts the plan
-            still = [node for node in left if not node.done and node.error is None]
-            # Each round finishes at least one node: the first left (all before it have
-            # finished), or the reads that run before it. So this is a bug's, never a plan's.
-            if len(still) == len(left):
-                raise PlanError(f"no node of {left!r} could run")
-            left = still
+        try:
+            while left:
+                groups = self._round(left)
+                for group in groups:
+                    groups_of.update((node, group) for node in group)
+                self._run(groups)
+                if any(node.error is not None for node in left):
+                    break  # the first failure halts the plan
+                still = [node for node in left if not node.done and node.error is None]
+                # Each round finishes at least one node: the first left (all before it have
+                # finished), or the reads that run before it. So this is a bug's, never a
+                # plan's.
+                if len(still) == len(left):
+                    raise PlanError(f"no node of {left!r} could run")
+                left = still
+        except _INTERRUPTS:
+            self._failed = True  # a retry runs again what it stopped: costs add up
+            self._interrupted.update(
+                node for node in self._giving if not node.done and node.error is None
+            )
+            raise
+        finally:
+            self._giving = set()
         self._finish(groups_of)
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
@@ -278,11 +294,9 @@ class Plan:
     def _settle(self, node: Node[object]) -> bool:
         """Ask settle() for the node's outcome: whether it gave one, and the node succeeded.
         One it fails is kept to fail when the plan reaches it (see _round)."""
-        self._giving = {node}
-        try:
-            settled = node.settle(self, self._order[: self._position[node]])
-        finally:
-            self._giving = set()
+        self._giving = {node}  # left on an interrupt, for execute to mark it
+        settled = node.settle(self, self._order[: self._position[node]])
+        self._giving = set()
         settled = settled or node.done or node.error is not None  # an outcome is one
         if settled and not node.done and node.error is None:
             error = PlanError(f"{node!r} settled without an outcome")
@@ -434,37 +448,27 @@ class Plan:
 
     def _run(self, groups: list[list[Node[object]]]) -> None:
         """Run the groups, one after another, each by its class's execute_group, up to the
-        first that fails. On an interrupt, the group running is interrupted."""
-        running: list[Node[object]] = []
-        try:
-            for group in groups:
-                kind = type(group[0])
-                if kind.reported:
-                    self._cost += kind.group_cost(group, self)
-                else:  # a read to find out whether an optimization applies
-                    self._probes += kind.group_cost(group, self)
-                running = group
-                self._giving = set(group)
-                try:
-                    kind.execute_group(group, self)
-                # Whatever it raises is its members' failure.
-                except Exception as error:  # noqa: BLE001
-                    _fail_group(group, error)
-                self._giving = set()
-                for node in group:
-                    if not node.done and node.error is None:
-                        error = PlanError(f"{node!r} was given no result")
-                        set_outcome(node, done=False, error=error)
-                if any(node.error is not None for node in group):
-                    break  # the first failure halts the plan: nothing more starts
-        except BaseException:
-            self._failed = True  # a retry runs it again: costs add up
-            self._interrupted.update(
-                node for node in running if not node.done and node.error is None
-            )
-            raise
-        finally:
+        first that fails. On an interrupt, the group running is left in `_giving`, for
+        execute to mark it interrupted."""
+        for group in groups:
+            kind = type(group[0])
+            if kind.reported:
+                self._cost += kind.group_cost(group, self)
+            else:  # a read to find out whether an optimization applies
+                self._probes += kind.group_cost(group, self)
+            self._giving = set(group)
+            try:
+                kind.execute_group(group, self)
+            # Whatever it raises is its members' failure.
+            except Exception as error:  # noqa: BLE001
+                _fail_group(group, error)
             self._giving = set()
+            for node in group:
+                if not node.done and node.error is None:
+                    error = PlanError(f"{node!r} was given no result")
+                    set_outcome(node, done=False, error=error)
+            if any(node.error is not None for node in group):
+                break  # the first failure halts the plan: nothing more starts
 
 
 def _fail_group(group: list[Node[object]], error: Exception) -> None:

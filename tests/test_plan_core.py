@@ -552,3 +552,58 @@ def test_asking_what_a_node_accesses_fails_nothing(repo: Git, hook: str) -> None
     with pytest.raises(ExecutionException) as raised:
         plan.execute()  # it fails as the plan reaches it
     assert raised.value.node is broken
+
+
+class InterruptedSettling(Map[int]):
+    """A Map whose settle is interrupted (Ctrl-C, or SIGTERM made SystemExit) the first time."""
+
+    def __init__(self, interrupt: type[BaseException]) -> None:
+        super().__init__(int)
+        self.interrupt: type[BaseException] | None = interrupt
+
+    @override
+    def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
+        if self.interrupt is not None:
+            interrupt, self.interrupt = self.interrupt, None
+            raise interrupt
+        return False
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_a_node_interrupted_as_it_settles_is_interrupted(
+    repo: Git, interrupt: type[BaseException]
+) -> None:
+    plan = Plan(repo)
+    first = plan.add(Map(int))
+    settling = plan.add(InterruptedSettling(interrupt))
+
+    with pytest.raises(interrupt):
+        plan.execute()
+
+    state = plan.state()
+    # It settles in the first round, before the Map before it runs.
+    assert (state.ran, state.interrupted, state.not_run) == ((), (settling,), (first,))
+    plan.execute()  # a retry runs it
+    assert (first.get(), settling.get()) == (0, 0)
+
+
+class Bug(BaseException):
+    """Not an interrupt: a bug's, which no node's failure catches."""
+
+
+class RaisesBug(Map[int]):
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        raise Bug
+
+
+def test_a_bug_as_a_group_runs_isnt_an_interrupt(repo: Git) -> None:
+    plan = Plan(repo)
+    node = plan.add(RaisesBug(int))
+
+    with pytest.raises(Bug):
+        plan.execute()
+
+    state = plan.state()
+    assert (state.interrupted, state.not_run) == ((), (node,))

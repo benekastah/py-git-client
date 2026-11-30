@@ -24,8 +24,8 @@ class NotExecuted(PlanError):
 class PlanState:
     """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
-    error), those that didn't run (`not_run`), and those a Ctrl-C stopped as they ran
-    (`interrupted`: what they did is unknown; a push may have updated the remote, or some
+    error), those that didn't run (`not_run`), and those a Ctrl-C (or SystemExit) stopped as
+    they ran or settled (`interrupted`: what they did is unknown; a push may have updated the remote, or some
     of its branches), each in program order (but Values); `irreversible` are the nodes
     that ran, or may have, that can't be undone (e.g. a push); `initial_cost` and
     `optimized_cost` are the plan's (see Plan.report). A retry runs the interrupted nodes

@@ -61,8 +61,9 @@ inputs haven't run (its resources aren't known yet).
   a barrier: nothing is judged across it (`Plan.ran_before`).
 - **No threads, and one process at a time.** A round's groups run one after another, in
   the calling thread, each a call of a typed function, which starts its git process, waits
-  for it and parses its answer as it would outside a plan. On Ctrl-C, that function stops
-  its git as it always does; the group it was running is `interrupted` in `Plan.state()`:
+  for it and parses its answer as it would outside a plan. On Ctrl-C (or SIGTERM turned into
+  `SystemExit`, as `Git` advises), that function stops its git as it always does; the group
+  it was running, or the node it was settling, is `interrupted` in `Plan.state()`:
   what it did is unknown (a push may have updated the remote, wholly or in part), so its
   irreversible nodes count in `irreversible`; a retry runs them again.
 - **Observing.** Every process starts through the plan's client, by the typed functions: its
