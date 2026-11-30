@@ -33,7 +33,11 @@ from git_client.pushing import _destinations  # pyright: ignore[reportPrivateUsa
 from git_client.testing import FakeGit, GitCall
 
 
-def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
+@pytest.mark.parametrize("atomic", [True, False], ids=["atomic", "not atomic"])
+def test_push_reports_partial_publication(repo: Git, tmp_path: Path, atomic: bool) -> None:
+    """A remote with two push URLs, where the lease holds at the first and not the second: git
+    goes on to the second after updating the first, so the error's report says what each did,
+    the upstream git set at the first (a line amid its report) included."""
     first = tmp_path / "first git"
     second = tmp_path / "second git"
     earlier = rev(repo, "HEAD")
@@ -52,14 +56,16 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
             repo,
             "mirrors",
             [
-                PushUpdate("refs/heads/main", published, lease=old),
+                PushUpdate("refs/heads/main", "refs/heads/main", lease=old),
                 PushUpdate("refs/heads/new", published),
             ],
-            atomic=True,
+            atomic=atomic,
+            set_upstream=True,
         )
 
     result = raised.value.result
     assert result.returncode != 0
+    # In the order git reports them: what it updated before what it rejected.
     assert [
         (destination.url, [(ref.source, ref.target, ref.status) for ref in destination.refs])
         for destination in result.destinations
@@ -67,20 +73,26 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path) -> None:
         (
             str(first),
             [
-                (published, "refs/heads/main", PushStatus.FAST_FORWARD),
+                ("refs/heads/main", "refs/heads/main", PushStatus.FAST_FORWARD),
                 (published, "refs/heads/new", PushStatus.CREATED),
             ],
         ),
         (
             str(second),
             [
-                (published, "refs/heads/main", PushStatus.REJECTED),
+                ("refs/heads/main", "refs/heads/main", PushStatus.REJECTED),
                 (published, "refs/heads/new", PushStatus.REJECTED),
+            ]
+            if atomic
+            else [
+                (published, "refs/heads/new", PushStatus.CREATED),
+                ("refs/heads/main", "refs/heads/main", PushStatus.REJECTED),
             ],
         ),
     ]
     assert rev(Git(first), "refs/heads/main") == published
     assert rev(Git(second), "refs/heads/main") == earlier
+    assert config_value(repo, "branch.main.remote") == "mirrors"
     assert result.destinations[0].refs[0].old_oid == old
     assert result.destinations[0].refs[0].new_oid == published
     assert "stale info" in result.stdout
