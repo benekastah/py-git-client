@@ -1,5 +1,3 @@
-import copy
-import pickle
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -140,14 +138,16 @@ def test_read_stopped_before_launch_records_no_events(repo: Git) -> None:
     assert recorder.events == ()
 
 
-def test_copy_keeps_recorder_but_unpickling_starts_a_new_one(repo: Git) -> None:
+def test_clients_sharing_one_recorder_all_record_to_it(repo: Git) -> None:
     recorder = PerformanceRecorder()
-    reader = ReadOnlyGit(repo.directory, performance=recorder, backend=Backend.GIT)
-    rev_parse(copy.deepcopy(reader), "HEAD")
-    assert [event.kind for event in recorder.events] == ["read", "process"]
-    restored = pickle.loads(pickle.dumps(reader))
-    assert isinstance(restored, ReadOnlyGit)
-    assert restored.performance is not None and restored.performance.events == ()
+    first = ReadOnlyGit(repo.directory, performance=recorder, backend=Backend.GIT)
+    second = ReadOnlyGit(repo.directory, performance=recorder, backend=Backend.GIT)
+
+    rev_parse(first, "HEAD")
+    rev_parse(second, "HEAD")
+
+    assert [event.kind for event in recorder.events] == ["read", "process"] * 2
+    assert first.performance is second.performance is recorder
 
 
 def test_fully_cached_paths_do_not_count_but_partial_cache_misses_do(repo: Git) -> None:

@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -186,44 +186,17 @@ def test_a_fake_can_share_an_explicit_cache() -> None:
     assert len(git.calls) == 1
 
 
-def test_a_deep_copy_remembers_nothing_and_forgets_alone(
-    repo: Git, git_calls: list[GitCall]
-) -> None:
+def test_a_client_refuses_to_be_pickled_or_deep_copied(repo: Git) -> None:
+    """Neither crosses a process or a copy: a client holds a lock and the gits it's running.
+    It says so rather than failing on the lock alone."""
     git = Git(repo.directory, cache=GitCache())
-    git.prefix()
-    twin = copy.deepcopy(git)
 
-    assert isinstance(twin.cache, GitCache) and twin.cache is not git.cache
-    twin.prefix()  # its own question
-    assert len(git_calls) == 2
-    twin.forget()
-    git.prefix()  # still the client's answer
-    assert len(git_calls) == 2
-
-
-def test_a_pickled_client_comes_back_remembering_nothing(
-    repo: Git, git_calls: list[GitCall]
-) -> None:
-    git = Git(repo.directory, cache=GitCache())
-    rev_parse(git, git_path=["HEAD"])
-    back = pickle.loads(pickle.dumps(git))
-
-    assert isinstance(back, Git) and isinstance(back.cache, GitCache)
-    assert back.prefix() == ""
-    assert len(git_calls) == 2
-
-
-def prefix_of(git: Git) -> str:
-    """For a process pool, which pickles what it's given."""
-    return git.prefix()
-
-
-def test_a_client_with_answers_goes_to_a_process_pool(repo: Git) -> None:
-    git = Git(repo.directory, cache=GitCache())
-    git.prefix()
-
-    with ProcessPoolExecutor(1) as pool:
-        assert pool.submit(prefix_of, git).result() == ""
+    with pytest.raises(TypeError, match="share it across threads"):
+        pickle.dumps(git)
+    with pytest.raises(TypeError, match="share it across threads"):
+        copy.deepcopy(git)
+    with pytest.raises(TypeError, match="share it across threads"):
+        pickle.dumps(git.read_only())
 
 
 def test_threads_asking_object_id_length_at_once_take_one_gits_answer(

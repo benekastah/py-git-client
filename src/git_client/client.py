@@ -580,6 +580,7 @@ def start_process(
         env=environment,
         process_group=0 if own_group else None,
     ) as process:
+        git._started(process, own_group)  # pyright: ignore[reportPrivateUsage]
         try:
             output, errors = process.communicate(input, timeout=seconds)
         except subprocess.TimeoutExpired:
@@ -592,6 +593,8 @@ def start_process(
             _stop(process, own_group, interrupted=True)
             _let_go_of_output(process)
             raise
+        finally:
+            git._ended(process, own_group)  # pyright: ignore[reportPrivateUsage]
     return subprocess.CompletedProcess(process.args, process.returncode, output, errors)
 
 
@@ -605,7 +608,7 @@ def start_popen(
     """Start `command` (git's, for `args`) as git_popen says: where every long-lived git
     process starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
-    return open_git_process(
+    process = open_git_process(
         command,
         git.performance,
         args,
@@ -615,6 +618,10 @@ def start_popen(
         stderr=stderr,
         env=environment,
     )
+    # It outlives this call, so nothing takes it out again: _started drops it once it has
+    # exited, and stop_running reaches it until then.
+    git._started(process, False)  # pyright: ignore[reportPrivateUsage]
+    return process
 
 
 def stdout_of(args: Sequence[Arg], result: subprocess.CompletedProcess[bytes]) -> bytes:
@@ -701,14 +708,6 @@ class GitCache:
         self._answers: dict[tuple[Location, str], bytes] = {}
         self._generation = 0
         self._asking_format: dict[tuple[Location, int], AskingFormat] = {}
-
-    def __deepcopy__(self, memo: dict[int, object]) -> GitCache:
-        """Give a deep copy its own empty cache."""
-        return GitCache()
-
-    def __reduce__(self) -> tuple[type[GitCache], tuple[()]]:
-        """A cache sent to another process starts empty."""
-        return GitCache, ()
 
     def clear(self) -> None:
         """Discard stored answers and prevent earlier queries from repopulating the cache."""
@@ -1143,6 +1142,55 @@ class ReadOnlyGit:
         self._cache = cache
         self.backend = backend
         self.performance = performance
+        # The git processes this client has in flight, for stop_running: every launch adds
+        # its own and takes it out again (see start_process and start_popen).
+        self._running: set[tuple[subprocess.Popen[bytes], bool]] = set()
+        self._running_lock = threading.Lock()
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Refuse to be pickled or deep-copied, saying what to do instead: a client holds a
+        lock and the gits it has in flight, which neither crosses. Share the client itself
+        across threads (every client is thread-safe), and in another process make one there
+        of the same arguments. Without this, pickle and copy.deepcopy would fail on the lock
+        alone ("cannot pickle '_thread.lock' object")."""
+        raise TypeError(
+            f"a {type(self).__name__} can't be pickled or deep-copied: share it across"
+            " threads as it is, and in another process make one of the same arguments"
+        )
+
+    def _started(self, process: subprocess.Popen[bytes], own_group: bool) -> None:
+        """Note a git this client started, for stop_running. Drops the ones that have exited,
+        so a long-lived process started again and again leaves nothing behind."""
+        with self._running_lock:
+            self._running = {kept for kept in self._running if kept[0].poll() is None}
+            self._running.add((process, own_group))
+
+    def _ended(self, process: subprocess.Popen[bytes], own_group: bool) -> None:
+        """Forget a git that has finished (see _started)."""
+        with self._running_lock:
+            self._running.discard((process, own_group))
+
+    def stop_running(self) -> None:
+        """Stop every git this client has in flight, from any thread, as a timeout or an
+        interrupt stops one: git is asked to stop first, so it can remove its lock files, and
+        killed if it hasn't exited 5 seconds later (see above for each system's way).
+
+        It's for the gits a thread can't reach: KeyboardInterrupt, and an exception from a
+        SIGTERM handler, are raised in the main thread alone, so a git another thread waits
+        on runs on until it finishes or times out. A tool that runs commands in threads
+        stops them with this; `Plan` does it for a round's groups. The command whose git is
+        stopped raises GitError, as it does for a git any other process killed, so a caller
+        that means to stop work tells its threads so itself rather than reading the error;
+        `stopping` is what keeps the next command from starting. A CatFile's process is
+        stopped too, and started again by its next request. With nothing running, it does
+        nothing."""
+        with self._running_lock:
+            # A copy, in program-independent order, so stopping one doesn't hold the lock
+            # against a thread finishing another.
+            running = sorted(self._running, key=lambda started: started[0].pid)
+        for process, own_group in running:
+            if process.poll() is None:
+                _stop(process, own_group, interrupted=True)
 
     @property
     def cache(self) -> GitCache | None:

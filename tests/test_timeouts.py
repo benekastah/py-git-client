@@ -10,13 +10,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from git_client import ConfigSet, Git, GitTimeoutError
+from git_client import CatFile, ConfigSet, Git, GitError, GitTimeoutError, commit
 from git_client.client import (
     _has_terminal,  # pyright: ignore[reportPrivateUsage]
     _own_process_group,  # pyright: ignore[reportPrivateUsage]
@@ -467,3 +467,67 @@ def test_whether_there_is_a_terminal_is_asked_again_after_a_fork_or_a_new_sessio
     _, status = os.waitpid(pid, 0)
 
     assert os.waitstatus_to_exitcode(status) == 0
+
+
+# stop_running: a git a worker thread waits on can be stopped only from outside that thread,
+# since an interrupt reaches the main thread alone (the Plan runs a round's groups in threads).
+
+
+def _in_a_thread(call: Callable[[], object]) -> tuple[threading.Thread, list[BaseException]]:
+    """Start `call` in a thread; the thread, and the list its failure lands in."""
+    failures: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            call()
+        except BaseException as error:  # noqa: BLE001
+            failures.append(error)
+
+    worker = threading.Thread(target=run, name="stop_running test")
+    worker.start()
+    return worker, failures
+
+
+def test_stop_running_stops_a_git_another_thread_is_waiting_on(repo: Git, hook: Hook) -> None:
+    worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
+    hook.wait_until_started()
+
+    repo.stop_running()
+
+    # The hook git started outlives it (this commit has no timeout, so git got no process
+    # group of its own) and holds git's stdout open, which the commit waits for: release it,
+    # rather than wait out its own 10s, once stop_running has stopped git itself.
+    hook.release.touch()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the commit ran on after stop_running"
+    assert failures and isinstance(failures[0], GitError)
+    assert not index_lock(repo).exists(), "git got no chance to remove index.lock"
+
+
+def test_stop_running_leaves_another_clients_git_alone(repo: Git, hook: Hook) -> None:
+    worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
+    hook.wait_until_started()
+
+    Git(repo.directory).stop_running()  # a client of its own, running nothing
+
+    assert not failures
+    assert worker.is_alive()
+    repo.stop_running()
+    hook.release.touch()  # as above
+    worker.join(timeout=10)
+
+
+def test_stop_running_with_nothing_running_does_nothing(repo: Git) -> None:
+    repo.stop_running()
+
+    assert git_run(repo, "rev-parse", "HEAD").strip()  # the client still works
+    repo.stop_running()
+
+
+def test_stop_running_stops_a_long_lived_read(repo: Git) -> None:
+    with CatFile(repo) as cat_file:
+        assert cat_file.info("HEAD") is not None  # its process is running
+
+        repo.stop_running()
+
+        assert cat_file.info("HEAD") is not None  # started again for the next request

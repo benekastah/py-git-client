@@ -8,6 +8,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- A client can't be pickled or deep-copied: `pickle.dumps(git)` and `copy.deepcopy(git)` raise
+  TypeError, where each gave a client with an empty cache before, and `GitCache` and
+  `PerformanceRecorder` no longer define `__reduce__` or `__deepcopy__`. A client holds a lock
+  and the git processes it has in flight, and neither crosses a process or a copy. Every client
+  is thread-safe: share one across threads as it is, and in another process make one of the
+  same arguments. No tool did either (git-stack, git-recommit and move-forward were checked),
+  so this drops unused surface rather than a working path. Errors are still picklable, so a
+  tool using a process pool still gets its failures back.
 - Functions are named after the git command they run (the rule in `PROJECT_AGENTS.md`), so
   these are renamed, with no other change; this section's entries below use the old names:
   `add_worktree` → `worktree_add`, `remove_worktree` → `worktree_remove`, `prune_worktrees` →
@@ -661,6 +669,14 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Added
 
+- `ReadOnlyGit.stop_running()` and `Git.stop_running()` stop the gits the client has in flight,
+  from any thread, as a timeout or an interrupt stops one: git is asked to stop first, so it
+  removes its lock files, and killed if it hasn't exited 5 seconds later. `KeyboardInterrupt`,
+  and an exception from a SIGTERM handler, reach the main thread alone, so a git another thread
+  waits on used to run on until it finished or timed out; a tool that runs commands in threads
+  now stops them with this, alongside a `stopping` that keeps the next from starting. The
+  command whose git is stopped raises `GitError`, as it does for a git any other process
+  killed. A `CatFile`'s process is stopped too, and started again by its next request.
 - `MergeKind`, `MergeResult` and `RebaseResult`, what `merge`, `pull` and `rebase` return (see
   "What a tool may need to change"), and `GoingOn`, the actions that go on with a stopped
   operation ("continue" and "skip"), which the writes' types use.

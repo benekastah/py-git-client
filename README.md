@@ -336,6 +336,23 @@ It doesn't stop a git that's already running: a command runs on until it finishe
 out (or its thread is interrupted, as above), and a `CatFile`'s process keeps answering until
 it's closed, though one that has to start (again) raises. `FakeGit` takes it too.
 
+`stop_running()` stops the gits a client has in flight, from any thread, as a timeout or an
+interrupt stops one: git is asked to stop first, so it removes its lock files, and killed if
+it hasn't exited 5 seconds later. It's for the gits a thread can't reach, since
+`KeyboardInterrupt` reaches the main thread alone:
+
+```python
+stop = threading.Event()
+git = Git("path/to/repo", stopping=stop.is_set)
+stop.set()  # nothing more starts
+git.stop_running()  # and the gits other threads are waiting on stop now
+```
+
+The command whose git is stopped raises `GitError`, as it does for a git any other process
+killed, so a tool that means to stop work tells its threads so itself rather than reading the
+error. A `CatFile`'s process is stopped too, and started again by its next request. Called
+with nothing running, it does nothing.
+
 ### Revisions
 
 A revision a function takes is a `Rev`: a `str` that is only a name (a ref's, in full or as
@@ -1548,9 +1565,12 @@ fresh cache for each refresh and share it across the clients used during that re
 or worktree moves. Entries are separated by the Git program, directory, and client
 environment. Keep the process environment stable for the cache's lifetime.
 
-`read_only()` and shallow copies share the cache. Deep copies and unpickled clients get
-an empty cache if the original client had one. An explicit `object_id_length=` always
+`read_only()` and shallow copies share the cache. An explicit `object_id_length=` always
 takes precedence over cached data.
+
+A client can't be pickled or deep-copied: both raise `TypeError`, since it holds a lock and
+the git processes it has in flight, and neither of those crosses. Every client is thread-safe,
+so share one across threads as it is; in another process, make one of the same arguments.
 
 ### Reading only
 
