@@ -6,6 +6,7 @@ from typing import Any, assert_type, override
 
 import pytest
 
+import git_client.plan.cost
 from git_client import Git
 from git_client.plan import (
     ExecutionException,
@@ -255,18 +256,29 @@ def test_a_retry_resumes_where_the_plan_halted(repo: Git) -> None:
     assert runs == [0, 0]
 
 
-def test_a_group_failing_starts_no_later_group_of_its_round(repo: Git) -> None:
+@pytest.mark.parametrize("threads", [False, True])
+def test_a_group_failing_starts_no_later_group_of_its_round_in_the_calling_thread(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, threads: bool
+) -> None:
+    # In threads, the round's groups started together: the failure halts the later rounds.
+    if not threads:
+        system = git_client.plan.cost.system
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, system, 10**12)
     cells: dict[str, int] = {}
     plan = Plan(repo)
     failing = plan.add(FailingWrite())
     written = plan.add(Put(cells, Value("x"), Value(1)))  # same round: nothing between them
+    later = plan.add(Put(cells, Value("y"), Value(1), after=[written]))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
 
     assert raised.value.node is failing
-    assert raised.value.state.not_run == (written,)
-    assert cells == {}
+    state = raised.value.state
+    assert (state.ran, state.not_run) == (
+        ((written,), (later,)) if threads else ((), (written, later))
+    )
+    assert cells == ({"x": 2} if threads else {})
 
 
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])

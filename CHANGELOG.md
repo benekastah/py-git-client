@@ -1282,7 +1282,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   what ran, failed, didn't run or was interrupted), and `execute()` again resumes. A
   `CostReport` weighs it, by system and by the client's backend (an in-process read costs no
   process). Its first git-backed nodes read and write config (`ConfigValue`, `TypedConfig`,
-  `WriteConfig`) and push (`Push`, many branches to a remote in one push). See `docs/plan.md`. No tool has to change.
+  `WriteConfig`) and push (`Push`, many branches to a remote in one push). A round's
+  independent groups that start processes run in threads where that pays; `with Plan(git) as
+  plan:` logs at debug level the reads nothing used. See
+  `docs/plan.md`. No tool has to change.
 
 ### Changed
 

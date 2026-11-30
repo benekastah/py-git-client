@@ -125,13 +125,51 @@ inputs haven't run (its resources aren't known yet).
   group that failed before git reported anything) run again whole. A retry runs after
   everything the earlier run did, so it isn't program order. A node done in an earlier run is
   a barrier: nothing is judged across it (`Plan.ran_before`).
-- **No threads, and one process at a time.** A round's groups run one after another, in
-  the calling thread, each a call of a typed function, which starts its git process, waits
-  for it and parses its answer as it would outside a plan. On Ctrl-C (or SIGTERM turned into
-  `SystemExit`, as `Git` advises), that function stops its git as it always does; the group
-  it was running, or the node it was settling, is `interrupted` in `Plan.state()`:
-  what it did is unknown (a push may have updated the remote, wholly or in part), so its
-  irreversible nodes count in `irreversible`; a retry runs them again.
+- **Independent groups overlap, in threads.** Each group is a call of a typed function,
+  which starts its git process, waits for it and parses its answer as it would outside a
+  plan. A round's groups never conflict, so where overlapping them pays, each group that
+  starts a process (`Node.starts_process`) but the first runs in a thread of its own, all at
+  once, and the calling thread runs the rest, one after another. It pays where the saving
+  beats `thread_start_cost` for each thread: run at once, the round weighs its longest part
+  (the calling thread's groups, or one thread's group), so the saving is what all its groups
+  weigh less that. A round with one group that starts a process, or none, stays in the
+  calling thread, as does one whose threads would overlap little of the calling thread's
+  work. The round ends with its groups: no process is left running between rounds. Costs are added per
+  group and in group order, so they don't depend on which thread finished first. A failure
+  halts the plan as before, but the groups started in threads with it have all started: the
+  calling thread stops at the first of its own groups to fail, and `ExecutionException`
+  names the first failure in program order, whichever thread failed first.
+- **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
+  reach the calling thread alone, the typed function running there stops its git as it
+  always does; no group of the round starts that hadn't, `Plan.aborting` says so (as it does
+  after an error that isn't an `Exception`, a bug's, until the plan runs again), and the
+  plan stops the gits the threads wait on with `git.stop_running()`, again every 0.05 s until
+  they have finished. So an `execute_group` stops at its first `GitError`, or, if it goes on
+  to start another git (one per node, say), checks `plan.aborting` before each and gives up
+  once it says so: else a git it starts between two stops may run, a write that truly lands
+  after Ctrl-C. A group running pure Python can't be stopped, so Ctrl-C waits for it; Ctrl-C
+  again abandons it: what its thread gives from then on is dropped, and `plan.aborting` stays
+  True for that thread, even once the plan runs again. The groups
+  running then, or the node being settled, are `interrupted` in `Plan.state()`, but for a
+  member they had given an outcome before: a node whose git the plan stopped is interrupted,
+  not failed, as what it did is unknown (a push may have updated the remote, wholly or in
+  part), so its irreversible nodes count in `irreversible`; a retry runs them again.
+- **Reads nothing used are logged.** A read has no global side effect, so a result nobody
+  reads is pure waste: the process or disk read that got it, and the memory the plan holds it
+  in. The plan can't *elide* it: a result is observable through another node's `inputs()`,
+  which the plan sees, and through the caller's `get()` after `execute()`, which it can't.
+  Eliding on "no node consumes it" would make `get()` raise `NotExecuted` where the caller
+  added the read to read it, and deferring it to `get()` would read the repository after the
+  plan's later writes. So `Node.get()` records that a result was read (a `settle` copying
+  it with `copy_outcome` doesn't), and `with Plan(git) as
+  plan:` logs at debug level (`git_client.plan.running`'s logger), as the block ends, the nodes
+  that ran, declared no writes, and that neither another node consumed nor the caller read;
+  not when the block raises, and only a node whose `Node.logged_if_unused` says so: by
+  default a reported one (never one of the plan's own, `Node.reported` False); a read kept
+  whether or not anything uses it (`ConfigRead(pure=False)`) overrides it to say False. Only
+  then is the caller done with the plan: at `execute()`, an unwanted read looks exactly like
+  one about to be read. Once a caller can say a value isn't wanted, dropping that read would
+  be trivially correct.
 - **Observing.** Every process starts through the plan's client, by the typed functions: its
   `PerformanceRecorder` records each, `git_calls` counts them, and a `FakeGit` answers them
   from its responses (it uses `Backend.GIT`, so its reads are processes), so a project can
@@ -149,10 +187,9 @@ The prototype (PR #74) was built on the API before 0.1.0. Ported onto it:
   command line (`Plan.start`, the private `Started`), so a round's groups ran at once: start
   every process, then collect each in turn, stopping them together on Ctrl-C. With the raw
   runners private and every operation typed, a node calls the typed function, which runs its
-  process to the end: a round's groups now run one after another. The process count, and so
-  the costs, are the same; only the overlap of independent groups' processes (e.g. pushes to
-  two remotes) is lost. Getting it back would need typed functions that start a process and
-  return before it ends, which the library doesn't have; see the roadmap.
+  process to the end. The process count, and so the costs, are the same. The overlap of independent groups' processes (e.g. pushes to two
+  remotes) came back with threads (see the rules), rather than typed functions that start a
+  process and return before it ends, which would tie the plan's timing to the backend.
 - **Reads are libgit2's.** Under the client's default `Backend.SMART`, libgit2 answers many
   reads in-process, starting no process, and falls back to one git process where it would
   answer unlike git; under `Backend.GIT`, every read is a process. So whether a group starts
@@ -183,8 +220,8 @@ weights, by system, are named in `plan/cost.py`:
 - `disk_io_cost`, one small ordinary disk read in-process (libgit2's): 20,000 on Linux,
   50,000 on macOS, 100,000 on Windows, all unmeasured;
 - `node_base_cost`, a node's own Python-level work: 100;
-- `thread_start_cost`: reserved, used by nothing until threads are decided (see Planned:
-  threads), so nothing exercises it yet.
+- `thread_start_cost`, starting one Python thread: 60,000 on Linux, 80,000 on macOS, 120,000
+  on Windows, all unmeasured; it decides only whether a round's groups run in threads.
 
 They are placeholders, to calibrate from measured durations of each kind of node
 (`PerformanceRecorder`). A plan's cost is a sum. `Plan.report()` (and `PlanState`) gives:
@@ -304,27 +341,11 @@ threshold says why.
   show a group libgit2 couldn't answer, which the estimate takes to be in-process.
 - Not needed: choosing a backend per node by cost: the client's backend decides, and
   `Backend.SMART` takes libgit2 wherever it answers as git does.
-- **A warning for a read nothing used** (the maintainer, 2026-11-29). A read has no global
-  side effect, so a result nobody reads is pure waste: the process or disk read that got it,
-  and the memory the plan holds it in until it's discarded. The plan can't *elide* it, though:
-  a result is observable either through another node's `inputs()`, which the plan sees, or
-  through the caller's `node.get()` after `execute()`, which it can't. Eliding on "no node
-  consumes it" would make `get()` raise `NotExecuted` in the ordinary case, where the caller
-  added the read in order to read it. Deferring it to `get()` is wrong too: it would read the
-  repository after the plan's later writes, so it could answer differently from program order,
-  and would cost its own process rather than riding a batch.
-  So the plan warns rather than drops. Which moment matters: at `execute()` an unwanted read
-  looks exactly like one the caller is about to `get()`, so warning there would fire on almost
-  every plan. It's knowable only once the caller is done with the plan, so `Node.get()` records
-  that the result was read, and the warning names the nodes neither consumed nor read. A probe
-  (`Node.reported` False) is the plan's own and the caller can't reach it, so it's never named.
-  This warning is also what would make elision sound later: once a caller can say a value isn't
-  wanted, dropping that read is trivially correct.
 - **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer, 2026-11-29).
   Built as the flag (`ConfigValue(key, pure=False)`, and the TypedConfigs made from it;
   `ConfigRead.pure`); the rule below has nothing to act on until the plan drops reads, and the
-  warning above is to skip such a read. A caller that needs a read performed, whether or not
-  anything reads its result, says so with `pure=False`; `pure=True` is the default. It's a flag on
+  debug log of reads nothing used (see the rules) skips such a read. A caller that needs a
+  read performed, whether or not anything reads its result, says so with `pure=False`; `pure=True` is the default. It's a flag on
   one class, not a class of its own, because a group is keyed by `(type(node), batch_key)` and nodes
   of different classes never share one: two classes could not collapse into the single `config_list`
   that `ConfigValue` already reads every key with, so they would cost two processes to express one
@@ -334,27 +355,17 @@ threshold says why.
   runs if any member is `pure=False` or wanted, and is dropped only when every member is elidable
   and unread.** So one `pure=False` read pins its whole group, which is the flag's real cost and
   belongs in the cost model; in exchange it is free whenever the group would have run anyway. It
-  also narrows the warning above rather than silencing it: the group runs, so an unread pure result
-  costs no git work, but it still holds memory until the plan is discarded, which is what the
-  warning is for. A `pure=False` read is never named by it. What it is *not* for: a read that must
-  observe a config change a hook made. `safe_hooks` already models that (its default assumes a hook
+  also narrows the debug log of reads nothing used rather than silencing it: the group runs, so an
+  unread pure result costs no git work, but it still holds memory until the plan is discarded,
+  which is what the log is for. A `pure=False` read is never named in it
+  (`ConfigRead.logged_if_unused`). What it is *not* for: a read that must observe a config
+  change a hook made. `safe_hooks` already models that (its default assumes a hook
   "touches no unrelated ref or config", and `safe_hooks=False` makes every hook-running node a
   barrier), and `pure=False` guarantees nothing about ordering.
 - Not planned: **config-read elision** beyond the rule above (reads are cheap, under
   `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
   **dead-write elimination** (a write has global side effects, so the plan may never drop one
   however little its result is read; git performs both writes anyway), and cancelling writes.
-
-## Planned: threads (not decided)
-
-Whether a thread would ever save anything, decided by the costs (`thread_start_cost` in
-`plan/cost.py`, reserved for it): a thread pays only where the blocking work it overlaps
-weighs more than starting it. For independent blocking operations (libgit2 reads that
-release the GIL, large disk reads, and now that each group's typed function waits for its
-own git, independent groups' processes), the saving is the sum of their costs less the
-largest, which must exceed `thread_start_cost` for each thread added. Pure-Python parsing
-doesn't overlap under the GIL: only calls that release it do, so measure pygit2's first. The
-maintainer chose no threads and no asyncio for the prototype.
 
 ## Planned: undo (design only, not implemented)
 

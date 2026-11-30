@@ -93,6 +93,15 @@ class Node[T]:
     _done: bool = False
     _error: Exception | None = None
     _result: object = None
+    _read: bool = False  # whether get() has given the result (see Plan.__exit__)
+
+    @property
+    def logged_if_unused(self) -> bool:
+        """Whether `with Plan(...)` logs the node, as its block ends, if it's a read (it
+        declared no writes) whose result nothing used (see Plan.__exit__): by default, if
+        it's `reported` (not a node of the plan's own). A node kept whether or not anything
+        uses its result (e.g. a read kept for what it does) overrides it to say False."""
+        return type(self).reported
 
     def inputs(self) -> Iterable[Node[object]]:
         """The nodes this one reads, which run before it."""
@@ -148,8 +157,9 @@ class Node[T]:
     @classmethod
     def starts_process(cls, plan: Plan) -> bool:
         """Whether running a group of the class starts a git process, for the plan's costs
-        (see plan.cost): True by default. A read libgit2 answers in-process (under the
-        client's Backend.SMART or LIBGIT2) starts none."""
+        (see plan.cost), and so whether it may run in a thread (see Plan): True by default.
+        A read libgit2 answers in-process (under the client's Backend.SMART or LIBGIT2)
+        starts none."""
         del plan
         return True
 
@@ -180,7 +190,10 @@ class Node[T]:
     def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
         """Run the group (nodes of this class), through the library's typed functions with
         `plan.git`, and give each member its result (`plan.set_result`) or its own error
-        (`plan.fail`). An exception it raises fails every member left without either."""
+        (`plan.fail`). An exception it raises fails every member left without either. It may
+        run in a thread (see Plan), alongside groups that don't conflict with it. It stops at
+        its first GitError, or, if it goes on to start another git, checks `plan.aborting`
+        before each and gives up once it says so (see Plan)."""
         raise NotImplementedError
 
     def get(self) -> T:
@@ -189,6 +202,7 @@ class Node[T]:
             raise NotExecuted(f"{self!r} failed") from self._error
         if not self._done:
             raise NotExecuted(f"{self!r} hasn't run")
+        object.__setattr__(self, "_read", True)  # as set_outcome does
         return cast(T, self._result)
 
     @property

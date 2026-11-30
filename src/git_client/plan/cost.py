@@ -25,8 +25,8 @@ thread_start_cost: dict[str, int] = {
     "macos": 80_000,  # unmeasured
     "windows": 120_000,  # unmeasured
 }
-"""Starting one Python thread and getting it running, by system: used by nothing yet,
-reserved for deciding whether a thread would pay (see docs/plan.md, Planned: threads)."""
+"""Starting one Python thread and getting it running, by system: what a round's groups must
+save by overlapping, for each thread, for the plan to run them in threads (see Plan)."""
 
 node_base_cost = 100
 """What every node weighs besides: a Python-level operation, about 100 ns."""
@@ -43,3 +43,8 @@ def process_start() -> int:
 def disk_io() -> int:
     """What a small disk read weighs on `system`."""
     return disk_io_cost[system]
+
+
+def thread_start() -> int:
+    """What starting a thread weighs on `system`."""
+    return thread_start_cost[system]

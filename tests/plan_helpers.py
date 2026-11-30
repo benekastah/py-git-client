@@ -72,7 +72,7 @@ COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
 }
 
 # The weights the tests use: each system's, and two extremes of a process start against a
-# disk read (spawn:io), set by use_profile.
+# disk read (spawn:io), with Linux's thread start, set by use_profile.
 COST_PROFILES = {
     "linux": None,
     "macos": None,
@@ -89,6 +89,8 @@ def use_profile(monkeypatch: pytest.MonkeyPatch, profile: str) -> None:
         spawn, io = weights
         monkeypatch.setitem(git_client.plan.cost.process_spawn_cost, profile, spawn)
         monkeypatch.setitem(git_client.plan.cost.disk_io_cost, profile, io)
+        thread = git_client.plan.cost.thread_start_cost["linux"]
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, profile, thread)
     monkeypatch.setattr(git_client.plan.cost, "system", profile)
 
 

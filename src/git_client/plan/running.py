@@ -3,9 +3,12 @@
 import graphlib
 import itertools
 import logging
+import threading
 import warnings
 from collections.abc import Hashable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import Thread
+from typing import Self
 
 from git_client.client import Git
 from git_client.plan import cost as plan_cost
@@ -26,6 +29,10 @@ _log = logging.getLogger(__name__)
 # What stops a run from outside: Ctrl-C, and SIGTERM made an exception as Git's docstring
 # says. A node running or settling then is interrupted: what it did is unknown.
 _INTERRUPTS = (KeyboardInterrupt, SystemExit)
+
+# Seconds between the plan's stops of its threads' gits, after an interrupt: as short as a
+# group that starts another git (not checking Plan.aborting) gets to run it.
+_STOP_STEP = 0.05
 
 
 class PlanCostWarning(RuntimeWarning):
@@ -75,15 +82,20 @@ class Plan:
     with anything. Each round runs every node that may run, but for those that write, while
     a read may run: so reads run as early as they can, and then the writes that are left
     wait for nothing but each other, and share groups. Each group is one call of its class's
-    `execute_group`, which runs the library's typed functions, one after another in the
-    calling thread: no threads, no processes left running between groups. Without
+    `execute_group`, which runs the library's typed functions. A round's groups don't
+    conflict, so where overlapping them saves more than threads cost (plan.cost), each group
+    that starts a process (Node.starts_process) but the first runs in a thread of its own, at
+    once, and the rest in the calling thread; else all run in the calling thread, one after
+    another.
+    Either way the round ends with its groups, leaving no process running. Without
     `reorder`, nodes run one at a time, in program order. In both, a node may settle its
     outcome from what came before it without running (Node.settle), and say before
     anything runs that the plan is wrong (Node.check).
 
     With failures, batching changes which nodes fail: a group fails as a whole, where
     running its nodes one at a time would fail only some. So results equal program order's
-    only for plans that succeed. The first failure halts the plan (see execute).
+    only for plans that succeed. The first failure halts the plan (see execute); a round's
+    groups started in threads have all started by then.
 
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
@@ -102,10 +114,20 @@ class Plan:
     node but those of its own commute class.
 
     Every git process starts through `git`, by the typed functions the nodes call, so its
-    timeout, `stopping`, backend and `performance` recorder apply as to any call. On
-    Ctrl-C (or SIGTERM turned into SystemExit, as Git says), the typed function running
-    stops its git as it always does, and execute() raises it, the group it was running, or
-    the node it was settling, `interrupted` (see PlanState).
+    timeout, `stopping`, backend and `performance` recorder apply as to any call (a node class
+    must keep to `git`, which is thread-safe, and its own nodes, as its group may run in a
+    thread). On Ctrl-C (or SIGTERM turned into SystemExit, as Git says), which reach the
+    calling thread alone, the typed function running there stops its git as it always does,
+    and the plan stops the gits of the groups running in threads (`git.stop_running()`), then
+    execute() raises it, the groups it was running (but a member they had given an outcome
+    before), or the node it was settling, `interrupted` (see PlanState): a node whose git the
+    plan stopped is interrupted, not failed. An execute_group that goes on after a GitError
+    checks `aborting` before starting another git. A group running pure Python can't be
+    stopped, so Ctrl-C waits for it; Ctrl-C again abandons it: what it gives from then on is
+    dropped, and its nodes stay interrupted.
+
+    `with Plan(git) as plan:` logs at debug level, as the block ends, the reads whose results
+    nothing used (see __exit__).
     """
 
     def __init__(self, git: Git, *, reorder: bool = True, safe_hooks: bool = True) -> None:
@@ -115,7 +137,11 @@ class Plan:
         self._cost = 0.0
         self._done_before: set[Node[object]] = set()
         self._interrupted: set[Node[object]] = set()  # by the last run's Ctrl-C
-        self._giving: set[Node[object]] = set()  # the nodes it's running, or settling, now
+        # The nodes each thread is running, or settling, now (see _giving).
+        self._threads = threading.local()
+        self._lock = threading.Lock()  # for _Run's flags, and _aborted
+        # Whether the round was interrupted: its groups not started stay so (see aborting).
+        self._aborted = False
         self._probes = 0.0
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
@@ -126,6 +152,56 @@ class Plan:
         self._failing: dict[Node[object], Exception] = {}
         self._order: list[Node[object]] = []
         self._position: dict[Node[object], int] = {}
+
+    def __enter__(self) -> Self:
+        """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
+        nothing used (see __exit__)."""
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, *_: object) -> None:
+        """Log at debug level (`git_client.plan.running`'s logger) the nodes that ran, read
+        nothing but resources (they declared no writes), and whose results neither another
+        node consumed (inputs) nor the caller read (get): pure waste, which the plan can't
+        drop, since it can't know what the caller will read until the caller is done with
+        it. Only nodes whose `logged_if_unused` says so (by default not the plan's own,
+        Node.reported False), and not when the block raises, as the caller then had no
+        chance to read the results."""
+        if kind is not None:
+            return
+        order = self.order()
+        consumed = {input for node in order for input in node.inputs()}
+        unused = [
+            node
+            for node in order
+            if node.logged_if_unused
+            and node.done
+            and not node._read  # pyright: ignore[reportPrivateUsage]
+            and node not in consumed
+            and (access := self._access.get(node)) is not None
+            and not access.writes
+        ]
+        if unused:
+            _log.debug("plan reads neither consumed nor read: %r", unused)
+
+    @property
+    def aborting(self) -> bool:
+        """Whether the round the plan runs, or ran last, was interrupted, or stopped by an
+        error that isn't an Exception (a bug's), from then until the plan runs again; and,
+        to a thread whose group the plan abandoned (see Plan), always. An execute_group that
+        goes on after a git fails checks it before starting the next, and gives up once it
+        says so, leaving the nodes it hasn't given an outcome interrupted."""
+        return self._aborted or self._abandoned()
+
+    @property
+    def _giving(self) -> set[Node[object]]:
+        """The nodes the calling thread is running, or settling, now: those it may give an
+        outcome (see set_result)."""
+        giving: set[Node[object]] = getattr(self._threads, "giving", set())
+        return giving
+
+    @_giving.setter
+    def _giving(self, nodes: set[Node[object]]) -> None:
+        self._threads.giving = nodes
 
     @property
     def ops(self) -> tuple[Node[object], ...]:
@@ -179,8 +255,9 @@ class Plan:
         graphlib.CycleError, running nothing, if nodes read each other.
 
         The first failure halts the plan: nothing more starts (not even the round's later
-        groups), and ExecutionException says where the plan stands (`state`: what ran,
-        failed and didn't run; see `state()`).
+        groups, but those started in threads with it: see Plan), and ExecutionException
+        names the first in program order, whichever thread failed first, and says where the
+        plan stands (`state`: what ran, failed and didn't run; see `state()`).
 
         Run again, it resumes: it runs what failed and what didn't run, and nodes added
         since; what succeeded isn't repeated, and a failed group only its members its run
@@ -220,6 +297,7 @@ class Plan:
                 left = still
         except _INTERRUPTS:
             self._failed = True  # a retry runs again what it stopped: costs add up
+            # The node it was settling (_run marks a round's groups).
             self._interrupted.update(
                 node for node in self._giving if not node.done and node.error is None
             )
@@ -414,22 +492,41 @@ class Plan:
     def set_result(self, node: Node[object], result: object) -> None:
         """Give the node its result (from its class's execute_group, or settle). Raises
         PlanError unless this plan is running the node (or settling it) now, and the node
-        has no outcome yet."""
-        self._check_giving(node)
-        set_outcome(node, done=True, result=result)
+        has no outcome yet. Does nothing in a group the plan abandoned (see Plan): the node
+        stays interrupted."""
+        self._give(node, done=True, result=result)
 
     def fail(self, node: Node[object], error: Exception) -> None:
         """Fail the node with `error` (from its class's execute_group, or settle). Raises
-        PlanError as set_result does."""
-        self._check_giving(node)
-        set_outcome(node, done=False, error=error)
+        PlanError, or does nothing, as set_result does."""
+        self._give(node, done=False, error=error)
 
     def copy_outcome(self, node: Node[object], other: Node[object]) -> None:
         """Give the node `other`'s outcome, its result or error (from settle). Raises
-        PlanError as set_result does."""
-        self._check_giving(node)
-        result = other.get() if other.done and other.error is None else None
-        set_outcome(node, done=other.done, result=result, error=other.error)
+        PlanError, or does nothing, as set_result does. It doesn't count as reading `other`'s
+        result (see __exit__)."""
+        done = other.done and other.error is None
+        result = other._result if done else None  # pyright: ignore[reportPrivateUsage]
+        self._give(node, done=other.done, result=result, error=other.error)
+
+    def _give(
+        self,
+        node: Node[object],
+        *,
+        done: bool,
+        result: object = None,
+        error: Exception | None = None,
+    ) -> None:
+        with self._lock:  # against the calling thread abandoning this one's group (_stop)
+            if self._abandoned():
+                return
+            self._check_giving(node)
+            set_outcome(node, done=done, result=result, error=error)
+
+    def _abandoned(self) -> bool:
+        """Whether the calling thread runs a group the plan abandoned (see _stop)."""
+        run: _Run | None = getattr(self._threads, "run", None)
+        return run is not None and run.abandoned
 
     def _check_giving(self, node: Node[object]) -> None:
         if node not in self._giving:
@@ -445,38 +542,169 @@ class Plan:
         return node in self._done_before
 
     def _run(self, groups: list[list[Node[object]]]) -> None:
-        """Run the groups, one after another, each by its class's execute_group, up to the
-        first that fails. On an interrupt, the group running is left in `_giving`, for
-        execute to mark it interrupted."""
-        for group in groups:
-            kind = type(group[0])
-            if kind.reported:
-                self._cost += kind.group_cost(group, self)
-            else:  # a read to find out whether an optimization applies
-                self._probes += kind.group_cost(group, self)
-            self._giving = set(group)
+        """Run the round's groups, each by its class's execute_group: in the calling thread,
+        one after another up to the first that fails; or, where threads pay (see _workers),
+        those that start a process each in a thread of its own, at once, and the rest in the
+        calling thread, one after another up to the first of them that fails. Each group
+        started weighs its cost, added in group order, so the plan's costs don't depend on
+        which thread finished first.
+
+        On an interrupt (KeyboardInterrupt or SystemExit, which reach the calling thread
+        alone), no group starts that hasn't, the client's gits are stopped (stop_running) until
+        the threads are done, and the nodes of the groups running then that it left with no
+        outcome of their own are interrupted, not failed: what a git the plan stopped did is
+        unknown."""
+        runs = [_Run(group, type(group[0]).group_cost(group, self)) for group in groups]
+        workers = self._workers(runs)
+        threads = [
+            Thread(target=self._run_group, args=(run,), name="git_client.plan", daemon=True)
+            for run in workers
+        ]
+        self._aborted = False
+        try:
+            for thread in threads:
+                thread.start()
+            for run in runs:
+                if run not in workers:
+                    self._run_group(run)
+                    if run.raised is not None:
+                        raise run.raised
+                    if any(node.error is not None for node in run.group):
+                        break  # the first failure halts the plan: nothing more starts
+            _join(threads)
+        except _INTERRUPTS:
+            unknown: list[Node[object]] | None = None
             try:
-                kind.execute_group(group, self)
-            # Whatever it raises is its members' failure.
-            except Exception as error:  # noqa: BLE001
-                _fail_group(group, error)
+                with self._lock:
+                    self._aborted = True
+                    running = [run for run in runs if run.started and not run.finished]
+                # Their nodes with no outcome yet: one they get from here on is the stop's.
+                unknown = [node for run in running for node in _without_outcome(run.group)]
+                self._stop(threads)
+            finally:
+                # Stopped, or interrupted again (Ctrl-C again): what the round's threads give
+                # from here on is dropped (see _give). Those that finished give nothing more.
+                with self._lock:
+                    self._aborted = True
+                    for run in runs:
+                        run.abandoned = run.started
+                if unknown is None:  # interrupted again before it could tell
+                    unknown = [
+                        n for run in runs if run.started for n in _without_outcome(run.group)
+                    ]
+                self._mark_interrupted(unknown)
+            raise
+        except BaseException:  # a bug's: the threads finish what they started, no more
+            with self._lock:
+                self._aborted = True
+            _join(threads)
+            raise
+        finally:
+            for run in runs:  # in group order
+                if not run.started:
+                    continue
+                if type(run.group[0]).reported:
+                    self._cost += run.cost
+                else:  # a read to find out whether an optimization applies
+                    self._probes += run.cost
+        for run in workers:  # in group order: the first a thread raised
+            if run.raised is not None:
+                if isinstance(run.raised, _INTERRUPTS):
+                    self._mark_interrupted(list(_without_outcome(run.group)))
+                raise run.raised
+
+    def _workers(self, runs: list[_Run]) -> list[_Run]:
+        """The groups to run each in a thread of its own: those that start a process but the
+        first, which the calling thread runs, if overlapping them saves more than starting
+        their threads costs; else none. Run at once, the round weighs its longest part: the
+        calling thread's groups, or a thread's group; so the saving is what all the groups
+        weigh less that."""
+        workers = [run for run in runs if type(run.group[0]).starts_process(self)][1:]
+        calling = sum(run.cost for run in runs if run not in workers)
+        longest = max([calling, *(run.cost for run in workers)])
+        saving = sum(run.cost for run in runs) - longest
+        return workers if saving > plan_cost.thread_start() * len(workers) else []
+
+    def _run_group(self, run: _Run) -> None:
+        """Run the group by its class's execute_group, in this thread, unless the round was
+        interrupted: an Exception fails its members left without an outcome, and so does
+        giving them none; any other is kept in `run.raised`, for the calling thread to raise
+        (see _run)."""
+        with self._lock:
+            if self._aborted:
+                return
+            run.started = True
+        group = run.group
+        self._giving = set(group)
+        self._threads.run = run
+        failure: Exception | None = None
+        try:
+            type(group[0]).execute_group(group, self)
+        # Whatever it raises is its members' failure.
+        except Exception as error:  # noqa: BLE001
+            failure = error
+        except BaseException as raised:  # noqa: BLE001  # an interrupt, or a bug: not finished
+            run.raised = raised
+            return
+        finally:
             self._giving = set()
-            for node in group:
-                if not node.done and node.error is None:
+            self._threads.run = None
+        with self._lock:
+            if run.abandoned:
+                return
+            for node in _without_outcome(group):
+                if failure is not None:
+                    error = failure
+                else:
                     error = PlanError(f"{node!r} was given no result")
-                    set_outcome(node, done=False, error=error)
-            if any(node.error is not None for node in group):
-                break  # the first failure halts the plan: nothing more starts
+                set_outcome(node, done=False, error=error)
+            run.finished = True
+
+    def _stop(self, threads: list[Thread]) -> None:
+        """Stop the client's gits until the threads have finished: a group may start another
+        git after its first is stopped, if it doesn't check `aborting`. A group running pure
+        Python can't be stopped, so this waits for it, unless it's interrupted (Ctrl-C
+        again), which abandons it (see _run)."""
+        while any(thread.is_alive() for thread in threads):
+            self.git.stop_running()
+            _join(threads, timeout=_STOP_STEP)
+
+    def _mark_interrupted(self, nodes: list[Node[object]]) -> None:
+        """Mark the nodes still without a result interrupted, dropping any error they got
+        since (see _run)."""
+        for node in nodes:
+            if not node.done:
+                set_outcome(node, done=False)
+                self._interrupted.add(node)
+
+
+@dataclass(eq=False)
+class _Run:
+    """A group of a round, what it weighs, and how far it got (see Plan._run)."""
+
+    group: list[Node[object]]
+    cost: float
+    started: bool = False
+    finished: bool = False  # it gave every member an outcome
+    raised: BaseException | None = field(default=None, repr=False)  # not an Exception
+    abandoned: bool = False  # by the calling thread, after an interrupt (see Plan._run)
+
+
+def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:
+    return [node for node in group if not node.done and node.error is None]
+
+
+def _join(threads: list[Thread], timeout: float | None = None) -> None:
+    """Wait for the threads (at most about `timeout` seconds in all), in steps short enough
+    for Ctrl-C to reach the calling thread on Windows, where waiting on a lock doesn't let it
+    in."""
+    waited = 0.0
+    for thread in threads:
+        while thread.is_alive() and (timeout is None or waited < timeout):
+            thread.join(_STOP_STEP)
+            waited += _STOP_STEP
 
 
 def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
     """The nodes program order places before `node`: its inputs, then its probes."""
     return itertools.chain(node.inputs(), node.probes())
-
-
-def _fail_group(group: list[Node[object]], error: Exception) -> None:
-    """Fail the group's members left without an outcome with `error`: one the group gave
-    its own result or error keeps it."""
-    for node in group:
-        if not node.done and node.error is None:
-            set_outcome(node, done=False, error=error)
