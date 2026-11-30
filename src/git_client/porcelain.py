@@ -318,8 +318,8 @@ def reset(
     changing nothing) to lose a change, and `merge` keeps changes that aren't staged.
     `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`, `stdout` and
     what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`), and
-    TypeError for a path. Returns HEAD's commit afterwards, or None on a branch with no commits yet, whose index
-    alone it resets (see `merge` for how it's read)."""
+    TypeError for a path. Returns HEAD's commit afterwards, or None on a branch with no
+    commits yet, whose index alone it resets (see `merge` for how it's read)."""
     args = (
         "reset",
         f"--{mode}",
@@ -674,8 +674,8 @@ def revert(
     `inherit_output`, as `merge`'s does; without, never: `--no-edit`). A conflict stops it, as
     for `cherry_pick`; see `merge` for that, and for `inherit_output`, `stdout` and what's
     raised. Raises ValueError without a commit, and for a str that isn't only a name (see
-    `Rev`); TypeError for a path. `author` and `committer` are each reverting commit's (see `merge`). Returns the
-    reverting commits, oldest first, read as `cherry_pick`'s are.
+    `Rev`); TypeError for a path. `author` and `committer` are each reverting commit's (see
+    `merge`). Returns the reverting commits, oldest first, read as `cherry_pick`'s are.
 
     With `action`, go on with ("continue"), abort or skip a stopped revert instead (see
     `sequence`), taking no commits; `edit` then opens the editor on the commit "continue"
@@ -858,8 +858,8 @@ def commit(
     message, unless `Amend(no_edit=True)`, with a message and that, and for one holding a NUL.
     `author` and `committer` are the commit's (see `merge`); amending, git's own `author` is
     the amended commit's, and a given one replaces it (`--reset-author`, which takes it from
-    the environment the library sets). Returns the new commit's id: HEAD's afterwards (see `merge` for
-    how it's read).
+    the environment the library sets). Returns the new commit's id: HEAD's afterwards (see
+    `merge` for how it's read).
 
     A bytes message is given as it is, on stdin (`--file=-`): git labels it as
     i18n.commitEncoding says, taking bytes that aren't UTF-8 as Latin-1 where that's UTF-8
