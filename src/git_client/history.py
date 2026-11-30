@@ -112,7 +112,8 @@ class Revisions:
       pathspec limiting does), each a path from the top of the worktree, as git reports one,
       taken as it is, even if it holds `*` or `:`. The top itself is `""` (all of it): a path
       with a `.` or `..` part matches nothing, as git reports none, so for top-level files
-      pass `""`, not `"."` (as `PurePosixPath("b").parent` gives).
+      pass `""`, not `"."` (as `PurePosixPath("b").parent` gives). With `no_walk`, git 2.55.0
+      and 2.55.1 ignore them and list each commit given (git's bug, fixed in 2.56.0).
 
     Raises ValueError for a str that isn't only a name (see `Rev`).
     """

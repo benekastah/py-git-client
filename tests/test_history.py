@@ -332,13 +332,27 @@ def test_no_walk_still_filters_the_commits_given(history: Git) -> None:
 
     assert found(merges=True) == ["Merge branch 'side'"]
     assert found(merges=False) == ["s3", "second", "s1"]
-    assert found(paths=["src"]) == ["s3", "s1"]
     assert found(author="<o@e>") == ["second"]
     assert found(since=datetime.fromtimestamp(EPOCH + 2000, UTC)) == [
         "Merge branch 'side'",
         "s3",
         "second",
     ]
+
+
+def test_no_walk_still_filters_the_commits_given_by_paths(
+    history: Git, git_version: tuple[int, int, int]
+) -> None:
+    if git_version[:2] == (2, 55):
+        # git's regression: dd4bc01c0a ("revision: use priority queue for non-limited
+        # streaming walks", in 2.55.0) made --no-walk skip the pathspec, listing each commit
+        # given; 32c4ed70e28 ("revision: fix --no-walk path filtering regression") fixed it
+        # in 2.56.0.
+        pytest.skip("git 2.55 applies no pathspec with --no-walk (fixed in 2.56.0)")
+    tips = ["main", Ancestor("main", 1), "side", Ancestor("side", 1)]
+    given = Revisions(tips, no_walk=True, paths=["src"])
+
+    assert subjects(rev_list(history, given)) == ["s3", "s1"]
 
 
 # Without a walk, an exclude or a range would only drop the commits it names, not their

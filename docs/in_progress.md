@@ -110,10 +110,9 @@ release 0.1.0`) is theirs to run.
 
 ## Picking this up
 
-**`main`'s own suite is red** until `no-walk-paths` lands:
-`tests/test_history.py::test_no_walk_still_filters_the_commits_given` fails at `5ab1020`
-(git 2.55), so land that branch first or every other branch's suite run has a known failure
-in it.
+**On git 2.55.0 and 2.55.1, one assertion fails** (`paths` with `Revisions(no_walk=True)`):
+git's own regression (dd4bc01c0a), fixed in 2.56.0. The test skips it on 2.55.x since
+`no-walk-paths` landed; the library is right on every other git.
 
 Two traps this effort hit, worth not repeating:
 
@@ -134,17 +133,13 @@ context but the diff found no bug or should-fix, which the process requires befo
 
 | Branch | Commits | Review | Left to do |
 |---|---|---|---|
-| `no-walk-paths` | 3 | 2 rounds, both fixed | a third pass on `c0e2b55..HEAD` |
 | `review-fixes` | 18 | **clean** (0 bugs, 0 should-fixes) | nothing; land it |
 | `minor-findings` | 10 | 1 round, fixed | re-review `8a23a53..HEAD` |
 | `client-stop-running` | 3 | 1 round (2 bugs), fixed | re-review `b144a62..HEAD` |
 | `cover-errors-and-templates` | 7 | 3 rounds, **unfixed** | see below: a decision, then fix |
 | `cover-native-fallbacks` | 1 | none | review |
 | `cover-batch-probe` | 2 | none | review |
-| `changelog-trim` | 1 | none | review |
-| `remove-state-md` | 1 | none | review (one file deleted) |
 | `plan-on-0.1` | 6 | none | review; then the work in step 7 |
-| `handoff` | 1 | n/a | this file |
 
 Five reviews found **five bugs**, every one in code written during this effort and none
 catchable by the suite as it stood, so don't skip the step for the small branches:
@@ -189,11 +184,12 @@ code conflict — `src/git_client/blame.py` and `history.py` (`minor-findings`,
 line that `minor-findings` edits around. Landing one at a time, rebasing each on the last,
 dissolves all of it:
 
-`no-walk-paths` → `remove-state-md` → `cover-native-fallbacks` → `cover-batch-probe` →
-`changelog-trim` → `handoff` → `client-stop-running` → `review-fixes` →
+Landed: `remove-state-md`, `changelog-trim`, `handoff` (this file), `no-walk-paths`. Left:
+
+`cover-native-fallbacks` → `cover-batch-probe` → `client-stop-running` → `review-fixes` →
 `cover-errors-and-templates` → `minor-findings` → `plan-on-0.1`
 
-`no-walk-paths` first because `main` is red without it; `review-fixes` before
+`review-fixes` before
 `minor-findings` because it's the larger of the code-conflicting pair.
 
 ## 9. Whole-code review fixes
