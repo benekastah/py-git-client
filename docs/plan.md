@@ -311,15 +311,17 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   the reference-transaction hook refusing), it deleted none of them, as one transaction: the
   branches are read once more, and those that exist run alone, likewise; one gone all the same
   (deleted by a git that deletes one at a time, failing part way: what it pointed at is
-  unknown) fails with the call's error. It writes the branch and its section, and reads HEAD.
-  Without `force` it reads every ref and the replace refs (whether the branch is merged into
-  its upstream, which may be any ref, or HEAD), so such deletes wait for each other: git
-  checks every branch before deleting any, so they could share a git, but nodes can't declare
-  that.
-- **Other worktrees' HEADs** aren't modelled: git refuses to delete, move over, or force-create
-  a branch checked out in any worktree, which `BranchDelete`, `BranchMove` and `BranchCreate`
-  read only through this worktree's HEAD. That refusal is safe (git changes nothing), but its
-  answer depends on the other worktrees, which a worktree node may change (see Planned rules).
+  unknown) fails with the call's error. A branch after the first refused, in program order,
+  that git deleted keeps its result, though program order would have halted before it:
+  inherent to running them in one git. It writes the branch and its section, and reads HEAD
+  and `WORKTREES`. Without `force` it reads every ref and the replace refs (whether the branch
+  is merged into its upstream, which may be any ref, or HEAD), so such deletes wait for each
+  other: git checks every branch before deleting any, so they could share a git, but nodes
+  can't declare that.
+- **Other worktrees' HEADs:** git refuses to delete, move over, or force-create a branch
+  checked out in any worktree, so `BranchDelete`, `BranchMove` and a `BranchCreate` with
+  `force` read `WORKTREES` (and this worktree's HEAD); `BranchMove` writes it too, as git moves
+  every worktree's HEAD that was on the old name.
 - **A failed write batch** runs, after the batch, its members alone, in program order, up to
   the first that fails, leaving the rest without an outcome (`Plan.leave`), as a halt would;
   a read batch (history and trees, `VerifyRefs`) runs every member alone, as reads have no
@@ -607,10 +609,6 @@ threshold says why.
 - **Pure reads by full object id** dedupe plan-wide. They hoist already (see History and
   trees), up to a config, HEAD, replace-ref or object write. Most are libgit2's in-process: what
   deduping would save is a disk read, not a process.
-- **Other worktrees' HEADs, for branch writes.** Once the worktree nodes' `WORKTREES` resource
-  (what worktrees there are, and their HEADs) is on `main`, `BranchDelete`, `BranchMove` and
-  `BranchCreate` (with `force`) read it, since git refuses a branch checked out in any
-  worktree (see Ref writes).
 - **Read-read dedupe** between writes: equal reads with no write between them that may affect
   them run once.
 - Not decided: **ref-id-only elision**, a read of a ref's id after a write of that ref with a

@@ -24,6 +24,7 @@ from git_client.plan.resources import (
     CONFIG,
     CONFIG_BESIDES_BRANCHES,
     REPLACE_REFS,
+    WORKTREES,
     BranchConfig,
     LocalRef,
     RefPattern,
@@ -157,7 +158,9 @@ class BranchCreate(RefWrite[None]):
     section (its upstream) unless `track` is False. It reads its start point (HEAD's commit
     by default), and config: all of it, where its upstream may be the start point's own
     (`track` "inherit", or None, as branch.autoSetupMerge may say "inherit"), else all but
-    the branches' sections. A name git would expand (`@{-1}`) fails it (see `_branch_ref`)."""
+    the branches' sections; with `force`, the worktrees (WORKTREES: git refuses to move a
+    branch checked out in another). A name git would expand (`@{-1}`) fails it (see
+    `_branch_ref`)."""
 
     def __init__(
         self,
@@ -183,7 +186,9 @@ class BranchCreate(RefWrite[None]):
         if start is None:
             return None
         config = CONFIG if new.track in (None, "inherit") else CONFIG_BESIDES_BRANCHES
-        return start | _WRITER_READS | {config}
+        # With force, git refuses a branch checked out in another worktree.
+        found = start | _WRITER_READS | {config}
+        return found | {WORKTREES} if new.force else found
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -217,13 +222,16 @@ class BranchDelete(RefWrite[str]):
     reference-transaction hook refusing), it deleted none of them, as one transaction; so
     those branches are read once more, and one gone all the same (a git that deletes one at a
     time, failing part way, deleted it) fails with the call's error, as what it pointed at is
-    unknown. That costs a git each, and that read, only on failure.
+    unknown. That costs a git each, and that read, only on failure. A branch after the first
+    refused, in program order, that git deleted keeps its result, though program order would
+    have halted before it: inherent to running them in one git.
 
-    It writes the branch and its config section, and reads HEAD (git won't delete the branch
-    checked out). Without `force`, it reads every ref too (whether the branch is merged into
-    its upstream, which may be any, or HEAD) and the replace refs, so each waits for every
-    ref write before it: only deletes with `force` share a git, as git checks every branch
-    before it deletes any, which the plan can't tell from what nodes declare."""
+    It writes the branch and its config section, and reads HEAD and the worktrees (WORKTREES:
+    git won't delete the branch checked out here or in another worktree). Without `force`, it
+    reads every ref too (whether the branch is merged into its upstream, which may be any, or
+    HEAD) and the replace refs, so each waits for every ref write before it: only deletes
+    with `force` share a git, as git checks every branch before it deletes any, which the
+    plan can't tell from what nodes declare."""
 
     def __init__(
         self, name: str | Node[str], *, force: bool = False, after: Iterable[Node[object]] = ()
@@ -243,8 +251,13 @@ class BranchDelete(RefWrite[str]):
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
         if self.force:
-            return _WRITER_READS
-        return _WRITER_READS | {BranchConfig(self.name.get()), RefPattern("refs/"), REPLACE_REFS}
+            return _WRITER_READS | {WORKTREES}
+        return _WRITER_READS | {
+            BranchConfig(self.name.get()),
+            RefPattern("refs/"),
+            REPLACE_REFS,
+            WORKTREES,
+        }
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -319,8 +332,10 @@ class BranchDelete(RefWrite[str]):
 class BranchMove(RefWrite[None]):
     """Rename a branch (a MoveBranch), with its config section and reflog, as
     `branch(move=...)` does (a git each: git renames one branch a process). It writes both
-    names' refs and config sections, and HEAD, which git points at the new name where it was
-    on the old one (whether it was, the plan can't tell before git runs)."""
+    names' refs and config sections, HEAD, which git points at the new name where it was on
+    the old one (whether it was, the plan can't tell before git runs), and the worktrees
+    (WORKTREES), whose HEADs git moves likewise, and which it reads (it won't move over a
+    branch checked out in another)."""
 
     def __init__(
         self, move: MoveBranch | Node[MoveBranch], *, after: Iterable[Node[object]] = ()
@@ -334,7 +349,8 @@ class BranchMove(RefWrite[None]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        return _WRITER_READS
+        # git refuses to move over a branch checked out in another worktree.
+        return _WRITER_READS | {WORKTREES}
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -345,6 +361,7 @@ class BranchMove(RefWrite[None]):
             BranchConfig(move.old),
             BranchConfig(move.new),
             _HEAD,
+            WORKTREES,
         )
 
     @override

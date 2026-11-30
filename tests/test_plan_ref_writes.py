@@ -28,6 +28,7 @@ from git_client import (
 from git_client.plan import (
     CONFIG,
     CONFIG_BESIDES_BRANCHES,
+    WORKTREES,
     BranchConfig,
     BranchCreate,
     BranchDelete,
@@ -46,6 +47,7 @@ from git_client.plan import (
     SymbolicRefWrite,
     UpdateRef,
     VerifyRefs,
+    WorktreeAdd,
 )
 from git_client.plan.resources import overlap
 from git_client.testing import GitCall
@@ -573,6 +575,38 @@ def test_what_a_branchs_config_overlaps() -> None:
     assert overlap([CONFIG_BESIDES_BRANCHES], [CONFIG])
     assert not overlap([BranchConfig("a")], [BranchConfig("b")])
     assert not overlap([BranchConfig("a")], [CONFIG_BESIDES_BRANCHES])
+
+
+def test_branch_writes_git_refuses_for_another_worktree_read_the_worktrees(remotes: Git) -> None:
+    plan = Plan(remotes)
+    reads_worktrees = [
+        BranchDelete("a", force=True),
+        BranchDelete("a"),
+        BranchCreate(CreateBranch("a", "main", force=True)),
+        BranchMove(MoveBranch("a", "c")),
+    ]
+
+    for node in reads_worktrees:
+        assert WORKTREES in set(node.reads(plan) or ()), node
+    # git points every worktree's HEAD that was on the old name at the new one.
+    assert WORKTREES in set(BranchMove(MoveBranch("a", "c")).writes(plan))
+    assert WORKTREES not in set(BranchCreate(CreateBranch("a", "main")).reads(plan) or ())
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_branch_checked_out_in_another_worktree_isnt_deleted(
+    remotes: Git, tmp_path: Path, reorder: bool
+) -> None:
+    git_branch(remotes, "c")
+    plan = Plan(remotes, reorder=reorder)
+    plan.add(WorktreeAdd(tmp_path / "other", "c"))
+    refused = plan.add(BranchDelete("c", force=True))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert isinstance(refused.error, GitError)
+    assert rev_parse(remotes, "refs/heads/c") == [rev(remotes, "HEAD")]
 
 
 def test_what_ref_writes_declare(remotes: Git) -> None:
