@@ -427,6 +427,24 @@ def test_refs_filters_take_one_revision_or_several(tracking: Git) -> None:
     }
 
 
+def test_refs_refuses_an_empty_positive_filter(repo: Git, git_calls: list[GitCall]) -> None:
+    # A ref is kept if it matches one of them, so none would keep none; but git, given no
+    # option at all, keeps every ref. As for count=0, which it would read as all of them,
+    # the library refuses it rather than answer the opposite of what was asked.
+    with pytest.raises(ValueError, match="contains"):
+        for_each_ref(repo, contains=[])
+    with pytest.raises(ValueError, match="merged"):
+        for_each_ref(repo, merged=[])
+    with pytest.raises(ValueError, match="points_at"):
+        for_each_ref(repo, points_at=[])
+    assert git_calls == []
+
+    # An empty negative filter leaves every ref, which is what excluding none of them means.
+    found = for_each_ref(repo, "refs/heads/", no_contains=[], no_merged=[])
+
+    assert set(found) == {"refs/heads/main"}
+
+
 def test_refs_sorts_by_its_first_key_first_and_keeps_count(tracking: Git) -> None:
     found = for_each_ref(tracking, "refs/heads/", sort=["-committerdate", "refname"], count=3)
 

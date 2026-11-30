@@ -1236,6 +1236,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   one revision or several, as git takes each of those options more than once: a ref is kept if
   it matches any of `contains`', `merged`'s or `points_at`'s revisions, and only if it matches
   none of `no_contains`' or `no_merged`'s. One revision, or None for no filter, is unchanged.
+  An empty `contains`, `merged` or `points_at` raises ValueError, as `count=0` does: matching
+  one of no revisions keeps no ref, where git, given none of the option, keeps every one, so a
+  tool whose filter can come out empty (`merged=the_branches_it_found`) says what it means for
+  that case rather than get them all. An empty `no_contains` or `no_merged` keeps every ref,
+  which is what excluding none of them means.
 
 ### Changed
 

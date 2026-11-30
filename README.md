@@ -147,7 +147,10 @@ shown = for_each_ref(git, "refs/heads/", short_names=True)["refs/heads/main"].sh
 # the branches main has, newest first, then by name; the first 10.
 done = for_each_ref(git, "refs/heads/", merged="main", sort=["-committerdate", "refname"], count=10)
 # Each filter takes one revision or several: git keeps a ref matching any of contains',
-# merged's and points_at's, and only one matching none of no_contains' and no_merged's.
+# merged's and points_at's, and only one matching none of no_contains' and no_merged's. An
+# empty contains, merged or points_at would keep none, where git with no such option keeps
+# every ref: it raises ValueError, as count=0 does. An empty no_contains or no_merged keeps
+# them all, which is what excluding none means.
 landed = for_each_ref(git, "refs/heads/", merged=["a", "b"])
 
 # Give git full ref names: a short one is ambiguous when a tag has the same name.

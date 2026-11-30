@@ -430,7 +430,11 @@ def for_each_ref(
     commit `merged` contains (or `no_merged` doesn't), or that point at `points_at` (each a
     `Rev`, one or several), as git's options of those names filter them, given once for each
     revision: a ref is kept if it matches any of `contains`', `merged`'s or `points_at`'s, and
-    only if it matches none of `no_contains`' or `no_merged`'s. `sort` orders them by each key in
+    only if it matches none of `no_contains`' or `no_merged`'s. So an empty `contains`,
+    `merged` or `points_at` would keep no ref at all, where git, given none of the option,
+    keeps every one: it raises ValueError (as `count=0` does), rather than answer the
+    opposite of what it was asked; an empty `no_contains` or `no_merged` keeps every ref,
+    which is what excluding none of them means. `sort` orders them by each key in
     turn, the first deciding (git's `--sort`, whose last decides; a sequence, as it's read in
     reverse: TypeError otherwise, see `check_sequence`), and `count` keeps the first
     so many (at least 1: ValueError otherwise, as git would take 0 for all).
@@ -454,17 +458,22 @@ def for_each_ref(
     base = None if ahead_behind is None else revision_arg(ahead_behind)
     if base is not None and ")" in base:
         raise ValueError(f"refs can't count against a base with ')': {base!r}")
-    options = [
-        f"--{option}={revision_arg(value)}"
-        for option, given in (
-            ("contains", contains),
-            ("no-contains", no_contains),
-            ("merged", merged),
-            ("no-merged", no_merged),
-            ("points-at", points_at),
-        )
-        for value in (() if given is None else many(given))
-    ]
+    options: list[str] = []
+    for name, given, keeps in (
+        ("contains", contains, True),
+        ("no_contains", no_contains, False),
+        ("merged", merged, True),
+        ("no_merged", no_merged, False),
+        ("points_at", points_at, True),
+    ):
+        if given is None:
+            continue
+        revisions = many(given)
+        if not revisions and keeps:
+            # git, given none of the option, keeps every ref: the opposite of what matching
+            # one of no revisions means. An empty negative filter excludes none, as it means.
+            raise ValueError(f"{name} keeps the refs matching one of them, so it takes at least 1")
+        options += [f"--{name.replace('_', '-')}={revision_arg(value)}" for value in revisions]
     # git's last key decides.
     options += [f"--sort={key}" for key in reversed(sort)]
     options += [] if count is None else [f"--count={count}"]
