@@ -38,8 +38,3 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   a `sequencer` directory exists, against the rule that the library never reads files in a
   git directory. Fix: ask libgit2 for the sequencer state, once pygit2 offers it, or leave
   those cases to git.
-- **The testing plugin finds repositories by their layout.** `_repositories` decides in
-  Python that a directory is one (a `.git` directory, or `HEAD`, `config` and `objects` for a
-  bare one), which `PROJECT_AGENTS.md` says not to do (git decides). Fix: keep the walk (git
-  can't list repositories), but ask git of each candidate directory (`rev-parse --git-dir`)
-  rather than guess from its files.

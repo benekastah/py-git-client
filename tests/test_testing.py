@@ -637,6 +637,27 @@ def test_a_repository_git_cant_read_is_copied_as_it_is(
         assert (copy / file).read_bytes() == (source / file).read_bytes()
 
 
+def make_repository_in_a_lookalike(directory: Path) -> None:
+    # Laid out as a bare repository is, but git reads none there (its HEAD names nothing).
+    (directory / "lookalike" / "objects").mkdir(parents=True)
+    (directory / "lookalike" / "HEAD").write_bytes(b"garbage\n")
+    (directory / "lookalike" / "config").write_bytes(b"")
+    init(Git(directory), str(directory / "origin.git"), bare=True)
+    init(Git(directory), str(directory / "lookalike" / "work"))
+    remote_add(Git(directory / "lookalike" / "work"), "origin", str(directory / "origin.git"))
+
+
+def test_repoints_a_repository_inside_a_directory_git_doesnt_read_as_one(
+    repo_templates: RepoTemplates, tmp_path: Path
+) -> None:
+    repo_templates.build("lookalike", make_repository_in_a_lookalike)
+
+    copy = repo_templates.copy("lookalike", tmp_path / "copy")
+
+    work = Git(copy / "lookalike" / "work")
+    assert Path(config_value(work, "remote.origin.url")) == copy / "origin.git"
+
+
 def test_a_build_raises_where_git_fails_on_a_repository_it_reads(
     repo_templates: RepoTemplates, monkeypatch: pytest.MonkeyPatch
 ) -> None:

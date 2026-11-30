@@ -1388,6 +1388,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   changes with it, so a tool that holds an iterator passes `list(...)` of it to any
   `Sequence` parameter. A parameter typed `Iterable` (`push`'s and `update_ref`'s `updates`,
   `fetch`'s `refspecs`) is read once and still takes any iterable.
+- Testing: a template's repository inside a directory laid out as a bare repository, which git
+  doesn't read as one, has its remotes repointed too: git, not the layout, says which
+  directories are repositories.
 
 ## 0.0.2 (2026-11-17)
 
