@@ -200,10 +200,12 @@ def test_color_enabled_raises_for_a_value_git_cant_read(repo: Git) -> None:
 
 
 @pytest.mark.parametrize("key", ["color.myStack", "COLOR.MYSTACK", "color.mystack"])
-def test_color_enabled_finds_a_key_as_git_config_get_finds_it(repo: Git, key: str) -> None:
+def test_color_enabled_finds_a_key_as_git_get_colorbool_finds_it(repo: Git, key: str) -> None:
     repo.write_configs(ConfigSet("color.myStack", "always"))
-    # git's own --get-colorbool finds only the key as git prints it ("color.mystack"); git
-    # config --get finds it in any case, and so does config_get_colorbool.
-    assert _git_config_get(repo, key) == "always"
+    # git's --get-colorbool finds the key only as git prints it ("color.mystack"), unlike
+    # git config --get: config_get_colorbool answers as git does, not as config_get finds keys.
+    answer = git_result(repo.directory, "config", "--get-colorbool", key, "false")
+    expected = answer.stdout.decode().strip() == "true"
 
-    assert config_get_colorbool(repo, key, stdout_is_tty=False) is True
+    assert config_get_colorbool(repo, key, stdout_is_tty=False) is expected
+    assert expected is (key == "color.mystack")

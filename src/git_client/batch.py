@@ -357,14 +357,16 @@ def _typed(value: str, type: ConfigType | None) -> ConfigValue:
 def config_get_colorbool(
     git: ReadOnlyGit, key: str, *, stdout_is_tty: bool, timeout: Timeout = CLIENT_TIMEOUT
 ) -> bool:
-    """Whether to color output as git decides for a color setting (e.g. "color.stack", found
-    as `config_get` finds a key: git's --get-colorbool finds only the key as git prints it, so
-    it's given `config_key`'s), from `git config --get-colorbool`: by its value, or color.ui's
-    where it isn't set; for "auto" (the default), only where `stdout_is_tty` (or the
+    """Whether to color output as git decides for a color setting (e.g. "color.stack"), from
+    `git config --get-colorbool`: by its value, or color.ui's where it isn't set; for "auto" (the default), only where `stdout_is_tty` (or the
     environment's GIT_PAGER_IN_USE says git's pager is running) and its TERM is set and isn't
-    "dumb". Raises GitError for a value git can't read."""
+    "dumb". Raises GitError for a value git can't read.
+
+    Unlike `config_get` (and `git config --get`), git matches this key in lower case only: the
+    key is given to git as it is, and "color.myStack" finds nothing (so the default) where
+    "color.mystack" finds the setting."""
     tty = "true" if stdout_is_tty else "false"
-    args = ("config", "--get-colorbool", "--end-of-options", config_key(key), tty)
+    args = ("config", "--get-colorbool", "--end-of-options", key, tty)
     output = read_output(git, *args, timeout=timeout)
     return decode(output).strip() == "true"
 

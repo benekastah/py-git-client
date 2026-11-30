@@ -1333,8 +1333,7 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 ### Fixed
 
 - `config_get` finds a key as `git config --get` does (section and name in any case, the
-  subsection as written), keyed as given: `"stack.perfLogMaxBytes"` found nothing. So does
-  `config_get_colorbool`, where git's `--get-colorbool` found only a lower-case name.
+  subsection as written), keyed as given: `"stack.perfLogMaxBytes"` found nothing.
 - `PushUpdate` raises ValueError for a `target` that's empty or holds a `:`, and
   `FetchRefspec` for a `destination` holding a `:`, which git read as another part of the
   refspec (or of `--force-with-lease`).
