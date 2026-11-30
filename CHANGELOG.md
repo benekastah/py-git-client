@@ -478,10 +478,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
     `parse_revision` raises ValueError, naming the form, for what it doesn't read (a message
     search, a reflog date, `x^!`), which the tool reports as it does git's reason.
 
-  git-stack doesn't break: it gives git its syntax only through `Git.process` and `Git.run`
-  (e.g. `GitClient._resolve`, `git_stack/git.py:834`), which take any argument.
-- What git-stack, git-recommit and move-forward pass as git's syntax, and its objects, once
-  they call the typed function (most go through `Git.run` now, which takes any argument):
+  git-stack gives git its syntax through `Git.process` and `Git.run` (e.g.
+  `GitClient._resolve`, `git_stack/git.py:834`), which are private now (see the raw runners'
+  entry): those calls move to the typed functions, with the objects below.
+- What git-stack, git-recommit and move-forward pass as git's syntax, and its objects, as
+  they move from `Git.run` to the typed functions:
   - `f"{a}..{b}"` (git-stack's `core.py`, `git.py`, `stack.py`, `integrations.py`,
     `adapters/git.py`; git-recommit's `session.py`, `oldcommits.py:131`, `revisions.py`, and
     `edit_commit.py:16`'s `rev-list --merges f"{sha}..HEAD"`) → `Revisions(b, exclude=a)`
@@ -510,8 +511,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 - Every process a client starts (its typed reads', writes', `CatFile`'s and
   `ref_transaction`'s, and its raw runners') starts in its private `_process` or `_popen`,
   no longer in `Git.process` or `Git.popen`, which are gone (see the raw runners' entry
-  below): an override or patch of them no longer sees anything. To count or time them, give the client a `PerformanceRecorder`, or in tests use
-  the testing plugin's `git_calls` fixture, which sees every process, a `ReadOnlyGit`'s too.
+  below): an override or patch of them no longer sees anything. To count or time them, give
+  the client a `PerformanceRecorder`, or in tests use the testing plugin's `git_calls`
+  fixture, which sees every process, a `ReadOnlyGit`'s too.
   The tools' tests that patch `Git.process` change so: git-stack's `git_calls` fixture
   (`tests/conftest.py:211`) gives way to the plugin's (which it overrides), and
   `tests/operations.py:127` (recording each git with its `-C` directory, now a `GitCall`'s
