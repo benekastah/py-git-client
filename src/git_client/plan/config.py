@@ -65,7 +65,8 @@ class ConfigRead[T](Node[T]):
 class ConfigValue(ConfigRead[str | None]):
     """A config key's value as git reads it (the last one, for a key with several), or None
     if it's not set; a key with no value (`[core]` then `bare`) gives "", as `config_get`
-    does. The ConfigValues that run at once are read by one `config_list`, however many keys:
+    does. A key that isn't one (e.g. "nodot", "a.", "a b.c"), which `git config --get`
+    refuses, finds nothing (None), with no error. The ConfigValues that run at once are read by one `config_list`, however many keys:
     in-process under the client's Backend.SMART (or one git process where libgit2 would read
     the config unlike git, e.g. one with includes), one `git config --list -z` under
     Backend.GIT."""

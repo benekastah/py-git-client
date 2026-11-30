@@ -103,6 +103,18 @@ def test_a_key_is_found_as_git_config_get_finds_it(client: Git, key: str) -> Non
         assert typed.get() == (True if found == "TRUE" else found)
 
 
+@pytest.mark.parametrize("key", ["nodot", "a.", "a.b.", "a b.c", "a.b_c", ".a", ""])
+def test_a_key_that_isnt_one_finds_nothing(client: Git, key: str) -> None:
+    # git config --get refuses each (an invalid key), where config_list has none of them.
+    plan = Plan(client)
+    value = plan.add(ConfigValue(key))
+    typed = plan.add(ConfigValue(key).as_bool(default=True))
+
+    plan.execute()
+
+    assert (value.get(), typed.get()) == (None, True)
+
+
 def test_a_key_with_no_value_reads_empty_as_config_get_gives_it(repo: Git) -> None:
     config = Path(repo.directory) / ".git" / "config"
     with config.open("a", encoding="utf-8") as file:
