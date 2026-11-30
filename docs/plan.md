@@ -6,8 +6,11 @@ result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
 `TypedConfig`, `WriteConfig`; see Config); `Push` (see Pushes); the ref reads (`RevParse`,
-`RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); and
-planned, a family of nodes for each of the library's other typed functions. Its fields are nodes too (`lift` wraps a plain value),
+`RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); the
+history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`,
+`RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`; see History
+and trees); and planned, a family of nodes for each of the library's other typed functions.
+Its fields are nodes too (`lift` wraps a plain value),
 read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
 not done yet. A node's operation is the library's typed functions, called with the plan's client
 (`Plan.git`): never a command line (the raw runners are private), and never `env=`.
@@ -45,10 +48,64 @@ inputs haven't run (its resources aren't known yet).
 - `RefPattern(prefix)`: every ref whose full name starts with `prefix` (`refs/` every ref):
   what a list of refs reads, or a read of a ref it can't name before it runs (a symbolic
   ref's target, an upstream). It overlaps a `LocalRef` under it, a pattern either starts, and
-  a `TrackingRef` that may be under it.
+  a `TrackingRef` that may be under it. `REPLACE_REFS` (`RefPattern("refs/replace/")`): the
+  replace refs, which a read past a name (a parent, a peel, a path, a walk, a diff) declares.
 - `OBJECTS`: which objects the repository has, read by a name that may be an id (full or
-  abbreviated), written by what adds objects (no node does yet).
+  abbreviated), written by what adds objects whose ids a caller may know beforehand (no node
+  does yet; see Assumptions for `MergeTree`).
 - `Map` and `Value` read and write nothing.
+
+## History and trees
+
+- **What a read of history reads (`history_reads`).** `CONFIG` and `HEAD` (git's config,
+  which changes what these commands answer, e.g. `diff.renameLimit`; includeIf "onbranch:"),
+  `REPLACE_REFS` (it reads objects and history past its names), and what `rev_reads` says of
+  each revision in it (see Refs), walks' and diffs' too: a name, the refs gitrevisions' rules
+  may find it as (and what HEAD, or a remote's HEAD, points at); a name that may be an
+  object's id, full or abbreviated (4 hex digits or more), `OBJECTS`, as one a later node
+  adds (a fetch's) names nothing before it. A full object id is read as an id, never a ref's
+  name, so it reads `OBJECTS` alone: a read of ids (and operators on them, e.g. `Ancestor(<id>,
+  2)`, `TreePath(<id>, "a")`) hoists past every ref write. An `IndexPath` declares nothing (no
+  resource names the index). The
+  repository's attributes (the worktree's `.gitattributes`), which diffs, patch ids and merges
+  read, are written only by nodes that declare nothing.
+- **Ancestry** (`merge_base`'s modes): `IsAncestor(ancestor, descendant)`,
+  `MergeBases(*commits, all=, octopus=)`, `Independent(*commits)` and `ForkPoint(upstream,
+  commit=None)` (git only: it reads the upstream's reflog). Each is a group of its own: git has
+  no form for many questions, and libgit2, which answers in-process under `Backend.SMART`
+  (where it answers as git does; a merge base that is neither commit, three commits or
+  `octopus` take git), opens the repository for each, so grouping would save nothing.
+  `for_each_ref(merged=...)` would answer many refs against one commit in one git, but isn't
+  the same question, so the plan doesn't rewrite into it.
+- **Walks:** `RevList(revisions, ...)` and `RevCount(revisions, max_count=)`, one `git
+  rev-list` each (git takes one walk a process).
+- **`Reflog(ref)`:** a round's Reflogs are one `reflog`, one `git log --walk-reflogs` ([] for
+  a ref with no reflog). It reads what `rev_reads` says of its ref: for HEAD every ref too,
+  as HEAD's reflog grows as its branch moves.
+- **`PatchId(spec)`:** a round's are one `patch_id`: one `git patch-id`, a `git log -p` each
+  `CommitPatches`, and for the `DiffPatch`es a `git diff-tree` for each `reverse` and
+  `context` among them, after a CatFile (in-process under `Backend.SMART`).
+- **`MergeTree(pair)`:** a round's are one `merge_tree`, one `git merge-tree --stdin`; a pair
+  git can't merge (unrelated histories) is a result that says why, not a failure. It reads
+  `OBJECTS` (its ids may be a fetch's), and writes objects it doesn't declare (see
+  Assumptions), so it runs among the reads.
+- **`DiffTree(diff, output=, ...)`:** a round's with the same options are one `diff_tree`: a
+  CatFile (in-process under `Backend.SMART`), and one `git diff-tree --stdin` (and a `git
+  rev-parse` for merge bases libgit2 can't be sure of).
+- **`LsTree(tree, paths=, recursive=)`:** one `ls_tree` each (in-process without paths).
+- **`ReadObject(rev, type=None)`:** the type and content of what `rev` names (e.g. a file at a
+  commit, `TreePath(commit, path)`), or None if it names nothing: a round's are one CatFile, a
+  process under `Backend.GIT`, in-process under `Backend.SMART` up to a name libgit2 leaves to
+  git. Each fails alone, with its request's error.
+- **Failures, one member at a time.** `Reflog`, `PatchId`, `MergeTree` and `DiffTree` check
+  each member first, as their typed function would before any git starts (a full ref name, a
+  spec, full ids, revisions), and fail only one that doesn't pass; where git then fails the
+  group's call (a ref or name that names nothing), each member runs again alone
+  (`run_isolated`), so only the culprit fails, at the cost of a git each, only on failure.
+  `ReadObject` fails alone already; the others are groups of one.
+- **Costs:** the in-process ones weigh `IN_PROCESS_READS` disk reads each (the repository's
+  config files, then refs and objects; unmeasured); a group that runs several gits
+  (`PatchId`, `DiffTree` under `Backend.GIT`, `MergeBases` of three commits) weighs each.
 
 ## Config
 
@@ -113,7 +170,7 @@ inputs haven't run (its resources aren't known yet).
   takes a name a process). It reads what `rev_reads(rev)` says: each ref gitrevisions' rules
   may find a name as (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
   `refs/remotes/<name>/HEAD`), what a symbolic ref among them points at, `OBJECTS` for a name
-  that may be an id; for an upstream or push destination, its branch (or HEAD), `CONFIG` and
+  that may be an id (a full id reads it alone, as git reads it as an id, not a ref); for an upstream or push destination, its branch (or HEAD), `CONFIG` and
   every ref (remote "." makes it a local one); `refs/replace/` for a parent, ancestor, peel or
   path; HEAD and every ref for a reflog or previous branch of HEAD. An `IndexPath` declares
   nothing (no resource is the index). For HEAD's branch (`branch --show-current`),
@@ -146,8 +203,9 @@ inputs haven't run (its resources aren't known yet).
   Nodes of one class and batch key that run in a round are one group, run by one call
   (`execute_group`): one call of a typed function, so one git process where git has a batch
   form, and none where libgit2 answers a read in-process.
-- **Failures.** A batched group fails as a whole. That differs from running its nodes one at
-  a time, and is accepted by design.
+- **Failures.** A batched group fails as a whole, unless its class isolates its members'
+  failures (the history and tree reads do: see History and trees). That differs from running
+  its nodes one at a time, and is accepted by design.
 - **The first failure halts the plan.** Nothing more starts, not even the round's later
   groups. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
   found as a round is chosen, often before the nodes before it have run: it waits, nothing
@@ -313,7 +371,9 @@ nodes, and of real pushes, config reads and writes and ref moves against real re
 retried with more nodes: among them a barrier that declares nothing but reads and writes
 cells, and nodes whose questions (or `settle`) fail once, so a halt and its retry are
 compared too (a failure found as a round is chosen; groups never fail there, since a failed
-group differs from program order by design). They check `optimized <= initial` for each, on
+group differs from program order by design), and of history and tree reads, by name and by
+id, among branch moves, merges and writes of objects some of them read by id, under each
+backend. They check `optimized <= initial` for each, on
 every cost profile, running the plans once more per profile. `tests/plan_helpers.py` names the
 profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
 a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
@@ -345,18 +405,33 @@ threshold says why.
   Between two runs, the caller may change anything (`Plan.ran_before`).
 - **Only refs named HEAD are symbolic**, as git makes them: HEAD (pointing at any ref) and a
   remote's `refs/remotes/<remote>/HEAD`, pointing under `refs/remotes/<remote>/` (as `git
-  clone` and `git remote set-head` make it). A `RevParse` or `ForEachRef` of another ref
-  doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it reads the
-  ref's own content.)
+  clone` and `git remote set-head` make it). A `RevParse`, `ForEachRef` or history read of
+  another ref doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it
+  reads the ref's own content.) No node writes a symbolic ref yet; one that does must declare
+  a write wide enough for the reads of every ref it could make point elsewhere.
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
+- **What a merge writes is read only through its result.** A node that adds objects whose ids
+  a caller may know beforehand (planned: fetch, `hash_object`, `mktree`, `commit_tree`)
+  writes `OBJECTS`, which every read of a name that may be an id reads. `MergeTree` doesn't
+  declare its writes: a merge's trees and blobs are known only from its result, so a read of
+  them takes it as an input and waits anyway; declared, every MergeTree (which reads
+  `OBJECTS`) would wait for the one before it, and none would share a process. A caller that
+  works out a merge's tree id itself, and reads it after the merge in program order, isn't
+  supported. Nor is a ref named as a full object id (git reads such a name as the id): 40 hex
+  digits in a SHA-1 repository, 64 in a SHA-256 one, though the plan takes either length as an
+  id in both.
+- **Object writes among themselves.** Two writes of `OBJECTS` conflict, as any two writes of
+  a resource do, though adding objects commutes; a writer family that should batch (fetch)
+  will need a resource that lets writes commute while reads wait.
 
 ## Before export
 
 `git_client.plan` isn't exported from `git_client`. Before it is:
 
 - **The public API:** which of `git_client.plan`'s names `git_client` exports (some of the
-  planned nodes' names clash: `git_client.ConfigValue` is a type, `git_client.Push` a
-  revision), and whether node
+  planned nodes' names clash: `git_client.ConfigValue` is a type, `git_client.Push` and
+  `git_client.Reflog` revisions, `git_client.IsAncestor` and `git_client.ForkPoint`
+  `merge_base`'s questions), and whether node
   classes outside the library are supported (they give results through `Plan.set_result`,
   `fail` and `copy_outcome`, which refuse a node the plan isn't running or settling now, or
   one with an outcome already, and read outcomes with `Node.done` and `error`).
@@ -367,13 +442,16 @@ threshold says why.
 
 ## Planned rules (not implemented yet)
 
-- **Pure reads by full object id** hoist to the plan's start and dedupe plan-wide; their only
-  barriers are what writes objects (fetch, `mktree`, `commit_tree`). Most are libgit2's
-  in-process (`CatFile` of a full id): what they'd save is a disk read, not a process.
+- **Pure reads by full object id** dedupe plan-wide. They hoist already (see History and
+  trees), up to a config, HEAD, replace-ref or object write. Most are libgit2's in-process: what
+  deduping would save is a disk read, not a process.
 - **Read-read dedupe** between writes: equal reads with no write between them that may affect
   them run once.
 - **Exclusive working-tree operations** (switch, reset, merge, cherry-pick, revert, commit,
-  rebase, worktree add and remove) as barriers: they run hooks, so they declare nothing.
+  rebase, worktree add and remove) as barriers: they run hooks, so they declare nothing. Any
+  of them built to declare what it touches instead must declare the worktree (a resource for
+  it, with its `.gitattributes`), which diffs, patch ids and merges read: those reads declare
+  no worktree today only because every writer of it declares nothing.
 - Not decided: **ref-id-only elision**, a read of a ref's id after a write of that ref with a
   known new value, valid only if the write succeeded (a reference-transaction hook may refuse
   it), never for symrefs (`HEAD`) or replace refs, nor for fields the write doesn't set

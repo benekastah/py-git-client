@@ -20,6 +20,18 @@ in Python what git would answer.
 """
 
 from git_client.plan.config import ConfigRead, ConfigValue, TypedConfig, WriteConfig
+from git_client.plan.history import (
+    ForkPoint,
+    HistoryRead,
+    Independent,
+    InProcessRead,
+    IsAncestor,
+    MergeBases,
+    PatchId,
+    Reflog,
+    RevCount,
+    RevList,
+)
 from git_client.plan.nodes import (
     Effect,
     ExecutionException,
@@ -44,6 +56,7 @@ from git_client.plan.refs import (
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
+    REPLACE_REFS,
     Access,
     Config,
     LocalRef,
@@ -54,10 +67,12 @@ from git_client.plan.resources import (
     TrackingRef,
 )
 from git_client.plan.running import CostReport, Plan, PlanCostWarning
+from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
     "CONFIG",
     "OBJECTS",
+    "REPLACE_REFS",
     "Access",
     "CheckRefFormat",
     "Config",
@@ -65,24 +80,38 @@ __all__ = [
     "ConfigValue",
     "ConflictingPushes",
     "CostReport",
+    "DiffTree",
     "Effect",
     "ExecutionException",
     "ForEachRef",
+    "ForkPoint",
+    "HistoryRead",
+    "InProcessRead",
+    "Independent",
+    "IsAncestor",
     "LocalRef",
+    "LsTree",
     "Map",
+    "MergeBases",
+    "MergeTree",
     "Node",
     "NotExecuted",
     "Objects",
+    "PatchId",
     "Plan",
     "PlanCostWarning",
     "PlanError",
     "PlanState",
     "Push",
+    "ReadObject",
     "RefPattern",
+    "Reflog",
     "RemoteRef",
     "RemoteRefspecs",
     "RepositoryPath",
     "Resource",
+    "RevCount",
+    "RevList",
     "RevParse",
     "SymbolicRef",
     "TrackingRef",

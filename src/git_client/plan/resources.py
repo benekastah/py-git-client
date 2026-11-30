@@ -72,6 +72,10 @@ class Objects(Resource):
 OBJECTS = Objects()
 """What a node that reads or adds to the repository's objects declares."""
 
+REPLACE_REFS = RefPattern("refs/replace/")
+"""The replace refs (`git replace`), which change the objects and history git reads past a
+name (a parent, a peel, a path in a tree, a walk, a diff): what such a read declares."""
+
 
 @dataclass(frozen=True)
 class RemoteRef(Resource):
