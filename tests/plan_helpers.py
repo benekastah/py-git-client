@@ -744,3 +744,27 @@ def never_settles(node: Node[object], plan: Plan, before: Sequence[Node[object]]
 
 def never_checks(node: Node[object], plan: Plan, before: Sequence[Node[object]]) -> None:
     pass
+
+
+def known_inputs_plan(seed: int, git: Git, reorder: bool) -> Plan:
+    """A plan of 12 random puts, takes (some in-process) and barriers, after earlier nodes at
+    times, whose every input is a Value, and none of which settles: the plan can tell up
+    front how it will run it."""
+    rng = random.Random(seed)
+    cells: dict[str, int] = {}
+    nodes: list[Node[object]] = []
+    plan = Plan(git, reorder=reorder)
+    for _ in range(12):
+        after = [node for node in nodes if rng.random() < 0.2]
+        kind, name = rng.random(), rng.choice("xy")
+        node: Node[object]
+        if kind < 0.35:
+            node = Put(cells, Value(name), Value(rng.randrange(10)), after)
+        elif kind < 0.7:
+            node = Take(cells, name, after)
+        elif kind < 0.85:
+            node = Peek(cells, name, after)
+        else:
+            node = Barrier(cells, after)
+        nodes.append(plan.add(node))
+    return plan

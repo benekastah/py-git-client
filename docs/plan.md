@@ -558,6 +558,28 @@ They catch bugs: `optimized <= initial` always holds for a plan that didn't fail
 The plan's rules stay rule-based (fewest processes); the costs decide only whether an
 optional read pays for itself.
 
+## Describing a plan
+
+`str(plan)` is its schedule, two spaces a level: a group of several nodes is `Batch: <what it
+runs>` (`Node.describe_group`: e.g. `git push origin --atomic`, or `in-process`), a group of
+one its node alone, and the groups of a round run in threads are under `Parallel`; rounds
+aren't shown otherwise. Each node is `str(node)` (`Node.describe`: its class and main
+arguments in git's terms; an argument from another node's result is a placeholder naming that
+node, never its result). The plan's probes aren't shown.
+
+There's one scheduler. Before `execute()`, the schedule is `_predict`'s: the rounds `_round`
+chooses and the threads `_runs` gives them, as when the plan runs, from a simulation of what
+has finished (`_Simulation`) in place of results, asking each node only what it would be
+asked, and keeping nothing; the same prediction is `optimized_cost`'s estimate. Where it can't
+know, it's conservative, as the run is for a node whose inputs haven't run: such a node runs
+alone and conflicts with everything (it says so); a node that would settle runs; and probes
+are taken to find nothing (it says when they'd read). So for a plan whose inputs are known
+and that settles nothing, it's what runs (a test checks it over random plans). `execute()`
+records each round as it runs it (its groups as `_Run`s, which say whether they started, and
+the nodes it settled), and each node's outcome as the run ends: after, the schedule is what
+ran, each node `ok`, `failed: <error's class>`, `not run` or `interrupted`, then the nodes not
+run since, in program order. Describing a plan runs no git.
+
 ## Complexity
 
 For a plan of n nodes, each declaring r resources (few):

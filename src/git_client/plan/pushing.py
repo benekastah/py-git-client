@@ -10,7 +10,7 @@ from git_client.client import Backend
 from git_client.errors import PushRejectedError
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
-from git_client.plan.nodes import Effect, Node, PlanError, lift
+from git_client.plan.nodes import Effect, Node, PlanError, Value, lift, says_something, shown
 from git_client.plan.resources import (
     CONFIG,
     Access,
@@ -201,6 +201,24 @@ class Push(Effect[tuple[PushRef, ...]]):
             return
         for node in nodes:
             plan.set_result(node, _refs(result, node._ref()))
+
+    @override
+    def describe(self) -> str:
+        found = ["Push", shown(self.branch), "to", shown(self.remote)]
+        if says_something(self.force):
+            found.append(
+                "--force" if isinstance(self.force, Value) else f"--force={shown(self.force)}"
+            )
+        if says_something(self.lease):
+            found.append(f"--force-with-lease={shown(self.lease)}")
+        if self.atomic:
+            found.append("--atomic")
+        return " ".join(found)
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        return f"git push {shown(nodes[0].remote)}{' --atomic' if nodes[0].atomic else ''}"
 
     @override
     def __repr__(self) -> str:

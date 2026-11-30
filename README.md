@@ -1933,6 +1933,37 @@ ends with its gits. `with Plan(git) as plan:` logs at debug level (the
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results
 nothing used: work to drop from the tool.
 
+**Seeing the schedule.** `str(plan)` (`print(plan)`) shows, before `execute()`, what the plan
+would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
+`Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose
+arguments come from another's result shows that node as a placeholder (`<RevParse HEAD>`),
+and runs alone in the prediction, as what it touches isn't known yet. After, it shows what
+ran, each node with its outcome (`ok`, `failed: <error>`, `not run` or `interrupted`).
+Describing a plan runs nothing.
+
+```python
+from git_client import Git
+from git_client.plan import Plan, Push
+
+plan = Plan(Git("path/to/repo"))
+for name in ("a", "b"):
+    plan.add(Push("origin", name))
+plan.add(Push("upstream", "main", atomic=True))
+print(plan)
+# Plan (predicted)
+#   Batch: git push origin
+#     Push a to origin
+#     Push b to origin
+#   Push main to upstream --atomic
+plan.execute()
+print(plan)
+# Plan
+#   Batch: git push origin
+#     Push a to origin: ok
+#     Push b to origin: ok
+#   Push main to upstream --atomic: ok
+```
+
 Its nodes, each a typed function of the same name (or the one it names) as an object, run in
 a round with others of their kind in one git where git batches it:
 

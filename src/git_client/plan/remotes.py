@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client.plan import cost as plan_cost
 from git_client.plan.history import run_isolated
-from git_client.plan.nodes import Effect, Node, lift
+from git_client.plan.nodes import Effect, Node, described, lift, shown
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
@@ -172,6 +172,22 @@ class Fetch(Effect[None]):
         return gits * plan_cost.process_start() + plan_cost.node_base_cost * len(nodes)
 
     @override
+    def describe(self) -> str:
+        flags = [
+            *(shown(refspec) for refspec in self.refspecs),
+            *(["--prune"] if self.prune else []),
+            *([] if self.tags is None else ["--tags" if self.tags else "--no-tags"]),
+            *(["--write-fetch-head"] if self.write_fetch_head else []),
+        ]
+        return " ".join([super().describe(), *flags])
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        remotes = dict.fromkeys(shown(node.remote) for node in nodes)
+        return " ".join(["git fetch --multiple", *remotes])
+
+    @override
     def __repr__(self) -> str:
         return f"Fetch({self.remote!r})"
 
@@ -245,6 +261,15 @@ class LsRemote(Node[RemoteRefs]):
         )
         for node in nodes:
             plan.set_result(node, RemoteRefs(dict(found.refs), dict(found.symrefs)))
+
+    @override
+    def describe(self) -> str:
+        return described("LsRemote", self.remote, self.patterns)
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        return f"git ls-remote {shown(nodes[0].remote)}"
 
     @override
     def __repr__(self) -> str:
@@ -329,6 +354,8 @@ class Remote(Node[dict[str, RemoteUrls]]):
             ]
 
         run_isolated(nodes, plan, check, run)
+
+    git_command = "remote"
 
     @override
     def __repr__(self) -> str:

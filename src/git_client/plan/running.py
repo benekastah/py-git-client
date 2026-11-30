@@ -129,8 +129,10 @@ class Plan:
     `with Plan(git) as plan:` logs at debug level, as the block ends, the reads whose results
     nothing used (see __exit__).
 
+    `str(plan)` is its schedule: what it would run, or what it ran (see __str__).
+
     A caller uses `add`, `sequence`, `execute`, `state`, `report`, `order`, `ops`,
-    `initial_cost` and `optimized_cost`. `set_result`, `fail`, `leave`, `copy_outcome`,
+    `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `leave`, `copy_outcome`,
     `access`, `conflicts`, `ran_before` and `aborting` are for the library's node classes
     (node classes outside it aren't supported yet), and may change in any release.
     """
@@ -159,6 +161,10 @@ class Plan:
         self._left: set[Node[object]] = set()
         self._order: list[Node[object]] = []
         self._position: dict[Node[object], int] = {}
+        # The rounds the plan ran, in every run, as it ran them (see __str__), and where the
+        # last run's start.
+        self._ran: list[_Round] = []
+        self._last_run = 0
 
     def __enter__(self) -> Self:
         """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
@@ -287,12 +293,17 @@ class Plan:
             self._failing.pop(node, None)
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
+        self._last_run = len(self._ran)
         try:
             while left:
-                groups = self._round(left)
+                ran = _Round([], [])
+                self._ran.append(ran)  # first: a Ctrl-C as a node settles leaves it recorded
+                groups = self._round(left, settled=ran.settled)
                 for group in groups:
                     groups_of.update((node, group) for node in group)
-                self._run(groups)
+                scheduled = self._runs(groups)
+                ran.runs, ran.workers = scheduled.runs, scheduled.workers
+                self._run(ran)
                 if any(node.error is not None for node in left):
                     break  # the first failure halts the plan
                 still = [node for node in left if not node.done and node.error is None]
@@ -311,6 +322,8 @@ class Plan:
             raise
         finally:
             self._giving = set()
+            for ran in self._ran[self._last_run :]:  # what became of each, as it ran
+                ran.outcomes = {node: self._outcome(node) for node in ran.nodes()}
         self._finish(groups_of)
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
@@ -347,7 +360,10 @@ class Plan:
         )
 
     def _round(
-        self, left: list[Node[object]], sim: _Simulation | None = None
+        self,
+        left: list[Node[object]],
+        sim: _Simulation | None = None,
+        settled: list[Node[object]] | None = None,
     ) -> list[list[Node[object]]]:
         """The groups to run now, of the nodes `left` (in program order): see Plan. Settles
         a node that settle() gives an outcome. A node whose questions raise, or that settle()
@@ -357,7 +373,10 @@ class Plan:
         With `sim`, the same choice for a run the plan predicts (see _predict), changing
         nothing: the nodes `sim` holds finished count as done, a node is asked nothing until
         its inputs have really run (till then it runs alone, and conflicts with every node),
-        none settles (it runs where it would if it didn't), and none fails."""
+        none settles (it runs where it would if it didn't), and none fails.
+
+        `settled` gets the nodes given an outcome without running (settled, or failed as
+        their questions raised), in order."""
         may_run: list[Node[object]] = []
         running: set[Node[object]] = set()  # may_run's
         before: list[Node[object]] = []  # the nodes left before this one
@@ -376,6 +395,8 @@ class Plan:
                     for earlier in before
                 ):
                     if sim is None and self._settle(node):
+                        if settled is not None:
+                            settled.append(node)
                         continue  # given its outcome: finished
                     if not failing(node):
                         may_run.append(node)
@@ -383,6 +404,8 @@ class Plan:
                 if failing(node):
                     if not before:  # every node before it has finished: it fails now
                         set_outcome(node, done=False, error=self._failing.pop(node))
+                        if settled is not None:
+                            settled.append(node)
                     break  # the first failure halts the plan: nothing after it is chosen
             before.append(node)
         if not self.reorder:
@@ -452,18 +475,20 @@ class Plan:
             return key, None
         return key, Access(frozenset(reads), frozenset(writes))
 
-    def _predict(self) -> list[_Round]:
+    def _predict(self, sim: _Simulation | None = None) -> list[_Round]:
         """The rounds the plan would run now (see Plan), each of its groups and which run in
         threads, as `_round` and `_runs` choose them when the plan runs, changing nothing:
         what's left (a retry's too: what failed or didn't run), each node of a group taken to
         succeed. Where a node's inputs haven't run, it runs alone, after every node before it
         (see _round's `sim`): an estimate that's exact for a plan whose inputs are known, but
         for a node that settles (as a repeated push does), which it shows as running."""
-        sim = _Simulation()
+        sim = _Simulation() if sim is None else sim
         left = [node for node in self.order() if not node.done]
         rounds: list[_Round] = []
         while left:
             groups = self._round(left, sim)
+            if not groups:  # never: the first node left may run (see execute)
+                break
             rounds.append(self._runs(groups))
             sim.finished.update(node for group in groups for node in group)
             left = [node for node in left if node not in sim.finished]
@@ -512,6 +537,83 @@ class Plan:
     def report(self) -> CostReport:
         """The plan's costs (see CostReport)."""
         return CostReport(self.initial_cost, self.optimized_cost, self._probes, self._batchable())
+
+    def __str__(self) -> str:
+        """The plan's schedule, indented two spaces a level under "Plan": before it has run,
+        what it would run (`Plan (predicted)`: the rounds and groups it would choose now, by
+        the code that chooses them as it runs, as `report` estimates them: see _predict);
+        once it has, what it ran, each node with its outcome (`ok`, `failed: <error's
+        class>`, `not run` or `interrupted`), then the nodes it hasn't run, in order. A
+        group of nodes run as one is `Batch: <what it runs>` (e.g. `git push origin`, or
+        `in-process`), its nodes beneath; a group of one is its node alone. The groups of a
+        round run at once, in threads, are beneath `Parallel` (the calling thread runs its
+        own share of them in turn). A node given its outcome without running (a repeated
+        push, settled as the one before) says so; one predicted alone, as its inputs haven't
+        run, says that; and a prediction says where reads the plan makes only to find out
+        whether it may run more at once (Node.probes, not shown) may let it. Each node is `str(node)` (Node.describe), a value that comes from
+        another node's result a placeholder naming that node (`<RevParse HEAD>`). The plan's
+        own reads (probes) aren't shown. It runs nothing, and changes nothing."""
+        if not self._ran:
+            sim = _Simulation()
+            lines = ["Plan (predicted)"]
+            predicted = self._predict(sim)
+            for scheduled in predicted:
+                lines += self._round_lines(scheduled, sim)
+            if any(_probes(scheduled, self) for scheduled in predicted):
+                lines.append("  (it may run more at once: what its probes read may let it)")
+            return "\n".join(lines)
+        lines = ["Plan"]
+        for ran in self._ran:
+            lines += self._round_lines(ran, None)
+        recorded = {node for ran in self._ran[self._last_run :] for node in ran.nodes()}
+        lines += [
+            f"  {node.describe()}: {self._outcome(node)}"
+            for node in self.order()
+            if type(node).reported and not node.done and node.error is None and node not in recorded
+        ]
+        return "\n".join(lines)
+
+    def _round_lines(self, scheduled: _Round, sim: _Simulation | None) -> list[str]:
+        """A round's lines in __str__: what it ran, with each node's outcome, or, with
+        `sim`, what it would run."""
+
+        def line(node: Node[object], depth: int, note: str = "") -> str:
+            if scheduled.outcomes is not None:
+                note = f": {scheduled.outcomes[node]}{note}"
+            elif sim is not None and sim.asked.get(node) is None:
+                note = "  (alone: its inputs haven't run)"
+            return f"{'  ' * depth}{node.describe()}{note}"
+
+        found = [
+            line(node, 1, " (without running)") for node in scheduled.settled if type(node).reported
+        ]
+        runs = [
+            run
+            for run in scheduled.runs
+            if type(run.group[0]).reported and (sim is not None or run.started)
+        ]
+        # Each of its threads runs a group; the calling thread, its other groups in turn.
+        workers = sum(run in scheduled.workers for run in runs)
+        depth = 1
+        if workers + any(run not in scheduled.workers for run in runs) > 1:
+            found.append("  Parallel")
+            depth = 2
+        for run in runs:
+            if len(run.group) == 1:
+                found.append(line(run.group[0], depth))
+                continue
+            command = type(run.group[0]).describe_group(run.group, self)
+            found.append(f"{'  ' * depth}Batch: {command}")
+            found += [line(node, depth + 1) for node in run.group]
+        return found
+
+    def _outcome(self, node: Node[object]) -> str:
+        """What became of the node, as __str__ shows it."""
+        if node.done:
+            return "ok"
+        if node.error is not None:
+            return f"failed: {type(node.error).__name__}"
+        return "interrupted" if node in self._interrupted else "not run"
 
     def _batchable(self) -> bool:
         """Whether two of the plan's nodes could share a group (one class and batch key)
@@ -644,7 +746,7 @@ class Plan:
         caller did since, the plan can't see."""
         return node in self._done_before
 
-    def _run(self, groups: list[list[Node[object]]]) -> None:
+    def _run(self, scheduled: _Round) -> None:
         """Run the round's groups, each by its class's execute_group: in the calling thread,
         one after another up to the first that fails; or, where threads pay (see _workers),
         those that start a process each in a thread of its own, at once, and the rest in the
@@ -657,7 +759,6 @@ class Plan:
         the threads are done, and the nodes of the groups running then that it left with no
         outcome of their own are interrupted, not failed: what a git the plan stopped did is
         unknown."""
-        scheduled = self._runs(groups)
         runs, workers = scheduled.runs, scheduled.workers
         threads = [
             Thread(target=self._run_group, args=(run,), name="git_client.plan", daemon=True)
@@ -810,6 +911,15 @@ class _Round:
 
     runs: list[_Run]
     workers: list[_Run]
+    # The nodes given an outcome without running, as it chose its groups (see Plan._round).
+    settled: list[Node[object]] = field(default_factory=list[Node[object]])
+    # What became of each of its nodes (see Plan._outcome), once the run that ran it ended.
+    outcomes: dict[Node[object], str] | None = None
+
+    def nodes(self) -> list[Node[object]]:
+        """The nodes it gave an outcome without running, then those of its groups that
+        started."""
+        return [*self.settled, *(node for run in self.runs if run.started for node in run.group)]
 
 
 @dataclass(eq=False)
@@ -820,6 +930,16 @@ class _Simulation:
     finished: set[Node[object]] = field(default_factory=set[Node[object]])
     asked: dict[Node[object], tuple[Hashable, Access | None] | None] = field(
         default_factory=dict[Node[object], tuple[Hashable, Access | None] | None]
+    )
+
+
+def _probes(scheduled: _Round, plan: Plan) -> bool:
+    """Whether the round runs probes (Node.probes: a class that isn't `reported`) that read
+    something (weigh more than their nodes' base)."""
+    return any(
+        not (kind := type(run.group[0])).reported
+        and kind.group_cost(run.group, plan) > plan_cost.node_base_cost * len(run.group)
+        for run in scheduled.runs
     )
 
 

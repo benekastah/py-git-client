@@ -1299,6 +1299,8 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   optimizations, `report()` estimates its costs, and `with Plan(git) as plan:` logs at debug
   level the reads nothing used. Node classes of a tool's own aren't supported yet. See the
   README's Plans. Nothing to change for existing tools.
+- `str(plan)`: a plan's schedule (batches, threads), predicted before `execute()` by the code
+  that schedules it, as `report()`'s estimate now is, and after it, what ran and each outcome.
 - `apply` (`git apply`, `--cached`, `--3way`), `TemporaryIndex.apply` and `PatchFailedError`.
 - `diff_tree(git, Revisions(...))`: each commit of a walk's changes, by id (`git log --raw`).
 - `StoppedRebase.branch()`: the branch a stopped rebase rebases.

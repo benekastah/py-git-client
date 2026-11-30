@@ -648,9 +648,9 @@ def test_a_probe_runs_before_its_node_which_doesnt_wait_for_it(repo: Git) -> Non
     rounds: list[list[Node[object]]] = []
     run = Plan._run  # pyright: ignore[reportPrivateUsage]
 
-    def noting(self: Plan, groups: list[list[Node[object]]]) -> None:
-        rounds.append([node for group in groups for node in group])
-        run(self, groups)
+    def noting(self: Plan, scheduled: Any) -> None:
+        rounds.append([node for run in scheduled.runs for node in run.group])
+        run(self, scheduled)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Plan, "_run", noting)

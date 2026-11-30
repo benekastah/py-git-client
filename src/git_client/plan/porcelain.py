@@ -29,7 +29,7 @@ from git_client.errors import ConflictError, EmptyCherryPickError, GitError
 from git_client.history import Signature
 from git_client.plan import cost as plan_cost
 from git_client.plan.history import IN_PROCESS_READS, history_reads
-from git_client.plan.nodes import Effect, Node, lift
+from git_client.plan.nodes import Effect, Node, described, lift, says_something, shown
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
@@ -301,6 +301,17 @@ class Switch(WorktreeWrite[str | None]):
         )
 
     @override
+    def describe(self) -> str:
+        create = self.create if isinstance(self.create, str | None) else self.create.name
+        flags = [
+            *([f"--create {create}"] if create is not None else []),
+            *([f"--orphan {self.orphan}"] if self.orphan is not None else []),
+            *(["--detach"] if self.detach else []),
+            *(["--force"] if self.force else []),
+        ]
+        return " ".join([super().describe(), *flags])
+
+    @override
     def __repr__(self) -> str:
         return f"Switch({self.target!r})"
 
@@ -335,6 +346,10 @@ class Reset(_Moving[str | None]):
     @override
     def _run(self, git: Git) -> str | None:
         return reset(git, self.commit.get(), mode=self.mode, quiet=True)
+
+    @override
+    def describe(self) -> str:
+        return f"{super().describe()} --{self.mode}"
 
     @override
     def __repr__(self) -> str:
@@ -543,6 +558,25 @@ class Rebase(_Moving[RebaseResult]):
         return rebase_in_progress(git)
 
     @override
+    def describe(self) -> str:
+        found = ["Rebase", *([shown(self.branch)] if says_something(self.branch) else [])]
+        if self.root:
+            found.append("--root")
+        if says_something(self.onto):
+            found += ["onto", shown(self.onto)]
+            if says_something(self.upstream):
+                found += ["from", shown(self.upstream)]
+        elif says_something(self.upstream):
+            found += ["onto", shown(self.upstream)]
+        if self.update_refs is not None:
+            found.append("--update-refs" if self.update_refs else "--no-update-refs")
+        if self.apply:
+            found.append("--apply")
+        if says_something(self.stop_at):
+            found.append(f"--stop-at={shown(self.stop_at)}")
+        return " ".join(found)
+
+    @override
     def __repr__(self) -> str:
         return f"Rebase({self.upstream!r}, {self.branch!r})"
 
@@ -588,6 +622,16 @@ class Commit(_Moving[str]):
             author=self.author,
             committer=self.committer,
         )
+
+    @override
+    def describe(self) -> str:
+        flags = {
+            "--all": self.all,
+            "--amend": self.amend is not False,
+            "--allow-empty": self.allow_empty,
+            "--no-verify": self.no_verify,
+        }
+        return " ".join(["Commit", *(flag for flag, given in flags.items() if given)])
 
     @override
     def __repr__(self) -> str:
@@ -642,6 +686,10 @@ class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
             "am": am_in_progress,
         }
         return reads[self.operation](git)
+
+    @override
+    def describe(self) -> str:
+        return f"Sequence {self.operation} --{self.action}"
 
     @override
     def __repr__(self) -> str:
@@ -705,6 +753,15 @@ class WorktreeAdd(WorktreeWrite[None]):
         worktree_add(git, self.path, self.commit.get(), create=self.create, detach=self.detach)
 
     @override
+    def describe(self) -> str:
+        create = self.create if isinstance(self.create, str | None) else self.create.name
+        flags = [
+            *([f"-b {create}"] if create is not None else []),
+            *(["--detach"] if self.detach else []),
+        ]
+        return described("WorktreeAdd", self.path, self.commit, *flags)
+
+    @override
     def __repr__(self) -> str:
         return f"WorktreeAdd({self.path!r})"
 
@@ -744,6 +801,10 @@ class WorktreeRemove(WorktreeWrite[None]):
     @override
     def _run(self, git: Git) -> None:
         worktree_remove(git, self.path, force=self.force)
+
+    @override
+    def describe(self) -> str:
+        return described("WorktreeRemove", self.path, "--force" if self.force else None)
 
     @override
     def __repr__(self) -> str:
@@ -846,6 +907,8 @@ class Status(WorktreeRead[_StatusResult]):
             filters=self.filters,
         )
 
+    git_command = "status"
+
     @override
     def __repr__(self) -> str:
         return "Status()"
@@ -862,6 +925,8 @@ class InProgress(WorktreeRead[frozenset[_Operation]]):
     @override
     def _answer(self, git: Git) -> frozenset[_Operation]:
         return in_progress(git)
+
+    git_command = "status"
 
     @override
     def __repr__(self) -> str:
@@ -963,6 +1028,8 @@ class WorktreeList(WorktreeRead[list[_WorktreeRecord]]):
     @override
     def _answer(self, git: Git) -> list[_WorktreeRecord]:
         return worktree_list(git)
+
+    git_command = "worktree list"
 
     @override
     def __repr__(self) -> str:

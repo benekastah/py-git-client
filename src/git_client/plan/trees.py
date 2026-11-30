@@ -80,6 +80,8 @@ class MergeTree(HistoryRead[MergeTreeResult]):
 
         run_isolated(nodes, plan, check, run)
 
+    git_command = "merge-tree --stdin"
+
     @override
     def __repr__(self) -> str:
         return f"MergeTree({self.pair!r})"
@@ -197,6 +199,8 @@ class DiffTree[T](HistoryRead[list[T]]):
 
         run_isolated(nodes, plan, check, run)
 
+    git_command = "diff-tree --stdin"
+
     @override
     def __repr__(self) -> str:
         return f"DiffTree({self.diff!r}, output={self.output!r})"
@@ -285,6 +289,8 @@ class ReadObject(InProcessRead[tuple[str, bytes] | None]):
                     plan.fail(node, error)
                 else:
                     plan.set_result(node, found)
+
+    git_command = "cat-file --batch"
 
     @override
     def __repr__(self) -> str:

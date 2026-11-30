@@ -150,7 +150,12 @@ the shape of the code or a rule here changes.
   declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
   `symbolic_ref`'s write, a `ref_transaction` prepared then aborted), and remotes
-  (`remotes`: fetches, `ls_remote`, `remote`). Public as `git_client.plan`, whose `__all__`
+  (`remotes`: fetches, `ls_remote`, `remote`). One scheduler chooses a run's rounds, groups
+  and threads (`Plan._round` and `_runs`), for `execute` and, given a simulation, for what
+  the plan predicts (`_predict`: `optimized_cost`'s estimate, and `str(plan)`'s schedule
+  before it runs; after, `str(plan)` shows the rounds `execute` recorded); each node says
+  what it does in git's terms (`Node.describe`, `str(node)`; a group, `describe_group`).
+  Public as `git_client.plan`, whose `__all__`
   is its API: `Plan`, its errors and state, and the nodes, each named after its typed function
   (ten as names of `git_client` that mean something else: `ConfigValue`, `Push`, `Reflog`,
   `IsAncestor`, `ForkPoint`, `Merge`, `Commit`, `Status`, `InProgress`, `RepositoryState`).

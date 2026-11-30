@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal, Self, override
 from git_client.batch import Ref, SortKey, for_each_ref, rev_parse
 from git_client.branches import check_ref_format, symbolic_ref
 from git_client.client import OBJECT_ID, Backend
-from git_client.plan.nodes import Node, lift
+from git_client.plan.nodes import Node, lift, says_something, shown
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
@@ -164,6 +164,13 @@ class RevParse(Node[str | None]):
         for node in nodes:
             plan.set_result(node, by_name[node.name.get()])
 
+    git_command = "rev-parse"
+
+    @override
+    def describe(self) -> str:
+        flag = " --symbolic-full-name" if self.symbolic_full_name else ""
+        return f"{super().describe()}{flag}"
+
     @override
     def __repr__(self) -> str:
         return f"RevParse({self.name!r})"
@@ -217,6 +224,12 @@ class RepositoryPath(Node[Path | None]):
                 found = rev_parse(plan.git, show_toplevel=True)
         for node in nodes:
             plan.set_result(node, found)
+
+    git_command = "rev-parse"
+
+    @override
+    def describe(self) -> str:
+        return f"RepositoryPath {self.which}"
 
     @override
     def __repr__(self) -> str:
@@ -357,6 +370,21 @@ class ForEachRef(Node[dict[str, Ref]]):
         for node in nodes:
             plan.set_result(node, dict(found))
 
+    git_command = "for-each-ref"
+
+    @override
+    def describe(self) -> str:
+        filters = {
+            "--contains": self.contains,
+            "--no-contains": self.no_contains,
+            "--merged": self.merged,
+            "--no-merged": self.no_merged,
+            "--points-at": self.points_at,
+        }
+        found = [shown(pattern) for pattern in self.patterns]
+        found += [f"{flag}={shown(rev)}" for flag, rev in filters.items() if says_something(rev)]
+        return " ".join(["ForEachRef", *found])
+
     @override
     def __repr__(self) -> str:
         return f"ForEachRef({', '.join(repr(pattern) for pattern in self.patterns)})"
@@ -399,6 +427,12 @@ class SymbolicRef(Node[str | None]):
         for node in nodes:
             plan.set_result(node, found)
 
+    git_command = "symbolic-ref"
+
+    @override
+    def describe(self) -> str:
+        return f"{super().describe()}{' --short' if self.short else ''}"
+
     @override
     def __repr__(self) -> str:
         return f"SymbolicRef({self.ref!r})"
@@ -435,6 +469,8 @@ class CheckRefFormat(Node[bool]):
         valid = check_ref_format(plan.git, nodes[0].name.get())
         for node in nodes:
             plan.set_result(node, valid)
+
+    git_command = "check-ref-format"
 
     @override
     def __repr__(self) -> str:
@@ -473,6 +509,8 @@ class Var(Node[str | None]):
         value = plan.git.var(nodes[0].name.get())
         for node in nodes:
             plan.set_result(node, value)
+
+    git_command = "var"
 
     @override
     def __repr__(self) -> str:
