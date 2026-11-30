@@ -1,5 +1,7 @@
 import contextlib
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import make_repo, rev, with_remotes
@@ -13,7 +15,6 @@ from git_client import (
     ConfigSet,
     Git,
     GitError,
-    PerformanceRecorder,
     PushDestination,
     PushRef,
     PushRejectedError,
@@ -157,7 +158,7 @@ def test_an_atomic_push_is_all_or_nothing(remotes: Git, git_calls: list[GitCall]
     git_branch(remotes, "b", "HEAD~1")
     git_calls.clear()
     plan = Plan(remotes)
-    # First: a round's groups run in turn, and none starts after one fails.
+    # First: a round's groups both start (in two threads), and both run whole.
     alone = plan.add(Push("origin", "main"))
     forced = plan.add(Push("origin", "a", force=True, atomic=True))
     rejected = plan.add(Push("origin", "b", atomic=True))
@@ -787,12 +788,19 @@ def test_a_failed_read_of_the_remotes_refspecs_leaves_the_pushes_in_turn(
     assert len(pushes(git_calls)) == 5
 
 
-def test_pushes_to_two_remotes_known_apart_run_in_one_round_one_after_another(
-    remotes: Git,
+def test_pushes_to_two_remotes_known_apart_run_in_one_round_in_two_threads(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The groups of a round run in turn, each a typed push that waits for its git.
-    recorder = PerformanceRecorder()
-    plan = Plan(Git(remotes.directory, performance=recorder))
+    # The groups of a round overlap: each a typed push that waits for its git, in threads.
+    threads: dict[str, int] = {}
+    real = git_client.plan.pushing.push
+
+    def recording(git: Git, remote: str, *args: Any, **kwargs: Any) -> Any:
+        threads[remote] = threading.get_ident()
+        return real(git, remote, *args, **kwargs)
+
+    monkeypatch.setattr(git_client.plan.pushing, "push", recording)
+    plan = Plan(remotes)
     for node in interleaved_pushes_nodes():
         plan.add(node)
     for branch in "cdexy":
@@ -800,9 +808,7 @@ def test_pushes_to_two_remotes_known_apart_run_in_one_round_one_after_another(
 
     plan.execute()
 
-    first, second = (e for e in recorder.events if e.kind == "process" and "push" in e.args)
-    assert (first.args[first.args.index("--") + 1], second.args[-3]) == ("origin", "mirror")
-    assert first.end is not None and first.end <= second.start
+    assert len(set(threads.values())) == 2
 
 
 def test_an_interrupted_push_may_have_pushed(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> None:

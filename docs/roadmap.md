@@ -136,11 +136,6 @@ is done, remove it in the same change. What's wrong with what's built is in
   chains of 50, 100, 200 and 400 of both shapes: each node conflicting with every other
   (about n²/2 checks), and each conflicting only with the one before it (about n³/6), to
   replace the 1 µs estimate.
-- **Whether a plan's independent groups should overlap.** A round's groups run one after
-  another, as each node calls a typed function that waits for its git ([plan.md](plan.md),
-  What 0.1.0 changed). Overlapping their processes (pushes to two remotes, say) needs typed
-  functions that start git and return before it ends, or threads; decide by the costs
-  ([plan.md](plan.md), Planned: threads), measuring first.
 - **Which nodes are safe to run again.** A plan can't say, so `execute()`'s resume runs
   everything without an outcome, interrupted nodes included, and the caller decides whether
   that's safe from `PlanState`'s `failed`, `interrupted` and `irreversible`. With the

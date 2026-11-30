@@ -125,13 +125,26 @@ inputs haven't run (its resources aren't known yet).
   group that failed before git reported anything) run again whole. A retry runs after
   everything the earlier run did, so it isn't program order. A node done in an earlier run is
   a barrier: nothing is judged across it (`Plan.ran_before`).
-- **No threads, and one process at a time.** A round's groups run one after another, in
-  the calling thread, each a call of a typed function, which starts its git process, waits
-  for it and parses its answer as it would outside a plan. On Ctrl-C (or SIGTERM turned into
-  `SystemExit`, as `Git` advises), that function stops its git as it always does; the group
-  it was running, or the node it was settling, is `interrupted` in `Plan.state()`:
-  what it did is unknown (a push may have updated the remote, wholly or in part), so its
-  irreversible nodes count in `irreversible`; a retry runs them again.
+- **Independent groups overlap, in threads.** Each group is a call of a typed function,
+  which starts its git process, waits for it and parses its answer as it would outside a
+  plan. A round's groups never conflict, so where overlapping them pays, each group that
+  starts a process (`Node.starts_process`) runs in a thread of its own, all at once, and the
+  calling thread runs the rest, one after another. It pays where the saving, the groups'
+  costs' sum less the largest, beats `thread_start_cost` for each thread; a round whose
+  groups start no process stays in the calling thread, as does a round of one group. The
+  round ends with its groups: no process is left running between rounds. Costs are added per
+  group and in group order, so they don't depend on which thread finished first. A failure
+  halts the plan as before, but the groups started in threads with it have all started: the
+  calling thread stops at the first of its own groups to fail, and `ExecutionException`
+  names the first failure in program order, whichever thread failed first.
+- **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
+  reach the calling thread alone, the typed function running there stops its git as it
+  always does; no group of the round starts that hadn't, and the plan stops the gits the
+  threads wait on with `git.stop_running()` (again, until they have finished). The groups
+  running then, or the node being settled, are `interrupted` in `Plan.state()`, but for a
+  member they had given an outcome before: a node whose git the plan stopped is interrupted,
+  not failed, as what it did is unknown (a push may have updated the remote, wholly or in
+  part), so its irreversible nodes count in `irreversible`; a retry runs them again.
 - **Observing.** Every process starts through the plan's client, by the typed functions: its
   `PerformanceRecorder` records each, `git_calls` counts them, and a `FakeGit` answers them
   from its responses (it uses `Backend.GIT`, so its reads are processes), so a project can
@@ -149,10 +162,9 @@ The prototype (PR #74) was built on the API before 0.1.0. Ported onto it:
   command line (`Plan.start`, the private `Started`), so a round's groups ran at once: start
   every process, then collect each in turn, stopping them together on Ctrl-C. With the raw
   runners private and every operation typed, a node calls the typed function, which runs its
-  process to the end: a round's groups now run one after another. The process count, and so
-  the costs, are the same; only the overlap of independent groups' processes (e.g. pushes to
-  two remotes) is lost. Getting it back would need typed functions that start a process and
-  return before it ends, which the library doesn't have; see the roadmap.
+  process to the end. The process count, and so the costs, are the same. The overlap of independent groups' processes (e.g. pushes to two
+  remotes) came back with threads (see the rules), rather than typed functions that start a
+  process and return before it ends, which would tie the plan's timing to the backend.
 - **Reads are libgit2's.** Under the client's default `Backend.SMART`, libgit2 answers many
   reads in-process, starting no process, and falls back to one git process where it would
   answer unlike git; under `Backend.GIT`, every read is a process. So whether a group starts
@@ -183,8 +195,8 @@ weights, by system, are named in `plan/cost.py`:
 - `disk_io_cost`, one small ordinary disk read in-process (libgit2's): 20,000 on Linux,
   50,000 on macOS, 100,000 on Windows, all unmeasured;
 - `node_base_cost`, a node's own Python-level work: 100;
-- `thread_start_cost`: reserved, used by nothing until threads are decided (see Planned:
-  threads), so nothing exercises it yet.
+- `thread_start_cost`, starting one Python thread: 60,000 on Linux, 80,000 on macOS, 120,000
+  on Windows, all unmeasured; it decides only whether a round's groups run in threads.
 
 They are placeholders, to calibrate from measured durations of each kind of node
 (`PerformanceRecorder`). A plan's cost is a sum. `Plan.report()` (and `PlanState`) gives:
@@ -344,17 +356,6 @@ threshold says why.
   `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
   **dead-write elimination** (a write has global side effects, so the plan may never drop one
   however little its result is read; git performs both writes anyway), and cancelling writes.
-
-## Planned: threads (not decided)
-
-Whether a thread would ever save anything, decided by the costs (`thread_start_cost` in
-`plan/cost.py`, reserved for it): a thread pays only where the blocking work it overlaps
-weighs more than starting it. For independent blocking operations (libgit2 reads that
-release the GIL, large disk reads, and now that each group's typed function waits for its
-own git, independent groups' processes), the saving is the sum of their costs less the
-largest, which must exceed `thread_start_cost` for each thread added. Pure-Python parsing
-doesn't overlap under the GIL: only calls that release it do, so measure pygit2's first. The
-maintainer chose no threads and no asyncio for the prototype.
 
 ## Planned: undo (design only, not implemented)
 
