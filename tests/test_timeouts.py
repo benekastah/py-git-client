@@ -3,7 +3,9 @@ first (e.g. remove index.lock). Whether the tool has a controlling terminal chan
 stopped (see Git), so on Linux and macOS these tests run a tool, TOOL, in a process of its own:
 in a session of its own, which has no terminal, or with a pty as its terminal."""
 
+import copy
 import os
+import pickle
 import select
 import signal
 import subprocess
@@ -20,6 +22,7 @@ from git_client import (
     CatFile,
     ConfigSet,
     Git,
+    GitCache,
     GitError,
     GitTimeoutError,
     NotStartedError,
@@ -580,3 +583,47 @@ def test_stop_running_stops_a_long_lived_read(repo: Git) -> None:
         repo.stop_running()
 
         assert cat_file.info("HEAD") is not None  # started again for the next request
+
+
+def test_a_git_stopped_while_it_was_launching_is_stopped_too(
+    repo: Git, hook: Hook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """stop_running can't see a git between its launch and its registration, so the thread
+    launching it stops its own (see ReadOnlyGit._started). Without that, a stop racing a
+    launch returns having stopped nothing, and the command runs to the end."""
+    registering = threading.Event()
+    stopped = threading.Event()
+    real = Git._started  # pyright: ignore[reportPrivateUsage]
+
+    def late(self: Git, process: object, own_group: bool, stops: int) -> bool:
+        """Register only once the test has called stop_running: the window itself."""
+        registering.set()
+        assert stopped.wait(10)
+        return real(self, process, own_group, stops)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(Git, "_started", late)
+    worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
+    assert registering.wait(10)
+
+    repo.stop_running()  # the process exists, but nothing has registered it
+    stopped.set()
+
+    hook.release.touch()
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert failures and isinstance(failures[0], GitError), "the commit was not stopped"
+
+
+def test_a_client_can_be_copied_shallowly_and_shares_what_it_shares(repo: Git) -> None:
+    """copy.copy keeps working: only pickling and deep copies are refused. A shallow copy
+    shares the cache, as the README says, and the gits in flight."""
+    git = Git(repo.directory, cache=GitCache())
+    twin = copy.copy(git)
+
+    assert isinstance(twin, Git) and twin is not git
+    assert twin.cache is git.cache
+    assert twin.prefix() == ""
+    with pytest.raises(TypeError, match="deep-copied"):
+        copy.deepcopy(git)
+    with pytest.raises(TypeError, match="pickled"):
+        pickle.dumps(git)

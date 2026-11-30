@@ -1583,8 +1583,9 @@ environment. Keep the process environment stable for the cache's lifetime.
 takes precedence over cached data.
 
 A client can't be pickled or deep-copied: both raise `TypeError`, since it holds a lock and
-the git processes it has in flight, and neither of those crosses. Every client is thread-safe,
-so share one across threads as it is; in another process, make one of the same arguments.
+the git processes it has in flight, and neither of those crosses. A shallow copy is fine, and
+shares them, as `read_only()` does. Every client is thread-safe, so share one across threads
+as it is; in another process, make one of the same arguments.
 
 ### Reading only
 

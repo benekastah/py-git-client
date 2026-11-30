@@ -188,14 +188,15 @@ def test_a_fake_can_share_an_explicit_cache() -> None:
 
 def test_a_client_refuses_to_be_pickled_or_deep_copied(repo: Git) -> None:
     """Neither crosses a process or a copy: a client holds a lock and the gits it's running.
-    It says so rather than failing on the lock alone."""
+    It says which of the two was asked, rather than failing on the lock alone. A shallow copy
+    is a different matter and still works (see test_timeouts)."""
     git = Git(repo.directory, cache=GitCache())
 
-    with pytest.raises(TypeError, match="share it across threads"):
+    with pytest.raises(TypeError, match="can't be pickled"):
         pickle.dumps(git)
-    with pytest.raises(TypeError, match="share it across threads"):
+    with pytest.raises(TypeError, match="can't be deep-copied"):
         copy.deepcopy(git)
-    with pytest.raises(TypeError, match="share it across threads"):
+    with pytest.raises(TypeError, match="can't be pickled"):
         pickle.dumps(git.read_only())
 
 

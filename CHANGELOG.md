@@ -10,7 +10,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 - A client can't be pickled or deep-copied: `pickle.dumps(git)` and `copy.deepcopy(git)` raise
   TypeError, where each gave a client with an empty cache before, and `GitCache` and
-  `PerformanceRecorder` no longer define `__reduce__` or `__deepcopy__`. A client holds a lock
+  `PerformanceRecorder` no longer define `__reduce__` or `__deepcopy__` (pickling one of those
+  alone now fails with the standard library's own message rather than a deliberate one).
+  `copy.copy(git)` still works and shares the cache, as it did. A client holds a lock
   and the git processes it has in flight, and neither crosses a process or a copy. Every client
   is thread-safe: share one across threads as it is, and in another process make one of the
   same arguments. No tool did either (git-stack, git-recommit and move-forward were checked),
