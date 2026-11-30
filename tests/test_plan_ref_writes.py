@@ -9,13 +9,10 @@ from conftest import rev
 
 import git_client
 import git_client.plan
-import git_client.plan.ref_writes
 from git_client import (
     Backend,
     ConfigSet,
     CreateBranch,
-    DeleteBranches,
-    DeletedBranches,
     Git,
     GitError,
     MoveBranch,
@@ -173,6 +170,23 @@ def test_an_update_git_refuses_fails_alone_and_halts_its_group_there(
     assert counted(git_calls, "update-ref") == 2  # the two together, then the culprit
 
 
+def test_a_write_after_one_that_fails_its_check_stays_left_whatever_fails_before(
+    remotes: Git,
+) -> None:
+    first = rev(remotes, "HEAD~1")
+    plan = Plan(remotes)
+    refused = plan.add(UpdateRef(RefUpdate("refs/heads/a", first, old=first)))  # a isn't there
+    bad = plan.add(UpdateRef(RefUpdate("refs/heads/b", "a~1")))
+    later = plan.add(UpdateRef(RefUpdate("refs/heads/c", first)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert isinstance(refused.error, GitError)
+    assert isinstance(bad.error, ValueError)
+    assert later.error is None and later in raised.value.state.not_run
+
+
 def test_an_update_git_wouldnt_read_fails_alone_before_git_runs(
     remotes: Git, git_calls: list[GitCall]
 ) -> None:
@@ -250,14 +264,14 @@ def test_a_rounds_forced_branch_deletes_are_one_git(client: Git, git_calls: list
     first = rev(client, "HEAD~1")
     plan = Plan(client)
     deletes = [plan.add(BranchDelete(name, force=True)) for name in "cde"]
-    gone = plan.add(RevParse("c"))
     git_calls.clear()
 
     plan.execute()
 
-    assert counted(git_calls, "branch") == 1
+    # One git, and nothing else: no read of the branches, whatever the backend.
+    assert git_calls == [["-c", "core.abbrev=no", "branch", "-D", "--end-of-options", *"cde"]]
     assert [node.get() for node in deletes] == [first] * 3
-    assert gone.get() is None
+    assert rev_parse(client, "refs/heads/c") == [None]
 
 
 def test_a_branch_git_doesnt_delete_fails_alone(remotes: Git, git_calls: list[GitCall]) -> None:
@@ -305,31 +319,28 @@ def test_a_lock_on_one_branch_fails_only_its_delete(remotes: Git, git_calls: lis
     assert rev_parse(remotes, "refs/heads/c", "refs/heads/d") == [rev(remotes, "HEAD"), None]
 
 
-def test_a_branch_a_failed_delete_deleted_anyway_is_deleted(
-    remotes: Git, monkeypatch: pytest.MonkeyPatch
+def test_a_delete_the_hook_refuses_fails_alone_and_halts_its_group_there(
+    remotes: Git, git_calls: list[GitCall]
 ) -> None:
-    # A git that deletes branches one at a time, and fails part way (as before git made one
-    # transaction of them), emulated: the real git deletes the first, then the call fails.
-    for name in "cd":
-        git_branch(remotes, name, "HEAD~1")
-    real = git_client.plan.ref_writes.branch
-
-    def part_way(git: Git, *, delete: DeleteBranches) -> DeletedBranches:
-        names = list(delete.names)
-        deleted = real(git, delete=DeleteBranches(names[0], force=delete.force))
-        if len(names) == 1:
-            return deleted
-        raise GitError(["branch", "-D", *names], 128, "fatal: part way")
-
-    monkeypatch.setattr(git_client.plan.ref_writes, "branch", part_way)
+    for name in ("d", "forbidden", "e"):
+        git_branch(remotes, name)
+    log_transactions(remotes)  # refuses any transaction of refs/heads/forbidden: git fails
     plan = Plan(remotes)
-    deletes = [plan.add(BranchDelete(name, force=True)) for name in "cd"]
+    deleted = plan.add(BranchDelete("d", force=True))
+    refused = plan.add(BranchDelete("forbidden", force=True))
+    left = plan.add(BranchDelete("e", force=True))
+    git_calls.clear()
 
-    plan.execute()
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
 
-    # c's, deleted by the failed call, from what it pointed at before; d's from its own git.
-    assert [node.get() for node in deletes] == [rev(remotes, "HEAD~1")] * 2
-    assert rev_parse(remotes, "refs/heads/c", "refs/heads/d") == [None, None]
+    assert raised.value.node is refused
+    assert deleted.get() == rev(remotes, "main")
+    assert isinstance(refused.error, GitError)
+    assert left in raised.value.state.not_run
+    # The three, then each alone up to the refused one.
+    assert counted(git_calls, "branch") == 3
+    assert rev_parse(remotes, "refs/heads/d", "refs/heads/e") == [None, rev(remotes, "main")]
 
 
 def test_deletes_without_force_each_wait_for_the_one_before(

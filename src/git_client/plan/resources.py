@@ -74,6 +74,10 @@ class LocalRef(Resource):
 
     @override
     def overlaps(self, other: Resource) -> bool:
+        """Whether `other` is this ref, or one its name is a directory of or under. Only among
+        refs: a ref named as a RefPattern's or TrackingRef's prefix without its slash
+        ("refs/remotes/origin", for "refs/remotes/origin/") isn't taken to overlap it, as git
+        couldn't have both; a far-fetched ref, which no plan makes."""
         if not isinstance(other, LocalRef):
             return False
         mine, theirs = self.ref, other.ref

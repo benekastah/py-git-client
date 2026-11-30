@@ -669,8 +669,8 @@ class Plan:
             if run.abandoned:
                 return
             for node in _without_outcome(group):
-                if node in self._left and failure is None:
-                    continue  # left, as a halt would leave it (see leave)
+                if node in self._left:
+                    continue  # left, as a halt would leave it, whatever failed (see leave)
                 if failure is not None:
                     error = failure
                 else:

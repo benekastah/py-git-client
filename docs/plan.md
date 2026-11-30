@@ -304,20 +304,22 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   HEAD (moved where it was on the old name, which the plan can't know beforehand). Setting an
   upstream writes the branch's section, reading the branch and the upstream's ref.
 - **`BranchDelete(name, force=False)`**: a round's with one `force` are one
-  `branch(delete=...)`, after a `rev_parse` of what each points at (in-process under
-  `Backend.SMART`), each giving what its branch pointed at. Of those git didn't say it deleted
-  (all, where git fails the whole call, e.g. a lock), one whose branch is gone was deleted all
-  the same (a git that deletes one at a time may fail part way), and is given what it pointed
-  at before; the others run alone, in program order, each failing with its own `GitError`
-  (git says why of each only in prose), up to the first that fails, leaving the rest as a
-  halt would. It writes the branch and its section, and reads HEAD. Without `force` it reads
-  every ref and the replace refs (whether the branch is merged into its upstream, which may
-  be any ref, or HEAD), so such deletes wait for each other: git checks every branch before
-  deleting any, so they could share a git, but nodes can't declare that.
+  `branch(delete=...)`, each giving what its branch pointed at. Those git didn't say it
+  deleted (where it went on past them: exit status 1) run alone, in program order, each
+  failing with its own `GitError` (git says why of each only in prose), up to the first that
+  fails, leaving the rest as a halt would. Where git fails the call (exit status 128, e.g.
+  the reference-transaction hook refusing), it deleted none of them, as one transaction: the
+  branches are read once more, and those that exist run alone, likewise; one gone all the same
+  (deleted by a git that deletes one at a time, failing part way: what it pointed at is
+  unknown) fails with the call's error. It writes the branch and its section, and reads HEAD.
+  Without `force` it reads every ref and the replace refs (whether the branch is merged into
+  its upstream, which may be any ref, or HEAD), so such deletes wait for each other: git
+  checks every branch before deleting any, so they could share a git, but nodes can't declare
+  that.
 - **Other worktrees' HEADs** aren't modelled: git refuses to delete, move over, or force-create
-  a branch checked out in any worktree, which `BranchDelete`, `BranchMove` and
-  `BranchCreate` read only through this worktree's HEAD. That refusal is safe (git changes nothing), but its answer depends on the
-  other worktrees, which a worktree node may change (see Planned rules).
+  a branch checked out in any worktree, which `BranchDelete`, `BranchMove` and `BranchCreate`
+  read only through this worktree's HEAD. That refusal is safe (git changes nothing), but its
+  answer depends on the other worktrees, which a worktree node may change (see Planned rules).
 - **A failed write batch** runs, after the batch, its members alone, in program order, up to
   the first that fails, leaving the rest without an outcome (`Plan.leave`), as a halt would;
   a read batch (history and trees, `VerifyRefs`) runs every member alone, as reads have no
@@ -352,8 +354,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
 - **Failures.** A batched group fails as a whole, unless its class isolates its members'
   failures (the history and tree reads and the batched ref writes do: see History and trees,
   and Ref writes). A write group that isolates them stops at its first failure, in program
-  order, leaving its later members without an outcome (`Plan.leave`), as a halt would. That differs from running
-  its nodes one at a time, and is accepted by design.
+  order, leaving its later members without an outcome (`Plan.leave`), as a halt would. That
+  differs from running its nodes one at a time, and is accepted by design.
 - **The first failure halts the plan.** Nothing more starts, not even the round's later
   groups. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
   found as a round is chosen, often before the nodes before it have run: it waits, nothing
@@ -607,7 +609,8 @@ threshold says why.
   deduping would save is a disk read, not a process.
 - **Other worktrees' HEADs, for branch writes.** Once the worktree nodes' `WORKTREES` resource
   (what worktrees there are, and their HEADs) is on `main`, `BranchDelete`, `BranchMove` and
-  `BranchCreate` (with `force`) read it, since git refuses a branch checked out in any worktree (see Ref writes).
+  `BranchCreate` (with `force`) read it, since git refuses a branch checked out in any
+  worktree (see Ref writes).
 - **Read-read dedupe** between writes: equal reads with no write between them that may affect
   them run once.
 - Not decided: **ref-id-only elision**, a read of a ref's id after a write of that ref with a

@@ -16,9 +16,7 @@ from git_client.branches import (
     branch,
     symbolic_ref,
 )
-from git_client.client import Backend
 from git_client.errors import GitError
-from git_client.plan import cost as plan_cost
 from git_client.plan.history import run_isolated
 from git_client.plan.nodes import Effect, Node, lift
 from git_client.plan.refs import ref_reads, rev_reads
@@ -212,14 +210,14 @@ class BranchDelete(RefWrite[str]):
     checked out), it fails, with git's GitError.
 
     The BranchDeletes of a round with one `force` are one `branch(delete=...)` of all their
-    names, after a `rev_parse` of what each points at (in-process under Backend.SMART). Of
-    those git didn't say it deleted (git says why of each only in prose, which the library
-    doesn't split; all of them where git fails the call, e.g. a lock), one whose branch is
-    gone is given what it pointed at, and the others run again alone, in program order, so
-    each fails, or not, with its own error, up to the first that fails: those after it are
-    left without an outcome, as a halt would leave them (`Plan.leave`). That costs a read,
-    and a git each, only on failure. A name git would expand (`@{-1}`) fails it before git runs (see
-    `_branch_ref`).
+    names. Of those git didn't say it deleted (git says why of each only in prose, which the
+    library doesn't split), each runs again alone, in program order, so each fails, or not,
+    with its own error, up to the first that fails: those after it are left without an
+    outcome, as a halt would leave them (`Plan.leave`). Where git fails the call (e.g. the
+    reference-transaction hook refusing), it deleted none of them, as one transaction; so
+    those branches are read once more, and one gone all the same (a git that deletes one at a
+    time, failing part way, deleted it) fails with the call's error, as what it pointed at is
+    unknown. That costs a git each, and that read, only on failure.
 
     It writes the branch and its config section, and reads HEAD (git won't delete the branch
     checked out). Without `force`, it reads every ref too (whether the branch is merged into
@@ -254,45 +252,35 @@ class BranchDelete(RefWrite[str]):
 
     @override
     @classmethod
-    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
-        cost = super().group_cost(nodes, plan)
-        if len(nodes) == 1:
-            return cost
-        # The read of what each pointed at, before (see execute_group).
-        if plan.git.backend is Backend.GIT:
-            return cost + plan_cost.process_start()
-        return cost + plan_cost.disk_io() * (1 + len(nodes))
-
-    @override
-    @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         if len(nodes) == 1:
             [node] = nodes
             node._give(cls._delete(nodes, plan), plan)
             return
-        # What each pointed at, for one that a call that failed deleted all the same.
-        before = dict(zip(nodes, cls._tips(nodes, plan), strict=True))
+        failed: GitError | None = None
         try:
             deleted = cls._delete(nodes, plan)
-        except GitError:
-            deleted = DeletedBranches({}, 1, "")
+        except GitError as error:
+            failed, deleted = error, DeletedBranches({}, 1, "")
         left = [node for node in nodes if node.name.get() not in deleted.deleted]
         for node in nodes:
             if node not in left:
                 plan.set_result(node, deleted.deleted[node.name.get()])
-        if not left:
-            return
-        # Those git didn't say it deleted: one gone was deleted all the same (git deletes them
-        # in one transaction, but the plan doesn't rely on it: a git that deletes one at a time
-        # may fail part way); each of the others runs alone, in program order, up to the first
-        # that fails, leaving the rest, as a halt would.
-        now = cls._tips(left, plan)
+        # Where git failed the call, it deleted nothing (one transaction); a branch gone all
+        # the same was deleted by a git that deletes one at a time, failing part way, and
+        # what it pointed at is unknown: it fails with the call's error.
+        gone: set[Self] = set()
+        if failed is not None:
+            gone = {node for node, tip in zip(left, cls._tips(left, plan), strict=True) if not tip}
+        # Each of the others runs alone, in program order, up to the first that fails,
+        # leaving the rest, as a halt would.
         halted = False
-        for node, tip in zip(left, now, strict=True):
-            if tip is None and (was := before[node]) is not None:
-                plan.set_result(node, was)
-            elif halted:
+        for node in left:
+            if halted:
                 plan.leave(node)
+            elif failed is not None and node in gone:
+                plan.fail(node, failed)
+                halted = True
             elif plan.aborting:  # each starts git: give up once the plan says so
                 return
             else:
