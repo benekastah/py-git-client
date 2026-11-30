@@ -834,8 +834,7 @@ def test_reordering_gives_what_program_order_gives_with_git(
 
     repo_templates.build("plan-remotes-c", make)
     untouched = remote_refs(copy("untouched"))
-    # Pushes to two remotes known apart (their probe read the refspecs), and repeats.
-    seen = {"compared": 0, "a repeat": 0, "known apart": 0}
+    compared = 0
     for seed in range(20):
         reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), reorder=True)
         with monkeypatch.context() as unsettled:  # program order, as git answers each push
@@ -855,13 +854,75 @@ def test_reordering_gives_what_program_order_gives_with_git(
                 assert kind_of(got) == kind_of(expected), seed
             else:
                 assert got == expected, seed
-        seen["compared"] += 1
-        seen["a repeat"] += reordered[1] != raw[1]
-        seen["known apart"] += any(
-            isinstance(node, Push) and node.refspecs.done and node.refspecs.get() is not None
-            for node in reordered[3]
-        )
-    assert seen["compared"] >= 10 and all(seen.values()), seen
+        compared += 1
+    assert compared >= 10  # the plans that succeeded, in both modes
+
+
+def two_copies(repo_templates: RepoTemplates, tmp_path: Path) -> tuple[Git, Git]:
+    """Two copies of with_remotes' repository (and its remotes), with a branch c."""
+
+    def make(directory: Path) -> None:
+        make_repo(directory)
+        with_remotes(Git(directory / "repo"))
+        git_branch(Git(directory / "repo"), "c")
+
+    repo_templates.build("plan-two-copies", make)
+    return tuple(  # pyright: ignore[reportReturnType]
+        Git(repo_templates.copy("plan-two-copies", tmp_path / name) / "repo")
+        for name in ("reordered", "in-order")
+    )
+
+
+def test_a_repeated_push_is_the_first_where_program_order_pushes_again(
+    repo_templates: RepoTemplates,
+    tmp_path: Path,
+    git_calls: list[GitCall],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def run(git: Git, reorder: bool) -> list[Push]:
+        plan = Plan(git, reorder=reorder)
+        first = plan.add(Push("origin", "c"))
+        other = plan.add(Push("mirror", "x"))  # nothing between changes what c pushes
+        plan.add(MoveRef("refs/heads/d", "HEAD~1"))  # nor does a move of another branch
+        again = plan.add(Push("origin", "c"))
+        plan.execute()
+        return [first, other, again]
+
+    reordered_git, in_order_git = two_copies(repo_templates, tmp_path)
+    for git in (reordered_git, in_order_git):
+        git_branch(git, "x")
+    git_calls.clear()
+    reordered = run(reordered_git, reorder=True)
+    reordered_pushes = len(pushes(git_calls))
+    git_calls.clear()
+    with monkeypatch.context() as unsettled:  # program order, as git answers each push
+        unsettled.setattr(Push, "settle", never_settles)
+        unsettled.setattr(Push, "check", never_checks)
+        in_order = run(in_order_git, reorder=False)
+
+    assert remote_refs(reordered_git) == remote_refs(in_order_git)
+    assert statuses(*reordered) == [PushStatus.CREATED] * 3  # the first's report
+    assert statuses(*in_order) == [PushStatus.CREATED] * 2 + [PushStatus.UP_TO_DATE]
+    assert (reordered_pushes, len(pushes(git_calls))) == (2, 3)
+
+
+def test_two_remotes_tracking_refs_are_known_apart_once_read(remotes: Git) -> None:
+    plan = interleaved_pushes(remotes)
+
+    plan.execute()
+
+    origin, mirror = plan.ops[:2]
+    assert isinstance(origin, Push) and isinstance(mirror, Push)
+    tracking = [
+        next(r for r in access.writes if isinstance(r, TrackingRef))
+        for access in (plan.access(origin), plan.access(mirror))
+        if access is not None
+    ]
+    assert [ref.prefixes for ref in tracking] == [
+        frozenset({"refs/remotes/origin/"}),
+        frozenset({"refs/remotes/mirror/"}),
+    ]
+    assert not tracking[0].overlaps(tracking[1])
 
 
 def test_the_plans_push_doesnt_shadow_git_clients() -> None:
