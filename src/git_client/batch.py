@@ -2,6 +2,7 @@
 
 import os
 import re
+import string
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -218,17 +219,21 @@ type ConfigValue = str | bool | int | Path
 _ERE_SPECIAL = re.compile(r"[.\[\\()*+?{|^$]")
 
 
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
 def config_key(key: str) -> str:
     """`key` as git prints it (`config_list`'s keys): section and name in lower case, the
     subsection (between the first and last ".") as written, as git's documented rule for a
     key's case says (git-config, "Syntax"), so a lookup finds what `git config --get <key>`
-    finds. A key that isn't one (e.g. "nodot", which git refuses) is left a string no key git
-    prints is, so it finds nothing."""
+    finds. git lowercases ASCII letters only, so this does too (str.lower would make a Kelvin
+    sign "k"). A key that isn't one (e.g. "nodot", which git refuses) is left a string no key
+    git prints is, so it finds nothing."""
     section, dot, rest = key.partition(".")
     subsection, last, name = rest.rpartition(".")
     if not dot:
-        return key.lower()
-    return f"{section.lower()}.{subsection}{last}{name.lower()}"
+        return key.translate(_ASCII_LOWER)
+    return f"{section.translate(_ASCII_LOWER)}.{subsection}{last}{name.translate(_ASCII_LOWER)}"
 
 
 @overload

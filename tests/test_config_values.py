@@ -73,7 +73,7 @@ def test_config_values_reads_a_key_with_no_value_as_git_does(repo: Git) -> None:
 
 # Each written as the config file has it; each looked up in the cases below.
 _CASED_CONFIG = (
-    "[stack]\n\tperfLogMaxBytes = 1k\n"
+    "[stack]\n\tperfLogMaxBytes = 1k\n\tkk = 1\n"
     '[branch "Topic"]\n\tpushRemote = 2\n'
     '[branch "a.B.c"]\n\tpushRemote = 3\n'
 )
@@ -92,6 +92,8 @@ _CASED_KEYS = (
     "stack.",
     ".perflogmaxbytes",
     "",
+    # A Kelvin sign, which Unicode lowercases to "k", where git lowercases ASCII only.
+    "stack.perfLogMa\u212axBytes",
 )
 
 
@@ -113,6 +115,10 @@ def test_config_values_finds_a_key_as_git_config_get_finds_it(repo: Git, backend
     assert {key: config_get(git, key)[key] for key in _CASED_KEYS} == expected
     assert expected["stack.perfLogMaxBytes"] == "1k"
     assert expected["branch.topic.pushremote"] is None
+    # "stack.Kk" with a Kelvin sign: git refuses it, where Unicode would lowercase it to "kk".
+    kelvin = "stack.\u212ak"
+    assert _git_config_get(git, kelvin) is None
+    assert config_get(git, kelvin) == {kelvin: None}
 
 
 @pytest.mark.parametrize("backend", [Backend.GIT, Backend.SMART])
