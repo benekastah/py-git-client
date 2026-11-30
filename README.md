@@ -120,14 +120,15 @@ with CatFile(git) as cat_file:  # one process for every lookup in the block
 remotes = config_list(git)["remote.origin.url"]  # every value of each key
 # Keys exactly as `git config --list -z` prints them: section and name in lower case, the
 # subsection as written. config_list(git).get("init.defaultBranch") finds nothing, with no error.
-# For a key a user typed, run `git config --get <key>` (one process).
+# config_get (below) finds a key in any case git takes.
 default_branch = config_list(git).get("init.defaultbranch")
 push_remote = config_list(git).get("branch.Topic.pushremote")
 # Values read by git as a type ("bool", "int", "bool-or-int", "bool-or-str", "path",
 # "expiry-date", "color"; none: as written), the last of each key's, or None if it isn't set:
-# {"commit.gpgsign": True, "merge.verifysignatures": None}. One git per call, so one per type;
-# keys as config_list() gives them. GitError for a value git can't read as the type.
-signing = config_get(git, "commit.gpgsign", "merge.verifysignatures", type="bool")
+# {"commit.gpgSign": True, "merge.verifySignatures": None}. One git per call, so one per type.
+# Each key found as `git config --get` finds it (section and name in any case, the subsection
+# as written), keyed as given. GitError for a value git can't read as the type.
+signing = config_get(git, "commit.gpgSign", "merge.verifySignatures", type="bool")
 # Whether to color output, as git decides for a setting, color.ui, and "auto" on a terminal.
 colored = config_get_colorbool(git, "color.stack", stdout_is_tty=sys.stdout.isatty())
 for ref in for_each_ref(git, "refs/heads/").values():
@@ -1018,7 +1019,11 @@ error) has `done` False, and its refs rejected, and git goes on to the next push
 
 `push(..., inherit_output=True)` leaves git's stdin and stderr to the tool, so the user sees its progress, hints and the remote's messages, and can
 answer a prompt (e.g. for a password); its stdout is still captured, for the report, and
-`stderr` is None. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
+`stderr` is None (`PushRejectedError`'s `result.stderr` too). So the refs' lines are
+`--porcelain`'s, in `stdout` (`!<TAB>main:refs/heads/main<TAB>[rejected] (stale info)`), and the
+terminal shows none of git's own (`! [rejected] main -> main (stale info)`), only its stderr
+(`error: failed to push some refs`, hints): a tool shows each ref's outcome from the report's
+`destinations`. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
 the report, for the tool to print once git is done: it doesn't show as the hook runs (its
 stderr does).
 

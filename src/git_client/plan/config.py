@@ -3,7 +3,7 @@
 from collections.abc import Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Literal, Self, override
 
-from git_client.batch import ConfigType, config_get, config_list
+from git_client.batch import ConfigType, config_get, config_key, config_list
 from git_client.batch import ConfigValue as TypedValue
 from git_client.client import Backend
 from git_client.config_file import (
@@ -25,17 +25,6 @@ if TYPE_CHECKING:
 CONFIG_FILES = 3
 
 type Scope = Literal["local", "global", "system", "worktree"]
-
-
-def config_key(key: str) -> str:
-    """`key` in the form `config_list` gives keys: section and name in lower case, the
-    subsection (between the first and last ".") as written, as git's documented rule for a
-    key's case says (git-config, "Syntax"). A key that isn't one finds nothing."""
-    section, dot, rest = key.partition(".")
-    subsection, last, name = rest.rpartition(".")
-    if not dot:
-        return key.lower()
-    return f"{section.lower()}.{subsection}{last}{name.lower()}"
 
 
 class ConfigRead[T](Node[T]):
@@ -161,10 +150,10 @@ class TypedConfig[T](ConfigRead[T]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        keys = list(dict.fromkeys(config_key(node.key.get()) for node in nodes))
+        keys = list(dict.fromkeys(node.key.get() for node in nodes))
         values = config_get(plan.git, *keys, type=nodes[0].git_type)
         for node in nodes:
-            value = values[config_key(node.key.get())]
+            value = values[node.key.get()]
             plan.set_result(node, node.default if value is None else value)
 
     git_command = "config --get"

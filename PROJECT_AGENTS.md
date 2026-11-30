@@ -37,7 +37,8 @@ the shape of the code or a rule here changes.
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: the reads and writes that answer many questions, or make many
-  changes, in one git process: `config_list`, `config_get` and `config_get_colorbool`;
+  changes, in one git process: `config_list`, `config_get` (finding keys as git does, through
+  `config_key`, git's documented rule for a key's case) and `config_get_colorbool`;
   `for_each_ref` (`Ref`, `Track`); `rev_parse` in each of its modes; `patch_id`;
   `merge_file`; and `update_ref` (`RefUpdate`). `config_list`, `config_get` and `rev_parse`
   answer through libgit2 where it reads as git does; the rest always run git. Two take more

@@ -142,7 +142,8 @@ inputs haven't run (its resources aren't known yet).
   one `git config --list -z` under `Backend.GIT`. It reads `CONFIG` and `HEAD` (includeIf
   "onbranch:"). `as_bool`, `as_int`, `as_type` and `or_default` derive nodes of it. A key is
   found as `git config --get` finds it: section and name in any case, the subsection as
-  written (`config_key`, git's documented rule for a key's case, applied before the lookup).
+  written (`batch.config_key`, git's documented rule for a key's case, which `config_get`
+  applies too, applied before the lookup).
 - **`TypedConfig`** (from `as_bool`, `as_int`, `as_type`): read by git as a type, through
   `config_get(type=...)`, one git process for each type of a round, whatever the backend:
   libgit2 doesn't read values as git does. A value git can't type fails its group.
