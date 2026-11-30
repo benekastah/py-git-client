@@ -185,6 +185,33 @@ def test_the_variables_git_names_local_to_a_repository_dont_reach_the_tests(
     result.assert_outcomes(passed=1)
 
 
+def test_a_submodules_super_prefix_doesnt_reach_the_tests(
+    pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As git before 2.40 gives a submodule's commands, which it then lists among the variables
+    # local to a repository, but with which it runs almost no command, the plugin's own
+    # `rev-parse --local-env-vars` included: so it's cleared before git is asked.
+    pytester.makepyfile(
+        """
+        import os
+        from pathlib import Path
+
+        from git_client import Git, init, rev_parse
+
+
+        def test_inside(tmp_path: Path) -> None:
+            assert "GIT_INTERNAL_SUPER_PREFIX" not in os.environ
+            init(Git(tmp_path), ".")
+            assert rev_parse(Git(tmp_path), "HEAD") == [None]
+        """
+    )
+    monkeypatch.setenv("GIT_INTERNAL_SUPER_PREFIX", "sub/")
+
+    result = pytester.runpytest_subprocess("-p", "git_client.testing", "-p", "no:xdist")
+
+    result.assert_outcomes(passed=1)
+
+
 def test_a_projects_own_git_config_fixture_keeps_the_isolation(
     pytester: pytest.Pytester, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
