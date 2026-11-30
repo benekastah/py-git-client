@@ -11,7 +11,9 @@ import pytest
 import git_client.plan.cost
 import git_client.plan.running
 from git_client import Git
-from git_client.plan import Effect, ExecutionException, Node, Plan, Resource, Value
+from git_client.plan import ExecutionException, Node, Plan, Value
+from git_client.plan.nodes import Effect
+from git_client.plan.resources import Resource
 from tests.plan_helpers import Cell, Put
 
 WAIT = 30  # seconds: only a broken plan waits this long

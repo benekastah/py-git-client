@@ -1,6 +1,18 @@
-"""A plan: typed git operations collected as a graph of nodes, then run in as few git
-processes as git's own batch forms allow. Not exported from `git_client`: import it as
-`git_client.plan`.
+"""A plan: typed git operations collected as a graph of nodes, then run as if one at a time in
+the order they were added, but in as few git processes as git's own batch forms allow. See the
+README's Plans, and docs/plan.md for its design and rules.
+
+`__all__` is the public API: `Plan`, its errors and state, and the nodes a caller adds, each
+named after the typed function it mirrors (some as names of `git_client` that mean something
+else: `ConfigValue`, `Push`, `Reflog`, `IsAncestor`, `ForkPoint`, `Merge`, `Commit`, `Status`,
+`InProgress`, `RepositoryState`; import them from here). A caller adds nodes, passes nodes as
+other nodes' arguments, reads `get()`, `done`, `error` and `irreversible`, and orders effects
+with `after=` or `Plan.sequence`. Node classes outside the library aren't supported yet: the
+hooks a node class implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`,
+`execute_group`, `group_cost`, ...), the Plan methods they call (`set_result`, `fail`,
+`leave`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`), the base classes
+and the resources (`git_client.plan.resources`) are the library's own, and may change in any
+release.
 
 Each node's fields are nodes too (`lift` wraps a plain value in a `Value`), and a node reads
 them only through `get()` once they've run. A group of nodes (of one class and
@@ -19,12 +31,10 @@ A read is always git's (or libgit2's, where it answers as git does): the plan do
 in Python what git would answer.
 """
 
-from git_client.plan.config import ConfigRead, ConfigValue, TypedConfig, WriteConfig
+from git_client.plan.config import ConfigValue, TypedConfig, WriteConfig
 from git_client.plan.history import (
     ForkPoint,
-    HistoryRead,
     Independent,
-    InProcessRead,
     IsAncestor,
     MergeBases,
     PatchId,
@@ -33,7 +43,6 @@ from git_client.plan.history import (
     RevList,
 )
 from git_client.plan.nodes import (
-    Effect,
     ExecutionException,
     Map,
     Node,
@@ -50,7 +59,6 @@ from git_client.plan.porcelain import (
     CherryPickInProgress,
     Commit,
     InProgress,
-    InWorktree,
     Merge,
     MergeInProgress,
     OperationStopped,
@@ -65,17 +73,14 @@ from git_client.plan.porcelain import (
     Switch,
     WorktreeAdd,
     WorktreeList,
-    WorktreeRead,
     WorktreeRemove,
-    WorktreeWrite,
 )
-from git_client.plan.pushing import ConflictingPushes, Push, RemoteRefspecs
+from git_client.plan.pushing import ConflictingPushes, Push
 from git_client.plan.ref_writes import (
     BranchCreate,
     BranchDelete,
     BranchMove,
     BranchSetUpstream,
-    RefWrite,
     SymbolicRefWrite,
     UpdateRef,
     VerifyRefs,
@@ -87,44 +92,14 @@ from git_client.plan.refs import (
     RevParse,
     SymbolicRef,
     Var,
-    rev_reads,
 )
 from git_client.plan.remotes import Fetch, LsRemote, Remote
-from git_client.plan.resources import (
-    CONFIG,
-    CONFIG_BESIDES_BRANCHES,
-    OBJECTS,
-    REPLACE_REFS,
-    WORKTREE,
-    WORKTREES,
-    Access,
-    BranchConfig,
-    Config,
-    ConfigBesidesBranches,
-    LocalRef,
-    Objects,
-    RefPattern,
-    RemoteRef,
-    RemoteRepository,
-    Resource,
-    TrackingRef,
-    WorkingTree,
-    Worktrees,
-)
 from git_client.plan.running import CostReport, Plan, PlanCostWarning
 from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
-    "CONFIG",
-    "CONFIG_BESIDES_BRANCHES",
-    "OBJECTS",
-    "REPLACE_REFS",
-    "WORKTREE",
-    "WORKTREES",
-    "Access",
     "AmInProgress",
     "BisectInProgress",
-    "BranchConfig",
     "BranchCreate",
     "BranchDelete",
     "BranchMove",
@@ -133,25 +108,17 @@ __all__ = [
     "CherryPick",
     "CherryPickInProgress",
     "Commit",
-    "Config",
-    "ConfigBesidesBranches",
-    "ConfigRead",
     "ConfigValue",
     "ConflictingPushes",
     "CostReport",
     "DiffTree",
-    "Effect",
     "ExecutionException",
     "Fetch",
     "ForEachRef",
     "ForkPoint",
-    "HistoryRead",
-    "InProcessRead",
     "InProgress",
-    "InWorktree",
     "Independent",
     "IsAncestor",
-    "LocalRef",
     "LsRemote",
     "LsTree",
     "Map",
@@ -161,7 +128,6 @@ __all__ = [
     "MergeTree",
     "Node",
     "NotExecuted",
-    "Objects",
     "OperationStopped",
     "PatchId",
     "Plan",
@@ -172,17 +138,11 @@ __all__ = [
     "ReadObject",
     "Rebase",
     "RebaseInProgress",
-    "RefPattern",
-    "RefWrite",
     "Reflog",
     "Remote",
-    "RemoteRef",
-    "RemoteRefspecs",
-    "RemoteRepository",
     "RepositoryPath",
     "RepositoryState",
     "Reset",
-    "Resource",
     "RevCount",
     "RevList",
     "RevParse",
@@ -193,20 +153,14 @@ __all__ = [
     "Switch",
     "SymbolicRef",
     "SymbolicRefWrite",
-    "TrackingRef",
     "TypedConfig",
     "UpdateRef",
     "Value",
     "Var",
     "VerifyRefs",
-    "WorkingTree",
     "WorktreeAdd",
     "WorktreeList",
-    "WorktreeRead",
     "WorktreeRemove",
-    "WorktreeWrite",
-    "Worktrees",
     "WriteConfig",
     "lift",
-    "rev_reads",
 ]

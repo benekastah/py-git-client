@@ -25,27 +25,29 @@ from git_client import (
     symbolic_ref,
 )
 from git_client.plan import (
-    CONFIG,
-    OBJECTS,
     CheckRefFormat,
-    Effect,
     ExecutionException,
     ForEachRef,
-    LocalRef,
     Node,
     Plan,
-    RefPattern,
     RepositoryPath,
-    Resource,
     RevParse,
     SymbolicRef,
-    TrackingRef,
     Value,
     Var,
     WriteConfig,
-    rev_reads,
 )
-from git_client.plan.resources import overlap
+from git_client.plan.nodes import Effect
+from git_client.plan.refs import rev_reads
+from git_client.plan.resources import (
+    CONFIG,
+    OBJECTS,
+    LocalRef,
+    RefPattern,
+    Resource,
+    TrackingRef,
+    overlap,
+)
 from git_client.testing import GitCall, RepoTemplates
 from tests.plan_helpers import MoveRef, SwitchHead, git_branch, outcome
 
@@ -520,6 +522,6 @@ def test_each_node_answers_as_its_typed_function(remotes: Git) -> None:
 
 
 def test_the_plans_ref_nodes_dont_shadow_git_clients_names() -> None:
-    for name in ("RevParse", "ForEachRef", "SymbolicRef", "CheckRefFormat", "Var", "RefPattern"):
+    for name in ("RevParse", "ForEachRef", "SymbolicRef", "CheckRefFormat", "Var"):
         assert name in git_client.plan.__all__
         assert not hasattr(git_client, name)

@@ -1,6 +1,8 @@
 """Run git from Python with as few processes as possible: one way to start git, a long-lived
 cat-file, and batched reads and writes."""
 
+from typing import TYPE_CHECKING
+
 from git_client.ancestry import ForkPoint, IsAncestor, merge_base
 from git_client.batch import (
     CommitPatches,
@@ -234,6 +236,18 @@ from git_client.worktree import (
     worktree_remove,
 )
 
+if TYPE_CHECKING:
+    from git_client.plan import (
+        ConflictingPushes,
+        CostReport,
+        ExecutionException,
+        NotExecuted,
+        OperationStopped,
+        Plan,
+        PlanError,
+        PlanState,
+    )
+
 __all__ = [
     "CLIENT_TIMEOUT",
     "AllParents",
@@ -261,7 +275,9 @@ __all__ = [
     "ConfigUnset",
     "ConfigValue",
     "ConflictError",
+    "ConflictingPushes",
     "CorruptObjectError",
+    "CostReport",
     "CreateBranch",
     "DeleteBranches",
     "DeletedBranches",
@@ -269,6 +285,7 @@ __all__ = [
     "DiffPatch",
     "EmptyCherryPickError",
     "EnvValue",
+    "ExecutionException",
     "FetchRef",
     "FetchRefspec",
     "FetchRejectedError",
@@ -300,11 +317,13 @@ __all__ = [
     "NeedsGitError",
     "NoAnswerError",
     "NotARepositoryError",
+    "NotExecuted",
     "NotStartedError",
     "ObjectInfo",
     "ObjectType",
     "Operation",
     "OperationInProgressError",
+    "OperationStopped",
     "PackedObject",
     "Parent",
     "Patch",
@@ -313,6 +332,9 @@ __all__ = [
     "PeelType",
     "PerformanceEvent",
     "PerformanceRecorder",
+    "Plan",
+    "PlanError",
+    "PlanState",
     "PreviousBranch",
     "Push",
     "PushDestination",
@@ -455,3 +477,31 @@ __all__ = [
     "worktree_remove",
     "write_tree",
 ]
+
+
+# The Plan's names, imported on first use: git_client.plan's modules add about a fifth to
+# `import git_client`, which a tool that never plans shouldn't pay at every start.
+_PLAN_NAMES = frozenset(
+    {
+        "ConflictingPushes",
+        "CostReport",
+        "ExecutionException",
+        "NotExecuted",
+        "OperationStopped",
+        "Plan",
+        "PlanError",
+        "PlanState",
+    }
+)
+
+
+# Hidden from type checkers, which would take every name of git_client for one.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> object:
+        """A Plan name of `__all__`, imported now (see _PLAN_NAMES)."""
+        if name in _PLAN_NAMES:
+            import git_client.plan
+
+            return getattr(git_client.plan, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

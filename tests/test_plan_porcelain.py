@@ -40,10 +40,6 @@ from git_client import (
     RepositoryState as State,
 )
 from git_client.plan import (
-    CONFIG,
-    OBJECTS,
-    WORKTREE,
-    WORKTREES,
     CherryPick,
     CherryPickInProgress,
     Commit,
@@ -52,7 +48,6 @@ from git_client.plan import (
     ExecutionException,
     InProgress,
     IsAncestor,
-    LocalRef,
     Merge,
     MergeInProgress,
     MergeTree,
@@ -76,7 +71,15 @@ from git_client.plan import (
     WorktreeList,
     WorktreeRemove,
 )
-from git_client.plan.resources import Resource, overlap
+from git_client.plan.resources import (
+    CONFIG,
+    OBJECTS,
+    WORKTREE,
+    WORKTREES,
+    LocalRef,
+    Resource,
+    overlap,
+)
 from git_client.testing import GitCall
 from tests.plan_helpers import MoveRef, outcome
 

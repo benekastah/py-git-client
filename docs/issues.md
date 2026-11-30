@@ -15,6 +15,28 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   ssh remote), a credential helper or a `remote-<scheme>` helper, from any config the
   repository's included. Fix, if a tool reads untrusted repositories: take URLs, not remote
   names, and override those keys, or refuse a repository whose config sets them.
+- **A plan assumes nobody else writes the repository while it runs**, nor between a failure
+  and its retry. A read the plan ran early then gives what was there before another process's
+  write, where running in order would have seen it, and a retry skips what the first run did
+  as if nothing had changed since. Fix: a
+  tool holds a lock around a plan and its retry (git-stack does); the plan could check refs it
+  read with a `VerifyRefs` before writing, at a process's cost.
+- **A plan assumes hooks are well behaved** (`safe_hooks=True`, the default): a hook that
+  commits, or writes a ref or config its node doesn't declare, can change what a read the
+  plan moved before or after it gives, so its result differs from running the nodes in order.
+  Fix: `Plan(git, safe_hooks=False)` for repositories whose hooks aren't known, which makes
+  every node that can run one a barrier, or `no_verify` where a node takes it.
+- **A plan takes only refs named HEAD to be symbolic** (HEAD, and `refs/remotes/<remote>/HEAD`
+  under its remote's refs). A read of another symbolic ref doesn't declare the ref it points
+  at, so it can run before a write of that ref and give the old value. Fix: a tool doesn't
+  make other symbolic refs (the plan's `SymbolicRefWrite` refuses them); else a read would
+  declare every ref, at the cost of hoisting nothing past a ref write.
+- **A plan assumes no two remotes it fetches from have a tag of one name at different
+  objects** (git keeps the first a fetch brings). Fetches keep program order today, so the
+  results are still program order's; a later change that reorders fetches of different
+  options would make which tag is kept depend on the reordering. Fix, before such a change:
+  keep the fetches that may bring tags in program order (they conflict among themselves now:
+  [plan.md](plan.md), Remotes).
 - **The plan's `Fetch` returns None, not what it did** (against "writes return what they
   did"). git's report (`fetch --porcelain`) names the local refs a fetch wrote, not the
   remote each came from, so a `--multiple` fetch's report can't be split among its nodes

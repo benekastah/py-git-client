@@ -150,10 +150,15 @@ the shape of the code or a rule here changes.
   declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
   `symbolic_ref`'s write, a `ref_transaction` prepared then aborted), and remotes
-  (`remotes`: fetches, `ls_remote`, `remote`). Not exported from `git_client`, whose names
-  some of its nodes share (`ConfigValue`, `Push`, `Reflog`, `IsAncestor`, `ForkPoint`,
-  `Merge`, `Commit`, `Status`, `InProgress`, `RepositoryState`).
-  `docs/plan.md` has its design and rules.
+  (`remotes`: fetches, `ls_remote`, `remote`). Public as `git_client.plan`, whose `__all__`
+  is its API: `Plan`, its errors and state, and the nodes, each named after its typed function
+  (ten as names of `git_client` that mean something else: `ConfigValue`, `Push`, `Reflog`,
+  `IsAncestor`, `ForkPoint`, `Merge`, `Commit`, `Status`, `InProgress`, `RepositoryState`).
+  `git_client` exports `Plan`, its errors and `PlanState` and `CostReport`, imported on first
+  use (its `__getattr__`), so `import git_client` doesn't pay for the plan's modules. Node
+  classes outside the library aren't supported yet: a node class's hooks, the `Plan` methods
+  they call, the base classes and the resources are the library's own (said in `Node`'s and
+  `Plan`'s docstrings), free to change. `docs/plan.md` has its design and rules.
 - `src/git_client/testing.py`: a pytest plugin for projects that use the library: the tests'
   git config and isolation, the real git, repository templates, fixtures (`git_calls`,
   `fresh_find_git`, `outside_any_repository`), and `FakeGit`. It may import pytest; nothing

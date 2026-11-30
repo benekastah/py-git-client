@@ -8,6 +8,12 @@ gives. The table below says which each parameter is, and `test_every_collection_
 fails if a parameter is added, renamed or removed without it, so the rule can't be documented
 more completely than it's kept.
 
+The Plan's public nodes (`git_client.plan.__all__`) count too, by their constructors (and
+`Plan`'s methods): a node copies a collection it's given as it's made (a tuple, or a list for
+`after`), and builds its command from that copy as the plan runs, so its case checks what it
+keeps. `Node`'s hooks (`check`, `settle`, ...) are the library's own, not public, so they
+aren't cases.
+
 These run no git: what's asserted is that the library builds the same command, stdin and
 environment from an iterator as from a list, which is its own doing, not git's (the behavior
 each parameter's own tests check against real git, e.g.
@@ -25,11 +31,14 @@ from typing import Any, cast
 import pytest
 
 import git_client
+import git_client.plan
 from git_client import (
     BlameRequest,
     ConfigLockedError,
+    ConfigSet,
     ConflictError,
     CorruptObjectError,
+    CreateBranch,
     DeleteBranches,
     Diff,
     DiffPatch,
@@ -41,6 +50,7 @@ from git_client import (
     GitTimeoutError,
     IndexEntry,
     MissingObjectError,
+    MoveBranch,
     NoAnswerError,
     NotARepositoryError,
     NotStartedError,
@@ -52,6 +62,7 @@ from git_client import (
     RefUpdate,
     RemoteError,
     Revisions,
+    SetUpstream,
     TemporaryIndex,
     TreeEntry,
     UnknownRevisionError,
@@ -85,6 +96,36 @@ from git_client import (
     update_ref,
     verify_pack,
 )
+from git_client.plan import (
+    BranchCreate,
+    BranchDelete,
+    BranchMove,
+    BranchSetUpstream,
+    CherryPick,
+    Commit,
+    DiffTree,
+    ExecutionException,
+    Fetch,
+    ForEachRef,
+    LsRemote,
+    LsTree,
+    Merge,
+    Node,
+    PlanState,
+    Push,
+    Rebase,
+    Reset,
+    Revert,
+    Switch,
+    SymbolicRefWrite,
+    UpdateRef,
+    Value,
+    VerifyRefs,
+    WorktreeAdd,
+    WorktreeRemove,
+    WriteConfig,
+)
+from git_client.plan.nodes import Effect
 from git_client.testing import Call, FakeGit
 
 ZEROS = "0" * 40
@@ -147,6 +188,44 @@ def _temporary_index(fake: FakeGit, call: Callable[[TemporaryIndex], object]) ->
     # only git reads one, and FakeGit starts none.
     with TemporaryIndex(fake, "index") as index:
         return call(index)
+
+
+# An input to order an effect after, for `after`.
+EARLIER = Value("earlier")
+
+# What makes each of the plan's effects, but for `after`.
+EFFECTS: dict[str, Callable[[list[Node[object]]], Effect[object]]] = {
+    "BranchCreate": lambda after: BranchCreate(CreateBranch("topic"), after=after),
+    "BranchDelete": lambda after: BranchDelete("topic", after=after),
+    "BranchMove": lambda after: BranchMove(MoveBranch("old", "new"), after=after),
+    "BranchSetUpstream": lambda after: BranchSetUpstream(
+        SetUpstream("topic", "origin/main"), after=after
+    ),
+    "CherryPick": lambda after: CherryPick("main", after=after),
+    "Commit": lambda after: Commit("message", after=after),
+    "Fetch": lambda after: Fetch("origin", after=after),
+    "Merge": lambda after: Merge("main", after=after),
+    "Push": lambda after: Push("origin", "main", after=after),
+    "Rebase": lambda after: Rebase("main", after=after),
+    "Reset": lambda after: Reset("main", after=after),
+    "Revert": lambda after: Revert("main", after=after),
+    "Sequence": lambda after: git_client.plan.Sequence("rebase", "abort", after=after),
+    "Switch": lambda after: Switch("main", after=after),
+    "SymbolicRefWrite": lambda after: SymbolicRefWrite("HEAD", "refs/heads/main", after=after),
+    "UpdateRef": lambda after: UpdateRef(RefUpdate("refs/heads/main", "main"), after=after),
+    "VerifyRefs": lambda after: VerifyRefs({"refs/heads/main": "main"}, after=after),
+    "WorktreeAdd": lambda after: WorktreeAdd("path", after=after),
+    "WorktreeRemove": lambda after: WorktreeRemove("path", after=after),
+    "WriteConfig": lambda after: WriteConfig(ConfigSet("a.b", "c"), after=after),
+}
+
+
+def _effect_case(make: Callable[[list[Node[object]]], Effect[object]]) -> Case:
+    return Case(lambda fake, items: make(items).after, [EARLIER])
+
+
+def _failed_state() -> PlanState:
+    return PlanState(ran=(), failed={EARLIER: ValueError("failed")}, not_run=())
 
 
 CASES: dict[str, Case] = {
@@ -258,33 +337,73 @@ CASES: dict[str, Case] = {
         lambda fake, items: verify_pack(fake, items), ["pack.idx"], refused=True
     ),
     **{f"{error.__name__}.args": _error_case(error) for error in ERRORS},
+    **{f"plan.{name}.after": _effect_case(make) for name, make in EFFECTS.items()},
+    "ExecutionException.group": Case(
+        lambda fake, items: ExecutionException(EARLIER, items, _failed_state()).group, [EARLIER]
+    ),
+    "plan.DiffTree.paths": Case(
+        lambda fake, items: DiffTree((ZEROS, ZEROS), paths=items).paths, ["src"]
+    ),
+    "plan.DiffTree.pathspecs": Case(
+        lambda fake, items: DiffTree((ZEROS, ZEROS), pathspecs=items).pathspecs, ["src"]
+    ),
+    "plan.Fetch.refspecs": Case(
+        lambda fake, items: Fetch("origin", items).refspecs, [FetchRefspec("refs/heads/main")]
+    ),
+    "plan.ForEachRef.sort": Case(lambda fake, items: ForEachRef(sort=items).sort, ["refname"]),
+    "plan.LsRemote.patterns": Case(
+        lambda fake, items: LsRemote("origin", items).patterns, ["refs/heads/main"]
+    ),
+    "plan.LsTree.paths": Case(lambda fake, items: LsTree("tree", items).paths, ["a"]),
+    # rebase reads it twice, so the node refuses an iterator as it's made.
+    "plan.Rebase.stop_at": Case(
+        lambda fake, items: Rebase("main", stop_at=items).stop_at.get(), [ZEROS], refused=True
+    ),
 }
+
+
+def _methods(label: str, public: type) -> list[tuple[str, Callable[..., object]]]:
+    return [
+        (f"{label}.{attribute}", member)
+        for attribute in vars(public)
+        if not attribute.startswith("_")
+        and inspect.isfunction(member := getattr(public, attribute))
+    ]
 
 
 def collection_parameters() -> set[str]:
     """Every parameter of the public API whose annotation says it takes a collection, as
     `<function>.<parameter>` or `<class>[.<method>].<parameter>`."""
     found: set[str] = set()
+    targets: list[tuple[str, Callable[..., object]]] = []
     for name in git_client.__all__:
         public = getattr(git_client, name)
-        targets = [(name, public)] if inspect.isfunction(public) else []
+        if inspect.isfunction(public):
+            targets.append((name, public))
         if inspect.isclass(public):
-            targets = [(name, public)]
-            targets += [
-                (f"{name}.{attribute}", member)
-                for attribute in vars(public)
-                if not attribute.startswith("_")
-                and inspect.isfunction(member := getattr(public, attribute))
-            ]
-        for label, target in targets:
-            # Annotations as written: evaluating them raises for a class defined before a type
-            # it names (errors.py's PushResult), and the words are what the API promises.
-            signature = inspect.signature(target, annotation_format=annotationlib.Format.STRING)
-            found |= {
-                f"{label}.{parameter.name}"
-                for parameter in signature.parameters.values()
-                if any(kind in str(parameter.annotation) for kind in COLLECTIONS)
-            }
+            targets += [(name, public), *_methods(name, public)]
+    for name in git_client.plan.__all__:
+        public = getattr(git_client.plan, name)
+        if getattr(git_client, name, None) is public:
+            continue  # git_client's too (Plan, its errors and state): a case of that name
+        if inspect.isclass(public):
+            # A node's own methods are its class's hooks (see the module's docstring).
+            targets.append((f"plan.{name}", public))
+            if public is git_client.plan.Plan:
+                targets += _methods(f"plan.{name}", public)
+        elif inspect.isfunction(public):
+            targets.append((f"plan.{name}", public))
+    for label, target in targets:
+        if target.__init__ is BaseException.__init__:  # its *args: no collection, no signature
+            continue
+        # Annotations as written: evaluating them raises for a class defined before a type
+        # it names (errors.py's PushResult), and the words are what the API promises.
+        signature = inspect.signature(target, annotation_format=annotationlib.Format.STRING)
+        found |= {
+            f"{label}.{parameter.name}"
+            for parameter in signature.parameters.values()
+            if any(kind in str(parameter.annotation) for kind in COLLECTIONS)
+        }
     return found
 
 

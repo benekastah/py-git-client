@@ -86,7 +86,7 @@ API audit, revision objects (`Name`, `parse_revision`), removing `env=`, scoped 
 (`Stopped*`, `Bisect`, `TemporaryIndex`), private raw runners, typed results, the whole-code
 review and its fixes (security, option injection, bugs, coverage, docs; landed 2026-11-30),
 `stop_running()` and the client as a context manager, and the Plan's core
-(`git_client.plan`, not exported yet). The reads left on git are in `roadmap.md`.
+(`git_client.plan`, public, and its `Plan` exported from `git_client`). The reads left on git are in `roadmap.md`.
 
 | Step | Work | Blocked by | Blocks |
 |---|---|---|---|
@@ -95,8 +95,8 @@ review and its fixes (security, option injection, bugs, coverage, docs; landed 2
 
 **The Plan ships in 0.1.0** (the maintainer, 2026-11-29), so step 7 blocks the release: the
 whole effort was for the Plan ("the goal" above), and releasing without it ships the
-scaffolding and not the thing it was built for. That makes the Plan's export preconditions
-(`docs/plan.md`, Before export) release-blocking too.
+scaffolding and not the thing it was built for. Its export was release-blocking too (done:
+`docs/plan.md`, The public API).
 
 **How this effort works (the maintainer's choices, 2026-11-29):** no PRs for now. Each step is
 built by Opus agents on local branches (one worktree each), reviewed by fresh Sonnet agents
@@ -136,19 +136,12 @@ group's failure keeps a member's own error, interrupts are marked wherever they 
 random tests include failing nodes and were mutation-checked). `docs/plan.md` describes it,
 with what's planned marked so. The prototype (PR #74, branch `plan-prototype`) can be closed.
 
-**How far it isn't:** the engine is built, and its first git-backed nodes are the config ones
-(`plan/config.py`: `ConfigValue`, `TypedConfig`, `WriteConfig`, with `ConfigRead(pure=False)`) and
-`Push` (`plan/pushing.py`, with its probe of the remotes' tracking refs, `Node.probes`); the
-engine's own tests drive fake nodes from `tests/plan_helpers.py`. That's 4 typed functions as nodes
-(`config_list`, `config_get`, `write_configs`, `push`) against 88 public typed functions — or 38,
-if "the ones the tools use first" is the bar, since 50 of the 88 are referenced by none of
-git-stack, git-recommit or move-forward (they're pre-migration, so that count is indicative, not
-exact). Since the Plan now ships in 0.1.0 it must also be *exported*, so `docs/plan.md`'s "Before
-export" list is release-blocking: the `ConfigValue` and `Push` name clashes with
-`git_client.ConfigValue` and `git_client.Push`, whether node classes outside the library are
-supported, and `issues.md` entries for the no-concurrent-writers and well-behaved-hooks
-assumptions. Exporting it also adds the Plan's
-API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
+**Exported (2026-11-30):** `git_client.plan` is public, its `__all__` the API (`Plan`, its
+errors and state, the nodes, names kept), and `git_client` exports `Plan` and what a caller
+catches or reads of it, imported on first use; node classes outside the library aren't
+supported yet (documented as the library's own, `docs/plan.md`'s "The public API"). The README's
+Plans is user documentation, `docs/issues.md` has the plan's standing assumptions, and the
+CHANGELOG one entry for it.
 
 **Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`, none built:**
 - **Independent groups overlap again, with threads**, not non-blocking typed functions, which
@@ -207,9 +200,10 @@ API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
   Note: git sets one config key per process, so config writes can be ordered but not merged;
   the batching gains are in the per-branch reads across a stack, and fetching several remotes
   at once.
-- The "Before export" list in `docs/plan.md`, then export the Plan.
+- Done: the export (branch `plan-export`).
 - A fresh review of each branch, the full suite, push to `main`.
-- After the Plan: declared costs checked by tests (`roadmap.md`).
+- After the Plan: declared costs checked by tests, and nodes for the other typed functions as
+  tools need them (`roadmap.md`).
 - Designed, not built: commit points with rollback, the cost model's per-system costs, node
   retryability.
 

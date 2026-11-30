@@ -72,6 +72,11 @@ class Node[T]:
     (`reads`, `writes`), which nodes may run together (`batch_key`, and the class: nodes of
     different classes never share a group), and how a group runs (`execute_group`, which
     calls the library's typed functions). Nodes compare by identity, frozen ones too.
+
+    Not for subclassing outside the library yet: a caller makes the library's nodes, and
+    reads `get()`, `done`, `error` and `irreversible`. The rest (the hooks above, `check`,
+    `settle`, `probes`, the cost and hook class attributes, `logged_if_unused`) is the
+    library's own, and may change in any release.
     """
 
     reported: ClassVar[bool] = True
