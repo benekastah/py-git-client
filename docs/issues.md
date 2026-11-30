@@ -38,11 +38,6 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   a `sequencer` directory exists, against the rule that the library never reads files in a
   git directory. Fix: ask libgit2 for the sequencer state, once pygit2 offers it, or leave
   those cases to git.
-- **`dev.py coverage` warns that a data file "isn't a coverage data file".** With
-  `patch = ["subprocess"]`, each Python process the tests start is measured, and the tests in
-  `tests/test_timeouts.py` kill some (the tools and hooks under a timeout or a signal) before
-  they write their data, leaving an empty `.coverage.*` file. `coverage combine` skips it, so
-  the report and the check are right, but the warning is noise in the output and CI's log.
 - **The testing plugin lists git's environment variables itself.** `GIT_ENVIRONMENT_VARIABLES`
   hard-codes the variables `git rev-parse --local-env-vars` lists (among others it must
   clear), so one a later git adds isn't cleared, and leaks from a hook into the tests. Fix:
