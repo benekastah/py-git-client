@@ -189,11 +189,11 @@ CHANGELOG one entry for it.
 
 **To finish:**
 - Step 7 first (done).
-- CI on `main` green again: branch `ci-fixes` (a draft PR) fixes the oldest-git job (tests of
-  git 2.38's `merge-tree --write-tree` and `rebase --update-refs`; old git's `fetch
-  --multiple` in the Plan's fetches) and Windows' time limit, which the Plan's tests passed.
-- Optional before the release: branch `plan-describe`, a Plan that prints its schedule
-  (batches, parallel groups, outcomes), from the same scheduling code `execute()` runs.
+- Done: CI on `main` again (#121: old git's config lock and Windows' config reads in the
+  Plan's threads, and test fixes for git 2.36 and Windows); a plan prints its schedule; the
+  gap git-stack's migration found (`show_toplevel` with a worktree's own `core.worktree`).
+- Release once git-stack's migration (in its own session, pinned to a `main` commit) has
+  found nothing more the library must change.
 - Date CHANGELOG's "## 0.1.0 (unreleased)" in a commit first: `dev.py release` refuses an
   undated section, and refuses notes over GitHub's 125,000-character limit (the section is
   about 118,000).
