@@ -61,6 +61,18 @@ is done, remove it in the same change. What's wrong with what's built is in
     `--no-color` outright (`batch.py`); the others ask for formats git doesn't colour. Worth
     keeping a test on that, since it's config-dependent and currently holds by construction
     rather than by anything that would fail if it stopped.
+  - **Don't colour what we parse, and don't strip colour to parse it.** Stripping is
+    unsound, not merely ugly: a commit message may itself hold ANSI escapes, and they
+    round-trip correctly today — a subject of `fix \x1b[31mred\x1b[0m thing` comes back
+    exactly, where a stripper leaves `fix red thing` and the loss is silent, since nothing
+    distinguishes git's colouring from escapes that are the data. It would also make every
+    parse depend on the user's colour config, which the library otherwise pins down.
+    Nor is anything lost by refusing: the library's answers are typed, so a tool colours its
+    own rendering of a `Commit` or a `Ref` rather than wanting git's escapes, and where the
+    user sees git's own output it comes through an inherited terminal, which git colours
+    natively with no help from us. A client-level `color` option would earn its place only
+    for the narrow case of forcing colour *through* to an inherited stream git thinks isn't a
+    terminal (a CI log, say) — never for the captured side.
   - **It does not cover stdin, and `inherit_output` does.** `git_passthrough` gives git the
     tool's input as well as its output, which is what lets a user answer a password prompt or
     use an editor. Quietness and interactivity are different questions, so either a separate
