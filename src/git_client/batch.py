@@ -187,8 +187,7 @@ def config_list(
     The keys are exactly what git prints: section and name in lower case, the subsection as
     written. So a lookup uses that form: `config_list(git).get("init.defaultbranch")`, not
     `"init.defaultBranch"`, which finds nothing, with no error; `branch.Topic.pushremote`
-    keeps `Topic`. For a key a user typed, a tool runs `git config --get <key>` (one process),
-    so git reads it and says what's wrong with it.
+    keeps `Topic`. `config_get` finds keys in any case git takes (`"init.defaultBranch"`).
 
     In-process (see the client's `backend`): libgit2 reads the same files in the same order;
     one process where the config includes others (include.path, includeIf: libgit2 doesn't
@@ -217,6 +216,19 @@ type ConfigValue = str | bool | int | Path
 
 # What a POSIX extended regular expression, as git reads `--get-regexp`'s, takes as special.
 _ERE_SPECIAL = re.compile(r"[.\[\\()*+?{|^$]")
+
+
+def config_key(key: str) -> str:
+    """`key` as git prints it (`config_list`'s keys): section and name in lower case, the
+    subsection (between the first and last ".") as written, as git's documented rule for a
+    key's case says (git-config, "Syntax"), so a lookup finds what `git config --get <key>`
+    finds. A key that isn't one (e.g. "nodot", which git refuses) is left a string no key git
+    prints is, so it finds nothing."""
+    section, dot, rest = key.partition(".")
+    subsection, last, name = rest.rpartition(".")
+    if not dot:
+        return key.lower()
+    return f"{section.lower()}.{subsection}{last}{name.lower()}"
 
 
 @overload
@@ -272,27 +284,41 @@ def config_get(
     git reads one type per process, so values of several types take a call (a process) each.
     A value git can't read as `type` raises GitError, for every key of the call.
 
-    The keys are as `config_list` gives them: section and name in lower case, the subsection as
-    written. "commit.gpgSign" finds nothing, with no error, and neither does a key that isn't
-    one (e.g. "nosection").
+    Each key is found as `git config --get` finds it (see `config_key`): section and name in
+    any case, the subsection as written. So "stack.perfLogMaxBytes" finds what
+    `config_list` gives as "stack.perflogmaxbytes", and "branch.Topic.remote" doesn't find
+    "branch.topic.remote". The result is keyed by each key as given, so keys differing only in
+    case each have the value. A key that isn't one (e.g. "nosection") finds nothing (None),
+    with no error.
 
     With no type, in-process where `config_list` is; with one (git's own reading of values),
     the one process: Backend.LIBGIT2 raises NeedsGitError for it."""
     if not keys:
         return {}
+    # Each key as git prints it, which is what both answers below are keyed by.
+    names = {key: config_key(key) for key in keys}
+    wanted = list(dict.fromkeys(names.values()))
 
     def libgit2() -> dict[str, ConfigValue | None]:
         if type is not None:
             raise native.Unanswerable(f"git reads values as {type} its own way")
-        values: dict[str, ConfigValue | None] = dict.fromkeys(keys)
+        values: dict[str, ConfigValue | None] = dict.fromkeys(wanted)
         for key, value in _libgit2_config(git, timeout):
             if (name := decode(key)) in values:
                 values[name] = "" if value is None else decode(value)
         return values
 
     known = libgit2_read(git, ("config", "--get-regexp"), libgit2)
-    if known is not GIT_NEEDED:
-        return known
+    if known is GIT_NEEDED:
+        known = _git_config_get(git, wanted, type, timeout)
+    return {key: known[name] for key, name in names.items()}
+
+
+def _git_config_get(
+    git: ReadOnlyGit, keys: Sequence[str], type: ConfigType | None, timeout: Timeout
+) -> dict[str, ConfigValue | None]:
+    """`config_get`'s values from one `git config --get-regexp`, of `keys` as git prints them
+    (`config_key`'s)."""
     # git lowercases the pattern up to its first "." and after its last, to find a key given
     # in any case: `.{0}`, matching nothing, takes those, so every key is matched as it is.
     escaped = (_ERE_SPECIAL.sub(r"\\\g<0>", key) for key in keys)
@@ -331,13 +357,14 @@ def _typed(value: str, type: ConfigType | None) -> ConfigValue:
 def config_get_colorbool(
     git: ReadOnlyGit, key: str, *, stdout_is_tty: bool, timeout: Timeout = CLIENT_TIMEOUT
 ) -> bool:
-    """Whether to color output as git decides for a color setting (e.g. "color.stack", as
-    `config_list` gives keys), from `git config --get-colorbool`: by its value, or color.ui's
+    """Whether to color output as git decides for a color setting (e.g. "color.stack", found
+    as `config_get` finds a key: git's --get-colorbool finds only the key as git prints it, so
+    it's given `config_key`'s), from `git config --get-colorbool`: by its value, or color.ui's
     where it isn't set; for "auto" (the default), only where `stdout_is_tty` (or the
     environment's GIT_PAGER_IN_USE says git's pager is running) and its TERM is set and isn't
     "dumb". Raises GitError for a value git can't read."""
     tty = "true" if stdout_is_tty else "false"
-    args = ("config", "--get-colorbool", "--end-of-options", key, tty)
+    args = ("config", "--get-colorbool", "--end-of-options", config_key(key), tty)
     output = read_output(git, *args, timeout=timeout)
     return decode(output).strip() == "true"
 

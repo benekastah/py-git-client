@@ -2,8 +2,17 @@ from pathlib import Path
 
 import pytest
 
-from git_client import ConfigSet, ConfigType, Git, GitError, config_get, config_get_colorbool
+from git_client import (
+    Backend,
+    ConfigSet,
+    ConfigType,
+    Git,
+    GitError,
+    config_get,
+    config_get_colorbool,
+)
 from git_client.testing import GitCall
+from tests.oracle import git_result
 
 
 def _set(git: Git, text: str) -> None:
@@ -62,19 +71,61 @@ def test_config_values_reads_a_key_with_no_value_as_git_does(repo: Git) -> None:
     assert config_get(repo, "tool.flag") == {"tool.flag": ""}
 
 
-def test_config_values_finds_keys_only_as_git_prints_them(repo: Git) -> None:
-    repo.write_configs(
-        ConfigSet("Commit.gpgSign", "true"),
-        ConfigSet("branch.Topic.remote", "origin"),
-    )
+# Each written as the config file has it; each looked up in the cases below.
+_CASED_CONFIG = (
+    "[stack]\n\tperfLogMaxBytes = 1k\n"
+    '[branch "Topic"]\n\tpushRemote = 2\n'
+    '[branch "a.B.c"]\n\tpushRemote = 3\n'
+)
 
-    # Alone, first, in the middle or last: not one finds a key git prints otherwise.
-    for keys in [("commit.gpgSign",), ("commit.gpgSign", "a.b", "Commit.GPGSIGN")]:
-        assert config_get(repo, *keys, type="bool") == dict.fromkeys(keys)
-    assert config_get(repo, "commit.gpgsign", "branch.Topic.remote") == {
-        "commit.gpgsign": "true",
-        "branch.Topic.remote": "origin",
-    }
+_CASED_KEYS = (
+    "stack.perfLogMaxBytes",
+    "STACK.PERFLOGMAXBYTES",
+    "stack.perflogmaxbytes",
+    "branch.Topic.pushRemote",
+    "Branch.Topic.PUSHREMOTE",
+    "branch.topic.pushremote",  # another subsection: git matches it as written
+    "branch.a.B.c.PushRemote",  # a subsection with dots
+    "branch.a.b.c.pushremote",
+    # Not keys, which git refuses: each finds nothing, with no error.
+    "nodot",
+    "stack.",
+    ".perflogmaxbytes",
+    "",
+)
+
+
+def _git_config_get(git: Git, key: str, *options: str) -> str | None:
+    """What `git config --get <key>` prints, or None where it finds nothing (or refuses the
+    key)."""
+    result = git_result(git.directory, "config", *options, "--get", key)
+    return result.stdout.decode().removesuffix("\n") if result.returncode == 0 else None
+
+
+@pytest.mark.parametrize("backend", [Backend.GIT, Backend.SMART, Backend.LIBGIT2])
+def test_config_values_finds_a_key_as_git_config_get_finds_it(repo: Git, backend: Backend) -> None:
+    _set(repo, _CASED_CONFIG)
+    git = Git(repo.directory, backend=backend)
+    expected = {key: _git_config_get(git, key) for key in _CASED_KEYS}
+
+    # Each key as the caller gave it, those differing only in case too; one call, or one each.
+    assert config_get(git, *_CASED_KEYS) == expected
+    assert {key: config_get(git, key)[key] for key in _CASED_KEYS} == expected
+    assert expected["stack.perfLogMaxBytes"] == "1k"
+    assert expected["branch.topic.pushremote"] is None
+
+
+@pytest.mark.parametrize("backend", [Backend.GIT, Backend.SMART])
+def test_config_values_finds_a_key_read_as_a_type_as_git_finds_it(
+    repo: Git, backend: Backend
+) -> None:
+    _set(repo, _CASED_CONFIG)
+    git = Git(repo.directory, backend=backend)
+    found = {key: _git_config_get(git, key, "--type=int") for key in _CASED_KEYS}
+    expected = {key: None if value is None else int(value) for key, value in found.items()}
+
+    assert config_get(git, *_CASED_KEYS, type="int") == expected
+    assert expected["stack.perfLogMaxBytes"] == 1024
 
 
 def test_config_values_takes_a_key_as_it_is_not_as_a_pattern(repo: Git) -> None:
@@ -146,3 +197,13 @@ def test_color_enabled_raises_for_a_value_git_cant_read(repo: Git) -> None:
 
     with pytest.raises(GitError, match="bad boolean config value 'maybe' for 'color.stack'"):
         config_get_colorbool(repo, "color.stack", stdout_is_tty=True)
+
+
+@pytest.mark.parametrize("key", ["color.myStack", "COLOR.MYSTACK", "color.mystack"])
+def test_color_enabled_finds_a_key_as_git_config_get_finds_it(repo: Git, key: str) -> None:
+    repo.write_configs(ConfigSet("color.myStack", "always"))
+    # git's own --get-colorbool finds only the key as git prints it ("color.mystack"); git
+    # config --get finds it in any case, and so does config_get_colorbool.
+    assert _git_config_get(repo, key) == "always"
+
+    assert config_get_colorbool(repo, key, stdout_is_tty=False) is True

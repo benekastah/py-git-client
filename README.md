@@ -120,14 +120,15 @@ with CatFile(git) as cat_file:  # one process for every lookup in the block
 remotes = config_list(git)["remote.origin.url"]  # every value of each key
 # Keys exactly as `git config --list -z` prints them: section and name in lower case, the
 # subsection as written. config_list(git).get("init.defaultBranch") finds nothing, with no error.
-# For a key a user typed, run `git config --get <key>` (one process).
+# config_get (below) finds a key in any case git takes.
 default_branch = config_list(git).get("init.defaultbranch")
 push_remote = config_list(git).get("branch.Topic.pushremote")
 # Values read by git as a type ("bool", "int", "bool-or-int", "bool-or-str", "path",
 # "expiry-date", "color"; none: as written), the last of each key's, or None if it isn't set:
-# {"commit.gpgsign": True, "merge.verifysignatures": None}. One git per call, so one per type;
-# keys as config_list() gives them. GitError for a value git can't read as the type.
-signing = config_get(git, "commit.gpgsign", "merge.verifysignatures", type="bool")
+# {"commit.gpgSign": True, "merge.verifySignatures": None}. One git per call, so one per type.
+# Each key found as `git config --get` finds it (section and name in any case, the subsection
+# as written), keyed as given. GitError for a value git can't read as the type.
+signing = config_get(git, "commit.gpgSign", "merge.verifySignatures", type="bool")
 # Whether to color output, as git decides for a setting, color.ui, and "auto" on a terminal.
 colored = config_get_colorbool(git, "color.stack", stdout_is_tty=sys.stdout.isatty())
 for ref in for_each_ref(git, "refs/heads/").values():
