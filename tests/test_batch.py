@@ -316,6 +316,27 @@ def test_refs_counts_ahead_behind_a_ref_at_a_time_as_git_before_2_41_must(
     assert counted["refs/tags/tree"] is None
 
 
+def test_refs_counts_ahead_behind_beside_the_other_fields_it_reads(
+    tracking: Git, git_calls: list[GitCall], git_version: tuple[int, int, int]
+) -> None:
+    found = for_each_ref(
+        tracking, "refs/heads/", "refs/tags/", ahead_behind="main", dates=True, track=True
+    )
+
+    topic = found["refs/heads/topic"]
+    assert (topic.ahead_behind, topic.track) == ((1, 1), Track(ahead=1, behind=1))
+    assert topic.committer_date == datetime(2020, 1, 3, tzinfo=UTC)
+    assert found["refs/tags/v1"].ahead_behind == (0, 0)  # the commit it tags
+    assert found["refs/tags/tree"].ahead_behind is None  # no commit
+    # A git before 2.41 doesn't know %(ahead-behind:<base>), so its for-each-ref fails: the
+    # refs are listed again without it (the other fields still read), and counted from a
+    # rev-parse of the base and one rev-list per ref (see _ahead_behind_alone).
+    expected = ["for-each-ref"]
+    if git_version < (2, 41):
+        expected += ["for-each-ref", "rev-parse", *["rev-list"] * len(found)]
+    assert [call[0] for call in git_calls] == expected
+
+
 def test_refs_says_an_ahead_behind_base_names_nothing_on_every_git(tracking: Git) -> None:
     # git 2.41 says "failed to find 'nothing'"; before, the fallback's rev-parse says why.
     with pytest.raises(UnknownRevisionError):
