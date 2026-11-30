@@ -5,7 +5,7 @@ every function that gives git a revision goes through."""
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Self, assert_never, cast
+from typing import Literal, Self, assert_never, cast, get_args
 
 # What git's revision syntax gives a meaning to, which git's ref-name rules
 # (`git check-ref-format`) forbid in a ref's name: "~", "^" and ":" (rule 4), ".." (rule 3) and
@@ -135,6 +135,9 @@ class Ancestor(_Operators):
 type PeelType = Literal["blob", "commit", "object", "tag", "tree"]
 """What `Peel` peels to: an object type, or "object", any object that exists."""
 
+# PeelType's types, read from it (once, as a Peel checks its own), so the two can't drift.
+_PEEL_TYPES: tuple[PeelType, ...] = get_args(PeelType.__value__)
+
 
 @dataclass(frozen=True)
 class Peel(_Operators):
@@ -147,7 +150,7 @@ class Peel(_Operators):
 
     def __post_init__(self) -> None:
         _check_base(self.rev, self)
-        if self.type not in (None, "blob", "commit", "object", "tag", "tree"):
+        if self.type is not None and self.type not in _PEEL_TYPES:
             raise ValueError(f"not a type to peel to: {self!r}")
 
 
