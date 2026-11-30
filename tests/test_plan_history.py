@@ -254,7 +254,7 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
     assert ids[3].get()[0][1] == rev(client, "topic")
 
 
-@pytest.mark.needs_git(2, 40, reason="for merge-tree --stdin, and its merge base")
+@pytest.mark.needs_git(2, 40, reason="for merge-tree --merge-base")
 def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[GitCall]) -> None:
     main, topic, other = (rev(client, name) for name in ("main", "topic", "other"))
     rival, orphan = rev(client, "rival"), rev(client, "orphan")
