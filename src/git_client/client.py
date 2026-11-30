@@ -218,6 +218,19 @@ def object_header(line: bytes) -> tuple[str, str, int] | None:
     return parts[0].decode(), decode(parts[1]), int(parts[2])
 
 
+def check_sequence(given: object, of: str) -> None:
+    """Raises TypeError unless `given`, the parameter `of` names (e.g. "diff_tree's diffs"),
+    is a sequence rather than another iterable: the library reads these more than once (to
+    check them, to count git's answers against them, or to ask git twice), which would leave
+    an iterator empty the second time, so a generator, a set or a map object is refused here
+    rather than quietly giving a wrong answer. A caller gives `list(...)` of one."""
+    if not isinstance(given, Sequence):
+        raise TypeError(
+            f"{of} is read more than once, so it takes a sequence, not a"
+            f" {type(given).__name__}: give list(...) of it"
+        )
+
+
 def check_names_nothing(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
     """After `git cat-file` exited on `name`: return if that's only because the name names
     nothing (cat-file exits on some, e.g. `@{u}` on a branch with no upstream), else raise

@@ -14,6 +14,7 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     added_environment,
+    check_sequence,
     decode,
     encode,
     libgit2_read,
@@ -214,6 +215,9 @@ def diff_tree(
         formats = [f"--{output}"]
     else:
         raise ValueError(f"diff_tree's output is raw, numstat or a Patch, not {output!r}")
+    check_sequence(diffs, "diff_tree's diffs")
+    check_sequence(paths, "diff_tree's paths")
+    check_sequence(pathspecs, "diff_tree's pathspecs")
     for path in (*paths, *pathspecs):
         if "\0" in path:
             raise ValueError(f"a path can't hold a NUL: {path!r}")

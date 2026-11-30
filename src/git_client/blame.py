@@ -7,7 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from git_client.client import CLIENT_TIMEOUT, ReadOnlyGit, Timeout, decode, read_output
+from git_client.client import (
+    CLIENT_TIMEOUT,
+    ReadOnlyGit,
+    Timeout,
+    check_sequence,
+    decode,
+    read_output,
+)
 from git_client.errors import GitError
 from git_client.performance import record_read
 from git_client.revisions import Rev, commit_arg
@@ -70,6 +77,7 @@ def blame(
     TypeError for a revision that's a path (`TreePath`, `IndexPath`), which names no commit.
     Raises UnknownRevisionError for a revision that names nothing, and GitError for another
     failure (e.g. a path the revision doesn't have)."""
+    check_sequence(requests, "blame's requests")
     for request in requests:
         # None of which starts with "-" (an option: blame has no `--end-of-options`), nor is
         # a path: blame walks, so git would read a `..` in one as a range (see commit_arg).

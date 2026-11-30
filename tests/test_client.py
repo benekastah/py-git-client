@@ -53,6 +53,7 @@ from git_client import (
     UnknownRevisionError,
     Upstream,
     add,
+    blame,
     branch,
     clone,
     commit,
@@ -60,9 +61,15 @@ from git_client import (
     config_get,
     config_list,
     decode,
+    diff_tree,
+    fetch,
     find_git,
+    for_each_ref,
     hash_object,
     init,
+    mktree,
+    mv,
+    patch_id,
     printable,
     replace,
     rev_list,
@@ -70,6 +77,7 @@ from git_client import (
     submodule_add,
     update_index,
     update_ref,
+    verify_pack,
     worktree_add,
 )
 from git_client.client import (
@@ -1508,3 +1516,37 @@ def test_object_id_length_given_starts_no_git(
 def test_object_id_length_given_is_40_or_64(length: int) -> None:
     with pytest.raises(ValueError, match="40 or 64"):
         Git(object_id_length=length)
+
+
+# A sequence parameter the library reads more than once: given a generator (or any other
+# iterable that isn't a sequence), the second read would find it empty, so each refuses one.
+# A parameter read once (`push`'s updates, `update_index`'s entries, `add`'s paths, ...) takes
+# any iterable and is left out.
+READ_TWICE: list[Callable[[Any], object]] = [
+    lambda items: Revisions(items),
+    lambda items: Revisions("main", exclude=items),
+    lambda items: Revisions("main", paths=items),
+    lambda items: for_each_ref(FakeGit(), contains=items),
+    lambda items: rev_parse(FakeGit(), git_path=items),
+    lambda items: diff_tree(FakeGit(), items),
+    lambda items: diff_tree(FakeGit(), ["p0"], paths=items),
+    lambda items: diff_tree(FakeGit(), ["p0"], pathspecs=items),
+    lambda items: patch_id(FakeGit(), items),
+    lambda items: blame(FakeGit(), items),
+    lambda items: mktree(FakeGit(), items),
+    lambda items: hash_object(FakeGit(), items),
+    lambda items: mv(FakeGit(), items, "to"),
+    lambda items: verify_pack(FakeGit(), items),
+    lambda items: fetch(FakeGit(), items),
+]
+
+
+@pytest.mark.parametrize("call", READ_TWICE)
+def test_an_iterable_that_isnt_a_sequence_raises_before_git_starts(
+    call: Callable[[Any], object], git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(TypeError, match="sequence"):
+        call(item for item in ["main"])
+    with pytest.raises(TypeError, match="sequence"):
+        call({"main"})
+    assert git_calls == []

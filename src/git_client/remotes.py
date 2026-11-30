@@ -13,6 +13,7 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    check_sequence,
     decode,
     error_from,
     git_process,
@@ -169,6 +170,7 @@ def fetch(
     ValueError. A `FakeGit` test then responds to `["fetch", "--no-recurse-submodules"]`."""
     if isinstance(remotes, str):  # a Sequence[str] too, but of one-letter names
         raise TypeError(f"remotes is a sequence of remotes, not one: [{remotes!r}]")
+    check_sequence(remotes, "fetch's remotes")
     if not remotes:
         raise ValueError("fetch was given no remote")
     if "" in remotes:

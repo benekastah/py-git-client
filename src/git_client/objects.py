@@ -11,6 +11,7 @@ from git_client.client import (
     Arg,
     Git,
     Timeout,
+    check_sequence,
     decode,
     encode,
     git_process,
@@ -65,6 +66,7 @@ def mktree(
     a "/", an object that isn't there, or of the wrong type). A FakeGit test responds to
     `["mktree"]` (git's arguments are `["mktree", "-z", "--batch"]`, with `"--missing"`
     before `"--batch"` if asked) with an id on a line for each tree."""
+    check_sequence(trees, "mktree's trees")
     if not trees:
         return []
     args = ("mktree", "-z", *(["--missing"] if missing else []), "--batch")
@@ -241,6 +243,7 @@ def hash_object(
     worktree, as git reports paths, reached through `git.cdup()`. Raises ValueError for
     `literally` with a `path`, whose filters git can't run on a literal object, and for
     `paths_from_top` without a `path`."""
+    check_sequence(contents, "hash_object's contents")
     if literally and path is not None:
         raise ValueError("hash_object takes literally or a path, not both")
     if paths_from_top and path is None:

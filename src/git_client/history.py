@@ -12,6 +12,7 @@ from git_client.client import (
     EnvValue,
     ReadOnlyGit,
     Timeout,
+    check_sequence,
     decode,
     encode,
     read_output,
@@ -159,6 +160,7 @@ class Revisions:
             raise ValueError("no_walk lists the commits given, not a SymmetricDifference")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
+        check_sequence(paths, "Revisions' paths")
         for path in paths:
             if "\0" in path:
                 raise ValueError(f"a path can't hold a NUL: {path!r}")

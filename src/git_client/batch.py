@@ -23,6 +23,7 @@ from git_client.client import (
     ask_where_alone,
     asking,
     batch_line,
+    check_sequence,
     decode,
     encode,
     error_from,
@@ -782,6 +783,7 @@ def resolve_with_git(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -
 
 def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[Path]:
     """rev_parse's git_path."""
+    check_sequence(names, "rev_parse's git_path")
     if not names:
         return []
     if any(c in name for name in names for c in "\n\r"):
@@ -971,6 +973,7 @@ def patch_id(
     After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
     one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
     """
+    check_sequence(specs, "patch_id's specs")
     if not specs:
         return []
     length = git.object_id_length()

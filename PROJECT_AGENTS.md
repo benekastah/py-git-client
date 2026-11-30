@@ -11,7 +11,8 @@ the shape of the code or a rule here changes.
   a client's reads, and `libgit2_read`, where every in-process read applies it (libgit2's
   answer, `GIT_NEEDED` for git's, or `NeedsGitError`); `start_process` and
   `start_popen`, where every git process starts, through a client's private `_process` and
-  `_popen`; `read_process`, `read_popen` and `read_output`, which the reads run through, and
+  `_popen`; `check_sequence`, which refuses an iterable that isn't a sequence where the
+  library reads a parameter twice; `read_process`, `read_popen` and `read_output`, which the reads run through, and
   the private runners the writes run through (`git_process`, `git_popen`, `git_run`,
   `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings

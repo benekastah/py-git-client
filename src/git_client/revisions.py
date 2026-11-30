@@ -3,7 +3,7 @@
 every function that gives git a revision goes through."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Self, assert_never, cast, get_args
 
@@ -333,10 +333,16 @@ def many[T](given: T | Sequence[T]) -> tuple[T, ...]:
     """`given`, one revision or a sequence of them, as a tuple: where a parameter takes one or
     several, as a `Revisions`' include and `for_each_ref`'s filters do. A str is one revision
     (a name), not a sequence of its characters, and so is any other `Rev`, none being a
-    Sequence."""
-    if isinstance(given, str) or not isinstance(given, Sequence):
+    Sequence. An iterable that isn't a sequence (a generator, a set) is neither one revision
+    nor several of them, and raises TypeError rather than be taken for one revision."""
+    if isinstance(given, str):
         return (cast(T, given),)
-    return tuple(cast(Sequence[T], given))
+    if isinstance(given, Sequence):
+        return tuple(cast(Sequence[T], given))
+    if isinstance(given, Iterable):
+        name = type(cast(object, given)).__name__
+        raise TypeError(f"one revision or a sequence of them, not a {name}: give list(...) of it")
+    return (cast(T, given),)
 
 
 def walk_arg(rev: Rev | AllParents | SymmetricDifference) -> str:

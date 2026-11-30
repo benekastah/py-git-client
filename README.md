@@ -1723,6 +1723,13 @@ It has a `GitError`'s attributes, its `returncode` None. An error's message star
 without one, `timed out` for a `GitTimeoutError`, `not started` for a `NotStartedError` and
 `no exit status` otherwise (e.g. a tool's own `GitError` for a command it refused).
 
+A parameter typed as a sequence that the library reads more than once (`diff_tree`'s `diffs`,
+`paths` and `pathspecs`, a `Revisions`' `include`, `exclude` and `paths`, `for_each_ref`'s
+filters, `rev_parse`'s `git_path`, `patch_id`'s `specs`, `blame`'s `requests`, `mktree`'s
+`trees`, `hash_object`'s `contents`, `mv`'s `sources`, `verify_pack`'s `indexes` and
+`fetch`'s `remotes`) raises `TypeError`, before starting git, for an iterable that isn't a
+sequence, such as a generator: a second read would find it empty. Pass `list(...)` of one.
+
 ## Testing a tool that uses it
 
 `git_client.testing` is a pytest plugin. Load it in your top `conftest.py`
