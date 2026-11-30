@@ -177,13 +177,14 @@ inputs haven't run (its resources aren't known yet).
 - **`RevParse(name, symbolic_full_name=False)`**: what a `Rev` names (its id, or its full ref
   name), as `rev_parse` finds it. A round's RevParses of one mode are one `rev_parse`:
   in-process under `Backend.SMART`, one git under `Backend.GIT` (with `symbolic_full_name`, git
-  takes a name a process). It reads what `rev_reads(rev)` says: each ref gitrevisions' rules
-  may find a name as (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
+  takes a name a process). It reads what `rev_reads(rev)` says: each ref gitrevisions' rules may
+  find a name as (`<name>`, `refs/<name>`, `refs/tags/`, `refs/heads/`, `refs/remotes/`,
   `refs/remotes/<name>/HEAD`), what a symbolic ref among them points at, `OBJECTS` for a name
-  that may be an id (a full id reads it alone, as git reads it as an id, not a ref); for an upstream or push destination, its branch (or HEAD), `CONFIG` and
-  every ref (remote "." makes it a local one); `refs/replace/` for a parent, ancestor, peel or
-  path; HEAD and every ref for a reflog or previous branch of HEAD. An `IndexPath` declares
-  nothing (no resource is the index). For HEAD's branch (`branch --show-current`),
+  that may be an id (a full id reads it alone, as git reads it as an id, not a ref); for an
+  upstream or push destination, its branch (or HEAD), `CONFIG` and every ref (remote "." makes
+  it a local one); `refs/replace/` for a parent, ancestor, peel or path; HEAD and every ref for
+  a reflog or previous branch of HEAD. An `IndexPath` declares nothing (no resource is the
+  index). For HEAD's branch (`branch --show-current`),
   `RevParse("HEAD", symbolic_full_name=True)`: None on an unborn branch, "HEAD" detached.
 - **`RepositoryPath(which)`**: `git_dir`, `git_common_dir` or `show_toplevel`, one `rev_parse`
   for a round's of one kind; it reads nothing a node writes.
@@ -228,8 +229,8 @@ inputs haven't run (its resources aren't known yet).
   under the plan's worktree), and for a branch it checks out (git refuses one checked out
   elsewhere) the branch and `CONFIG`; `WorktreeRemove` writes `WORKTREES`, `WORKTREE` and every
   branch (it frees the one checked out there, whichever it is). What can't be undone says so
-  (`Node.irreversible`, a node's own): `WorktreeRemove` (the files go), `Reset(mode="hard")`
-  and `Switch(force=True)` (the changes they throw away).
+  (`Node.irreversible`, a node's own): `WorktreeRemove` (the files go), `Reset(mode="hard")`,
+  `Switch(force=True)` and an abort's `Sequence` (the changes they throw away).
 - **The reads**: `Status(...)` (`status`'s options; a round's alike are one git), reading
   `WORKTREE`, `CONFIG`, HEAD and the ref it may point at, and the replace refs; `InProgress()`
   (one git status), `WORKTREE` and `CONFIG`; `RebaseInProgress()`, `CherryPickInProgress()`,
@@ -240,13 +241,13 @@ inputs haven't run (its resources aren't known yet).
   options) are one call, each given its answer.
 - **A stopped operation is a failure.** A rebase, cherry-pick, revert or merge that git stops
   part-way, or going on with one (`Sequence`), fails its node with `OperationStopped` where
-  git's error says the command stopped it (`ConflictError`, `EmptyCherryPickError`):
-  `stopped`, the `StoppedRebase` (...) holding the node's client, as the operation's
-  `*_in_progress` read gives it after git fails, to go on with or abort, and `error`, git's,
-  also its cause. Any other failure is git's error alone: an operation stopped then is an
-  earlier one's (git refused to start beside it, e.g. for local changes in the way, and its
-  stop isn't the node's to go on with), or one a hook's refusal left, which the caller reads
-  (`RebaseInProgress`, ...). Where the read itself fails, git's error is raised, from it. The plan halts as at any failure:
+  git's error says the command stopped it (`ConflictError`, `EmptyCherryPickError`): `stopped`,
+  the `StoppedRebase` (...) holding the node's client, as the operation's `*_in_progress` read
+  gives it after git fails, to go on with or abort, and `error`, git's, also its cause. Any
+  other failure is git's error alone: an operation stopped then is an earlier one's (git refused
+  to start beside it, e.g. for local changes in the way, and its stop isn't the node's to go on
+  with), or one a hook's refusal left, which the caller reads (`RebaseInProgress`, ...). Where
+  the read itself fails, git's error is raised, from it. The plan halts as at any failure:
   `ExecutionException` (whose cause it is) says what ran (reads hoisted before it too) and what
   didn't. A retry runs the node again: a caller aborts the operation first, or, having gone on
   with it (`stopped.continue_()`), makes a new plan of what's left. A `Rebase` with `stop_at`
@@ -293,20 +294,20 @@ inputs haven't run (its resources aren't known yet).
   group that failed before git reported anything) run again whole. A retry runs after
   everything the earlier run did, so it isn't program order. A node done in an earlier run is
   a barrier: nothing is judged across it (`Plan.ran_before`).
-- **Independent groups overlap, in threads.** Each group is a call of a typed function,
-  which starts its git process, waits for it and parses its answer as it would outside a
-  plan. A round's groups never conflict, so where overlapping them pays, each group that
-  starts a process (`Node.starts_process`) but the first runs in a thread of its own, all at
-  once, and the calling thread runs the rest, one after another. It pays where the saving
-  beats `thread_start_cost` for each thread: run at once, the round weighs its longest part
-  (the calling thread's groups, or one thread's group), so the saving is what all its groups
-  weigh less that. A round with one group that starts a process, or none, stays in the
-  calling thread, as does one whose threads would overlap little of the calling thread's
-  work. The round ends with its groups: no process is left running between rounds. Costs are added per
-  group and in group order, so they don't depend on which thread finished first. A failure
-  halts the plan as before, but the groups started in threads with it have all started: the
-  calling thread stops at the first of its own groups to fail, and `ExecutionException`
-  names the first failure in program order, whichever thread failed first.
+- **Independent groups overlap, in threads.** Each group is a call of a typed function, which
+  starts its git process, waits for it and parses its answer as it would outside a plan. A
+  round's groups never conflict, so where overlapping them pays, each group that starts a
+  process (`Node.starts_process`) but the first runs in a thread of its own, all at once, and
+  the calling thread runs the rest, one after another. It pays where the saving beats
+  `thread_start_cost` for each thread: run at once, the round weighs its longest part (the
+  calling thread's groups, or one thread's group), so the saving is what all its groups weigh
+  less that. A round with one group that starts a process, or none, stays in the calling thread,
+  as does one whose threads would overlap little of the calling thread's work. The round ends
+  with its groups: no process is left running between rounds. Costs are added per group and in
+  group order, so they don't depend on which thread finished first. A failure halts the plan as
+  before, but the groups started in threads with it have all started: the calling thread stops
+  at the first of its own groups to fail, and `ExecutionException` names the first failure in
+  program order, whichever thread failed first.
 - **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
   reach the calling thread alone, the typed function running there stops its git as it
   always does; no group of the round starts that hadn't, `Plan.aborting` says so (as it does
@@ -355,9 +356,10 @@ The prototype (PR #74) was built on the API before 0.1.0. Ported onto it:
   command line (`Plan.start`, the private `Started`), so a round's groups ran at once: start
   every process, then collect each in turn, stopping them together on Ctrl-C. With the raw
   runners private and every operation typed, a node calls the typed function, which runs its
-  process to the end. The process count, and so the costs, are the same. The overlap of independent groups' processes (e.g. pushes to two
-  remotes) came back with threads (see the rules), rather than typed functions that start a
-  process and return before it ends, which would tie the plan's timing to the backend.
+  process to the end. The process count, and so the costs, are the same. The overlap of
+  independent groups' processes (e.g. pushes to two remotes) came back with threads (see the
+  rules), rather than typed functions that start a process and return before it ends, which
+  would tie the plan's timing to the backend.
 - **Reads are libgit2's.** Under the client's default `Backend.SMART`, libgit2 answers many
   reads in-process, starting no process, and falls back to one git process where it would
   answer unlike git; under `Backend.GIT`, every read is a process. So whether a group starts
@@ -537,24 +539,25 @@ threshold says why.
 - **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer, 2026-11-29).
   Built as the flag (`ConfigValue(key, pure=False)`, and the TypedConfigs made from it;
   `ConfigRead.pure`); the rule below has nothing to act on until the plan drops reads, and the
-  debug log of reads nothing used (see the rules) skips such a read. A caller that needs a
-  read performed, whether or not anything reads its result, says so with `pure=False`; `pure=True` is the default. It's a flag on
-  one class, not a class of its own, because a group is keyed by `(type(node), batch_key)` and nodes
-  of different classes never share one: two classes could not collapse into the single `config_list`
-  that `ConfigValue` already reads every key with, so they would cost two processes to express one
-  distinction. `pure=False` opts out of being dropped and of nothing else — the node still hoists
-  and still collapses with the pure reads in its group, so it guarantees the read happens, not where
-  it happens. Then, since the group reads every key in one process either way: **a config-read group
-  runs if any member is `pure=False` or wanted, and is dropped only when every member is elidable
-  and unread.** So one `pure=False` read pins its whole group, which is the flag's real cost and
-  belongs in the cost model; in exchange it is free whenever the group would have run anyway. It
-  also narrows the debug log of reads nothing used rather than silencing it: the group runs, so an
-  unread pure result costs no git work, but it still holds memory until the plan is discarded,
-  which is what the log is for. A `pure=False` read is never named in it
-  (`ConfigRead.logged_if_unused`). What it is *not* for: a read that must observe a config
-  change a hook made. `safe_hooks` already models that (its default assumes a hook
-  "touches no unrelated ref or config", and `safe_hooks=False` makes every hook-running node a
-  barrier), and `pure=False` guarantees nothing about ordering.
+  debug log of reads nothing used (see the rules) skips such a read. A caller that needs a read
+  performed, whether or not anything reads its result, says so with `pure=False`; `pure=True` is
+  the default. It's a flag on one class, not a class of its own, because a group is keyed by
+  `(type(node), batch_key)` and nodes of different classes never share one: two classes could
+  not collapse into the single `config_list` that `ConfigValue` already reads every key with, so
+  they would cost two processes to express one distinction. `pure=False` opts out of being
+  dropped and of nothing else — the node still hoists and still collapses with the pure reads in
+  its group, so it guarantees the read happens, not where it happens. Then, since the group
+  reads every key in one process either way: **a config-read group runs if any member is
+  `pure=False` or wanted, and is dropped only when every member is elidable and unread.** So one
+  `pure=False` read pins its whole group, which is the flag's real cost and belongs in the cost
+  model; in exchange it is free whenever the group would have run anyway. It also narrows the
+  debug log of reads nothing used rather than silencing it: the group runs, so an unread pure
+  result costs no git work, but it still holds memory until the plan is discarded, which is what
+  the log is for. A `pure=False` read is never named in it (`ConfigRead.logged_if_unused`). What
+  it is *not* for: a read that must observe a config change a hook made. `safe_hooks` already
+  models that (its default assumes a hook "touches no unrelated ref or config", and
+  `safe_hooks=False` makes every hook-running node a barrier), and `pure=False` guarantees
+  nothing about ordering.
 - Not planned: **config-read elision** beyond the rule above (reads are cheap, under
   `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
   **dead-write elimination** (a write has global side effects, so the plan may never drop one

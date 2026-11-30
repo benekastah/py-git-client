@@ -581,7 +581,7 @@ def test_going_on_with_a_stopped_operation_can_stop_again(repo: Git) -> None:
     assert not in_progress(repo)
 
 
-def test_aborting_a_stopped_operation(repo: Git) -> None:
+def test_aborting_a_stopped_operation_cant_be_undone(repo: Git) -> None:
     before = rev(repo, "HEAD")
     with pytest.raises(ConflictError):
         rebase(repo, "b", committer=WHO)
@@ -594,6 +594,7 @@ def test_aborting_a_stopped_operation(repo: Git) -> None:
 
     assert aborted.get() is None
     assert rev(repo, "HEAD") == before
+    assert raised.value.state.irreversible == (aborted,)  # what was resolved is gone
     error = raised.value.failures[nothing]
     assert isinstance(error, GitError) and not isinstance(error, OperationStopped)
 

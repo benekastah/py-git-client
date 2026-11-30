@@ -106,11 +106,10 @@ type Stopped = (
 class OperationStopped(Exception):  # noqa: N818: it names what happened, as git's errors do
     """A write's operation that git stopped part-way (a conflict, or an empty commit: a
     ConflictError or EmptyCherryPickError, the operation left in progress), as the node's
-    failure: `stopped` is the operation, holding
-    the node's client, to go on with (`continue_`) or abort; `error` is git's (a ConflictError,
-    say), also the exception's cause. The plan halts, as at any failure. A retry runs the node
-    again: abort the operation first, or, having gone on with it, make a new plan of what's
-    left."""
+    failure: `stopped` is the operation, holding the node's client, to go on with
+    (`continue_`) or abort; `error` is git's, also the exception's cause. The plan halts, as
+    at any failure. A retry runs the node again: abort the operation first, or, having gone on
+    with it, make a new plan of what's left."""
 
     def __init__(self, stopped: Stopped, error: GitError) -> None:
         super().__init__(f"git stopped {type(stopped).__name__}: {error}")
@@ -486,8 +485,9 @@ class Rebase(_Moving[RebaseResult]):
     `committer` as its), giving its RebaseResult. It may move any branch (`update_refs`, as
     the config says where None): it writes every ref, conservatively; it reads the other
     worktrees (git neither switches to nor moves a branch checked out in one). A conflict that
-    stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase). With `stop_at`, it succeeds where git stops at the first, as
-    `rebase` does, leaving the rebase in progress for the nodes after it."""
+    stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase).
+    With `stop_at`, it succeeds where git stops at the first, as `rebase` does, leaving the
+    rebase in progress for the nodes after it."""
 
     reads_around = 2
     reads_worktrees = True
@@ -596,7 +596,8 @@ class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
     or skip past where it stopped, giving what `sequence` gives (`author` and `committer` as
     its). It may move any branch and make commits, as the operation does: it writes every ref,
     the objects and the worktree (and reads the other worktrees, as a rebase does). Going on
-    can stop again (at the next commit's conflict): that fails it with OperationStopped."""
+    can stop again (at the next commit's conflict): that fails it with OperationStopped. An
+    abort can't be undone (`irreversible`): the resolution work it throws away is gone."""
 
     reads_around = 2
     reads_worktrees = True
@@ -616,6 +617,8 @@ class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
         self.action: SequenceAction = action
         self.author = author
         self.committer = committer
+        # It throws away what was resolved, as reset --hard does.
+        self.irreversible = action == "abort"
 
     @override
     def _run(self, git: Git) -> MergeResult | RebaseResult | list[str] | None:
