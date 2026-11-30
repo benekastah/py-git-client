@@ -363,9 +363,10 @@ def config_get_colorbool(
     git: ReadOnlyGit, key: str, *, stdout_is_tty: bool, timeout: Timeout = CLIENT_TIMEOUT
 ) -> bool:
     """Whether to color output as git decides for a color setting (e.g. "color.stack"), from
-    `git config --get-colorbool`: by its value, or color.ui's where it isn't set; for "auto" (the default), only where `stdout_is_tty` (or the
-    environment's GIT_PAGER_IN_USE says git's pager is running) and its TERM is set and isn't
-    "dumb". Raises GitError for a value git can't read.
+    `git config --get-colorbool`: by its value, or color.ui's where it isn't set; for "auto"
+    (the default), only where `stdout_is_tty` (or the environment's GIT_PAGER_IN_USE says git's
+    pager is running) and its TERM is set and isn't "dumb". Raises GitError for a value git
+    can't read.
 
     Unlike `config_get` (and `git config --get`), git matches this key in lower case only: the
     key is given to git as it is, and "color.myStack" finds nothing (so the default) where

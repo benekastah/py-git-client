@@ -218,10 +218,9 @@ def push(
     `stdout`, e.g. "!\tmain:refs/heads/main\t[rejected] (stale info)"), and the terminal shows
     none: not git's own "! [rejected] main -> main (stale info)", only stderr's (e.g. "error:
     failed to push some refs", hints). A tool that shows each ref's outcome prints it from the
-    report (`destinations`). A pre-push
-    hook's stdout is git's, so what it prints is in `stdout` too (before the report), for the
-    tool to print once git is done: unlike `git_passthrough`, it doesn't show as the hook runs
-    (the hook's stderr does).
+    report (`destinations`). A pre-push hook's stdout is git's, so what it prints is in
+    `stdout` too (before the report), for the tool to print once git is done: unlike
+    `git_passthrough`, it doesn't show as the hook runs (the hook's stderr does).
     """
     updates = list(updates)
     if not updates:
