@@ -221,9 +221,26 @@ threshold says why.
   show a group libgit2 couldn't answer, which the estimate takes to be in-process.
 - Not needed: choosing a backend per node by cost: the client's backend decides, and
   `Backend.SMART` takes libgit2 wherever it answers as git does.
+- **A warning for a read nothing used** (the maintainer, 2026-11-29). A read has no global
+  side effect, so a result nobody reads is pure waste: the process or disk read that got it,
+  and the memory the plan holds it in until it's discarded. The plan can't *elide* it, though:
+  a result is observable either through another node's `inputs()`, which the plan sees, or
+  through the caller's `node.get()` after `execute()`, which it can't. Eliding on "no node
+  consumes it" would make `get()` raise `NotExecuted` in the ordinary case, where the caller
+  added the read in order to read it. Deferring it to `get()` is wrong too: it would read the
+  repository after the plan's later writes, so it could answer differently from program order,
+  and would cost its own process rather than riding a batch.
+  So the plan warns rather than drops. Which moment matters: at `execute()` an unwanted read
+  looks exactly like one the caller is about to `get()`, so warning there would fire on almost
+  every plan. It's knowable only once the caller is done with the plan, so `Node.get()` records
+  that the result was read, and the warning names the nodes neither consumed nor read. A probe
+  (`Node.reported` False) is the plan's own and the caller can't reach it, so it's never named.
+  This warning is also what would make elision sound later: once a caller can say a value isn't
+  wanted, dropping that read is trivially correct.
 - Not planned: **config-read elision** (reads are cheap, under `Backend.SMART` in-process;
-  includes and other scopes would make it unsound), **dead-write elimination** (git
-  performs both writes), and cancelling writes.
+  includes and other scopes would make it unsound), **dead-write elimination** (a write has
+  global side effects, so the plan may never drop one however little its result is read; git
+  performs both writes anyway), and cancelling writes.
 
 ## Planned: threads (not decided)
 
