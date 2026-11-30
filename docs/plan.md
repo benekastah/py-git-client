@@ -196,7 +196,9 @@ inputs haven't run (its resources aren't known yet).
   itself is fetched once (the second would bring nothing new), and one fetched again after
   another starts another `fetch` after it, so it follows the tags the other's fetch made
   reachable (`_runs`: git's `--multiple` fetches a remote named twice twice, but the library
-  doesn't rely on it of every git it supports), a git each such run. Each
+  doesn't rely on it of every git it supports), a git each such run. Once a run's fetch
+  fails, the runs after it don't start: their fetches are left (`Plan.leave`), not run, as a
+  halt in program order would leave them, and a retry runs them. Each
   fetch may change what a later one does: it follows a remote's tags whose objects are here
   once it has fetched (so a tag of one remote at a commit only another remote's branch
   brings is followed only after that fetch), it prunes, and it writes refs another fetch's

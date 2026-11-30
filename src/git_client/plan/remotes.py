@@ -55,7 +55,8 @@ class Fetch(Effect[None]):
     from a remote are those whose objects are here once it has fetched): `batches_in_order`.
     A remote right after itself is fetched once (the second would bring nothing new); one
     again after another starts another `fetch`, after the first (see _runs), so a fetch of
-    it follows the tags the other's fetch made reachable.
+    it follows the tags the other's fetch made reachable. Once a run fails, the runs after
+    it don't start: their fetches are left (Plan.leave), as a halt would leave them.
     Fetches with other options never run in one round, nor pass each other. One alone: a
     fetch with refspecs (git takes refspecs for one remote only), one that writes FETCH_HEAD
     (fetched together, git leaves every remote's entries there, where one after another
@@ -146,17 +147,28 @@ class Fetch(Effect[None]):
             )
             return [None] * len(group)
 
-        for i, run_of in enumerate(_runs(nodes)):
+        runs = _runs(nodes)
+        for i, run_of in enumerate(runs):
             if i and plan.aborting:  # each starts git: give up once the plan says so
                 return
             run_isolated(run_of, plan, check, run)
+            if any(node.error is not None for node in run_of):
+                # The plan halts at the failure: the runs after it are left, as one at a
+                # time, in program order, they wouldn't have run.
+                for node in (node for later in runs[i + 1 :] for node in later):
+                    plan.leave(node)
+                return
 
     @override
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
-        # A git for each run of _runs, while the remotes are known (else one).
+        # A git for each run of _runs with a remote (an empty one fails before git starts),
+        # while the remotes are known (else one).
         fetches = cast(Sequence[Fetch], nodes)
-        gits = len(_runs(fetches)) if all(node.remote.done for node in fetches) else 1
+        if all(node.remote.done for node in fetches):
+            gits = sum(any(node.remote.get() for node in run) for run in _runs(fetches))
+        else:
+            gits = 1
         return gits * plan_cost.process_start() + plan_cost.node_base_cost * len(nodes)
 
     @override
@@ -170,12 +182,13 @@ def _runs[F: Fetch](fetches: Sequence[F]) -> list[list[F]]:
     second would bring nothing new), and one fetched again after another starting a run of
     its own, as that other may have brought what changes what it fetches (the tags it
     follows). git's `--multiple` fetches a remote named twice twice, but the library doesn't
-    rely on that of every git it supports."""
+    rely on that of every git it supports. A fetch of an empty remote, which fails before
+    git starts, splits nothing."""
     found: list[list[F]] = [[]]
     for node in fetches:
         remote = node.remote.get()
-        here = [other.remote.get() for other in found[-1]]
-        if here and here[-1] != remote and remote in here:
+        here = [r for other in found[-1] if (r := other.remote.get())]
+        if remote and here and here[-1] != remote and remote in here:
             found.append([])
         found[-1].append(node)
     return found

@@ -1,11 +1,14 @@
+import contextlib
 import random
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Self, override
+from typing import Any, Self, override
 
 import pytest
 from conftest import make_repo, rev, with_remotes
 
+import git_client.plan.cost
+import git_client.plan.remotes
 from git_client import (
     Backend,
     ConfigSet,
@@ -30,6 +33,7 @@ from git_client.plan import (
     Fetch,
     LocalRef,
     LsRemote,
+    Map,
     Node,
     Plan,
     Push,
@@ -162,18 +166,88 @@ def test_a_remote_that_fails_a_batched_fetch_fails_alone(
     plan = Plan(remotes)
     good = plan.add(Fetch("origin"))
     bad = plan.add(Fetch(culprit))
+    again = plan.add(Fetch("origin"))  # in the group, a run of its own after the culprit's
     later = plan.add(Fetch("origin", after=[bad]))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
 
-    # One fetch of both, then each again alone: only the culprit fails.
+    # One fetch of both, then each again alone: only the culprit fails, and the plan halts
+    # there, so origin's second run doesn't start.
     assert fetches(git_calls) == [["origin", culprit], ["origin"], [culprit]]
     assert raised.value.node is bad
     assert isinstance(raised.value.__cause__, error)
     assert good.get() is None
-    assert outcome(later) == "not run"
+    assert outcome(again) == outcome(later) == "not run"
+    assert raised.value.state.not_run == (again, later)
     assert rev(remotes, "refs/remotes/origin/a") == first
+
+    git_calls.clear()
+    if failure == "unreachable":
+        remotes.write_configs(ConfigSet("remote.bad.url", "../mirror.git"))
+    else:
+        remotes.write_configs(
+            ConfigSet("remote.mirror.fetch", "+refs/heads/*:refs/remotes/mirror/*")
+        )
+
+    plan.execute()  # a retry runs what failed, and what was left
+
+    assert fetches(git_calls) == [[culprit, "origin"], ["origin"]]  # later, after the culprit
+    assert again.get() is None and later.get() is None
+
+
+def test_a_run_of_one_whose_git_fails_fails_its_node(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    remote_add(remotes, "bad", "../nowhere.git")
+    git_calls.clear()
+    plan = Plan(remotes)
+    bad = plan.add(Fetch("bad"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is bad
+    assert isinstance(raised.value.__cause__, RemoteError)
+    assert fetches(git_calls) == [["bad"]]  # not again: it was alone
+
+
+def test_a_group_starts_no_run_once_the_plan_aborts(
+    remotes: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = Plan(remotes)
+    nodes = [plan.add(Fetch(name)) for name in ("mirror", "origin", "mirror")]
+    real = git_client.plan.remotes.fetch
+
+    def aborting(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        monkeypatch.setattr(Plan, "aborting", property(lambda self: True))
+        return found
+
+    monkeypatch.setattr(git_client.plan.remotes, "fetch", aborting)
+    git_calls.clear()
+
+    with contextlib.suppress(ExecutionException):
+        plan.execute()
+
+    assert fetches(git_calls) == [["mirror", "origin"]]
+    assert [node.done for node in nodes] == [True, True, False]
+
+
+def test_a_fetch_group_weighs_a_git_a_run(remotes: Git) -> None:
+    plan = Plan(remotes)
+    start, base = git_client.plan.cost.process_start(), git_client.plan.cost.node_base_cost
+
+    def weight(*remotes: str | Node[str]) -> float:
+        return Fetch.group_cost([Fetch(remote) for remote in remotes], plan)
+
+    assert weight("mirror", "origin") == start + 2 * base
+    assert weight("mirror", "mirror", "origin") == start + 3 * base
+    assert weight("mirror", "origin", "mirror") == 2 * start + 3 * base
+    unknown = Map(str, Value(1))  # not run: its remote isn't known
+    assert weight("mirror", unknown, "mirror") == start + 3 * base
+    assert weight("", "") == 2 * base  # fails before any git starts
+    assert weight("mirror", "", "mirror") == start + 3 * base
 
 
 def tag_only_another_remote_follows(git: Git) -> None:
