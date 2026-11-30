@@ -4,6 +4,7 @@
 import os
 from collections.abc import Sequence
 from datetime import datetime
+from pathlib import Path
 
 from git_client.client import (
     CLIENT_TIMEOUT,
@@ -262,20 +263,22 @@ def hash_object(
     import tempfile  # here: at the top, it slows every tool's start
 
     with tempfile.TemporaryDirectory() as scratch:
-        files: list[str] = []
+        files: list[Path] = []
         for i, content in enumerate(contents):
-            files.append(os.path.join(scratch, str(i)))
-            with open(files[-1], "wb") as file:
-                file.write(content)
+            files.append(Path(scratch, str(i)))
+            files[-1].write_bytes(content)
+        # Each as the bytes of its path, which git takes whatever the filesystem's encoding.
+        written = [os.fsencode(file) for file in files]
         if path is None:
             args += ["--no-filters", "--stdin-paths"]
-            listed = b"".join(os.fsencode(written) + b"\n" for written in files)
+            listed = b"".join(file + b"\n" for file in written)
             result = git_process(git, *args, capture_output=True, input=listed, timeout=timeout)
         else:
             # git takes --path only with files named on its command line.
             if paths_from_top:
+                # Not a Path: cdup is git's, with "/" separators, and git reads it as it is.
                 path = os.path.join(encode(git.cdup()), os.fsencode(path))
-            args += ["--path", path, "--", *files]
+            args += ["--path", path, "--", *written]
             result = git_process(git, *args, capture_output=True, timeout=timeout)
         found = decode(stdout_of(args, result)).split()
     if len(found) != len(contents):
