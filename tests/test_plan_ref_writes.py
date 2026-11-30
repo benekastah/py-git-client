@@ -759,7 +759,8 @@ def test_reordering_ref_writes_gives_what_program_order_gives(
             with contextlib.suppress(ExecutionException):
                 plan.execute()
             results.append(([outcome(node) for node in nodes], repository_state(git)))
-        assert results[0] == results[1], seed
+            errors = [str(node.error) for node in nodes if node.error is not None]
+        assert results[0] == results[1], (seed, errors)  # the reordered run's errors
         assert not any(o.startswith(("failed", "not run")) for o in results[0][0]), seed
         assert plan.optimized_cost <= plan.initial_cost, seed
         merged += plan.optimized_cost < plan.initial_cost
