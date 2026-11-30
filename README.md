@@ -99,7 +99,8 @@ git.cdup()  # "../" there: the way up to the top, as git prints it, asked with p
 # remove), not an error. ConfigAdd(key, value) adds a value (--add), ConfigRenameSection(old,
 # new) renames a section; file=path writes that file (--file), scope="global" that scope's.
 # ConfigUnset(key, value) removes only that value, or a key with no value whatever value
-# says (as git from 2.46.1; older git crashes on it).
+# says (as git from 2.46.1; older git crashes on it). Keys and sections go after
+# --end-of-options: one starting with "-" is a key git refuses (GitError), not an option.
 git.write_configs(ConfigSet("branch.a.base", "main"), ConfigUnset("branch.a.old"))
 rebase(git, "main", inherit_output=True, timeout=None)  # a command's own timeout; past one,
 # git is stopped (see below) and GitTimeoutError raised; with inherit_output, git's input and
@@ -412,7 +413,9 @@ starting with `-`, which git would read as an option (a ref named so is given in
 "refs/heads/-x"), and a control character: no function takes git's syntax in a str, so a
 revision a user typed (e.g. a tool's argument, "HEAD~2") goes through `parse_revision`
 first. A `TreePath` or `IndexPath` names no commit, so it takes no operator after it
-(TypeError), and its path is from the top: not "", "/a", or relative ("./a", "../a").
+(TypeError), nor does a walk take one (`Revisions`, `blame`, `cherry_pick`, `revert`, `reset`:
+TypeError), where git would read a `..` in its path as a range; and its path is from the top:
+not "", "/a", or relative ("./a", "../a").
 
 ### Commits
 
@@ -887,8 +890,8 @@ for destination in result.destinations:  # in order, as git printed them
         ref.old_oid, ref.new_oid  # full object ids, for a fast-forward or forced update
 ```
 
-A `PushUpdate` whose source starts with `+` or is `""` raises ValueError: only `force`
-forces, and only None deletes.
+A `PushUpdate` whose source starts with `+` or is `""`, or whose target is `""` or holds a
+`:`, raises ValueError: only `force` forces, and only None deletes.
 
 If git rejected one or more updates (a ref whose status is REJECTED: not a fast-forward, a
 lease that didn't hold, one the remote refused, or with `dry_run`, one git would reject),
@@ -926,7 +929,9 @@ stderr does).
 ### Remotes
 
 `fetch` fetches from one remote or several with one `git fetch`, and reads what it did to
-each ref, even when some failed:
+each ref. It raises when git fails: `FetchRejectedError` where git rejected a ref (e.g. not a
+fast-forward, without `force`), with git's report, the refs it updated included, as its
+`result`, and otherwise the `GitError` git's message names (e.g. `RemoteError`):
 
 ```python
 git = Git("path/to/repo")
@@ -942,7 +947,6 @@ result = fetch(
     prune=True,  # delete remote-tracking refs origin no longer has
     tags=False,  # no tags (True: every tag; None, the default: as the config says)
 )  # also write_fetch_head=False
-result.returncode  # 1 if a ref was rejected, the others fetched; 128 if nothing was
 for ref in result.refs or ():  # None before git 2.41
     ref.ref, ref.status  # e.g. "refs/heads/a", FetchStatus.FORCED; "FETCH_HEAD", NEW
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
@@ -956,12 +960,16 @@ An empty remote name raises ValueError (git would fetch the default remote):
 
 ```python
 git = Git("path/to/repo")
-result = fetch(git, ["origin", "upstream"], prune=True)  # remote names or groups only
-result.returncode  # 1 if one of them couldn't be fetched (stderr says why), the others were
+try:
+    result = fetch(git, ["origin", "upstream"], prune=True)  # remote names or groups only
+except FetchRejectedError as error:
+    error.result.refs  # each ref git reported: the rejected ones, and those it updated
+except RemoteError as error:
+    error.stderr  # why one couldn't be fetched (the others were, where git went on)
 ```
 
 A `FetchRefspec` whose source is empty, starts with `+` or `^`, or holds a `:`, or whose
-destination is `""`, raises ValueError: only `force` forces, and only None leaves out the
+destination is `""` or holds a `:`, raises ValueError: only `force` forces, and only None leaves out the
 destination. Fetching from a remote's name, git also updates (and reports) the remote-tracking
 refs its config maps what's fetched to. `fetch` runs `git fetch --porcelain --jobs=1 [options]
 -- <remote> <refspecs>` (with `--multiple` and no refspecs for several remotes; `--jobs=1` as
@@ -979,13 +987,13 @@ older git's goes to `stderr`.
 ```python
 git = Git("path/to/repo")
 result = fetch(git, ["origin", "upstream"], prune=True, inherit_output=True)
-result.returncode  # all it says: stdout, stderr and refs are None, git printed them
+result.refs  # None: stdout, stderr and refs are git's to print
 ```
 
 It runs once, without `--porcelain`, whose refusal by a git older than 2.41 would reach the
 user, and fetches several remotes as many at once as `fetch.parallel` says, so a `FakeGit` test
-responds to `["fetch", "--no-recurse-submodules"]`. Neither `fetch` nor `push` raises when git
-fails, with `inherit_output` or without: `returncode` says.
+responds to `["fetch", "--no-recurse-submodules"]`. A failure, a rejection too, raises a plain
+`GitError` (its `stderr` "", git's message having gone to the user).
 
 `fetch` fetches no submodules, on any git: git takes no `--recurse-submodules` with
 `--porcelain`, so it ignores `fetch.recurseSubmodules` (whose default fetches the submodule
@@ -1277,7 +1285,8 @@ patch's); `pull` a `committer`, and an `author` for a merge commit (not with `re
 and `sequence`, `continue_` and `skip` both, for the commits going on makes (an `author` only
 for a merge or a revert; an abort, which makes none, takes neither). They reach hooks as
 git's variables for them (`GIT_AUTHOR_NAME`, ...). `commit(git, "m", author=Signature("Ann",
-"ann@example.com", datetime.now().astimezone()))`.
+"ann@example.com", datetime.now().astimezone()))`. Amending, git keeps the amended commit's
+author unless one is given, which replaces it (`--reset-author`).
 
 What a write returns is read from the repository, with the library's own reads, in-process
 where libgit2 answers (see "Backends"), so it's the same whatever the backend, and whether or
@@ -1573,6 +1582,9 @@ fetched (git before 2.45 ignores it, but for the security releases 2.39.4 to 2.4
 `rev_parse` and `CatFile` take it as a name that names nothing (None, and `verify` and `read`
 raise `UnknownRevisionError`). It also gets `-c core.fsmonitor=false` before each command but
 `config --list`, so no `core.fsmonitor` hook runs as git reads the index for a name such as `:path`.
+Its diffs and `blame` run no textconv (the program a `diff.<driver>.textconv` names), nor an
+external diff; `status` can still run a `filter.<driver>.clean` program, which git runs to
+compare a file whose stat information changed (see `docs/issues.md`).
 They keep its reads from writing; they aren't a promise that git writes nothing: the tool's
 environment reaches git as it is (e.g. `GIT_TRACE*`, which write where they name).
 
@@ -1680,6 +1692,7 @@ said and raises a subclass:
 | `ConfigLockedError` | Another process has the config file locked. `Git.write_configs` retries when Git gives `File exists` as the reason. |
 | `MissingObjectError` | A partial clone lacks an object git needs, and couldn't fetch it. The promisor remote couldn't be reached or lacks it (its `stderr` says why): where that raised `RemoteError` before, so catch both. From git 2.39: older git doesn't say which object it couldn't fetch, so its failure raises what it says instead (e.g. `RemoteError`). |
 | `RemoteError` | A remote can't be reached or read from, or has no such repository. |
+| `FetchRejectedError` | `fetch` had one or more refs rejected, e.g. not a fast-forward without `force`: its `result` is the `FetchResult`, the refs git updated included (git 2.41 and newer, and not with `inherit_output`; elsewhere a plain `GitError`). |
 | `PushRejectedError` | `push` had one or more updates rejected (or, with `dry_run`, would have), e.g. not a fast-forward: its `result` is the `PushResult`, the updates git made included. |
 | `ConflictError` | A rebase, merge, cherry-pick or revert stopped on a conflict. |
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |

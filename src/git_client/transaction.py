@@ -203,6 +203,7 @@ def ref_transaction(
     - Stopped while committing, git may have made some of the changes and not others.
 
     `FakeGit` can't start it (it's a long-lived process)."""
+    # No -m for "": git refuses an empty message, and the reflog's is empty without one.
     args = ("update-ref", *(["-m", message] if message else []))
     args += (*([] if deref else ["--no-deref"]), "--stdin", "-z")
     return RefTransaction(git, args, git.timeout if timeout is CLIENT_TIMEOUT else timeout)

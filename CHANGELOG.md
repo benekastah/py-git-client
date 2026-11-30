@@ -943,9 +943,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   goes to `stderr`). With `inherit_output`, git's input and output are the tool's (stdout to
   `stdout`, if given), as `passthrough` gives them: it runs once without `--porcelain` (whose
   refusal by an older git would reach the user), its `stdout`, `stderr` and `refs` None, so
-  `FetchResult.stdout` and `stderr` are `str | None`. It never raises for git's failure:
-  `returncode` says (1 for a rejected ref, or a remote among several that couldn't be fetched, the
-  others fetched). git-stack can replace `fetch --quiet --no-write-fetch-head <remote> <refspecs>`
+  `FetchResult.stdout` and `stderr` are `str | None`. It raises when git fails, as `push`
+  does: `FetchRejectedError` (a `GitError`) for a rejected ref, its `result` the `FetchResult`
+  with every ref git reported, and otherwise the `GitError` git's message names (e.g.
+  `RemoteError` for a remote among several that couldn't be fetched, the others fetched); with
+  `inherit_output`, or before git 2.41, a plain `GitError`. git-stack can replace `fetch --quiet --no-write-fetch-head <remote> <refspecs>`
   (`git_stack/stack.py:3039`, `git_stack/adapters/github.py:580`) and `passthrough("fetch",
   "--prune", remote)` (`git_stack/git.py:1223`, with `inherit_output=True`); move-forward, `fetch
   --quiet <remote>` and `fetch --quiet . <commit>:refs/heads/<branch>`
@@ -1244,6 +1246,37 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### Fixed
 
+- `PushUpdate` raises ValueError for a `target` that's empty or holds a `:`, and
+  `FetchRefspec` for a `destination` holding a `:`, which git read as another part of the
+  refspec (or of `--force-with-lease`).
+- `verify_pack` takes an index whose path starts with "-" as a path (after `--`, and from
+  "./", as verify-pack hands it on to `git index-pack` without `--`), where git read it as an
+  option.
+- A `NeedsGitError` unpickled (e.g. from a worker process) has its message once, where its
+  prefix ("libgit2 can't answer as git would: ") came twice.
+- `CatFile.read` from a `Backend.LIBGIT2` client raises NeedsGitError for a SHA-256 id, which
+  libgit2 can't read, where it ran git, though that backend never falls back.
+- `skip` (and `sequence(..., "skip")`, and each operation's `action="skip"`) opens no editor
+  (`GIT_EDITOR=":"`), as `continue_` already didn't: going on past a revert started with
+  `edit`, git opened the editor on each commit after.
+- `commit(amend=..., author=...)` gives the commit that author (`--reset-author`): git kept
+  the amended commit's, ignoring the one given.
+- `rebase(git, branch=...)` with no `upstream` and no `root` raises ValueError, starting no
+  git: git took the branch as the upstream, rebasing HEAD onto it.
+- `Revisions` (an include or exclude), `blame` (`end`, `start`), and `cherry_pick`,
+  `revert` and `reset` raise TypeError, starting no git, for a `TreePath` or `IndexPath`: a
+  path names no commit, and these commands walk, so git read a `..` in its path as a range
+  (`rev_list` of `TreePath("HEAD", "x..main")` listed main's commits).
+- `update_ref` raises ValueError, starting no git, for a `RefUpdate` whose ref is empty or
+  holds a NUL, which ended the field in git's `-z` input: the rest was read as more commands
+  (e.g. creating another ref), as `ref_transaction` already refused.
+- `Git.write_configs` gives git each change's key (or sections) after `--end-of-options`:
+  one starting with "-" was an option, so `ConfigSet("--unset", "a.b")` removed `a.b`; git
+  now refuses it as a key (GitError). `Git.var` raises ValueError for a name starting with
+  "-" (`var("-l")` listed every variable), starting no git.
+- `blame` runs no textconv (`--no-textconv`): git ran the one a repository's config names for
+  a file its `.gitattributes` marks, a program a `ReadOnlyGit`'s read of an untrusted
+  repository started. Its lines are now the file's own, not the textconv's output.
 - `update_index` raises `GitError` for a path git can't have in an index (e.g. one under
   `.git`, or on Windows one with a newline), where it returned as if it had set it: `git
   update-index --index-info` skips such a path, saying "Ignoring path", and exits 0. It still

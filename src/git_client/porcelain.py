@@ -31,7 +31,7 @@ from git_client.client import (
 from git_client.errors import ConflictError, GitError
 from git_client.history import Signature
 from git_client.objects import identity_variables
-from git_client.revisions import Ancestor, Parent, Peel, Rev, revision_arg
+from git_client.revisions import Ancestor, Parent, Peel, Rev, commit_arg, revision_arg
 
 type Stdout = int | IO[bytes] | IO[str] | None
 """Where git's stdout goes with `inherit_output` (None: the tool's), e.g. sys.stderr."""
@@ -243,10 +243,12 @@ def _refuse_edit(edit: bool, inherit_output: bool) -> None:
 
 def _commits(command: str, commits: tuple[Rev, ...]) -> list[str]:
     """`commits` as git's syntax, which revision_arg never starts with "-" (git 2.36 reads
-    that as an option, even after `--end-of-options`, in reset, cherry-pick and revert)."""
+    that as an option, even after `--end-of-options`, in reset, cherry-pick and revert), and
+    no path, which names no commit (TypeError: cherry-pick and revert walk their commits, so
+    git would read a `..` in one as a range; see `commit_arg`)."""
     if not commits:
         raise ValueError(f"{command} was given no commits")
-    return [revision_arg(commit) for commit in commits]
+    return [commit_arg(commit) for commit in commits]
 
 
 def switch(
@@ -315,9 +317,9 @@ def reset(
     `hard` both, throwing away changes; `keep` resets both but refuses (raising GitError,
     changing nothing) to lose a change, and `merge` keeps changes that aren't staged.
     `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`, `stdout` and
-    what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`).
-    Returns HEAD's commit afterwards, or None on a branch with no commits yet, whose index
-    alone it resets (see `merge` for how it's read)."""
+    what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`), and
+    TypeError for a path. Returns HEAD's commit afterwards, or None on a branch with no
+    commits yet, whose index alone it resets (see `merge` for how it's read)."""
     args = (
         "reset",
         f"--{mode}",
@@ -338,27 +340,48 @@ type GoingOn = Literal["continue", "skip"]
 """The actions that go on with a stopped operation, making commits (all but "abort")."""
 
 
+def _check_action(
+    operation: SequenceOperation,
+    action: SequenceAction,
+    *,
+    edit: bool,
+    author: Signature | None,
+    committer: Signature | None,
+) -> None:
+    """Raises ValueError for what `git <operation> --<action>` doesn't take: the one place
+    `sequence` and each operation's function (through `_action`) check it."""
+    if action == "skip" and operation == "merge":
+        raise ValueError("git merge has no --skip")
+    if edit and action != "continue":
+        raise ValueError(f"edit opens the editor for a commit, which --{action} doesn't make")
+    if edit and operation not in ("merge", "revert"):
+        raise ValueError(f"edit isn't for continuing a {operation}")
+    if action == "abort" and (author is not None or committer is not None):
+        raise ValueError("--abort makes no commit: give no author or committer")
+    if author is not None and operation not in ("merge", "revert"):
+        raise ValueError(f"a {operation}'s commits keep their author: give no author")
+
+
 def _action(
     operation: SequenceOperation,
     action: SequenceAction,
     *,
     edit: bool,
     inherit_output: bool,
-    identities: dict[str, str] | None,
+    author: Signature | None,
+    committer: Signature | None,
 ) -> tuple[tuple[str, str], dict[str, str] | None]:
     """`git <operation> --<action>`'s arguments and environment, for a general function given
-    `action` (see `sequence`), with `identities` (`_identities`'), for the commits it makes.
-    Raises ValueError for what the action doesn't take."""
-    if action == "skip" and operation == "merge":
-        raise ValueError("git merge has no --skip")
-    if action != "continue" and edit:
-        raise ValueError(f"edit opens the editor for a commit, which --{action} doesn't make")
-    if action == "abort" and identities:
-        raise ValueError("--abort makes no commit: give no author or committer")
+    `action` (see `sequence`), with `author` and `committer` for the commits it makes. Raises
+    ValueError for what the action doesn't take (`_check_action`), and as `_identities` does.
+    Going on opens no editor (GIT_EDITOR=":") unless `edit`: --continue would for the message
+    of the commit it makes, and --skip for the next one a revert or cherry-pick makes."""
+    _check_action(operation, action, edit=edit, author=author, committer=committer)
     _refuse_edit(edit, inherit_output)
-    no_editor = action == "continue" and not edit
-    env = {**(identities or {}), "GIT_EDITOR": ":"} if no_editor else identities
-    return (operation, f"--{action}"), env
+    identities = _identities(author, committer)
+    if action == "abort" or edit:
+        return (operation, f"--{action}"), identities
+    return (operation, f"--{action}"), {**(identities or {}), "GIT_EDITOR": ":"}
 
 
 def _refuse_with_action(action: SequenceAction | None, **given: object) -> None:
@@ -474,7 +497,7 @@ def merge(
     env = _identities(author, committer)
     if action is not None:
         args, env = _action("merge", action, edit=edit, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=author, committer=committer)  # fmt: skip
         _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env,
                timeout=timeout, can_conflict=action != "abort")  # fmt: skip
         if action == "abort":
@@ -565,7 +588,8 @@ def cherry_pick(
     output), the cherry-pick left to `skip` or `abort`. A conflict stops it, the rest left
     for `skip`, `abort`, or the user (`git cherry-pick --continue`): see `merge` for that, and
     for `inherit_output`, `stdout` and what's raised. Raises ValueError without a commit, and for
-    a str that isn't only a name (see `Rev`): each commit is one, not a range. `committer`
+    a str that isn't only a name (see `Rev`): each commit is one, not a range; TypeError for
+    a path (`TreePath`, `IndexPath`), which names no commit. `committer`
     is each new commit's (see `merge`); each keeps its author.
 
     Returns the commits it put on HEAD, oldest first (with `ff`, those it fast-forwarded to):
@@ -583,7 +607,7 @@ def cherry_pick(
     given = None
     if action is not None:
         args, env = _action("cherry-pick", action, edit=False, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=None, committer=committer)  # fmt: skip
     else:
         named = _commits("cherry_pick", commits)
         switches = {"--ff": ff, "-x": record_origin, "--allow-empty": allow_empty}
@@ -650,8 +674,8 @@ def revert(
     `inherit_output`, as `merge`'s does; without, never: `--no-edit`). A conflict stops it, as
     for `cherry_pick`; see `merge` for that, and for `inherit_output`, `stdout` and what's
     raised. Raises ValueError without a commit, and for a str that isn't only a name (see
-    `Rev`). `author` and `committer` are each reverting commit's (see `merge`). Returns the
-    reverting commits, oldest first, read as `cherry_pick`'s are.
+    `Rev`); TypeError for a path. `author` and `committer` are each reverting commit's (see
+    `merge`). Returns the reverting commits, oldest first, read as `cherry_pick`'s are.
 
     With `action`, go on with ("continue"), abort or skip a stopped revert instead (see
     `sequence`), taking no commits; `edit` then opens the editor on the commit "continue"
@@ -661,7 +685,7 @@ def revert(
     given = None
     if action is not None:
         args, env = _action("revert", action, edit=edit, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=author, committer=committer)  # fmt: skip
     else:
         named = _commits("revert", commits)
         _refuse_edit(edit, inherit_output)
@@ -715,7 +739,8 @@ def rebase(
     """Replay the commits of `branch` (switched to first; HEAD if None) that `upstream` lacks
     onto `onto` (`--onto`; `upstream` if None) with one `git rebase`; with `upstream` None,
     the branch's upstream, as git takes it; with `root`, every commit, from the root
-    (`--root`, with no `upstream`). `update_refs` True also moves the branches that
+    (`--root`, with no `upstream`). A `branch` needs an `upstream` or `root` (ValueError
+    otherwise: git would read it as the upstream). `update_refs` True also moves the branches that
     point into what's replayed (`--update-refs`, git 2.38: older git refuses it, raising
     GitError), False never does (`-c rebase.updateRefs=false`, which older git, which never
     does, ignores), and None does as `rebase.updateRefs` says.
@@ -757,7 +782,7 @@ def rebase(
     env = _identities(None, committer)
     if action is not None:
         args, env = _action("rebase", action, edit=False, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=None, committer=committer)  # fmt: skip
         if action == "abort":
             _write(git, args, inherit_output=inherit_output, stdout=stdout, env=env,
                    timeout=timeout)  # fmt: skip
@@ -765,6 +790,9 @@ def rebase(
     else:
         if root and upstream is not None:
             raise ValueError("a rebase from the root takes no upstream")
+        if branch is not None and upstream is None and not root:
+            # git would take the one revision it's given as the upstream.
+            raise ValueError("rebase takes a branch only with an upstream or root")
         for commit in stop_at:
             if not _FULL_ID.fullmatch(commit):
                 raise ValueError(f"stop_at takes full commit ids, not {commit!r}")
@@ -829,8 +857,9 @@ def commit(
     `merge` for `inherit_output`, `stdout` and what's raised. Raises ValueError without a
     message, unless `Amend(no_edit=True)`, with a message and that, and for one holding a NUL.
     `author` and `committer` are the commit's (see `merge`); amending, git's own `author` is
-    the amended commit's. Returns the new commit's id: HEAD's afterwards (see `merge` for
-    how it's read).
+    the amended commit's, and a given one replaces it (`--reset-author`, which takes it from
+    the environment the library sets). Returns the new commit's id: HEAD's afterwards (see
+    `merge` for how it's read).
 
     A bytes message is given as it is, on stdin (`--file=-`): git labels it as
     i18n.commitEncoding says, taking bytes that aren't UTF-8 as Latin-1 where that's UTF-8
@@ -845,6 +874,8 @@ def commit(
         "--quiet": quiet,
         "--all": all,
         "--amend": isinstance(amend, Amend),
+        # Else git keeps the amended commit's author, whatever the environment says.
+        "--reset-author": isinstance(amend, Amend) and author is not None,
         "--allow-empty": allow_empty,
         "--no-verify": no_verify,
         "--no-edit": no_edit,
@@ -959,15 +990,13 @@ def sequence(
     `committer` is each commit's that going on makes (see `merge`), and `author` too, for a
     merge's or a revert's (ValueError for another's, whose commits keep their author, and for
     an abort, which makes none)."""
+    # Checked before the operation's function is chosen, as some take no author or edit.
+    _check_action(operation, action, edit=edit, author=author, committer=committer)
     if action != "abort":
         return _go_on(
             git, operation, action, edit=edit, author=author, committer=committer,
             inherit_output=inherit_output, stdout=stdout, timeout=timeout,
         )  # fmt: skip
-    if edit:
-        raise ValueError("edit opens the editor for a commit, which --abort doesn't make")
-    if author is not None or committer is not None:
-        raise ValueError("--abort makes no commit: give no author or committer")
     aborting = {"merge": merge, "revert": revert, "cherry-pick": cherry_pick,
                 "rebase": rebase, "am": am}[operation]  # fmt: skip
     return aborting(
@@ -987,15 +1016,11 @@ def _go_on(
     committer: Signature | None,
     timeout: Timeout,
 ) -> MergeResult | RebaseResult | list[str]:
-    """`sequence` for "continue" and "skip", through the operation's function."""
-    if edit and operation not in ("merge", "revert"):
-        raise ValueError(f"edit isn't for continuing a {operation}")
-    if author is not None and operation not in ("merge", "revert"):
-        raise ValueError(f"a {operation}'s commits keep their author: give no author")
+    """`sequence` for "continue" and "skip", through the operation's function, once
+    `_check_action` has checked them."""
     match operation:
         case "merge":
-            if action == "skip":
-                raise ValueError("git merge has no --skip")
+            assert action == "continue"  # git merge has no --skip
             return merge(
                 git,
                 action=action,
@@ -1226,7 +1251,7 @@ def am(
     env = _identities(None, committer)
     if action is not None:
         args, env = _action("am", action, edit=False, inherit_output=inherit_output,
-                            identities=env)  # fmt: skip
+                            author=None, committer=committer)  # fmt: skip
         return _pick(git, args, None, action, inherit_output, stdout, env, timeout)
     if mailbox is None:
         raise ValueError("am needs a mailbox, or an action")

@@ -35,11 +35,15 @@ the shape of the code or a rule here changes.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
-- `src/git_client/batch.py`: reads and writes that each take one git process, but
-  `rev_parse`, whose names take one more `git cat-file --batch-check` after each name cat-file
-  exits on (and `symbolic_full_name` one `git rev-parse` per name), and `patch_id`, which takes one
-  `git patch-id` for all its specs (with a `git log -p` for each walk, and a CatFile and `git
-  diff-tree -p --stdin` for the diffs).
+- `src/git_client/batch.py`: the reads and writes that answer many questions, or make many
+  changes, in one git process: `config_list`, `config_get` and `config_get_colorbool`;
+  `for_each_ref` (`Ref`, `Track`); `rev_parse` in each of its modes; `patch_id`;
+  `merge_file`; and `update_ref` (`RefUpdate`). `config_list`, `config_get` and `rev_parse`
+  answer through libgit2 where it reads as git does; the rest always run git. Two take more
+  than one process: `rev_parse`'s names take one more `git cat-file --batch-check` after each
+  name cat-file exits on (and `symbolic_full_name` one `git rev-parse` per name), and
+  `patch_id` takes one `git patch-id` for all its specs (with a `git log -p` for each walk,
+  and a CatFile and `git diff-tree -p --stdin` for the diffs).
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
   `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
@@ -240,8 +244,8 @@ the shape of the code or a rule here changes.
   `merge-tree --stdin`, `update-ref --stdin`, `cat-file --batch`, `mktree --batch`,
   `branch -d` with many names, `fetch --multiple` for many remotes or groups, not
   refspecs), use it; where git has no batch form, the function takes one item and callers
-  run more processes, which is fine. Existing single-case functions are merged as they are
-  touched (a shape-audit PR is planned).
+  run more processes, which is fine. The API audit of 0.1.0 brought every function to this
+  shape; a new one is written this way from the start.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
@@ -293,11 +297,13 @@ the shape of the code or a rule here changes.
 - **A function raises if git fails.** A `GitError` (the subclass git's message names), or
   `NoAnswerError` for a timeout or a process that didn't start; so a function that returns
   None succeeded. Where git's exit status answers a yes/no question (`merge_base(
-  is_ancestor=...)`, `check_ref_format`), it returns a bool; where git reports success per
-  item (`branch(delete=...)`, `fetch`, `push`'s per-ref results), it returns a result that
-  says which; where the failure is the answer (`hook_run`, a hook's refusal), it returns it.
-  Writes return what they did, read from the repository afterwards, never git's printed
-  text (step 3c of `docs/in_progress.md`).
+  is_ancestor=...)`, `check_ref_format`), it returns a bool; where git goes on past an item
+  it fails, reporting each (`branch(delete=...)`, whose `DeletedBranches` says which it deleted,
+  and why not the rest), it returns a result that says which; where the failure is
+  the answer (`hook_run`, a hook's refusal), it returns it. `push` and `fetch` raise when git
+  fails, a rejected ref too, the report on the error (`PushRejectedError.result`,
+  `FetchRejectedError.result`), so a result they return is of a success. Writes return what
+  they did, read from the repository afterwards, never git's printed text.
 - **Errors are the library's own**, never subprocess's: which `GitError` a failure raises is
   read from git's message (in English: commands whose output is read run with
   `GIT_TEXTDOMAINDIR` naming no directory, which leaves the user's locale to what git runs),

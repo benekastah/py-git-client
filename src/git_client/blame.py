@@ -10,7 +10,7 @@ from typing import NoReturn
 from git_client.client import CLIENT_TIMEOUT, ReadOnlyGit, Timeout, decode, read_output
 from git_client.errors import GitError
 from git_client.performance import record_read
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Rev, commit_arg
 
 # The header of a line's entry: its commit, its line in that commit, its line in the file
 # blamed, then, for the first line of a group of lines from the same commit, how many.
@@ -62,17 +62,20 @@ def blame(
     """Each request's file's lines, in order, each with the commit it's blamed on. git blames
     one file per process, so it's one `git blame --porcelain` for each (within `timeout`),
     after `cdup()`, for the paths from the top. Renames are followed, as git follows them by
-    default; moved and copied lines (`-M`, `-C`) aren't looked for.
+    default; moved and copied lines (`-M`, `-C`) aren't looked for. The lines are the file's
+    own, through no textconv (a program the repository's config could name).
 
     Raises ValueError for a request git would read otherwise: an empty path, a str revision
-    that isn't only a name (see `Rev`), or `reverse` with no `start`.
+    that isn't only a name (see `Rev`), or `reverse` with no `start`; TypeError for a
+    revision that's a path (`TreePath`, `IndexPath`), which names no commit.
     Raises UnknownRevisionError for a revision that names nothing, and GitError for another
     failure (e.g. a path the revision doesn't have)."""
     for request in requests:
-        # None of which starts with "-" (an option: blame has no `--end-of-options`).
-        revision_arg(request.end)
+        # None of which starts with "-" (an option: blame has no `--end-of-options`), nor is
+        # a path: blame walks, so git would read a `..` in one as a range (see commit_arg).
+        commit_arg(request.end)
         if request.start is not None:
-            revision_arg(request.start)
+            commit_arg(request.start)
         if not request.path:
             raise ValueError(f"not a request git reads as it is: {request!r}")
         if request.reverse and request.start is None:
@@ -84,13 +87,14 @@ def blame(
     found: list[list[BlameLine]] = []
     for request in requests:
         # --root, so a root commit isn't a boundary, whatever blame.showRoot says; an empty
-        # file first, which drops blame.ignoreRevsFile's.
-        args = ["blame", "--porcelain", "--root", "--ignore-revs-file="]
+        # file first, which drops blame.ignoreRevsFile's; and no textconv, a program the
+        # repository's config can name, which blame runs by default.
+        args = ["blame", "--porcelain", "--root", "--no-textconv", "--ignore-revs-file="]
         if request.ignore_revs_file is not None:
             args.append(f"--ignore-revs-file={os.fspath(request.ignore_revs_file)}")
         args += ["--reverse"] if request.reverse else []
-        args += [] if request.start is None else [f"^{revision_arg(request.start)}"]
-        args += [revision_arg(request.end), "--", os.path.join(cdup, request.path)]
+        args += [] if request.start is None else [f"^{commit_arg(request.start)}"]
+        args += [commit_arg(request.end), "--", os.path.join(cdup, request.path)]
         found.append(_Porcelain(tuple(args)).lines(read_output(git, *args, timeout=timeout)))
     return found
 

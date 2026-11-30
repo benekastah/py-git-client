@@ -14,12 +14,13 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     decode,
+    error_from,
     git_process,
     read_output,
     read_process,
     stdout_of,
 )
-from git_client.errors import GitError
+from git_client.errors import FetchRejectedError, GitError
 from git_client.performance import record_read
 from git_client.porcelain import Stdout
 
@@ -42,7 +43,8 @@ class FetchRefspec:
 
     Raises ValueError for what git would read otherwise in the refspec `fetch` builds: a
     `source` that's empty, starts with `+` (it would force) or `^` (a negative refspec), or
-    holds a `:` (it would be read as the destination), or a `destination` of `""`.
+    holds a `:` (it would be read as the destination), or a `destination` of `""` or holding
+    a `:`.
     """
 
     source: str
@@ -61,6 +63,8 @@ class FetchRefspec:
             raise ValueError(f"source {self.source!r} holds ':', which ends a source")
         if self.destination == "":
             raise ValueError("an empty destination: give None to fetch only into FETCH_HEAD")
+        if self.destination is not None and ":" in self.destination:
+            raise ValueError(f"destination {self.destination!r} holds ':', which no ref does")
 
 
 class FetchStatus(enum.StrEnum):
@@ -120,13 +124,15 @@ def fetch(
     for; with `inherit_output`, as many at once as `fetch.parallel` says). A group with
     refspecs makes git exit 128: the library can't tell a group from a remote.
 
-    Returns its exit status, output and each ref it reported, even if it failed: a rejected
-    ref (e.g. one that isn't a fast-forward), or one of several remotes that can't be fetched
-    (its reason in `stderr`), makes it exit 1 though the others were fetched, and a fetch that
-    couldn't start (e.g. a remote that isn't one) exits 128, with `stderr` saying why. From a
-    remote's name, git also updates the remote-tracking refs its config maps what's fetched to
-    (e.g. refs/remotes/origin/a for its a), and reports them too. `refs` holds every remote's,
-    together: git's report names the local ref each went to, not the remote it came from.
+    Returns its output and each ref it reported, of a fetch that succeeded (`returncode` 0).
+    If git rejected a ref (e.g. one that isn't a fast-forward, without `force`), it raises
+    FetchRejectedError, whose `result` is that report, the refs git updated included. A fetch
+    that failed otherwise raises the GitError git's message names (e.g. RemoteError for a
+    remote it can't reach), the remotes before it, and after it, fetched where git went on
+    (one of several that can't be fetched). From a remote's name, git also updates the
+    remote-tracking refs its config maps what's fetched to (e.g. refs/remotes/origin/a for its
+    a), and reports them too. `refs` holds every remote's, together: git's report names the
+    local ref each went to, not the remote it came from.
 
     Raises TypeError for a str as `remotes` (give `[remote]`), and ValueError for no remote,
     an empty one (git would fetch the default remote), or refspecs with several (git takes
@@ -158,7 +164,8 @@ def fetch(
     if given), as `git_passthrough` gives them, so the user sees its progress and summary, and
     can answer a prompt (e.g. for a password): it runs once, without `--porcelain` (whose
     refusal by an older git would reach the user), so its `stdout`, `stderr` and `refs` are
-    None, and only `returncode` says how it went. Without it, giving `stdout` raises
+    None, and a failure, a rejection too, raises a plain GitError (its `stderr` ""), as
+    there's no message to read its kind from. Without it, giving `stdout` raises
     ValueError. A `FakeGit` test then responds to `["fetch", "--no-recurse-submodules"]`."""
     if isinstance(remotes, str):  # a Sequence[str] too, but of one-letter names
         raise TypeError(f"remotes is a sequence of remotes, not one: [{remotes!r}]")
@@ -187,17 +194,28 @@ def fetch(
     plain: tuple[Arg, ...] = ("fetch", "--no-recurse-submodules", *options, "--", *remotes, *specs)
     if inherit_output:
         inherited = git_process(git, *plain, stdout=stdout, timeout=timeout)
+        if inherited.returncode != 0:
+            # Its stderr was the user's: there's none to read the error's kind from.
+            failed = subprocess.CompletedProcess(inherited.args, inherited.returncode, b"", b"")
+            raise error_from(plain, failed)
         return FetchResult(inherited.returncode, None, None, None)
     # One child fetch at a time: in parallel (fetch.parallel), git prints theirs on stderr.
     args: tuple[Arg, ...] = ("fetch", _PORCELAIN, "--jobs=1", *options, "--", *remotes, *specs)
     result = git_process(git, *args, capture_output=True, timeout=timeout)
     reported: tuple[FetchRef, ...] | None
     if result.returncode == _USAGE:
-        result = git_process(git, *plain, capture_output=True, timeout=timeout)
+        args = plain
+        result = git_process(git, *args, capture_output=True, timeout=timeout)
         reported = None
     else:
         reported = _fetched(args, result)
-    return FetchResult(result.returncode, decode(result.stdout), decode(result.stderr), reported)
+    output, said = decode(result.stdout), decode(result.stderr)
+    fetched = FetchResult(result.returncode, output, said, reported)
+    if any(ref.status is FetchStatus.REJECTED for ref in reported or ()):
+        raise FetchRejectedError(args, result.returncode, said, output, result=fetched)
+    if result.returncode != 0:
+        raise error_from(args, result)
+    return fetched
 
 
 def _fetched(

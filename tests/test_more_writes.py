@@ -2,6 +2,7 @@
 format_patch and am; pack_refs, repack and verify_pack; and worktree_lock,
 against real git."""
 
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -119,6 +120,15 @@ def test_stash_create_commits_without_changing_anything(repo: Git) -> None:
     assert _entries(repo) == {("a", ".", "M")}
     assert for_each_ref(repo, "refs/stash") == {}
     assert rev_parse(repo, Parent(made)) == rev_parse(repo, "HEAD")
+
+
+def test_stash_create_of_nothing_with_a_stale_index_is_none(repo: Git) -> None:
+    # A file whose stat information isn't the index's, its content unchanged: git finds
+    # nothing to stash, and says so by exiting 1, with no output.
+    path = Path(repo.directory) / "a"
+    os.utime(path, (0, 0))
+
+    assert stash_create(repo) is None
 
 
 # replace
@@ -299,6 +309,19 @@ def test_verify_pack_gives_a_deltas_depth_and_base(repo: Git) -> None:
         [(1, new)],  # the old one against the new, as git usually stores them
         [(1, old)],
     )
+
+
+def test_verify_pack_takes_an_index_named_like_an_option(repo: Git) -> None:
+    repack(repo, all=True, delete=True)
+    [pack_dir] = rev_parse(repo, git_path=["objects/pack"])
+    [index] = pack_dir.glob("*.idx")
+    for suffix in (".idx", ".pack"):
+        (Path(repo.directory) / f"-x{suffix}").write_bytes(index.with_suffix(suffix).read_bytes())
+
+    # From the client's directory, as git reads a relative path.
+    [objects] = verify_pack(repo, ["-x.idx"])
+
+    assert rev(repo, "HEAD") in {packed.id for packed in objects}
 
 
 def test_verify_pack_raises_for_a_line_it_doesnt_know() -> None:

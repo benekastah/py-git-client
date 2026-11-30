@@ -1198,6 +1198,26 @@ def test_update_refs_makes_none_if_any_cant_be_made(repo: Git) -> None:
 
 
 @pytest.mark.parametrize(
+    "update",
+    [
+        # Which, sent as it is, would create refs/heads/evil after the change.
+        RefUpdate("refs/heads/a\0HEAD\0\0create refs/heads/evil", "HEAD"),
+        RefUpdate("", "HEAD"),
+        RefUpdate("refs/heads/a", "HEAD\0"),
+        RefUpdate("refs/heads/a", "HEAD", old=""),
+    ],
+)
+def test_update_refs_refuses_a_field_git_would_read_otherwise(
+    repo: Git, git_calls: list[list[str]], update: RefUpdate
+) -> None:
+    with pytest.raises(ValueError):
+        update_ref(repo, [RefUpdate("refs/heads/b", "HEAD"), update])
+
+    assert git_calls == []
+    assert set(for_each_ref(repo, "refs/heads/")) == {"refs/heads/main"}
+
+
+@pytest.mark.parametrize(
     ("where", "prefix"), [(".", ""), ("sub/deep", "sub/deep/"), (" a/b", " a/b/"), (".git", "")]
 )
 def test_git_paths_learns_the_prefix_in_the_same_process(

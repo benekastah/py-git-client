@@ -34,8 +34,10 @@ from git_client.native import (
     NativeObject,
     Unanswerable,
     is_full_sha1_name,
+    is_full_sha256_name,
     read_local_objects,
     read_object_info,
+    refuse_sha256,
 )
 from git_client.performance import (
     PerformanceRecorder,
@@ -953,6 +955,9 @@ def local_object(
         return libgit2_read(
             git, args, lambda: read_object_info(git.directory, added_environment(git), name)
         )
+    if is_full_sha256_name(name):
+        # Which libgit2 can't read: Backend.LIBGIT2 raises NeedsGitError, as it never runs git.
+        return libgit2_read(git, args, refuse_sha256)
     if not is_full_sha1_name(name):
         return GIT_NEEDED
     found = libgit2_read(
@@ -1197,7 +1202,11 @@ class ReadOnlyGit:
         if no identity is set for it. Raises GitError for an unknown variable, or another
         failure (e.g. a broken config). One process per variable, as `git var` takes one: its
         `-l` isn't the same answer (it gives an identity where `git var` refuses one, e.g.
-        with user.useConfigOnly, and lists config lines a value's newline could forge)."""
+        with user.useConfigOnly, and lists config lines a value's newline could forge).
+        Raises ValueError, starting no git, for a name starting with "-", which git would read
+        as an option (`git var` has no `--end-of-options`)."""
+        if name.startswith("-"):
+            raise ValueError(f"not a variable's name: {name!r}")
         result = self._process("var", name, capture_output=True, timeout=timeout)
         if result.returncode == FATAL and _NO_IDENTITY.search(decode(result.stderr)):
             return None
@@ -1394,19 +1403,23 @@ class Git(ReadOnlyGit):
     def _write_config_change(
         self, change: ConfigChange, where: list[str], wait: float
     ) -> ConfigResult:
+        # --end-of-options before the keys and names, so one starting with "-" is a key git
+        # refuses, not an option (ConfigSet("--unset", "a.b") would remove a.b).
+        end = "--end-of-options"
         if isinstance(change, ConfigSet):
-            self._config_write(*where, change.key, change.value, wait=wait)
+            self._config_write(*where, end, change.key, change.value, wait=wait)
             return ConfigResult.CHANGED
         if isinstance(change, ConfigAdd):
-            self._config_write(*where, "--add", change.key, change.value, wait=wait)
+            self._config_write(*where, "--add", end, change.key, change.value, wait=wait)
             return ConfigResult.CHANGED
         if isinstance(change, ConfigRenameSection):
-            self._config_write(*where, "--rename-section", change.old, change.new, wait=wait)
+            args = ["--rename-section", end, change.old, change.new]
+            self._config_write(*where, *args, wait=wait)
             return ConfigResult.CHANGED
         if change.value is None:
-            args = ["--unset", change.key]
+            args = ["--unset", end, change.key]
         else:
-            args = ["--unset", "--fixed-value", change.key, change.value]
+            args = ["--unset", "--fixed-value", end, change.key, change.value]
         try:
             self._config_write(*where, *args, wait=wait)
         except GitError as error:

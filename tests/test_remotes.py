@@ -1,3 +1,4 @@
+import pickle
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -13,12 +14,14 @@ from git_client import (
     CreateBranch,
     FetchRef,
     FetchRefspec,
+    FetchRejectedError,
     FetchResult,
     FetchStatus,
     Git,
     GitError,
     PushUpdate,
     RefUpdate,
+    RemoteError,
     RemoteRefs,
     RemoteUrls,
     branch,
@@ -123,18 +126,20 @@ def test_refspecs_say_where_each_goes_and_only_force_forces(
 ) -> None:
     git, ids = origin_fetched
 
-    result = fetch(
-        git,
-        ["origin"],
-        [
-            FetchRefspec("refs/heads/forced", "refs/heads/local"),
-            FetchRefspec("refs/heads/forced", "refs/heads/local-forced", force=True),
-            FetchRefspec("refs/heads/moved"),
-        ],
-        tags=False,
-    )
+    with pytest.raises(FetchRejectedError) as raised:
+        fetch(
+            git,
+            ["origin"],
+            [
+                FetchRefspec("refs/heads/forced", "refs/heads/local"),
+                FetchRefspec("refs/heads/forced", "refs/heads/local-forced", force=True),
+                FetchRefspec("refs/heads/moved"),
+            ],
+            tags=False,
+        )
 
-    assert result.returncode == 1  # the rejection
+    result = raised.value.result
+    assert result.returncode == raised.value.returncode == 1  # the rejection
     assert result.refs is not None
     assert set(result.refs) == {
         FetchRef("refs/heads/local", FetchStatus.REJECTED, ids["first"], ids["loose"]),
@@ -147,6 +152,22 @@ def test_refspecs_say_where_each_goes_and_only_force_forces(
     heads = for_each_ref(git, "refs/heads/")
     assert heads["refs/heads/local"].object == ids["first"]
     assert heads["refs/heads/local-forced"].object == ids["loose"]
+    copy = pickle.loads(pickle.dumps(raised.value))  # e.g. from a worker process
+    assert (type(copy), copy.result) == (FetchRejectedError, result)
+
+
+def test_an_inherited_fetch_rejected_raises_a_plain_git_error(
+    origin_fetched: tuple[Git, dict[str, str]],
+) -> None:
+    git, ids = origin_fetched
+    spec = FetchRefspec("refs/heads/forced", "refs/heads/local")
+
+    # Without --porcelain, git reports no ref a program can read: a plain GitError.
+    with pytest.raises(GitError) as raised:
+        fetch(git, ["origin"], [spec], tags=False, inherit_output=True)
+
+    assert (type(raised.value), raised.value.returncode) == (GitError, 1)
+    assert for_each_ref(git, "refs/heads/")["refs/heads/local"].object == ids["first"]
 
 
 @NEEDS_PORCELAIN
@@ -255,20 +276,17 @@ def test_several_remotes_before_git_2_41(
 
 
 def test_a_remote_that_fails_among_several_leaves_the_others_fetched(
-    origin_fetched: tuple[Git, dict[str, str]], git_version: tuple[int, int, int]
+    origin_fetched: tuple[Git, dict[str, str]],
 ) -> None:
     git, ids = origin_fetched
     remote_add(git, "nowhere", "../no-such-repository")
 
-    result = fetch(git, ["nowhere", "origin"], tags=False)
+    with pytest.raises(RemoteError) as raised:
+        fetch(git, ["nowhere", "origin"], tags=False)
 
-    assert result.returncode == 1
+    assert raised.value.returncode == 1
+    assert "could not fetch nowhere" in raised.value.stderr
     assert tracking(git)["refs/remotes/origin/new"] == ids["next"]
-    if git_version >= (2, 41):
-        assert result.refs is not None
-        assert (
-            FetchRef("refs/remotes/origin/new", FetchStatus.NEW, None, ids["next"]) in result.refs
-        )
 
 
 @pytest.mark.parametrize(
@@ -292,13 +310,12 @@ def test_fetch_refuses_what_it_cant_run(
     assert git.calls == []
 
 
-def test_a_fetch_that_fails_says_so(repo: Git, git_version: tuple[int, int, int]) -> None:
-    result = fetch(repo, ["no-such-remote"], tags=False)
+def test_a_fetch_that_fails_raises_the_error_git_names(repo: Git) -> None:
+    with pytest.raises(RemoteError) as raised:
+        fetch(repo, ["no-such-remote"], tags=False)
 
-    assert result.returncode == 128
-    assert result.stderr is not None
-    assert "'no-such-remote' does not appear to be a git repository" in result.stderr
-    assert result.refs == (() if git_version >= (2, 41) else None)
+    assert raised.value.returncode == 128
+    assert "'no-such-remote' does not appear to be a git repository" in raised.value.stderr
 
 
 @pytest.mark.parametrize(
@@ -309,6 +326,7 @@ def test_a_fetch_that_fails_says_so(repo: Git, git_version: tuple[int, int, int]
         ("^refs/heads/a", None, "negative"),
         ("refs/heads/a:refs/heads/b", None, "':'"),
         ("refs/heads/a", "", "empty destination"),
+        ("refs/heads/a", "refs/heads/b:refs/heads/c", "destination"),
     ],
 )
 def test_a_refspec_git_would_read_otherwise_is_refused(
@@ -444,12 +462,14 @@ def test_an_inherited_fetch_of_several_remotes_is_one_git(
     assert fetched["refs/remotes/origin/new"] == fetched["refs/remotes/second/new"] == ids["next"]
 
 
-def test_an_inherited_fetch_that_fails_says_so_by_its_exit_status(
+def test_an_inherited_fetch_that_fails_raises_a_plain_git_error(
     repo: Git, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    result = fetch(repo, ["no-such-remote"], inherit_output=True)
+    # Its stderr was the user's, so there's no message to tell the kind of error from.
+    with pytest.raises(GitError) as raised:
+        fetch(repo, ["no-such-remote"], inherit_output=True)
 
-    assert result == FetchResult(128, None, None, None)
+    assert (type(raised.value), raised.value.returncode, raised.value.stderr) == (GitError, 128, "")
     assert "'no-such-remote' does not appear to be a git repository" in capfd.readouterr().err
 
 

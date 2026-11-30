@@ -23,7 +23,8 @@ class PushUpdate:
 
     Raises ValueError for a `source` that git would read otherwise in the refspec `push`
     builds: a str that isn't only a name (see `Rev`), or one starting with `+` (it would
-    force; `refs/heads/+x` names such a branch).
+    force; `refs/heads/+x` names such a branch); and for a `target` that's empty (git would
+    push to the source's own name) or holds a `:` (which would end it).
     """
 
     target: str
@@ -33,6 +34,8 @@ class PushUpdate:
     lease: str | None = None
 
     def __post_init__(self) -> None:
+        if not self.target or ":" in self.target:
+            raise ValueError(f"target {self.target!r} isn't a ref git's refspec reads as one")
         if self.source == "":
             raise ValueError("an empty source would delete the target: give None to delete")
         if self.source is not None and revision_arg(self.source).startswith("+"):

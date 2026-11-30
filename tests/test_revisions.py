@@ -114,7 +114,8 @@ SYNTAX: list[tuple[Rev, str]] = [
 @pytest.mark.parametrize(("rev", "syntax"), SYNTAX)
 def test_each_object_is_written_as_git_syntax(rev: Rev, syntax: str) -> None:
     assert revision_arg(rev) == syntax
-    assert walk_arg(rev) == syntax
+    if not isinstance(rev, TreePath | IndexPath):  # which no walk takes (see below)
+        assert walk_arg(rev) == syntax
 
 
 @pytest.mark.parametrize(
@@ -357,5 +358,27 @@ def test_one_revision_refuses_a_range_starting_no_git(
     revs: Git, call: Callable[[Git], object], git_calls: list[GitCall]
 ) -> None:
     with pytest.raises(TypeError, match="a range where one revision was meant"):
+        call(revs)
+    assert git_calls == []
+
+
+# A path where a walk's commit is meant: git would read `..` in it as a range (rev-list of
+# HEAD:x..main listing main's commits), and a path names no commit anyway.
+WALKED_PATH: list[Callable[[Git], object]] = [
+    lambda git: rev_list(git, Revisions(TreePath("HEAD", "x..main"))),
+    lambda git: rev_list(git, Revisions("main", exclude=TreePath("HEAD", "x..main"))),
+    lambda git: rev_list(git, Revisions(IndexPath("x..main"))),
+    lambda git: blame(git, [BlameRequest("src/b", TreePath("HEAD", "x..main"))]),
+    lambda git: blame(git, [BlameRequest("src/b", "main", start=IndexPath("x..main"))]),
+    lambda git: cherry_pick(git, TreePath("HEAD", "x..main")),
+    lambda git: revert(git, TreePath("HEAD", "x..main")),
+]
+
+
+@pytest.mark.parametrize("call", WALKED_PATH)
+def test_a_walk_refuses_a_path_starting_no_git(
+    revs: Git, call: Callable[[Git], object], git_calls: list[GitCall]
+) -> None:
+    with pytest.raises(TypeError, match="names no commit"):
         call(revs)
     assert git_calls == []

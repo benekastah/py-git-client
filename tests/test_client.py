@@ -22,6 +22,7 @@ from git_client import (
     Backend,
     CatFile,
     ConfigAdd,
+    ConfigChange,
     ConfigLockedError,
     ConfigRenameSection,
     ConfigResult,
@@ -619,6 +620,14 @@ def test_var_gives_none_when_git_has_no_value_for_it(
     assert anonymous.var("GIT_AUTHOR_IDENT") is None
 
 
+def test_var_refuses_a_name_git_would_read_as_an_option(
+    repo: Git, git_calls: list[list[str]]
+) -> None:
+    with pytest.raises(ValueError, match="-l"):
+        repo.var("-l")
+    assert git_calls == []
+
+
 def test_var_raises_for_what_isnt_a_missing_value(repo: Git) -> None:
     with pytest.raises(GitError):
         repo.var("NO_SUCH_VARIABLE")
@@ -795,6 +804,26 @@ def test_write_configs_adds_values_and_renames_sections(repo: Git) -> None:
     assert results == [ConfigResult.CHANGED] * 3
     assert config_list(repo).get("branch.n.x") == ["1", "2"]
     assert "branch.m.x" not in config_list(repo)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        ConfigSet("--unset", "a.b"),
+        ConfigSet("--remove-section", "a"),
+        ConfigAdd("--unset", "a.b"),
+        ConfigUnset("--remove-section", "a"),
+        ConfigRenameSection("--remove-section", "a"),
+    ],
+)
+def test_write_configs_takes_a_key_or_section_starting_with_a_dash_as_one(
+    repo: Git, change: ConfigChange
+) -> None:
+    repo.write_configs(ConfigSet("a.b", "1"))
+
+    with pytest.raises(GitError):
+        repo.write_configs(change)
+    assert config_get(repo, "a.b") == {"a.b": "1"}
 
 
 def test_write_configs_rename_of_no_section_raises(repo: Git) -> None:

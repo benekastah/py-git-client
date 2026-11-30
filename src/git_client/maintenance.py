@@ -65,7 +65,12 @@ def verify_pack(
     finds a pack broken, or prints a line it doesn't document."""
     if not indexes:
         return []
-    args = ["verify-pack", "-v", *(os.fspath(index) for index in indexes)]
+    # A path starting with "-" from "./": after "--", verify-pack takes it as a path, but
+    # passes it on to `git index-pack` with none, which would read it as an option. (pathlib
+    # would drop the "./".)
+    paths = [os.fspath(index) for index in indexes]
+    paths = [os.path.join(os.curdir, path) if path.startswith("-") else path for path in paths]
+    args = ["verify-pack", "-v", "--", *paths]
     found: list[list[PackedObject]] = [[]]
     for line in decode(read_output(git, *args, timeout=timeout)).split("\n"):
         if match := _OBJECT.fullmatch(line):

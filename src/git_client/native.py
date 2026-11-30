@@ -12,7 +12,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from functools import wraps
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, NoReturn, cast
 
 from git_client.errors import GitError
 from git_client.performance import note_backend_read
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     import pygit2
 
 _OBJECT_NAME = re.compile(r"([0-9a-fA-F]{40})(?:\^\{(blob|commit|tag|tree)\})?")
+_SHA256_NAME = re.compile(r"[0-9a-fA-F]{64}(?:\^\{(?:blob|commit|tag|tree)\})?")
 
 # What changes repository discovery, the object database, or revision interpretation for git,
 # which libgit2 reads differently or not at all: with GIT_REPOSITORY_OPEN_FROM_ENV it reads
@@ -172,6 +173,17 @@ def open_repository(directory: str, env: Mapping[str, str | bytes]) -> pygit2.Re
 def is_full_sha1_name(name: str) -> bool:
     """Whether read_local_objects takes `name`."""
     return _OBJECT_NAME.fullmatch(name) is not None
+
+
+def is_full_sha256_name(name: str) -> bool:
+    """Whether `name` is a full SHA-256 id, maybe `^{<type>}` after it: what a SHA-256
+    repository's read_local_objects would take, if libgit2 could read one."""
+    return _SHA256_NAME.fullmatch(name) is not None
+
+
+def refuse_sha256() -> NoReturn:
+    """Raise Unanswerable for a SHA-256 id, which libgit2 (pygit2) reads in no repository."""
+    raise Unanswerable("libgit2 reads no SHA-256 object id")
 
 
 def read_local_objects(

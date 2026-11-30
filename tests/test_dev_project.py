@@ -154,6 +154,25 @@ def test_changelog_notes_refuse_an_empty_section() -> None:
         dev_project.changelog_notes("## 0.0.1 (2026-01-02)\n\n## 0.0.0 (2026-01-01)\n", "0.0.1")
 
 
+def _changelog_of_size(notes: int) -> str:
+    """A changelog whose 0.0.1 section gives notes of `notes` characters: one unwrapped line,
+    which _unwrapped leaves as it is."""
+    return f"## 0.0.1 (2026-01-02)\n\n{'x' * notes}\n"
+
+
+def test_changelog_notes_refuse_notes_github_would_cut_off() -> None:
+    over = _changelog_of_size(dev_project.NOTES_LIMIT + 1)
+
+    with pytest.raises(ReleaseError, match=r"0\.0\.1's section .* 125,000 .* trim it"):
+        dev_project.changelog_notes(over, "0.0.1")
+
+
+def test_changelog_notes_allow_notes_at_the_limit() -> None:
+    at_limit = _changelog_of_size(dev_project.NOTES_LIMIT)
+
+    assert len(dev_project.changelog_notes(at_limit, "0.0.1")) == dev_project.NOTES_LIMIT
+
+
 def make_origin_and_clone(directory: Path) -> None:
     """origin.git, a bare repository whose main has pyproject.toml (version 0.0.1) and uv.lock,
     and clone, a clone of it."""

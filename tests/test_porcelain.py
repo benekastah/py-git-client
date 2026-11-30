@@ -683,14 +683,18 @@ def test_an_operation_needs_what_it_works_on_or_an_action(
         write(repo)
 
 
+def test_rebase_takes_a_branch_only_with_an_upstream_or_root(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    # git would take the branch as the upstream.
+    with pytest.raises(ValueError, match="only with an upstream or root"):
+        rebase(repo, branch="b")
+    assert git_calls == []
+
+
 def test_rebase_from_the_root_takes_no_upstream(repo: Git) -> None:
     with pytest.raises(ValueError, match="takes no upstream"):
         rebase(repo, "main", root=True)
-
-
-def test_sequence_refuses_what_git_has_no_option_for(repo: Git) -> None:
-    with pytest.raises(ValueError, match="merge has no --skip"):
-        sequence(repo, "merge", "skip")
 
 
 def test_continue_with_the_editor_needs_the_terminal(repo: Git) -> None:
@@ -1452,6 +1456,18 @@ def test_commit_takes_its_author_and_committer_whatever_the_environment_says(
     )
 
 
+def test_commit_amending_with_an_author_gives_it_the_author(repo: Git) -> None:
+    # git keeps the amended commit's author, whatever the environment says, unless told.
+    kept = _head(repo).author
+    commit(repo, "kept", amend=True, allow_empty=True, committer=COMMITTER)
+    assert _head(repo).author == kept
+
+    commit(repo, "given", amend=True, allow_empty=True, author=AUTHOR, committer=COMMITTER)
+
+    head = _head(repo)
+    assert (head.subject, head.author, head.committer) == ("given", AUTHOR, COMMITTER)
+
+
 def test_merge_and_revert_take_an_author_and_committer(repo: Git) -> None:
     merge(repo, "c", ff="no", author=AUTHOR, committer=COMMITTER)
     merged = _head(repo)
@@ -1493,16 +1509,6 @@ def test_continue_takes_an_author_and_committer(repo: Git) -> None:
     assert (reverted.author, reverted.committer) == (AUTHOR, COMMITTER)
 
 
-@pytest.mark.parametrize("operation", ["cherry-pick", "rebase", "am"])
-def test_only_a_merge_or_revert_takes_an_author_to_continue(
-    repo: Git, git_calls: list[GitCall], operation: SequenceOperation
-) -> None:
-    # Their commits keep the author they had.
-    with pytest.raises(ValueError, match="author"):
-        sequence(repo, operation, "continue", author=AUTHOR)
-    assert git_calls == []
-
-
 def test_skip_takes_an_author_and_committer_for_the_commits_going_on_makes(repo: Git) -> None:
     with pytest.raises(ConflictError):
         cherry_pick(repo, "b", "c")
@@ -1524,17 +1530,59 @@ def test_skip_takes_an_author_and_committer_for_the_commits_going_on_makes(repo:
     )
 
 
-@pytest.mark.parametrize("operation", ["merge", "cherry-pick", "revert", "rebase", "am"])
-def test_abort_takes_no_identity(
-    repo: Git, git_calls: list[GitCall], operation: SequenceOperation
+# What an action doesn't take, through sequence and through an operation's own function.
+REFUSED_ACTIONS: list[tuple[Callable[[Git], object], str]] = [
+    (lambda git: sequence(git, "merge", "skip"), "merge has no --skip"),
+    *[
+        (lambda git, op=op, action=action: sequence(git, op, action, edit=True,
+                                                    inherit_output=True), "doesn't make")
+        for op in ("merge", "revert")
+        for action in ("abort", "skip")
+        if (op, action) != ("merge", "skip")
+    ],
+    *[
+        (lambda git, op=op: sequence(git, op, "continue", edit=True, inherit_output=True),
+         "edit isn't for continuing")
+        for op in ("cherry-pick", "rebase", "am")
+    ],
+    *[
+        (lambda git, op=op: sequence(git, op, "continue", author=AUTHOR), "keep their author")
+        for op in ("cherry-pick", "rebase", "am")
+    ],
+    *[
+        (lambda git, op=op: sequence(git, op, "abort", committer=COMMITTER), "makes no commit")
+        for op in ("merge", "cherry-pick", "revert", "rebase", "am")
+    ],
+    (lambda git: sequence(git, "revert", "abort", author=AUTHOR), "makes no commit"),
+    # Which their types refuse too.
+    (lambda git: merge(git, action="abort", author=AUTHOR), "makes no commit"),  # pyright: ignore[reportCallIssue, reportArgumentType]
+    (lambda git: revert(git, action="skip", edit=True, inherit_output=True), "doesn't make"),
+    (lambda git: cherry_pick(git, action="abort", committer=COMMITTER), "makes no commit"),  # pyright: ignore[reportCallIssue, reportArgumentType]
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("call", "match"), REFUSED_ACTIONS)
+def test_an_action_refuses_what_it_doesnt_take_starting_no_git(
+    repo: Git, git_calls: list[GitCall], call: Callable[[Git], object], match: str
 ) -> None:
-    # An abort makes no commit, so an author or committer would mean nothing.
-    with pytest.raises(ValueError, match="makes no commit"):
-        sequence(repo, operation, "abort", committer=COMMITTER)
-    with pytest.raises(ValueError, match="makes no commit"):
-        # Which its type refuses too.
-        merge(repo, action="abort", author=AUTHOR)  # pyright: ignore[reportCallIssue, reportArgumentType]
+    with pytest.raises(ValueError, match=match):
+        call(repo)
     assert git_calls == []
+
+
+def test_skip_opens_no_editor_for_the_commits_going_on_makes(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for content in ("x\n", "y\n"):  # reverting the first onto the second conflicts
+        (Path(repo.directory) / "a").write_text(content, encoding="utf-8")
+        commit(repo, content, all=True, quiet=True)
+    # With edit, which git keeps for the rest of the revert (the first stops before its own).
+    with pytest.raises(ConflictError):
+        revert(repo, Parent("HEAD"), "HEAD", edit=True, inherit_output=True)
+    monkeypatch.setenv("GIT_EDITOR", "false")  # which would fail it
+
+    assert skip(repo, "revert") == [rev(repo, "HEAD")]
+    assert _head(repo).subject == 'Revert "y"'
 
 
 def test_an_identity_with_no_date_raises_before_git_starts(
