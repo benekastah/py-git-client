@@ -1105,11 +1105,11 @@ class ReadOnlyGit:
     in-process, wherever it answers as git does, else one git process for the call; each read
     says what it costs. Backend.GIT runs git for every read, and Backend.LIBGIT2 raises
     NeedsGitError where libgit2 can't answer as git would; a read, or a mode of one, whose
-    docstring names no in-process answer is a git process under every backend. Each
-    in-process read opens the repository afresh, so it sees what git wrote before it. libgit2
-    reads only the process's environment, so a client whose settings (`git_dir`,
-    `global_config`, ...) set a variable that affects what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds
-    git processes only.
+    docstring names no in-process answer is a git process under every backend. Each in-process
+    read opens the repository afresh, so it sees what git wrote before it. libgit2 reads only
+    the process's environment, so a client whose settings (`git_dir`, `global_config`, ...) set
+    a variable that affects what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git
+    answer. A timeout bounds git processes only.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and
     subprocesses. A Git and its `read_only()` share the recorder.
@@ -1238,16 +1238,17 @@ class ReadOnlyGit:
         killed if it hasn't exited 5 seconds later (see above for each system's way).
 
         It's for the gits a thread can't reach: KeyboardInterrupt, and an exception from a
-        SIGTERM handler, are raised in the main thread alone, so a git another thread waits
-        on runs on until it finishes or times out. A tool that runs commands in threads
-        stops them with this; `Plan` does it for a round's groups. It leaves the client
-        usable, unlike leaving its `with` block (see __exit__). The command whose git is
-        stopped raises GitError, as it does for a git any other process killed, so a caller
-        that means to stop work tells its threads so itself rather than reading the error;
-        `stopping` is what keeps the next command from starting. A CatFile's process is
-        stopped too, and started again by its next request; the request whose process it
-        stops as it starts raises GitError. With nothing running, it does nothing. A git being launched right now is stopped too, by the thread launching it
-        (see _started), since there is nothing here to see until it's registered."""
+        SIGTERM handler, are raised in the main thread alone, so a git another thread waits on
+        runs on until it finishes or times out. A tool that runs commands in threads stops them
+        with this; `Plan` does it for a round's groups. It leaves the client usable, unlike
+        leaving its `with` block (see __exit__). The command whose git is stopped raises
+        GitError, as it does for a git any other process killed, so a caller that means to stop
+        work tells its threads so itself rather than reading the error; `stopping` is what keeps
+        the next command from starting. A CatFile's process is stopped too, and started again by
+        its next request; the request whose process it stops as it starts raises GitError. With
+        nothing running, it does nothing. A git being launched right now is stopped too, by the
+        thread launching it (see _started), since there is nothing here to see until it's
+        registered."""
         with self._flight.lock:
             self._flight.stops += 1  # so a launch in flight stops its own git (see _started)
             # A copy, so stopping one doesn't hold the lock against a thread finishing
