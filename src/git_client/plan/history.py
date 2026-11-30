@@ -377,7 +377,7 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
 
         def run(group: Sequence[Self]) -> list[list[ReflogEntry]]:
             found = read_reflogs(plan.git, *(node.ref.get() for node in group))
-            return [found[node.ref.get()] for node in group]
+            return [list(found[node.ref.get()]) for node in group]
 
         run_isolated(nodes, plan, check, run)
 

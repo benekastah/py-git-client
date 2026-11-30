@@ -406,8 +406,9 @@ threshold says why.
 - **Only refs named HEAD are symbolic**, as git makes them: HEAD (pointing at any ref) and a
   remote's `refs/remotes/<remote>/HEAD`, pointing under `refs/remotes/<remote>/` (as `git
   clone` and `git remote set-head` make it). A `RevParse`, `ForEachRef` or history read of
-  another ref doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it reads the
-  ref's own content.)
+  another ref doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it
+  reads the ref's own content.) No node writes a symbolic ref yet; one that does must declare
+  a write wide enough for the reads of every ref it could make point elsewhere.
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 - **What a merge writes is read only through its result.** A node that adds objects whose ids
   a caller may know beforehand (planned: fetch, `hash_object`, `mktree`, `commit_tree`)
@@ -416,7 +417,9 @@ threshold says why.
   them takes it as an input and waits anyway; declared, every MergeTree (which reads
   `OBJECTS`) would wait for the one before it, and none would share a process. A caller that
   works out a merge's tree id itself, and reads it after the merge in program order, isn't
-  supported. Nor is a ref named as a full object id (git reads such a name as the id).
+  supported. Nor is a ref named as a full object id (git reads such a name as the id): 40 hex
+  digits in a SHA-1 repository, 64 in a SHA-256 one, though the plan takes either length as an
+  id in both.
 - **Object writes among themselves.** Two writes of `OBJECTS` conflict, as any two writes of
   a resource do, though adding objects commutes; a writer family that should batch (fetch)
   will need a resource that lets writes commute while reads wait.
