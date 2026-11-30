@@ -127,7 +127,8 @@ class Node[T]:
         """Give the node its outcome without running it (`plan.set_result`, `fail` or
         `copy_outcome`), if the nodes before it in program order (`before`, which have all
         run or won't: see `Plan.access`) tell it, and say whether it did (a node that says so
-        but has no outcome fails, with a PlanError). Asked once the node may run, in both
+        but has no outcome fails, with a PlanError; one given an outcome is settled, whatever
+        it says). Asked once the node may run, in both
         modes, so what it gives is part of the class's meaning. What it raises propagates out
         of `Plan.execute` as it is. False, by default."""
         del plan, before

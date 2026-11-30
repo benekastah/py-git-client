@@ -514,3 +514,27 @@ def test_a_group_that_raises_keeps_the_errors_it_gave(repo: Git) -> None:
     assert raised.value.group == (first, second)
     failed = raised.value.state.failed
     assert (type(failed[first]), type(failed[second])) == (ValueError, ZeroDivisionError)
+
+
+class SettlesQuietly(Map[int]):
+    """A Map whose settle gives it 7, but says it didn't."""
+
+    @override
+    def settle(self, plan: Plan, before: Sequence[Node[object]]) -> bool:
+        plan.set_result(self, 7)
+        return False
+
+
+def test_a_node_settle_gave_an_outcome_is_settled_whatever_it_says(repo: Git) -> None:
+    ran: list[int] = []
+
+    def record(value: int) -> int:
+        ran.append(value)
+        return value
+
+    plan = Plan(repo)
+    node = plan.add(SettlesQuietly(record, Value(1)))
+
+    plan.execute()
+
+    assert (node.get(), ran) == (7, [])
