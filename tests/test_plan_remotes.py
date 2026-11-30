@@ -28,23 +28,20 @@ from git_client import (
     update_ref,
 )
 from git_client.plan import (
-    Effect,
     ExecutionException,
     Fetch,
-    LocalRef,
     LsRemote,
     Map,
     Node,
     Plan,
     Push,
     Remote,
-    RemoteRef,
-    RemoteRepository,
-    Resource,
     RevParse,
     Value,
     WriteConfig,
 )
+from git_client.plan.nodes import Effect
+from git_client.plan.resources import LocalRef, RemoteRef, RemoteRepository, Resource
 from git_client.testing import GitCall, RepoTemplates
 from tests.plan_helpers import (
     MoveRef,

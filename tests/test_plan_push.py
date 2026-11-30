@@ -24,26 +24,20 @@ from git_client import (
     commit,
 )
 from git_client.plan import (
-    CONFIG,
-    Access,
     ConfigValue,
     ConflictingPushes,
     ExecutionException,
-    LocalRef,
     Map,
     Node,
     NotExecuted,
     Plan,
     Push,
-    RemoteRef,
-    RemoteRefspecs,
-    Resource,
-    TrackingRef,
     TypedConfig,
     Value,
     WriteConfig,
 )
-from git_client.plan.pushing import pushed, tracking_prefixes
+from git_client.plan.pushing import RemoteRefspecs, pushed, tracking_prefixes
+from git_client.plan.resources import CONFIG, Access, LocalRef, RemoteRef, Resource, TrackingRef
 from git_client.testing import GitCall, RepoTemplates
 from tests.plan_helpers import (
     COST_PROFILES,
@@ -934,7 +928,7 @@ def test_two_remotes_tracking_refs_are_known_apart_once_read(remotes: Git) -> No
 
 def test_the_plans_push_doesnt_shadow_git_clients() -> None:
     # git_client.Push is a revision (a branch's push destination), git_client.plan.Push a
-    # node: the plan isn't exported.
+    # node, git_client.plan's alone; its error is git_client's too.
     assert git_client.Push is git_client.revisions.Push
     assert git_client.plan.Push is not git_client.Push
-    assert not hasattr(git_client, "ConflictingPushes")
+    assert git_client.ConflictingPushes is git_client.plan.ConflictingPushes

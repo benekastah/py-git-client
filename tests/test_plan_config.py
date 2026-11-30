@@ -376,11 +376,12 @@ def test_config_reads_weigh_a_process_only_where_git_answers(repo: Git, backend:
 
 
 def test_the_plans_config_nodes_dont_shadow_git_clients_names() -> None:
-    # git_client.ConfigValue is a type of value, git_client.plan.ConfigValue a node: the plan
-    # isn't exported, and importing it adds nothing to git_client's namespace but `plan`.
+    # git_client.ConfigValue is a type of value, git_client.plan.ConfigValue a node: the nodes
+    # are git_client.plan's alone, and importing it adds nothing to git_client's namespace but
+    # `plan`.
     assert git_client.ConfigValue is git_client.batch.ConfigValue
     assert git_client.plan.ConfigValue is not git_client.ConfigValue
-    for name in ("ConfigValue", "TypedConfig", "WriteConfig", "ConfigRead", "CONFIG"):
+    for name in ("ConfigValue", "TypedConfig", "WriteConfig"):
         assert name in git_client.plan.__all__
         assert name not in git_client.__all__ or name == "ConfigValue"
     assert not hasattr(git_client, "WriteConfig")

@@ -49,14 +49,11 @@ from git_client import (
 )
 from git_client import ForkPoint as ForkPointQuestion
 from git_client.plan import (
-    CONFIG,
-    OBJECTS,
     DiffTree,
     ExecutionException,
     ForkPoint,
     Independent,
     IsAncestor,
-    LocalRef,
     LsTree,
     MergeBases,
     MergeTree,
@@ -65,15 +62,13 @@ from git_client.plan import (
     Plan,
     ReadObject,
     Reflog,
-    RemoteRef,
-    Resource,
     RevCount,
     RevList,
     Value,
     WriteConfig,
 )
 from git_client.plan.history import history_reads
-from git_client.plan.resources import overlap
+from git_client.plan.resources import CONFIG, OBJECTS, LocalRef, RemoteRef, Resource, overlap
 from git_client.testing import GitCall
 from tests.plan_helpers import MoveRef, outcome
 

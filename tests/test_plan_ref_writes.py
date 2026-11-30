@@ -26,10 +26,6 @@ from git_client import (
     symbolic_ref,
 )
 from git_client.plan import (
-    CONFIG,
-    CONFIG_BESIDES_BRANCHES,
-    WORKTREES,
-    BranchConfig,
     BranchCreate,
     BranchDelete,
     BranchMove,
@@ -38,7 +34,6 @@ from git_client.plan import (
     ExecutionException,
     ForEachRef,
     IsAncestor,
-    LocalRef,
     Node,
     Plan,
     Reflog,
@@ -49,7 +44,15 @@ from git_client.plan import (
     VerifyRefs,
     WorktreeAdd,
 )
-from git_client.plan.resources import overlap
+from git_client.plan.resources import (
+    CONFIG,
+    CONFIG_BESIDES_BRANCHES,
+    WORKTREES,
+    BranchConfig,
+    LocalRef,
+    RefPattern,
+    overlap,
+)
 from git_client.testing import GitCall
 from tests.plan_helpers import git_branch, outcome
 
@@ -617,7 +620,7 @@ def test_what_ref_writes_declare(remotes: Git) -> None:
     no_track = BranchCreate(CreateBranch("c", track=False))
 
     # A write through HEAD writes any ref; its new value reads what names it.
-    assert set(head.writes(plan)) == {LocalRef("HEAD"), git_client.plan.RefPattern("refs/")}
+    assert set(head.writes(plan)) == {LocalRef("HEAD"), RefPattern("refs/")}
     assert LocalRef("refs/heads/a") in set(head.reads(plan) or ())
     assert set(remote_head.writes(plan)) == {LocalRef("refs/remotes/origin/HEAD")}
     assert set(delete.writes(plan)) == {LocalRef("refs/heads/a"), BranchConfig("a")}
@@ -758,6 +761,6 @@ def test_reordering_ref_writes_gives_what_program_order_gives(
 
 def test_the_plans_ref_write_nodes_dont_shadow_git_clients_names() -> None:
     names = ("UpdateRef", "BranchCreate", "BranchDelete", "BranchMove", "BranchSetUpstream")
-    for name in (*names, "SymbolicRefWrite", "VerifyRefs", "BranchConfig", "RefWrite"):
+    for name in (*names, "SymbolicRefWrite", "VerifyRefs"):
         assert name in git_client.plan.__all__
         assert not hasattr(git_client, name)

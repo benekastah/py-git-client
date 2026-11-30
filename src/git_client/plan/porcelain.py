@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, Self, override
 
 from git_client.bisect import Bisect
 from git_client.branches import CreateBranch
-from git_client.client import Backend, Git
+from git_client.client import Backend, Git, check_sequence
 from git_client.errors import ConflictError, EmptyCherryPickError, GitError
 from git_client.history import Signature
 from git_client.plan import cost as plan_cost
@@ -486,8 +486,9 @@ class Rebase(_Moving[RebaseResult]):
     the config says where None): it writes every ref, conservatively; it reads the other
     worktrees (git neither switches to nor moves a branch checked out in one). A conflict that
     stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase).
-    With `stop_at`, it succeeds where git stops at the first, as `rebase` does, leaving the
-    rebase in progress for the nodes after it."""
+    With `stop_at` (a sequence, or a node of one: an iterator raises TypeError), it succeeds
+    where git stops at the first, as `rebase` does, leaving the rebase in progress for the
+    nodes after it."""
 
     reads_around = 2
     reads_worktrees = True
@@ -507,6 +508,9 @@ class Rebase(_Moving[RebaseResult]):
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        if not isinstance(stop_at, Node):
+            # rebase reads it twice: refused now, before the plan runs, not as the node runs.
+            check_sequence(stop_at, "Rebase's stop_at")
         self.upstream = lift(upstream)
         self.branch = lift(branch)
         self.onto = lift(onto)

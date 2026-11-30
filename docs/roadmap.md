@@ -119,6 +119,15 @@ is done, remove it in the same change. What's wrong with what's built is in
   its content too.
 - **Fold `repository_state` into the `*_in_progress` reads**, if the API audit agrees: they
   answer as git does from the same libgit2 state.
+- **Nodes for the other typed functions, as tools need them.** The plan's nodes cover every
+  git operation git-stack runs; the rest of the typed functions (`blame`, `mktree`,
+  `commit_tree`, `hash_object`, `apply`, `add`, `tag`, the stash, ...) get a node family when
+  git-recommit, move-forward or another tool plans them, each with its resources, its batch
+  key where git batches it, and a cost scenario ([plan.md](plan.md), Testing).
+- **Node classes of a tool's own.** Not supported in 0.1.0: the hooks a node class implements
+  and the `Plan` methods it calls are the library's own. Supporting them means settling those
+  as API (and what a class must promise: that it keeps to `plan.git`, declares what git
+  touches, gives every member an outcome), then documenting and testing them as such.
 - **A plan's rounds in O(n · r) in the typical case** (low priority until a large plan is
   seen; [plan.md](plan.md), Complexity): index the waiting nodes by resource, so a node is
   compared only with earlier waiting nodes sharing a resource, keeping undeclared nodes

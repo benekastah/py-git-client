@@ -1274,21 +1274,31 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   tool whose filter can come out empty (`merged=the_branches_it_found`) says what it means for
   that case rather than get them all. An empty `no_contains` or `no_merged` keeps every ref,
   which is what excluding none of them means.
-- `git_client.plan` (not exported from `git_client`): a `Plan` collects operations as a
-  graph of nodes (`Map`, `Value`, and node classes of a tool's own, subclassing `Node` or
-  `Effect`) and runs them as if one at a time in the order they were added, but in as few
-  git processes as it can: each node declares what it reads and writes, reads run as early
-  as the writes before them allow, and each round's nodes of one class and batch key run as
-  one group. The first failure halts the plan (`ExecutionException`, with a `PlanState` of
-  what ran, failed, didn't run or was interrupted), and `execute()` again resumes. A
-  `CostReport` weighs it, by system and by the client's backend (an in-process read costs no
-  process). Its first git-backed nodes read and write config (`ConfigValue`, `TypedConfig`,
-  `WriteConfig`), push (`Push`, many branches to a remote in one push), read refs (`RevParse`,
-  `ForEachRef`, `SymbolicRef`, ...), and read history and trees (`IsAncestor`, `RevList`,
-  `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, ...). A round's
-  independent groups that start processes run in threads where that pays; `with Plan(git) as
-  plan:` logs at debug level the reads nothing used. See
-  `docs/plan.md`. No tool has to change.
+- `Plan` (`git_client.plan`), new: a tool adds typed operations as nodes, each named after
+  the typed function it calls, and `execute()` runs them as if one at a time in the order
+  added, in as few git processes as git's batch forms allow (reads hoisted up to the writes
+  they depend on, a round's nodes of one kind batched, independent gits in threads, and
+  libgit2's in-process reads under `Backend.SMART`). Nodes are futures (`get()`, `done`,
+  `error`), take other nodes as arguments (`Map` derives values), and order writes with
+  `after=` or `plan.sequence`. Its node families cover every git operation git-stack runs:
+  config (`ConfigValue`, `WriteConfig`); refs (`RevParse`, `RepositoryPath`, `ForEachRef`,
+  `SymbolicRef`, `CheckRefFormat`, `Var`); history (`IsAncestor`, `MergeBases`,
+  `Independent`, `ForkPoint`, `RevList`, `RevCount`, `Reflog`, `PatchId`); trees and objects
+  (`DiffTree`, `LsTree`, `MergeTree`, `ReadObject`); ref writes (`UpdateRef`, `VerifyRefs`,
+  `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite`);
+  remotes (`Fetch`, `LsRemote`, `Remote`, `Push`); porcelain (`Switch`, `Reset`, `Merge`,
+  `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`); and worktrees (`Status`,
+  `InProgress`, the `*InProgress`, `RepositoryState`, `WorktreeList`, `WorktreeAdd`,
+  `WorktreeRemove`). Nodes whose names are `git_client`'s for something else (`ConfigValue`,
+  `Push`, `Reflog`, `Merge`, `Commit`, ...) are imported from `git_client.plan`; `git_client`
+  exports `Plan`, `PlanError`, `ExecutionException`, `NotExecuted`, `PlanState`,
+  `OperationStopped`, `ConflictingPushes` and `CostReport`. The first failure halts the plan
+  with `ExecutionException` (its `state`: what ran, failed, didn't run or was interrupted, and
+  what can't be undone); `execute()` again resumes; a stopped rebase, merge, cherry-pick or
+  revert fails its node with `OperationStopped`. `reorder=` and `safe_hooks=` relax its
+  optimizations, `report()` estimates its costs, and `with Plan(git) as plan:` logs at debug
+  level the reads nothing used. Node classes of a tool's own aren't supported yet. See the
+  README's Plans. Nothing to change for existing tools.
 - `apply` (`git apply`, `--cached`, `--3way`), `TemporaryIndex.apply` and `PatchFailedError`.
 - `diff_tree(git, Revisions(...))`: each commit of a walk's changes, by id (`git log --raw`).
 - `StoppedRebase.branch()`: the branch a stopped rebase rebases.

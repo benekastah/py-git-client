@@ -1,7 +1,7 @@
 # The plan: design and rules
 
-`git_client.plan` (not exported from `git_client`: import it as `git_client.plan`) runs a
-tool's typed git operations in as few git processes as git's batch forms allow, with the
+`git_client.plan` (public: its `__all__`; `git_client` exports `Plan`, its errors and state)
+runs a tool's typed git operations in as few git processes as git's batch forms allow, with the
 result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
@@ -14,8 +14,10 @@ and trees); the porcelain and worktree writes and the reads of a worktree (`Swit
 `Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
 `WorktreeList`; see Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`,
 `BranchDelete`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see
-Ref writes); the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes); and planned, a family
-of nodes for each of the library's other typed functions.
+Ref writes); and the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed
+functions get nodes as tools need them (`roadmap.md`). Node classes outside the library aren't
+supported yet: what a node class implements, and the `Plan` methods it calls, are the
+library's own.
 Its fields are nodes too (`lift` wraps a plain value),
 read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
 not done yet. A node's operation is the library's typed functions, called with the plan's client
@@ -659,23 +661,31 @@ threshold says why.
   this repository isn't seen as one, so a fetch or ls-remote of it doesn't declare that it
   reads the local refs (nor a push to it that it writes them).
 
-## Before export
+## The public API
 
-`git_client.plan` isn't exported from `git_client`. Before it is:
+Decided by the maintainer (2026-11-30), for 0.1.0:
 
-- **The public API:** which of `git_client.plan`'s names `git_client` exports (some of the
-  planned nodes' names clash: `git_client.ConfigValue` is a type, `git_client.Push` and
-  `git_client.Reflog` revisions, `git_client.IsAncestor` and `git_client.ForkPoint`
-  `merge_base`'s questions, `git_client.Merge` `merge_tree`'s pair, `git_client.Commit`
-  `rev_list`'s commits, `git_client.Status`, `git_client.InProgress` and
-  `git_client.RepositoryState` what the reads of the same names give), and whether node
-  classes outside the library are supported (they give results through `Plan.set_result`,
-  `fail` and `copy_outcome`, which refuse a node the plan isn't running or settling now, or
-  one with an outcome already, and read outcomes with `Node.done` and `error`).
-- **Every typed function as a node**, or the ones git-stack, git-recommit and move-forward
-  use first.
-- **`docs/issues.md`** entries for the assumptions above (no concurrent writers, well-behaved
-  hooks) and for anything still wrong then.
+- **`git_client.plan` is public**: its `__all__` is `Plan`, its errors and state, `Node`,
+  `Value`, `Map` and `lift`, and the nodes, each named after its typed function, names kept
+  where they're `git_client`'s for something else (`git_client.ConfigValue` is a type,
+  `git_client.Push` and `git_client.Reflog` revisions, `git_client.IsAncestor` and
+  `git_client.ForkPoint` `merge_base`'s questions, `git_client.Merge` `merge_tree`'s pair,
+  `git_client.Commit` `rev_list`'s commits, `git_client.Status`, `git_client.InProgress` and
+  `git_client.RepositoryState` what the reads of the same names give): a caller imports them
+  from `git_client.plan`. `git_client` exports only `Plan` and what a caller catches or reads
+  of it (`PlanError`, `ExecutionException`, `NotExecuted`, `PlanState`, `OperationStopped`,
+  `ConflictingPushes`, `CostReport`), imported on first use so that `import git_client`
+  doesn't load the plan's modules. `PlanCostWarning`, the warning a plan that optimized to
+  more than its initial cost gives, is `git_client.plan`'s alone.
+- **Node classes outside the library aren't supported yet.** The hooks a node class
+  implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`, `execute_group`,
+  `group_cost`, ...), the `Plan` methods they call (`set_result`, `fail`, `leave`,
+  `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`), the base classes
+  (`Effect`, `HistoryRead`, `WorktreeWrite`, ...) and the resources stay the library's own,
+  documented as such in `Node`'s and `Plan`'s docstrings rather than renamed private.
+- **The nodes are those git-stack's git operations need** (every family above). The other
+  typed functions get nodes as tools need them (`roadmap.md`).
+- **The assumptions above** are in `docs/issues.md`, each with what breaks and its fix.
 
 ## Planned rules (not implemented yet)
 

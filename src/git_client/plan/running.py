@@ -128,6 +128,11 @@ class Plan:
 
     `with Plan(git) as plan:` logs at debug level, as the block ends, the reads whose results
     nothing used (see __exit__).
+
+    A caller uses `add`, `sequence`, `execute`, `state`, `report`, `order`, `ops`,
+    `initial_cost` and `optimized_cost`. `set_result`, `fail`, `leave`, `copy_outcome`,
+    `access`, `conflicts`, `ran_before` and `aborting` are for the library's node classes
+    (node classes outside it aren't supported yet), and may change in any release.
     """
 
     def __init__(self, git: Git, *, reorder: bool = True, safe_hooks: bool = True) -> None:

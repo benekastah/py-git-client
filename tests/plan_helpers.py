@@ -31,12 +31,10 @@ from git_client.plan import (
     ConfigValue,
     ConflictingPushes,
     DiffTree,
-    Effect,
     ExecutionException,
     Fetch,
     ForEachRef,
     IsAncestor,
-    LocalRef,
     LsRemote,
     Map,
     MergeTree,
@@ -46,7 +44,6 @@ from git_client.plan import (
     Plan,
     Push,
     Reflog,
-    Resource,
     RevParse,
     Status,
     Switch,
@@ -55,6 +52,8 @@ from git_client.plan import (
     VerifyRefs,
     WriteConfig,
 )
+from git_client.plan.nodes import Effect
+from git_client.plan.resources import LocalRef, Resource
 from git_client.testing import GitCall
 
 PUSH = ["-c", "core.abbrev=no", "push", "--porcelain"]

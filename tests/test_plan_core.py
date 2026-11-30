@@ -1,24 +1,19 @@
 # So the checks fail if a type error a test expects (an ignore below) goes away:
 # pyright: reportUnnecessaryTypeIgnoreComment=true
 import graphlib
+import subprocess
+import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import Any, assert_type, override
 
 import pytest
 
+import git_client
+import git_client.plan
 import git_client.plan.cost
 from git_client import Git
-from git_client.plan import (
-    ExecutionException,
-    Map,
-    Node,
-    NotExecuted,
-    Plan,
-    PlanError,
-    Resource,
-    Value,
-    lift,
-)
+from git_client.plan import ExecutionException, Map, Node, NotExecuted, Plan, PlanError, Value, lift
+from git_client.plan.resources import Resource
 from tests.plan_helpers import (
     Barrier,
     Broken,
@@ -666,3 +661,48 @@ def test_a_probe_runs_before_its_node_which_doesnt_wait_for_it(repo: Git) -> Non
     plan.add(Take(cells, "y"))
     plan.execute()
     assert plan.ran_before(hint)  # a probe of an earlier run tells nothing of this one
+
+
+# Plan and what a caller catches or reads of it: git_client's too, as the same objects.
+GIT_CLIENT_PLAN_NAMES = (
+    "ConflictingPushes",
+    "CostReport",
+    "ExecutionException",
+    "NotExecuted",
+    "OperationStopped",
+    "Plan",
+    "PlanError",
+    "PlanState",
+)
+
+
+def test_the_plans_public_names_are_its_and_git_clients() -> None:
+    for name in git_client.plan.__all__:
+        assert hasattr(git_client.plan, name), name
+    for name in GIT_CLIENT_PLAN_NAMES:
+        assert name in git_client.plan.__all__
+        assert name in git_client.__all__
+        assert getattr(git_client, name) is getattr(git_client.plan, name)
+    missing = "Missing"  # a name, as type checkers refuse it written as an attribute
+    with pytest.raises(AttributeError, match=missing):
+        getattr(git_client, missing)
+
+
+def test_git_clients_names_list_the_plans_and_star_imports_them() -> None:
+    assert set(GIT_CLIENT_PLAN_NAMES) <= set(dir(git_client))
+    assert "rev_parse" in dir(git_client)
+    names: dict[str, object] = {}
+    exec("from git_client import *", names)  # noqa: S102 (what a star import gives)
+    assert names["Plan"] is git_client.plan.Plan
+    assert set(git_client.__all__) <= names.keys()
+
+
+def test_importing_git_client_leaves_the_plan_till_it_is_used() -> None:
+    # A process of its own: this one has imported the plan already.
+    script = (
+        "import sys, git_client\n"
+        "assert 'git_client.plan' not in sys.modules\n"
+        "git_client.Plan\n"
+        "assert 'git_client.plan' in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)

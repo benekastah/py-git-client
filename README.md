@@ -1799,83 +1799,91 @@ with an empty recorder.
 
 ### Plans
 
-`git_client.plan` (not exported from `git_client` yet: import it as `git_client.plan`)
-collects typed operations as nodes, then runs them as if one at a time in the order they were
-added, but in as few git processes as git's batch forms allow: reads run as early as the
-writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, push, fetch, read remotes, refs, history and
-trees, write refs and branches, and run the porcelain and worktree writes and the reads of a
-worktree:
+A `Plan` runs many typed operations in as few git processes as it can, and gives what running
+them one at a time, in the order they were added, would give. A tool adds nodes, each a typed
+function's call as an object (`RevParse("main")` for `rev_parse(git, "main")`), then runs them
+with `execute()`. The nodes are in `git_client.plan`; `git_client` exports `Plan` and what a
+caller catches or reads of one (`ExecutionException`, `PlanState`, `PlanError`,
+`NotExecuted`, `OperationStopped`, `ConflictingPushes`, `CostReport`). Some nodes have names
+that mean something else in `git_client` (`ConfigValue`, `Push`, `Reflog`, `IsAncestor`,
+`ForkPoint`, `Merge`, `Commit`, `Status`, `InProgress`, `RepositoryState`): import them from
+`git_client.plan`.
 
 ```python
 from git_client import ConfigSet, Git
 from git_client.plan import ConfigValue, Plan, WriteConfig
 
-plan = Plan(Git("path/to/repo"))
-# Keys as git config --get takes them. Every ConfigValue of a round is one config_list: in-process
-# under Backend.SMART, one git under Backend.GIT. None if the key isn't set.
-remote = plan.add(ConfigValue("branch.main.remote"))
-# Read by git as a type (as config_get(type=...)): one git for each type, whatever the backend.
-sign = plan.add(ConfigValue("commit.gpgsign").as_bool())
-# A write (one git config each), then a read that sees it: the reads above run first.
-plan.add(WriteConfig(ConfigSet("example.key", "value")))
-written = plan.add(ConfigValue("example.key"))
-# A read to make whether or not anything reads its result: the plan never drops it.
-plan.add(ConfigValue("core.bare", pure=False))
-plan.execute()  # ExecutionException, saying what ran, if a node fails
-print(remote.get(), sign.get(), written.get())  # origin False value
+with Plan(Git("path/to/repo")) as plan:
+    # Keys as git config --get takes them, None if not set. A round's ConfigValues are one
+    # config_list: in-process under Backend.SMART, one git under Backend.GIT.
+    remote = plan.add(ConfigValue("branch.main.remote"))
+    # Read as a type (config_get(type=...)): one git a type, whatever the backend.
+    sign = plan.add(ConfigValue("commit.gpgsign").as_bool())
+    # A write (one git config each), then a read that sees it: the reads above run first.
+    plan.add(WriteConfig(ConfigSet("example.key", "value")))
+    written = plan.add(ConfigValue("example.key"))
+    # A read the plan never drops, whether or not anything reads its result.
+    plan.add(ConfigValue("core.bare", pure=False))
+    plan.execute()
+    print(remote.get(), sign.get(), written.get())  # origin False value
 ```
+
+**Nodes are futures.** `plan.add(node)` gives the node back; once the plan has run it, `get()`
+gives its result (before then, or if it failed, it raises `NotExecuted`, chained from its
+error), and `done` and `error` say which. A node's arguments may be other nodes, whose results
+aren't known yet, and `Map(fn, *nodes)` computes a value in Python from theirs: the plan runs
+a node after the nodes it reads.
+
+**How it saves processes.** Each node declares what it reads and writes (refs, config, the
+worktree, objects, ...). A node runs before its place in the order only where no node before
+it that hasn't run writes what it reads, or touches what it writes: so reads run as early as
+they can, and a round's nodes of one kind that git can batch run as one git (a round's
+`RevParse`s as one `rev_parse`, its `UpdateRef`s as one `git update-ref`, its pushes to one
+remote as one `git push`), or in-process where libgit2 answers (see "Backends"). Writes that
+git can't batch, the porcelain's, run one git each, in order, with their hooks. A write that
+must wait for a node it doesn't read takes `after=[node]`; `plan.sequence(a, b, c)` adds
+writes each after the one before. `Plan(git, reorder=False)` runs every node alone, in
+order: the same results, in more processes.
 
 ```python
-from git_client.plan import Plan, Push
+from git_client import Git, Upstream
+from git_client.plan import ForEachRef, Plan, Push, RevParse, SymbolicRef
 
-plan = Plan(Git("path/to/repo"))
-# The pushes to one remote of a round are one git push, each branch done or failed alone
-# (atomic=True: all or nothing); lease= and force= as PushUpdate's. A node's result is what
-# git reported of its branch at each push URL. execute() again pushes only what failed.
-pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
-# A push of the same branch with nothing between that changes it is the first's; one that
-# differs (force, lease) raises ConflictingPushes before anything runs.
-plan.add(Push("origin", "a"))
-plan.execute()
-print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
+with Plan(Git("path/to/repo")) as plan:
+    # A round's names are one rev_parse (in-process under Backend.SMART).
+    tip = plan.add(RevParse("main"))
+    current = plan.add(RevParse("HEAD", symbolic_full_name=True))
+    upstream = plan.add(RevParse(Upstream("main"), symbolic_full_name=True))
+    # A round's lists with the same filters are one for-each-ref, each given its patterns'.
+    branches = plan.add(ForEachRef("refs/heads/", track=True))
+    merged = plan.add(ForEachRef("refs/heads/", merged="main"))
+    # As git symbolic-ref reads it: None if not symbolic.
+    default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
+    # A round's pushes to one remote are one git push, each branch done or failed alone
+    # (atomic=True: all or nothing). Its result: what git reported of its branch at each URL.
+    pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
+    plan.execute()
+    print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
+    print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
 ```
 
-```python
-from git_client import Upstream
-from git_client.plan import ForEachRef, Plan, RevParse, SymbolicRef
+**Failures.** The first node to fail halts the plan: nothing more starts, and `execute()`
+raises `ExecutionException`, chained from the node's error, with the first node that failed in
+order (`node`) and where the plan stands (`state`, a `PlanState`: what `ran`, `failed`,
+didn't run, `not_run`, or was `interrupted`, and what ran that can't be undone,
+`irreversible`, e.g. a push); `plan.state()` says the same at any time. Nodes git ran as one
+fail together where git fails them together. A write git stops part-way (a conflict in a
+rebase, merge, cherry-pick or revert) fails with `OperationStopped`, whose `stopped` is the
+operation, left for the caller to go on with or abort. A Ctrl-C stops the gits the plan runs,
+and leaves their nodes `interrupted`: what they did is unknown. Two pushes of one branch that
+differ, with nothing between them that could change it, raise `ConflictingPushes` before
+anything runs.
 
-plan = Plan(Git("path/to/repo"))
-# A round's names are one rev_parse (in-process under Backend.SMART), each a Rev.
-tip = plan.add(RevParse("main"))
-current = plan.add(RevParse("HEAD", symbolic_full_name=True))
-upstream = plan.add(RevParse(Upstream("main"), symbolic_full_name=True))
-# A round's lists with the same filters are one for-each-ref, each given its patterns' refs.
-branches = plan.add(ForEachRef("refs/heads/", track=True))
-merged = plan.add(ForEachRef("refs/heads/", merged="main"))
-# As git symbolic-ref reads it: a git each ref. None if not symbolic.
-default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
-plan.execute()
-print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
-```
-
-```python
-from git_client import CommitPatches, Git, Revisions, TreePath
-from git_client.plan import IsAncestor, PatchId, Plan, ReadObject, Reflog, RevCount
-
-plan = Plan(Git("path/to/repo"))
-# In-process under Backend.SMART (libgit2's), one git merge-base each under Backend.GIT.
-merged = [plan.add(IsAncestor(name, "main")) for name in ("a", "b")]
-# A round's reflogs are one git log --walk-reflogs, its patch ids one git patch-id, its
-# ReadObjects one CatFile. A read of full ids runs before ref writes; one by name, after a
-# write of a ref the name may be.
-logs = [plan.add(Reflog(f"refs/heads/{name}")) for name in ("a", "b")]
-ids = plan.add(PatchId(CommitPatches(Revisions("main"))))
-ahead = plan.add(RevCount(Revisions("a", exclude="main")))
-readme = plan.add(ReadObject(TreePath("main", "README.md")))
-plan.execute()
-print([m.get() for m in merged], ahead.get(), readme.get() is not None)  # [True, True] 0 True
-```
+**Retrying.** `execute()` again resumes: it runs what failed, didn't run or was interrupted,
+and nodes added since, but not what succeeded (a push pushes only the branches that failed).
+A plan assumes nobody else writes the repository while it runs, nor between a failure and its
+retry (a tool holds a lock), and nothing tells it whether an interrupted write landed: look at
+`state.interrupted` before retrying one.
 
 ```python
 from git_client import CreateBranch, Git
@@ -1889,23 +1897,71 @@ from git_client.plan import (
     Switch,
 )
 
-plan = Plan(Git("path/to/repo"))
-# Porcelain writes are one git each, run in program order with their hooks; a read runs
-# before one only where it reads nothing the write changes (the worktree, HEAD, refs...).
-plan.add(Switch(create=CreateBranch("planned", "main")))
-made = plan.add(Commit("An empty commit", allow_empty=True))
-rebased = plan.add(Rebase("main"))
-status = plan.add(Status())
-plan.add(Switch("main"))
-# A node with git=Git("path/to/worktree") runs there instead: alone, in program order.
-try:
+with Plan(Git("path/to/repo")) as plan:
+    # One git each, in order, with their hooks; a read runs before one only where it reads
+    # nothing the write changes. With git=Git("path/to/worktree"), a node runs there instead.
+    plan.add(Switch(create=CreateBranch("planned", "main")))
+    made = plan.add(Commit("An empty commit", allow_empty=True))
+    rebased = plan.add(Rebase("main"))
+    status = plan.add(Status())
+    plan.add(Switch("main"))
+    try:
+        plan.execute()
+    except ExecutionException as failed:
+        # A conflict fails its node, halting the plan; the stopped rebase is the caller's.
+        if isinstance(failed.__cause__, OperationStopped):
+            failed.__cause__.stopped.abort()
+        raise
+    print(rebased.get().head == made.get(), status.get().entries)  # True (what changed)
+```
+
+**Hooks.** A plan takes hooks to be well behaved (`safe_hooks=True`, the default): a hook may
+change the worktree or index, or refuse its operation, but makes no commit of its own and
+touches no unrelated ref or config, and a batched command runs each hook as the commands one
+at a time would. A tool that wants hooks out of the way passes `no_verify` where a node takes
+it (`Commit`). With `Plan(git, safe_hooks=False)`, no node moves past one whose git can run a
+hook.
+
+**Costs, threads and the debug log.** `plan.report()` is a `CostReport`: what the nodes weigh
+each alone in order (`initial`) and as the plan runs them (`optimized`: an estimate before
+`execute()`), in nanoseconds for this system and the client's backend (an in-process read
+starts no process), and their `ratio` and `saved`. A plan that optimizes to more than its
+`initial` warns with `PlanCostWarning` (a bug of the library's: a test suite can make it an
+error with `filterwarnings`). A round's groups that start a git and don't
+conflict run in threads where overlapping them saves more than the threads cost; each round
+ends with its gits. `with Plan(git) as plan:` logs at debug level (the
+`git_client.plan.running` logger), as the block ends, the reads that ran but whose results
+nothing used: work to drop from the tool.
+
+Its nodes, each a typed function of the same name (or the one it names) as an object, run in
+a round with others of their kind in one git where git batches it:
+
+| Family | Nodes | Typed function |
+| --- | --- | --- |
+| Config | `ConfigValue` (`.as_bool()`, `.as_int()`, `.as_type()`: a `TypedConfig`), `WriteConfig` | `config_list`, `config_get`, `Git.write_configs` |
+| Refs | `RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var` | `rev_parse`, `for_each_ref`, `symbolic_ref`, `check_ref_format`, `Git.var` |
+| History | `IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`, `RevCount`, `Reflog`, `PatchId` | `merge_base`, `rev_list`, `reflog`, `patch_id` |
+| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject` | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile` |
+| Ref writes | `UpdateRef`, `VerifyRefs`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
+| Remotes | `Fetch`, `LsRemote`, `Remote`, `Push` | `fetch`, `ls_remote`, `remote`, `push` |
+| Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
+| Worktrees | `Status`, `InProgress`, `RebaseInProgress` (and the other `*InProgress`), `RepositoryState`, `WorktreeList`, `WorktreeAdd`, `WorktreeRemove` | `status`, `in_progress`, `rebase_in_progress`, ..., `repository_state`, `worktree_list`, `worktree_add`, `worktree_remove` |
+
+```python
+from git_client import CommitPatches, Git, Revisions, TreePath
+from git_client.plan import IsAncestor, PatchId, Plan, ReadObject, Reflog, RevCount
+
+with Plan(Git("path/to/repo")) as plan:
+    # In-process under Backend.SMART (libgit2's), one git merge-base each under Backend.GIT.
+    merged = [plan.add(IsAncestor(name, "main")) for name in ("a", "b")]
+    # A round's reflogs are one git log --walk-reflogs, its patch ids one git patch-id, its
+    # ReadObjects one CatFile.
+    logs = [plan.add(Reflog(f"refs/heads/{name}")) for name in ("a", "b")]
+    ids = plan.add(PatchId(CommitPatches(Revisions("main"))))
+    ahead = plan.add(RevCount(Revisions("a", exclude="main")))
+    readme = plan.add(ReadObject(TreePath("main", "README.md")))
     plan.execute()
-except ExecutionException as failed:
-    # A conflict fails its node, halting the plan; the stopped rebase is the caller's.
-    if isinstance(failed.__cause__, OperationStopped):
-        failed.__cause__.stopped.abort()
-    raise
-print(rebased.get().head == made.get(), status.get().entries)  # True (what changed)
+    print([m.get() for m in merged], ahead.get(), readme.get() is not None)  # [True, True] 0 True
 ```
 
 ```python
@@ -1922,44 +1978,49 @@ from git_client.plan import (
     VerifyRefs,
 )
 
-plan = Plan(Git("path/to/repo"))
-tip = plan.add(RevParse("main"))
-# A git each: git creates, renames or sets the upstream of one branch a process.
-plan.add(BranchCreate(CreateBranch("plan-made", "main", track=False)))
-plan.add(BranchSetUpstream(SetUpstream("plan-made", "origin/main")))
-# A check that refs are where they should be (a ref transaction prepared, then aborted), and
-# updates only once it passed. A round's UpdateRefs are one git update-ref, one transaction,
-# but each node is all or nothing alone: where git refuses the round's, each runs again alone.
-checked = plan.add(VerifyRefs(Map(lambda id: {"refs/heads/plan-made": id}, tip)))
-for name in ("spare", "extra"):
-    update = Map(lambda id, name=name: RefUpdate(f"refs/heads/{name}", id), tip)
-    plan.add(UpdateRef(update, message="made by a plan", after=[checked]))
-# A round's forced deletes are one git branch -D, each giving what its branch pointed at.
-deleted = [plan.add(BranchDelete(name, force=True)) for name in ("spare", "extra")]
-# A plan takes only refs named HEAD to be symbolic: HEAD, or a remote's, under its refs.
-plan.add(SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/main"))
-plan.execute()
-print([node.get() == tip.get() for node in deleted])  # [True, True]
+with Plan(Git("path/to/repo")) as plan:
+    tip = plan.add(RevParse("main"))
+    # A git each: git creates, renames or sets the upstream of one branch a process.
+    plan.add(BranchCreate(CreateBranch("plan-made", "main", track=False)))
+    plan.add(BranchSetUpstream(SetUpstream("plan-made", "origin/main")))
+    # A check that refs are where they should be (a ref transaction prepared, then aborted),
+    # and updates only once it passed. A round's UpdateRefs are one git update-ref, but each
+    # node is all or nothing alone: where git refuses the round's, each runs again alone.
+    checked = plan.add(VerifyRefs(Map(lambda id: {"refs/heads/plan-made": id}, tip)))
+    for name in ("spare", "extra"):
+        update = Map(lambda id, name=name: RefUpdate(f"refs/heads/{name}", id), tip)
+        plan.add(UpdateRef(update, message="made by a plan", after=[checked]))
+    # A round's forced deletes are one git branch -D, each giving what its branch pointed at.
+    deleted = [plan.add(BranchDelete(name, force=True)) for name in ("spare", "extra")]
+    # A plan takes only refs named HEAD to be symbolic: HEAD, or a remote's, under its refs.
+    plan.add(SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/main"))
+    plan.execute()
+    print([node.get() == tip.get() for node in deleted])  # [True, True]
 ```
 
 ```python
 from git_client import Git
 from git_client.plan import Fetch, LsRemote, Plan, Remote, RevParse
 
-plan = Plan(Git("path/to/repo"))
-# What a remote has (one git ls-remote a remote), and remotes' URLs: before the fetches below.
-heads = plan.add(LsRemote("origin", heads=True))
-urls = plan.add(Remote("origin", "upstream"))
-# A round's fetches with the same options are one git fetch of their remotes, in the order
-# added; one that fails fails alone. They leave FETCH_HEAD as it was unless
-# write_fetch_head=True. A read of what they fetched waits.
-for name in ("origin", "upstream"):
-    plan.add(Fetch(name, prune=True))
-fetched = plan.add(RevParse("refs/remotes/upstream/main"))
-plan.execute()
-print(list(heads.get().refs), urls.get()["upstream"].fetch, fetched.get() is not None)
-# ['refs/heads/main'] ('../../../origin.git',) True
+with Plan(Git("path/to/repo")) as plan:
+    # What a remote has (one git ls-remote a remote), and remotes' URLs: before the fetches.
+    heads = plan.add(LsRemote("origin", heads=True))
+    urls = plan.add(Remote("origin", "upstream"))
+    # A round's fetches with the same options are one git fetch of their remotes, in the
+    # order added; one that fails fails alone. They leave FETCH_HEAD as it was unless
+    # write_fetch_head=True. A read of what they fetched waits for them.
+    for name in ("origin", "upstream"):
+        plan.add(Fetch(name, prune=True))
+    fetched = plan.add(RevParse("refs/remotes/upstream/main"))
+    plan.execute()
+    print(list(heads.get().refs), urls.get()["upstream"].fetch, fetched.get() is not None)
+    # ['refs/heads/main'] ('../../../origin.git',) True
 ```
+
+Node classes of a tool's own aren't supported yet: what a node class implements (`batch_key`,
+`reads`, `writes`, `execute_group`, ...) and the `Plan` methods it calls (`set_result`,
+`fail`, ...) are the library's own, and may change in any release. `docs/plan.md` has the
+plan's design and rules, and `docs/issues.md` what it assumes.
 
 ### Errors
 
