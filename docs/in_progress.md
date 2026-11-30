@@ -234,8 +234,8 @@ development rule asks to split at. What each branch holds:
   from 2.41, and faking the error would need a mock — so those lines stay uncovered except in
   the `oldest-git` job; if the coverage gate is ever pinned, that's the expected miss. It also
   found that `test_where_git_reads_the_system_config_is_asked_once_per_git` unsets
-  `GIT_CONFIG_NOSYSTEM`, so on old git in CI it reads the runner's real `/etc/gitconfig` —
-  a breach of "tests keep to themselves", worth fixing.
+  `GIT_CONFIG_NOSYSTEM`, so on old git in CI it read the runner's real `/etc/gitconfig`, a
+  breach of "tests keep to themselves": fixed on the branch (a temporary system config).
 - `cover-errors-and-templates`: `errors.py`'s config-lock parsing branches, the
   `RepoTemplates.build` fix (see the warning above), `make_revisions` and the `revs` fixture
   moved to `conftest.py`, and one `reads_git_in_german` helper.

@@ -233,9 +233,13 @@ def test_where_git_reads_the_system_config_is_asked_once_per_git(
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.fspath(Path(repo.directory) / "nowhere"))
     config_list(repo)
     assert not git_calls  # GIT_CONFIG_SYSTEM: both read it
-    monkeypatch.delenv("GIT_CONFIG_SYSTEM")
+    # Where git reads it, asked of git, which reads this file, not the machine's own system
+    # config. Old git says where by listing the file's entries with their origin, so it holds one.
+    system = Path(repo.directory) / "system-gitconfig"
+    system.write_bytes(b"[test]\n\tx = 1\n")
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.fspath(system))
     found = batch._git_system_config(repo, {})  # pyright: ignore[reportPrivateUsage]
-    assert found is not None and found.endswith("gitconfig")
+    assert found is not None and Path(found).resolve() == system.resolve()
     git_calls.clear()
     assert batch._git_system_config(repo, {}) == found  # pyright: ignore[reportPrivateUsage]
     assert not git_calls
@@ -246,6 +250,37 @@ def test_where_git_reads_the_system_config_is_asked_once_per_git(
     # Before 2.42, git has no `git var GIT_CONFIG_SYSTEM`: `git config --system` says instead.
     asked = ["var"] if git_version >= (2, 42) else ["var", "config"]
     assert [call[0] for call in git_calls] == asked
+
+
+def test_where_git_reads_the_system_config_is_read_from_git_config_without_git_var(
+    repo: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    """`git var GIT_CONFIG_SYSTEM` doesn't answer on every git: before 2.42 there's no such
+    variable, and from 2.42 it fails under GIT_CONFIG_NOSYSTEM, which names no file because
+    git reads none. Either way `git config --system --show-origin`, which reads the file it's
+    told to whatever NOSYSTEM says, says where that file is."""
+    known: dict[tuple[str, str | None, str | None], str | None] = {}
+    monkeypatch.setattr(batch, "_system_configs", known)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+    def asked(system: Path) -> Path | None:
+        known.clear()  # asked again: each file is a question of its own
+        monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.fspath(system))
+        found = batch._git_system_config(repo, {})  # pyright: ignore[reportPrivateUsage]
+        return None if found is None else Path(found)
+
+    system = tmp_path / "gitconfig"
+    system.write_text("[test]\n\tsystem = 1\n", encoding="utf-8")
+    assert asked(system) == system
+    assert [call[0] for call in git_calls] == ["var", "config"]  # var didn't answer
+    # A file git can't read: git says which, and the caller sees it isn't there (see
+    # _libgit2_config).
+    missing = tmp_path / "missing" / "gitconfig"
+    assert asked(missing) == missing
+    # An empty file: git lists nothing, so it names no file either, and git can't tell.
+    empty = tmp_path / "empty"
+    empty.write_text("", encoding="utf-8")
+    assert asked(empty) is None
 
 
 def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git) -> None:
