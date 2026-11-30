@@ -155,7 +155,6 @@ def test_git_processes_ignore_the_descriptor_setting_on_legacy_clients(
         git = Git(repo.directory, program=str(launcher))
         reader = ReadOnlyGit(repo.directory, program=str(launcher))
         vars(git)["close_fds"] = vars(reader)["close_fds"] = False
-        git, reader = pickle.loads(pickle.dumps((git, reader)))
         for client in (git, git.read_only(), reader):
             report.unlink()
             assert client.prefix() == ""

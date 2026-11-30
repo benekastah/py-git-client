@@ -3,20 +3,33 @@ first (e.g. remove index.lock). Whether the tool has a controlling terminal chan
 stopped (see Git), so on Linux and macOS these tests run a tool, TOOL, in a process of its own:
 in a session of its own, which has no terminal, or with a pty as its terminal."""
 
+import copy
 import os
+import pickle
 import select
 import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from git_client import ConfigSet, Git, GitTimeoutError
+from git_client import (
+    Backend,
+    CatFile,
+    ConfigSet,
+    Git,
+    GitCache,
+    GitError,
+    GitTimeoutError,
+    NotStartedError,
+    client,
+    commit,
+)
 from git_client.client import (
     _has_terminal,  # pyright: ignore[reportPrivateUsage]
     _own_process_group,  # pyright: ignore[reportPrivateUsage]
@@ -40,6 +53,22 @@ while not release.exists() and time.monotonic() < deadline:
     time.sleep(0.01)
 finished.touch()
 """
+
+
+@pytest.fixture(autouse=True)
+def gits_take_sigint() -> Iterator[None]:
+    """Let the gits these tests start take SIGINT, as a command started from a shell does.
+    A process started with SIGINT ignored (e.g. with `&` in a script) passes that on to what
+    it starts, and Python then leaves it ignored: git would then take no SIGINT, and stop
+    only when killed, after _GRACE. Python's handler is reset to the default in git."""
+    if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+        yield  # Windows stops git without signals; and only the main thread sets handlers.
+        return
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 @dataclass(frozen=True)
@@ -467,3 +496,220 @@ def test_whether_there_is_a_terminal_is_asked_again_after_a_fork_or_a_new_sessio
     _, status = os.waitpid(pid, 0)
 
     assert os.waitstatus_to_exitcode(status) == 0
+
+
+# stop_running: a git a worker thread waits on can be stopped only from outside that thread,
+# since an interrupt reaches the main thread alone (the Plan runs a round's groups in threads).
+
+
+def _in_a_thread(call: Callable[[], object]) -> tuple[threading.Thread, list[BaseException]]:
+    """Start `call` in a thread; the thread, and the list its failure lands in."""
+    failures: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            call()
+        except BaseException as error:  # noqa: BLE001
+            failures.append(error)
+
+    worker = threading.Thread(target=run, name="stop_running test")
+    worker.start()
+    return worker, failures
+
+
+def test_stop_running_stops_a_git_another_thread_is_waiting_on(repo: Git, hook: Hook) -> None:
+    worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
+    hook.wait_until_started()
+
+    repo.stop_running()
+
+    # The hook git started outlives it (this commit has no timeout, so git got no process
+    # group of its own) and holds git's stdout open, which the commit waits for: release it,
+    # rather than wait out its own 10s, once stop_running has stopped git itself.
+    hook.release.touch()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the commit ran on after stop_running"
+    assert failures and isinstance(failures[0], GitError)
+    assert not index_lock(repo).exists(), "git got no chance to remove index.lock"
+
+
+def test_stop_running_leaves_another_clients_git_alone(repo: Git, hook: Hook) -> None:
+    worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
+    hook.wait_until_started()
+
+    Git(repo.directory).stop_running()  # a client of its own, running nothing
+
+    assert not failures
+    assert worker.is_alive()
+    repo.stop_running()
+    hook.release.touch()  # as above
+    worker.join(timeout=10)
+
+
+def test_stop_running_with_nothing_running_does_nothing(repo: Git) -> None:
+    repo.stop_running()
+
+    assert git_run(repo, "rev-parse", "HEAD").strip()  # the client still works
+    repo.stop_running()
+
+
+def test_leaving_a_clients_with_block_stops_its_gits_and_starts_no_more(
+    repo: Git, hook: Hook
+) -> None:
+    git = Git(repo.directory)
+    with git:
+        worker, failures = _in_a_thread(lambda: commit(git, "changed", all=True))
+        hook.wait_until_started()
+
+    hook.release.touch()  # the hook outlives git and holds its stdout (see above)
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the commit ran on past the with block"
+    assert failures and isinstance(failures[0], GitError)
+    with pytest.raises(NotStartedError):
+        git_run(git, "rev-parse", "HEAD")
+
+
+def test_an_exception_leaving_the_with_block_stops_its_gits_too(repo: Git, hook: Hook) -> None:
+    git = Git(repo.directory)
+    worker, _ = (None, None)
+
+    with pytest.raises(ZeroDivisionError), git:
+        worker, _ = _in_a_thread(lambda: commit(git, "changed", all=True))
+        hook.wait_until_started()
+        _ = 1 / 0
+
+    hook.release.touch()
+    assert worker is not None
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+
+
+def test_a_read_only_view_shares_its_clients_with_block(repo: Git) -> None:
+    git = Git(repo.directory)
+    reader = git.read_only()
+    with git:
+        assert reader.prefix() == ""
+
+    with pytest.raises(NotStartedError):
+        reader.prefix()
+
+
+def test_stop_running_stops_a_long_lived_read(repo: Git) -> None:
+    git = Git(repo.directory, backend=Backend.GIT)  # else libgit2 answers, with no process
+    with CatFile(git) as cat_file:
+        assert cat_file.info("HEAD") is not None  # its process is running
+
+        git.stop_running()
+
+        assert cat_file.info("HEAD") is not None  # started again for the next request
+
+
+def test_a_long_lived_read_stopped_while_it_was_launching_raises(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CatFile whose process a stop raced (see the test below) says so, rather than take
+    the process that never answered for one that exited on a name that names nothing."""
+    real_started = Git._started  # pyright: ignore[reportPrivateUsage]
+    raced: list[bool] = []
+
+    def once(self: Git, process: subprocess.Popen[bytes], own_group: bool, stops: int) -> bool:
+        stopped = real_started(self, process, own_group, stops)
+        if raced:
+            return stopped
+        raced.append(True)
+        return True  # as if stop_running had run while it launched
+
+    monkeypatch.setattr(Git, "_started", once)
+    with CatFile(Git(repo.directory, backend=Backend.GIT)) as cat_file:  # not in-process
+        with pytest.raises(GitError, match="stopped"):
+            cat_file.info("HEAD")
+
+        assert cat_file.info("HEAD") is not None  # started again for the next request
+
+
+def test_a_git_stopped_while_it_was_launching_is_stopped_too(
+    repo: Git, hook: Hook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """stop_running can't see a git between its launch and its registration, so the thread
+    launching it stops its own (see ReadOnlyGit._started). Without that, a stop racing a
+    launch returns having stopped nothing, and the command runs to the end."""
+    registering = threading.Event()
+    stopped = threading.Event()
+    stopped_late = threading.Event()
+    real_started = Git._started  # pyright: ignore[reportPrivateUsage]
+    real_stop = client._stop  # pyright: ignore[reportPrivateUsage]
+
+    def late(self: Git, process: object, own_group: bool, stops: int) -> bool:
+        """Register only once the test has called stop_running: the window itself."""
+        registering.set()
+        assert stopped.wait(10)
+        return real_started(self, process, own_group, stops)  # pyright: ignore[reportArgumentType]
+
+    def stop(process: subprocess.Popen[bytes], own_group: bool, *, interrupted: bool) -> None:
+        real_stop(process, own_group, interrupted=interrupted)
+        stopped_late.set()
+
+    monkeypatch.setattr(Git, "_started", late)
+    monkeypatch.setattr(client, "_stop", stop)
+    worker, failures = _in_a_thread(lambda: commit(repo, "changed", all=True))
+    assert registering.wait(10)
+
+    repo.stop_running()  # the process exists, but nothing has registered it
+    stopped.set()
+
+    # Only once the launching thread has stopped git: released sooner, the hook could let
+    # the commit finish first. The hook outlives git and holds its stdout, which the commit
+    # waits for (see test_stop_running_stops_a_git_another_thread_is_waiting_on).
+    assert stopped_late.wait(10), "the launching thread didn't stop its git"
+    hook.release.touch()
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert failures and isinstance(failures[0], GitError), "the commit was not stopped"
+
+
+def test_an_interrupt_while_stopping_a_git_caught_launching_still_forgets_it(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second Ctrl-C as the launching thread stops its git (see the test above) still lets
+    go of git's output and of the process, as one while git runs does."""
+    real_started = Git._started  # pyright: ignore[reportPrivateUsage]
+    real_wait = client._wait_for_exit  # pyright: ignore[reportPrivateUsage]
+    launched: list[subprocess.Popen[bytes]] = []
+    waits: list[None] = []
+
+    def raced(self: Git, process: subprocess.Popen[bytes], own_group: bool, stops: int) -> bool:
+        launched.append(process)
+        real_started(self, process, own_group, stops)
+        return True  # as if stop_running had run while it launched
+
+    def interrupted_once(process: subprocess.Popen[bytes], seconds: float) -> None:
+        if not waits:
+            waits.append(None)
+            raise KeyboardInterrupt
+        real_wait(process, seconds)
+
+    monkeypatch.setattr(Git, "_started", raced)
+    monkeypatch.setattr(client, "_wait_for_exit", interrupted_once)
+
+    with pytest.raises(KeyboardInterrupt):
+        git_run(repo, "rev-parse", "HEAD")
+
+    [process] = launched
+    assert process.poll() is not None
+    assert process.stdout is None  # let go of
+    assert not repo._flight.processes  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_client_can_be_copied_shallowly_and_shares_what_it_shares(repo: Git) -> None:
+    """copy.copy keeps working: only pickling and deep copies are refused. A shallow copy
+    shares the cache, as the README says, and the gits in flight."""
+    git = Git(repo.directory, cache=GitCache())
+    twin = copy.copy(git)
+
+    assert isinstance(twin, Git) and twin is not git
+    assert twin.cache is git.cache
+    assert twin.prefix() == ""
+    with pytest.raises(TypeError, match="deep-copied"):
+        copy.deepcopy(git)
+    with pytest.raises(TypeError, match="pickled"):
+        pickle.dumps(git)

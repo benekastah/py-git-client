@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import IO, Final, Literal
+from typing import IO, Final, Literal, Self
 
 from git_client.config_file import (
     ConfigAdd,
@@ -569,6 +569,7 @@ def start_process(
     refuse_if_stopping(git, args)
     seconds = git.timeout if timeout is CLIENT_TIMEOUT else timeout
     own_group = _own_process_group(seconds, git.process_groups)
+    stops = git._starting()  # pyright: ignore[reportPrivateUsage]
     with open_git_process(
         command,
         git.performance,
@@ -581,6 +582,9 @@ def start_process(
         process_group=0 if own_group else None,
     ) as process:
         try:
+            # Inside the try, so a second Ctrl-C as it waits for git still lets go of it.
+            if git._started(process, own_group, stops):  # pyright: ignore[reportPrivateUsage]
+                _stop(process, own_group, interrupted=True)  # stopped while it was launching
             output, errors = process.communicate(input, timeout=seconds)
         except subprocess.TimeoutExpired:
             _stop(process, own_group, interrupted=False)
@@ -592,6 +596,8 @@ def start_process(
             _stop(process, own_group, interrupted=True)
             _let_go_of_output(process)
             raise
+        finally:
+            git._ended(process, own_group)  # pyright: ignore[reportPrivateUsage]
     return subprocess.CompletedProcess(process.args, process.returncode, output, errors)
 
 
@@ -605,7 +611,8 @@ def start_popen(
     """Start `command` (git's, for `args`) as git_popen says: where every long-lived git
     process starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
-    return open_git_process(
+    stops = git._starting()  # pyright: ignore[reportPrivateUsage]
+    process = open_git_process(
         command,
         git.performance,
         args,
@@ -615,6 +622,11 @@ def start_popen(
         stderr=stderr,
         env=environment,
     )
+    # It outlives this call, so nothing takes it out again: a later launch drops it once it
+    # has exited, and stop_running reaches it until then.
+    if git._started(process, False, stops):  # pyright: ignore[reportPrivateUsage]
+        _stop(process, False, interrupted=True)  # stopped while it was launching
+    return process
 
 
 def stdout_of(args: Sequence[Arg], result: subprocess.CompletedProcess[bytes]) -> bytes:
@@ -701,14 +713,6 @@ class GitCache:
         self._answers: dict[tuple[Location, str], bytes] = {}
         self._generation = 0
         self._asking_format: dict[tuple[Location, int], AskingFormat] = {}
-
-    def __deepcopy__(self, memo: dict[int, object]) -> GitCache:
-        """Give a deep copy its own empty cache."""
-        return GitCache()
-
-    def __reduce__(self) -> tuple[type[GitCache], tuple[()]]:
-        """A cache sent to another process starts empty."""
-        return GitCache, ()
 
     def clear(self) -> None:
         """Discard stored answers and prevent earlier queries from repopulating the cache."""
@@ -929,9 +933,22 @@ def object_id_length_of(format: bytes) -> int:
     return 64 if format == b"sha256" else 40
 
 
+class _InFlight:
+    """A client's git processes still running, and whether its `with` block is over: one of
+    these is shared by a client and its read_only() view (see ReadOnlyGit.__exit__)."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.processes: set[tuple[subprocess.Popen[bytes], bool]] = set()
+        self.closed = False
+        self.stops = 0  # how many times stop_running has run (see ReadOnlyGit._started)
+
+
 def refuse_if_stopping(git: ReadOnlyGit, args: Sequence[Arg]) -> None:
-    """Raise NotStartedError if `git`'s `stopping` says the tool is stopping: checked before
-    each git process starts (FakeGit's too)."""
+    """Raise NotStartedError if `git`'s `with` block is over, or its `stopping` says the tool
+    is stopping: checked before each git process starts (FakeGit's too)."""
+    if git._flight.closed:  # pyright: ignore[reportPrivateUsage]
+        raise NotStartedError(args, None, "the client's with block is over")
     if git.stopping is not None and git.stopping():
         raise NotStartedError(args, None, "the tool is stopping")
 
@@ -1088,11 +1105,11 @@ class ReadOnlyGit:
     in-process, wherever it answers as git does, else one git process for the call; each read
     says what it costs. Backend.GIT runs git for every read, and Backend.LIBGIT2 raises
     NeedsGitError where libgit2 can't answer as git would; a read, or a mode of one, whose
-    docstring names no in-process answer is a git process under every backend. Each
-    in-process read opens the repository afresh, so it sees what git wrote before it. libgit2
-    reads only the process's environment, so a client whose settings (`git_dir`,
-    `global_config`, ...) set a variable that affects what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git answer. A timeout bounds
-    git processes only.
+    docstring names no in-process answer is a git process under every backend. Each in-process
+    read opens the repository afresh, so it sees what git wrote before it. libgit2 reads only
+    the process's environment, so a client whose settings (`git_dir`, `global_config`, ...) set
+    a variable that affects what git reads (e.g. GIT_DIR, GIT_CONFIG_GLOBAL, HOME) has git
+    answer. A timeout bounds git processes only.
 
     Give `performance` a PerformanceRecorder to time the client's public reads and
     subprocesses. A Git and its `read_only()` share the recorder.
@@ -1143,6 +1160,103 @@ class ReadOnlyGit:
         self._cache = cache
         self.backend = backend
         self.performance = performance
+        # The git processes this client has in flight, and whether its `with` block is over
+        # (see stop_running): shared with the read_only() view, so one `with` covers both.
+        self._flight = _InFlight()
+
+    def _uncopyable(self, how: str) -> TypeError:
+        return TypeError(
+            f"a {type(self).__name__} can't be {how}: a client holds a lock and the gits it"
+            " has in flight, which neither crosses. Share it across threads as it is (every"
+            " client is thread-safe), and in another process make one of the same arguments"
+        )
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Refuse to be pickled (see _uncopyable). Only pickle asks this: copy.copy and
+        copy.deepcopy ask __copy__ and __deepcopy__, below."""
+        raise self._uncopyable("pickled")
+
+    def __copy__(self) -> Self:
+        """A shallow copy, which shares this client's cache, recorder and gits in flight, as
+        `read_only()` does. It takes no lock of its own, so there's nothing to refuse; the
+        README says shallow copies share the cache, and they do."""
+        twin = object.__new__(type(self))
+        twin.__dict__.update(self.__dict__)
+        return twin
+
+    def __deepcopy__(self, memo: dict[int, object]) -> Self:
+        """Refuse to be deep-copied (see _uncopyable). Defined rather than left to __reduce__
+        so that refusing a deep copy doesn't also refuse a shallow one: copy.copy falls back
+        to __reduce__ when a class has no __copy__."""
+        raise self._uncopyable("deep-copied")
+
+    def __enter__(self) -> Self:
+        """The client itself: `with Git(...) as git` bounds the gits it starts (see
+        __exit__)."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Stop the gits still in flight (stop_running), and start no more: every command
+        from here on raises NotStartedError, as it does under a `stopping` that says so. So a
+        tool that leaves the block, by its own way out or by an exception, leaves no git of
+        this client running, whichever thread started it. The read_only() view shares this:
+        one `with` covers both."""
+        self._flight.closed = True
+        self.stop_running()
+
+    def _starting(self) -> int:
+        """How many times this client has been stopped, read before a launch: see _started."""
+        with self._flight.lock:
+            return self._flight.stops
+
+    def _started(self, process: subprocess.Popen[bytes], own_group: bool, stops: int) -> bool:
+        """Note a git this client started, for stop_running, and say whether the caller must
+        stop it itself: a stop that ran while it was launching (`stops` has moved on since
+        _starting, or the `with` block ended) couldn't see it, since there was nothing to see
+        between the launch and this call. The launching thread stops its own git, as it does
+        for a timeout or an interrupt, rather than the stopping thread waiting for a launch
+        it can't observe.
+
+        Drops the processes that have exited, so a long-lived one started again and again
+        leaves nothing behind. A process that outlives its call (start_popen's) is dropped
+        only by a later launch on this client, or by stop_running passing over it."""
+        with self._flight.lock:
+            self._flight.processes = {
+                kept for kept in self._flight.processes if kept[0].poll() is None
+            }
+            self._flight.processes.add((process, own_group))
+            return self._flight.stops != stops or self._flight.closed
+
+    def _ended(self, process: subprocess.Popen[bytes], own_group: bool) -> None:
+        """Forget a git that has finished (see _started)."""
+        with self._flight.lock:
+            self._flight.processes.discard((process, own_group))
+
+    def stop_running(self) -> None:
+        """Stop every git this client has in flight, from any thread, as a timeout or an
+        interrupt stops one: git is asked to stop first, so it can remove its lock files, and
+        killed if it hasn't exited 5 seconds later (see above for each system's way).
+
+        It's for the gits a thread can't reach: KeyboardInterrupt, and an exception from a
+        SIGTERM handler, are raised in the main thread alone, so a git another thread waits on
+        runs on until it finishes or times out. A tool that runs commands in threads stops them
+        with this; `Plan` does it for a round's groups. It leaves the client usable, unlike
+        leaving its `with` block (see __exit__). The command whose git is stopped raises
+        GitError, as it does for a git any other process killed, so a caller that means to stop
+        work tells its threads so itself rather than reading the error; `stopping` is what keeps
+        the next command from starting. A CatFile's process is stopped too, and started again by
+        its next request; the request whose process it stops as it starts raises GitError. With
+        nothing running, it does nothing. A git being launched right now is stopped too, by the
+        thread launching it (see _started), since there is nothing here to see until it's
+        registered."""
+        with self._flight.lock:
+            self._flight.stops += 1  # so a launch in flight stops its own git (see _started)
+            # A copy, so stopping one doesn't hold the lock against a thread finishing
+            # another, in a settled order rather than the set's.
+            running = sorted(self._flight.processes, key=lambda started: started[0].pid)
+        for process, own_group in running:
+            if process.poll() is None:
+                _stop(process, own_group, interrupted=True)
 
     @property
     def cache(self) -> GitCache | None:
@@ -1293,6 +1407,8 @@ class Git(ReadOnlyGit):
             performance=self.performance,
         )
         reader._share_settings(self)
+        # One `with`, and one stop_running, covers the view's gits as well as this client's.
+        reader._flight = self._flight
         return reader
 
     def _command(self, *args: Arg) -> list[str] | list[bytes]:

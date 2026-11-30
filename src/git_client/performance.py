@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from functools import wraps
 from threading import Lock
 from time import monotonic
-from typing import IO, Literal, Protocol, Self, TypedDict, Unpack, cast
+from typing import IO, Literal, Protocol, TypedDict, Unpack, cast
 
 type EventKind = Literal["read", "process", "process_work"]
 
@@ -39,12 +39,6 @@ class PerformanceRecorder:
     def __init__(self) -> None:
         self._lock = Lock()
         self._events: list[PerformanceEvent] = []
-
-    def __deepcopy__(self, memo: dict[int, object]) -> Self:
-        return self
-
-    def __reduce__(self) -> tuple[type[Self], tuple[()]]:
-        return type(self), ()
 
     @property
     def events(self) -> tuple[PerformanceEvent, ...]:

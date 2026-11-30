@@ -283,8 +283,9 @@ class CatFile:
         between requests (killed, say) is started again, for one more try. Raises
         CorruptObjectError if git found an object it read for the request damaged, and
         GitError if a new process exits before it has answered anything for another reason: a
-        usage error, as a git older than 2.36 gives at --batch-command, or what's wrong with
-        the repository (e.g. NotARepositoryError). Hold the lock."""
+        usage error, as a git older than 2.36 gives at --batch-command, what's wrong with the
+        repository (e.g. NotARepositoryError), or its being killed (e.g. by stop_running).
+        Hold the lock."""
         with measure_request(self.performance):
             return self._request_from_process(command, name, deadline)
 
@@ -362,6 +363,13 @@ class CatFile:
             self._stop()
             if process.returncode == USAGE_ERROR:
                 raise GitError(_COMMAND, USAGE_ERROR, "git 2.36 or newer is needed")
+            if not answered and process.returncode not in (0, FATAL):
+                # Killed as it started (e.g. by stop_running racing its launch: see
+                # ReadOnlyGit._started), before it read the name. Not started again, as one
+                # killed between requests is: the stop is for this request.
+                raise GitError(
+                    _COMMAND, process.returncode, "cat-file was stopped before it answered"
+                )
             if not answered:
                 # It exited as it started, as it does when it can't read the repository.
                 check_names_nothing(self.git, name)
