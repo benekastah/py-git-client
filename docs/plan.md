@@ -12,8 +12,9 @@ history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, 
 and trees); the porcelain and worktree writes and the reads of a worktree (`Switch`, `Reset`,
 `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`;
 `Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
-`WorktreeList`; see Porcelain and worktrees); and planned, a family of nodes for each of the
-library's other typed functions.
+`WorktreeList`; see Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`,
+`BranchDelete`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see
+Ref writes); and planned, a family of nodes for each of the library's other typed functions.
 Its fields are nodes too (`lift` wraps a plain value),
 read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
 not done yet. A node's operation is the library's typed functions, called with the plan's client
@@ -39,9 +40,18 @@ are done), as typed resources. Two nodes conflict when one writes what the other
 writes. A node that declares nothing (`None`) conflicts with everything, and so does one whose
 inputs haven't run (its resources aren't known yet).
 
-- `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`.
+- `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`. It overlaps the same
+  ref and the refs its name is a directory of or under (`refs/heads/a` and `refs/heads/a/b`,
+  which git can't have at once), so writes of both are ordered, never in one transaction.
 - `CONFIG`: git's config, whole: every file git reads, included ones too, since which file a
   key is read from is git's to say.
+- `BranchConfig(branch)`: one branch's section of it, the keys `branch.<branch>.*`, and
+  `CONFIG_BESIDES_BRANCHES`: every key but those; each part of `CONFIG`, which overlaps both,
+  and neither overlaps the other, nor one branch's section another's. A key is in one or the
+  other by its name alone, wherever git reads it from. What `git branch`'s writes declare
+  (they write only their branches' sections), and what a command that reads config but no
+  branch's section declares (a ref write: `core.hooksPath`, `core.logAllRefUpdates`), so
+  that writes of different branches' config don't conflict.
 - `RemoteRef(remote, ref)`: a ref at a remote, as a push names it (a name or a URL). It
   overlaps the same ref at any remote: a name and a URL, or two URLs, may be one repository.
 - `TrackingRef(remote, ref, source)`: the remote-tracking ref a push updates, somewhere under
@@ -266,6 +276,73 @@ inputs haven't run (its resources aren't known yet).
   refs and history in that worktree go in a plan of its client: the refs, config and objects
   are the repository's, shared, but its HEAD is its own.
 
+## Ref writes
+
+Each but `BranchSetUpstream` (which writes config alone) runs the reference-transaction hook
+(`RefWrite.runs_hooks`, and `VerifyRefs`'), and each reads
+`CONFIG_BESIDES_BRANCHES` (`core.hooksPath`, `core.logAllRefUpdates`) and HEAD (includeIf
+"onbranch:"). A ref write of a ref named HEAD writes where it may point too (`ref_reads`: any
+ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes through it.
+
+- **`UpdateRef(*updates, message=None)`**: `RefUpdate`s, made as `update_ref` makes them, all or
+  none: one node is one transaction. A round's UpdateRefs with one `message` are one
+  `update_ref`, one transaction; where git fails it (an `old` not met, a lock, the hook
+  refusing), it made none of it, and each node runs again alone, in program order, up to the
+  first that fails (`run_isolated(halt=True)`), so only the culprit fails, each node is still
+  all or nothing alone, and the members after it are left without an outcome (`Plan.leave`),
+  as a halt would leave them: a retry runs them. So there's no `atomic=`: a caller that wants
+  updates made together puts them in one node, and one that wants each to succeed or fail
+  alone gives each its own. No two nodes of a group write one ref, nor a ref and one under it
+  (they'd conflict: see `LocalRef`). It writes each ref
+  (and its reflog, which `Reflog` reads through the ref), and reads what `rev_reads` says of
+  its `new` and `old` values.
+- **`BranchCreate(create)`, `BranchMove(move)`, `BranchSetUpstream(set_upstream)`**:
+  `branch`'s modes, a git each, as git makes one change a process. A create writes the branch,
+  and its section unless `track=False`, reading its start point and config (all of it where
+  the upstream may be the start point's own: `track="inherit"`, or None, as
+  `branch.autoSetupMerge` may say "inherit"). A move writes both names' refs and sections, and
+  HEAD (moved where it was on the old name, which the plan can't know beforehand). Setting an
+  upstream writes the branch's section, reading the branch and the upstream's ref.
+- **`BranchDelete(name, force=False)`**: a round's with one `force` are one
+  `branch(delete=...)`, each giving what its branch pointed at. Those git didn't say it
+  deleted (where it went on past them: exit status 1) run alone, in program order, each
+  failing with its own `GitError` (git says why of each only in prose), up to the first that
+  fails, leaving the rest as a halt would. Where git fails the call (exit status 128, e.g.
+  the reference-transaction hook refusing), it deleted none of them, as one transaction: the
+  branches are read once more, and those that exist run alone, likewise; one gone all the same
+  (deleted by a git that deletes one at a time, failing part way: what it pointed at is
+  unknown) fails with the call's error. A branch after the first refused, in program order,
+  that git deleted keeps its result, though program order would have halted before it:
+  inherent to running them in one git. It writes the branch and its section, and reads HEAD
+  and `WORKTREES`. Without `force` it reads every ref and the replace refs (whether the branch
+  is merged into its upstream, which may be any ref, or HEAD), so such deletes wait for each
+  other: git checks every branch before deleting any, so they could share a git, but nodes
+  can't declare that.
+- **Other worktrees' HEADs:** git refuses to delete, move over, or force-create a branch
+  checked out in any worktree, so `BranchDelete`, `BranchMove` and a `BranchCreate` with
+  `force` read `WORKTREES` (and this worktree's HEAD); `BranchMove` writes it too, as git moves
+  every worktree's HEAD that was on the old name.
+- **A failed write batch** runs, after the batch, its members alone, in program order, up to
+  the first that fails, leaving the rest without an outcome (`Plan.leave`), as a halt would;
+  a read batch (history and trees, `VerifyRefs`) runs every member alone, as reads have no
+  effect to hold back.
+- **`SymbolicRefWrite(ref, target, message=None)`**: `symbolic_ref`'s write, a git each. It
+  keeps the plan's assumption that only refs named HEAD are symbolic (see Assumptions): a
+  `ref` not named HEAD, or a remote's HEAD pointing outside its remote's refs, fails it before
+  git runs. It writes the ref, which every read of it, or through it, declares.
+- **`VerifyRefs(refs)`**: refs at the values given (None: absent) and lockable, checked by a
+  `ref_transaction` that verifies them, prepares, then aborts: a round's in one transaction,
+  isolated as UpdateRef's. It reads the refs and writes nothing, so it runs among the reads,
+  and it's never logged as a read nothing used. A guard: a node that must run only once it
+  passed takes it as an input or `after=`. Under the no-concurrent-writers assumption, a check
+  and an UpdateRef `after=` it are what git-stack's single transaction of both is. A `FakeGit`
+  can't run it (it can't start a ref transaction).
+- **Names git would expand** (`@{-1}`) fail a branch node before git runs (`revision_arg`
+  refuses them), as the plan couldn't name the ref it writes.
+- **`ref_transaction` held open** (prepare, then do something else, then commit or abort)
+  stays outside a plan: a node is one call that runs to its end, and holding locks across
+  other nodes' processes, or rounds, isn't something the engine models.
+
 ## The rules, as implemented
 
 - **Reads hoist.** A node may run once its inputs are done, if no node before it in program
@@ -277,8 +354,10 @@ inputs haven't run (its resources aren't known yet).
   (`execute_group`): one call of a typed function, so one git process where git has a batch
   form, and none where libgit2 answers a read in-process.
 - **Failures.** A batched group fails as a whole, unless its class isolates its members'
-  failures (the history and tree reads do: see History and trees). That differs from running
-  its nodes one at a time, and is accepted by design.
+  failures (the history and tree reads and the batched ref writes do: see History and trees,
+  and Ref writes). A write group that isolates them stops at its first failure, in program
+  order, leaving its later members without an outcome (`Plan.leave`), as a halt would. That
+  differs from running its nodes one at a time, and is accepted by design.
 - **The first failure halts the plan.** Nothing more starts, not even the round's later
   groups. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
   found as a round is chosen, often before the nodes before it have run: it waits, nothing
@@ -447,11 +526,14 @@ cells, and nodes whose questions (or `settle`) fail once, so a halt and its retr
 compared too (a failure found as a round is chosen; groups never fail there, since a failed
 group differs from program order by design), and of history and tree reads, by name and by
 id, among branch moves, merges and writes of objects some of them read by id, under each
-backend; and of porcelain writes (switches, commits, resets, cherry-picks, merges, rebases,
+backend; of porcelain writes (switches, commits, resets, cherry-picks, merges, rebases,
 some stopping on a conflict) among reads of HEAD, branches, ids, the status, config, diffs and
 the worktrees, with hooks that log each run: the logs, the refs and each node's outcome must
 agree, but for a read program order didn't reach after a failure, which may have run before
-the failing write. They check `optimized <= initial` for each, on
+the failing write; and of ref and branch writes (each made to succeed, from a model of what
+program order has made so far) among reads of refs, reflogs, config and ancestry, comparing
+each node's outcome and the refs, the branches' config and the symbolic refs after. They
+check `optimized <= initial` for each, on
 every cost profile, running the plans once more per profile. `tests/plan_helpers.py` names the
 profiles (`COST_PROFILES`: each system's weights, and two extremes of a process start against
 a disk read, 10:1 and 10000:1), set by patching the weights, never by the system CI runs on;
@@ -474,8 +556,10 @@ threshold says why.
   node whose operation can run a hook (`Node.runs_hooks`) is a barrier, conflicting with
   every node but those of its own commute class (`Node.commute_class`). As githooks lists
   them and git 2.56 runs them: commit, merge, cherry-pick, revert, rebase, switch, reset,
-  worktree add and push (nodes now), and fetch and every ref write (`update_ref`,
-  `ref_transaction`, branch writes, through the reference-transaction hook) run hooks.
+  worktree add, push and every ref write (`update_ref`, `ref_transaction`, branch writes,
+  through the reference-transaction hook), all nodes now, and fetch run hooks. A batched ref
+  write runs the reference-transaction hook once for the group's transaction (and once a node
+  where that failed): the same updates committed, in fewer transactions.
 - **No concurrent writers.** The caller holds a lock (git-stack does) and retries promptly,
   so nobody else writes during `execute()` or between a failure and its retry: hoisted
   reads, a known answer, and a retry that skips what its run reported done all presume it.
@@ -484,8 +568,9 @@ threshold says why.
   remote's `refs/remotes/<remote>/HEAD`, pointing under `refs/remotes/<remote>/` (as `git
   clone` and `git remote set-head` make it). A `RevParse`, `ForEachRef` or history read of
   another ref doesn't declare what it might point at. (`SymbolicRef` relies on none of it: it
-  reads the ref's own content.) No node writes a symbolic ref yet; one that does must declare
-  a write wide enough for the reads of every ref it could make point elsewhere.
+  reads the ref's own content.) `SymbolicRefWrite` keeps it, refusing any other ref (see Ref
+  writes); a node that writes a symbolic ref otherwise must declare a write wide enough for
+  the reads of every ref it could make point elsewhere.
 - **Server side effects aren't modelled** (a server's hooks, CI started by a push).
 - **What a merge writes is read only through its result.** A node that adds objects whose ids
   a caller may know beforehand (planned: fetch, `hash_object`, `mktree`, `commit_tree`)

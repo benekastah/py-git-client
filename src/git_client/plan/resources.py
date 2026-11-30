@@ -30,10 +30,58 @@ CONFIG = Config()
 
 
 @dataclass(frozen=True)
+class BranchConfig(Resource):
+    """One branch's section of git's config: its keys `branch.<branch>.*` (the subsection as
+    written), wherever git reads them from; part of CONFIG. What a write of a branch's own
+    config (`git branch` creating, renaming or deleting it, or setting its upstream)
+    declares, so that writes of two branches' don't conflict. Every key belongs to one
+    branch's section or to CONFIG_BESIDES_BRANCHES, by its name alone: a bound for the plan's
+    ordering, not git's config syntax."""
+
+    branch: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return other == self or isinstance(other, Config)
+
+
+@dataclass(frozen=True)
+class ConfigBesidesBranches(Resource):
+    """Every key of git's config but the branches' sections (BranchConfig's), e.g. core.*,
+    remote.*, `branch.autoSetupMerge`: CONFIG_BESIDES_BRANCHES, part of CONFIG. What a command
+    that reads config but none of a branch's own declares (e.g. a ref write, for
+    core.hooksPath and core.logAllRefUpdates), so that it doesn't conflict with a write of a
+    branch's section."""
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        return isinstance(other, (Config, ConfigBesidesBranches))
+
+
+CONFIG_BESIDES_BRANCHES = ConfigBesidesBranches()
+"""What a node that reads config, but no branch's own section, declares."""
+
+
+@dataclass(frozen=True)
 class LocalRef(Resource):
-    """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD")."""
+    """A ref of the repository, by its full name (e.g. "refs/heads/main", or "HEAD"). It
+    overlaps the same ref, and the refs its name is a directory of or under
+    ("refs/heads/a" and "refs/heads/a/b"): git can't make one while the other exists, so
+    writes of both conflict, and neither runs first, nor in one transaction with the other.
+    Refs of no such relation ("refs/heads/a" and "refs/heads/ab") don't."""
 
     ref: str
+
+    @override
+    def overlaps(self, other: Resource) -> bool:
+        """Whether `other` is this ref, or one its name is a directory of or under. Only among
+        refs: a ref named as a RefPattern's or TrackingRef's prefix without its slash
+        ("refs/remotes/origin", for "refs/remotes/origin/") isn't taken to overlap it, as git
+        couldn't have both; a far-fetched ref, which no plan makes."""
+        if not isinstance(other, LocalRef):
+            return False
+        mine, theirs = self.ref, other.ref
+        return mine == theirs or mine.startswith(f"{theirs}/") or theirs.startswith(f"{mine}/")
 
 
 @dataclass(frozen=True)

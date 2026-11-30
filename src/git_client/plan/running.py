@@ -150,6 +150,8 @@ class Plan:
         # Nodes whose questions raised, or that settled as failed, in this run: they fail
         # once every node before them has finished (see _round).
         self._failing: dict[Node[object], Exception] = {}
+        # Members a group left without an outcome on purpose, as a halt would (see leave).
+        self._left: set[Node[object]] = set()
         self._order: list[Node[object]] = []
         self._position: dict[Node[object], int] = {}
 
@@ -501,6 +503,18 @@ class Plan:
         PlanError, or does nothing, as set_result does."""
         self._give(node, done=False, error=error)
 
+    def leave(self, node: Node[object]) -> None:
+        """Leave the node, a member of the group running, without an outcome, as a halt
+        would (from its class's execute_group, after another member failed: a batched write
+        that stops at its first failure, in program order, as one at a time would). It hasn't
+        run: PlanState lists it in `not_run`, and a retry runs it. Raises PlanError, or does
+        nothing, as set_result does."""
+        with self._lock:
+            if self._abandoned():
+                return
+            self._check_giving(node)
+            self._left.add(node)
+
     def copy_outcome(self, node: Node[object], other: Node[object]) -> None:
         """Give the node `other`'s outcome, its result or error (from settle). Raises
         PlanError, or does nothing, as set_result does. It doesn't count as reading `other`'s
@@ -635,6 +649,8 @@ class Plan:
                 return
             run.started = True
         group = run.group
+        with self._lock:
+            self._left.difference_update(group)
         self._giving = set(group)
         self._threads.run = run
         failure: Exception | None = None
@@ -653,6 +669,8 @@ class Plan:
             if run.abandoned:
                 return
             for node in _without_outcome(group):
+                if node in self._left:
+                    continue  # left, as a halt would leave it, whatever failed (see leave)
                 if failure is not None:
                     error = failure
                 else:

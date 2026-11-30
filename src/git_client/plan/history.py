@@ -83,18 +83,30 @@ def run_isolated[N: Node[object], R](
     plan: Plan,
     check: Callable[[N], None],
     run: Callable[[Sequence[N]], Sequence[R]],
+    *,
+    halt: bool = False,
 ) -> None:
     """Run a group of `nodes` with one call, `run` (its results in order), so that one member
     that would fail it fails alone: first each is checked (`check`, which raises ValueError or
     TypeError, as the typed function would, before any git starts) and one that doesn't pass
     fails with that error; then if git fails the call (a GitError), each member runs again
-    alone, failing or not on its own, which costs more only where a group fails."""
+    alone, failing or not on its own, which costs more only where a group fails.
+
+    With `halt` (a write's), members run as if one at a time, in program order (the group's
+    order), up to the first that fails: the members after it are left without an outcome
+    (`Plan.leave`), as a halt would leave them. So the group runs only the members before the
+    first that fails its check, and where git fails their call (which made none of it: a
+    transaction), each alone, up to the first git fails."""
     valid: list[N] = []
-    for node in nodes:
+    for index, node in enumerate(nodes):
         try:
             check(node)
         except (ValueError, TypeError) as error:
             plan.fail(node, error)
+            if halt:
+                for later in nodes[index + 1 :]:
+                    plan.leave(later)
+                break
         else:
             valid.append(node)
     if not valid:
@@ -104,13 +116,17 @@ def run_isolated[N: Node[object], R](
     except GitError:
         if len(valid) == 1:
             raise
-        for node in valid:
+        for index, node in enumerate(valid):
             if plan.aborting:  # each starts git: give up once the plan says so
                 return
             try:
                 [result] = run([node])
             except GitError as error:
                 plan.fail(node, error)
+                if halt:
+                    for later in valid[index + 1 :]:
+                        plan.leave(later)
+                    return
             else:
                 plan.set_result(node, result)
         return

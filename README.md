@@ -1803,8 +1803,8 @@ with an empty recorder.
 collects typed operations as nodes, then runs them as if one at a time in the order they were
 added, but in as few git processes as git's batch forms allow: reads run as early as the
 writes before them allow, and a round's nodes of one kind run together. `docs/plan.md` has its
-rules. Its nodes so far read and write config, push, read refs, history and trees, and run
-the porcelain and worktree writes and the reads of a worktree:
+rules. Its nodes so far read and write config, push, read refs, history and trees, write refs
+and branches, and run the porcelain and worktree writes and the reads of a worktree:
 
 ```python
 from git_client import ConfigSet, Git
@@ -1905,6 +1905,40 @@ except ExecutionException as failed:
         failed.__cause__.stopped.abort()
     raise
 print(rebased.get().head == made.get(), status.get().entries)  # True (what changed)
+```
+
+```python
+from git_client import CreateBranch, Git, RefUpdate, SetUpstream
+from git_client.plan import (
+    BranchCreate,
+    BranchDelete,
+    BranchSetUpstream,
+    Map,
+    Plan,
+    RevParse,
+    SymbolicRefWrite,
+    UpdateRef,
+    VerifyRefs,
+)
+
+plan = Plan(Git("path/to/repo"))
+tip = plan.add(RevParse("main"))
+# A git each: git creates, renames or sets the upstream of one branch a process.
+plan.add(BranchCreate(CreateBranch("plan-made", "main", track=False)))
+plan.add(BranchSetUpstream(SetUpstream("plan-made", "origin/main")))
+# A check that refs are where they should be (a ref transaction prepared, then aborted), and
+# updates only once it passed. A round's UpdateRefs are one git update-ref, one transaction,
+# but each node is all or nothing alone: where git refuses the round's, each runs again alone.
+checked = plan.add(VerifyRefs(Map(lambda id: {"refs/heads/plan-made": id}, tip)))
+for name in ("spare", "extra"):
+    update = Map(lambda id, name=name: RefUpdate(f"refs/heads/{name}", id), tip)
+    plan.add(UpdateRef(update, message="made by a plan", after=[checked]))
+# A round's forced deletes are one git branch -D, each giving what its branch pointed at.
+deleted = [plan.add(BranchDelete(name, force=True)) for name in ("spare", "extra")]
+# A plan takes only refs named HEAD to be symbolic: HEAD, or a remote's, under its refs.
+plan.add(SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/main"))
+plan.execute()
+print([node.get() == tip.get() for node in deleted])  # [True, True]
 ```
 
 ### Errors

@@ -26,6 +26,7 @@ from git_client import (
     update_ref,
 )
 from git_client.plan import (
+    BranchDelete,
     Commit,
     ConfigValue,
     ConflictingPushes,
@@ -47,7 +48,9 @@ from git_client.plan import (
     RevParse,
     Status,
     Switch,
+    UpdateRef,
     Value,
+    VerifyRefs,
     WriteConfig,
 )
 from git_client.testing import GitCall
@@ -88,6 +91,9 @@ COST_REDUCTIONS = {
     "statuses in one git": 0.7,  # 5 statuses alike: 1 git status, against 5
     # a switch, a commit and a switch back: one git each, and the reads of what each did
     "porcelain writes each alone": 0.0,
+    "ref updates in one transaction": 0.7,  # 5 updates: 1 update-ref, against 5
+    "forced branch deletes in one git": 0.7,  # 5 deletes: 1 git branch -D, against 5
+    "ref checks in one transaction": 0.7,  # 5 checks: 1 update-ref, against 5
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
@@ -521,6 +527,16 @@ def cost_scenario(name: str, git: Git) -> Plan:
         plan.add(Switch(create="new"))
         plan.add(Commit("empty", allow_empty=True))
         plan.add(Switch("main"))
+    elif name == "ref updates in one transaction":
+        for branch in "abcde":
+            plan.add(UpdateRef(RefUpdate(f"refs/heads/{branch}", Ancestor("main", 1))))
+    elif name == "forced branch deletes in one git":
+        for branch in "abcde":
+            git_branch(git, branch)
+            plan.add(BranchDelete(branch, force=True))
+    elif name == "ref checks in one transaction":
+        for branch in "abcde":
+            plan.add(VerifyRefs({f"refs/heads/{branch}": "main"}))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan
