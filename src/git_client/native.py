@@ -496,11 +496,20 @@ def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None
     """The top of the client's worktree, as `git rev-parse --show-toplevel` gives it: libgit2's
     working directory (from discovery, or core.worktree, which both read alike, as a real
     path), or None for a bare repository. Raises Unanswerable from in its git directory, where
-    git knows no worktree and libgit2 still gives one, and where _real or open_repository
-    does."""
+    git knows no worktree and libgit2 still gives one; where a worktree's own config
+    (config.worktree, under extensions.worktreeConfig) sets core.worktree, which git reads
+    for a linked worktree too, and libgit2 only for the main one (its repository.c,
+    load_workdir, takes a linked worktree's from its gitdir file), as pygit2 can't tell a
+    linked worktree from the main one; and where _real or open_repository does."""
     repository = open_repository(directory, env)
     if repository.is_bare:  # libgit2's: no working directory
         return None
+    worktree_level = _pygit2().enums.ConfigLevel.WORKTREE
+    if any(
+        entry.name == "core.worktree" and entry.level == worktree_level
+        for entry in repository.config
+    ):
+        raise Unanswerable("the worktree's own config sets core.worktree")
     git_dir = _real(repository.path)
     inside = Path(os.path.realpath(directory or "."))
     if inside == git_dir or git_dir in inside.parents:
