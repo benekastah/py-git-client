@@ -447,8 +447,12 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   as does one whose threads would overlap little of the calling thread's work. Groups that
   write any of the config (a `BranchConfig` too) take turns, by a lock of the round's: the
   config is one file, whatever keys each writes, and git before 2.56 fails a write at once
-  while another git has it locked (`core.configLockTimeout`). The round ends
-  with its groups: no process is left running between rounds. Costs are added per group and in
+  while another git has it locked (2.56 retries for `core.configLockTimeout`, a second by
+  default). On Windows, every group of a round with such a writer takes turns with it: every
+  git reads the config as it starts, and there a read fails while another git renames
+  config.lock over the config (`unable to access '.git/config': Permission denied`), where
+  elsewhere the rename is atomic. Groups that take turns are weighed one after another, so a
+  round of them starts no threads that would buy nothing. The round ends with its groups: no process is left running between rounds. Costs are added per group and in
   group order, so they don't depend on which thread finished first. A failure halts the plan as
   before, but the groups started in threads with it have all started: the calling thread stops
   at the first of its own groups to fail, and `ExecutionException` names the first failure in

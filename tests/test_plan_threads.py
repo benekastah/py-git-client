@@ -2,6 +2,7 @@
 failure among them leaves. Each test's outcome is decided by events, never by sleeps; a wait's
 timeout only keeps a broken plan from hanging the suite."""
 
+import sys
 import threading
 from collections.abc import Callable, Hashable, Iterable, Sequence
 from typing import Any, ClassVar, override
@@ -135,37 +136,98 @@ class ConfigStep(Step):
         return (BranchConfig(self.name),)
 
 
-def test_groups_that_write_the_config_take_turns(repo: Git) -> None:
-    # Two branches' sections are one file, which git before 2.56 fails to write at once
-    # while another git has it locked. Each waits a little for the other to start: taking
-    # turns, the first waits in vain, and the second finds the first started.
-    started = {name: threading.Event() for name in "bc"}
-    lock = threading.Lock()
-    running: list[str] = []
-    overlapped: list[bool] = []
+class CellWrite(Step):
+    """A Step that writes its own cell."""
 
-    def writing(name: str, other: str) -> Callable[[], str]:
-        def action() -> str:
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (Cell(self.name),)
+
+
+def overlapping(plan: Plan, steps: list[Step]) -> dict[str, set[str]]:
+    """Add the steps to the plan and run it: of each, by name, the others running as it
+    started. Each waits a little for the next (the first, for the last) to start, so taking
+    turns, the first waits in vain, and the next finds it started."""
+    names = [step.name for step in steps]
+    started = {name: threading.Event() for name in names}
+    lock = threading.Lock()
+    running: set[str] = set()
+    found: dict[str, set[str]] = {}
+
+    def action(name: str, other: str) -> Callable[[], str]:
+        def run() -> str:
             with lock:
-                running.append(name)
-                overlapped.append(len(running) > 1)
+                found[name] = set(running)
+                running.add(name)
             started[name].set()
             started[other].wait(0.5)
             with lock:
                 running.remove(name)
             return name
 
-        return action
+        return run
 
+    for step, other in zip(steps, names[1:] + names[:1], strict=True):
+        step.action = action(step.name, other)
+        plan.add(step)
+    plan.execute()
+    return found
+
+
+def test_groups_that_write_the_config_take_turns(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two branches' sections are one file, which git before 2.56 fails to write at once
+    # while another git has it locked. Threads for them, beside a write of something else,
+    # which only one of them overlaps (where a git can read the config while another
+    # writes it).
+    monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+    monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", False)
+    writes = [ConfigStep("b"), ConfigStep("c")]
+
+    found = overlapping(Plan(repo), [*writes, CellWrite("d")])
+
+    assert "c" not in found["b"] and "b" not in found["c"]
+    assert any(node.thread != threading.get_ident() for node in writes)  # threads still
+
+
+def test_groups_that_all_write_the_config_start_no_threads(repo: Git) -> None:
+    # Taking turns, they'd run one after another anyway: a thread would buy nothing.
     plan = Plan(repo)
-    plan.add(Step("a"))
-    writes = [plan.add(ConfigStep(name, writing(name, other))) for name, other in ("bc", "cb")]
+    writes = [plan.add(ConfigStep(name)) for name in "abc"]
 
     plan.execute()
 
-    assert [node.get() for node in writes] == ["b", "c"]
-    assert overlapped == [False, False]
-    assert any(node.thread != threading.get_ident() for node in writes)  # threads still
+    assert {node.thread for node in writes} == {threading.get_ident()}
+
+
+def test_where_a_git_cant_read_the_config_while_its_written_its_writers_run_alone(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As on Windows: every git reads the config as it starts, so every group of the round
+    # takes turns with the writer, and a thread would buy nothing.
+    monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+    monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", True)
+    plan = Plan(repo)
+    nodes = [plan.add(ConfigStep("b")), plan.add(CellWrite("d")), plan.add(Step("e"))]
+
+    plan.execute()
+
+    assert {node.thread for node in nodes} == {threading.get_ident()}
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows' own: elsewhere a git reads the config while another replaces it",
+)
+def test_on_windows_a_config_writer_overlaps_no_other_git(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(git_client.plan.cost.thread_start_cost, git_client.plan.cost.system, 0)
+
+    found = overlapping(Plan(repo), [ConfigStep("b"), CellWrite("d")])
+
+    assert found == {"b": set(), "d": set()}
 
 
 def test_no_thread_where_it_would_cost_more_than_it_saves(

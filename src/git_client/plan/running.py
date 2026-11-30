@@ -3,6 +3,7 @@
 import graphlib
 import itertools
 import logging
+import sys
 import threading
 import warnings
 from collections.abc import Callable, Hashable, Iterator
@@ -33,6 +34,12 @@ _INTERRUPTS = (KeyboardInterrupt, SystemExit)
 # Seconds between the plan's stops of its threads' gits, after an interrupt: as short as a
 # group that starts another git (not checking Plan.aborting) gets to run it.
 _STOP_STEP = 0.05
+
+# Whether a git that reads the config fails while another git writes it: on Windows, where
+# the writer's rename of config.lock over the config makes a read at that moment fail
+# ("unable to access '.git/config': Permission denied"), as a rename over an open file can't
+# be atomic there; elsewhere a rename is, and a read sees the old file or the new.
+_WRITING_CONFIG_STOPS_READS = sys.platform == "win32"
 
 
 class PlanCostWarning(RuntimeWarning):
@@ -86,7 +93,8 @@ class Plan:
     conflict, so where overlapping them saves more than threads cost (plan.cost), each group
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
     once, and the rest in the calling thread; else all run in the calling thread, one after
-    another. Groups that write the config take turns (see _runs).
+    another. Groups that write the config take turns, and on Windows every group of a round
+    with one (see _runs).
     Either way the round ends with its groups, leaving no process running. Without
     `reorder`, nodes run one at a time, in program order. In both, a node may settle its
     outcome from what came before it without running (Node.settle), and say before
@@ -888,15 +896,15 @@ class Plan:
         (see _workers)."""
         # Whatever keys two groups write, the config is one file, and git before 2.56
         # (core.configLockTimeout) fails a write at once while another git has it locked: so
-        # the groups that write it take turns, by the round's lock.
+        # the groups that write it take turns, by the round's lock. And where a git can't read
+        # the config while another replaces it (_WRITING_CONFIG_STOPS_READS), every group of a
+        # round that writes it takes turns, as every git reads the config as it starts.
         config = threading.Lock()
+        writes = [self._writes_config(group) for group in groups]
+        every = _WRITING_CONFIG_STOPS_READS and any(writes)
         runs = [
-            _Run(
-                group,
-                type(group[0]).group_cost(group, self),
-                config if self._writes_config(group) else None,
-            )
-            for group in groups
+            _Run(group, type(group[0]).group_cost(group, self), config if every or w else None)
+            for group, w in zip(groups, writes, strict=True)
         ]
         return _Round(runs, self._workers(runs))
 
@@ -904,11 +912,13 @@ class Plan:
         """The groups to run each in a thread of its own: those that start a process but the
         first, which the calling thread runs, if overlapping them saves more than starting
         their threads costs; else none. Run at once, the round weighs its longest part: the
-        calling thread's groups, or a thread's group; so the saving is what all the groups
-        weigh less that."""
+        calling thread's groups, a thread's group, or the groups that take turns wherever
+        they run (those that write the config; see _runs); so the saving is what all the
+        groups weigh less that."""
         workers = [run for run in runs if type(run.group[0]).starts_process(self)][1:]
         calling = sum(run.cost for run in runs if run not in workers)
-        longest = max([calling, *(run.cost for run in workers)])
+        in_turn = sum(run.cost for run in runs if run.config is not None)
+        longest = max([calling, in_turn, *(run.cost for run in workers)])
         saving = sum(run.cost for run in runs) - longest
         return workers if saving > plan_cost.thread_start() * len(workers) else []
 
@@ -928,13 +938,16 @@ class Plan:
         if run.config is None:
             self._run_group_now(run)
             return
-        # In steps, so Ctrl-C reaches the calling thread on Windows (see _join).
-        while not run.config.acquire(timeout=_STOP_STEP):
-            pass
+        acquired = False
         try:
+            # In steps, so Ctrl-C reaches the calling thread on Windows (see _join); inside the
+            # try, so one between taking the lock and running doesn't leave it held.
+            while not acquired:
+                acquired = run.config.acquire(timeout=_STOP_STEP)
             self._run_group_now(run)
         finally:
-            run.config.release()
+            if acquired:
+                run.config.release()
 
     def _run_group_now(self, run: _Run) -> None:
         """_run_group's work, once the group's turn has come."""
@@ -996,8 +1009,8 @@ class _Run:
 
     group: list[Node[object]]
     cost: float
-    # The round's lock the groups that write the config take turns by (see Plan._runs), or
-    # None for one that writes none of it.
+    # The round's lock the groups that take turns take it by (those that write the config,
+    # and on Windows every group of a round with one: see Plan._runs), or None.
     config: threading.Lock | None = None
     started: bool = False
     finished: bool = False  # it gave every member an outcome
