@@ -187,9 +187,9 @@ API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
   included, so it would silently repeat an interrupted `commit` that in fact landed.
 
 **To finish:**
-- On `main`: the engine (with threads for a round's independent groups, and `with Plan(git)
-  as plan:` logging at DEBUG the reads nothing used), and the config, push, ref and revision
-  read, and history and tree read nodes.
+- On `main`: the engine (threads for a round's independent groups; `with Plan(git) as plan:`
+  logging at DEBUG the reads nothing used; `Plan.leave`; groups that join in program order),
+  and every node family git-stack's git operations need.
 - **The Plan covers every git operation git-stack runs** (the maintainer, 2026-11-30). An
   inventory of git-stack found 66 distinct operations; the node families, built in two waves:
   - wave 1 (on `main`): ref and revision reads (`rev_parse`, `for_each_ref`, `symbolic_ref`,
@@ -199,7 +199,7 @@ API to a CHANGELOG section already at about 85% of GitHub's release-notes limit.
     `StoppedRebase.branch()`, `symbolic_ref`'s read; `--cherry-pick --right-only` was there
     already (`Revisions(cherry_pick=True)`), and no git command lists a stopped rebase's
     `--update-refs` branches (`issues.md`);
-  - wave 2 (building): remotes (`fetch` of several remotes in one process, `ls_remote`,
+  - wave 2 (on `main`): remotes (`fetch` of several remotes in one process, `ls_remote`,
     `remote`), ref writes (`update_ref`, ref transactions, `branch`
     create/move/delete/set-upstream, `symbolic_ref`'s write), and porcelain and worktrees
     (`rebase` with `update_refs`, `cherry_pick`, `revert`, `switch`, `reset`, `merge`,
