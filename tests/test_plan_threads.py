@@ -13,7 +13,7 @@ import git_client.plan.running
 from git_client import Git
 from git_client.plan import ExecutionException, Node, Plan, Value
 from git_client.plan.nodes import Effect
-from git_client.plan.resources import Resource
+from git_client.plan.resources import BranchConfig, Resource
 from tests.plan_helpers import Cell, Put
 
 WAIT = 30  # seconds: only a broken plan waits this long
@@ -125,6 +125,47 @@ def test_a_round_that_starts_no_process_stays_in_the_calling_thread(repo: Git) -
     plan.execute()
 
     assert {step.thread for step in steps} == {threading.get_ident()}
+
+
+class ConfigStep(Step):
+    """A Step that writes a branch's section of the config (as `git branch` does)."""
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (BranchConfig(self.name),)
+
+
+def test_groups_that_write_the_config_take_turns(repo: Git) -> None:
+    # Two branches' sections are one file, which git before 2.56 fails to write at once
+    # while another git has it locked. Each waits a little for the other to start: taking
+    # turns, the first waits in vain, and the second finds the first started.
+    started = {name: threading.Event() for name in "bc"}
+    lock = threading.Lock()
+    running: list[str] = []
+    overlapped: list[bool] = []
+
+    def writing(name: str, other: str) -> Callable[[], str]:
+        def action() -> str:
+            with lock:
+                running.append(name)
+                overlapped.append(len(running) > 1)
+            started[name].set()
+            started[other].wait(0.5)
+            with lock:
+                running.remove(name)
+            return name
+
+        return action
+
+    plan = Plan(repo)
+    plan.add(Step("a"))
+    writes = [plan.add(ConfigStep(name, writing(name, other))) for name, other in ("bc", "cb")]
+
+    plan.execute()
+
+    assert [node.get() for node in writes] == ["b", "c"]
+    assert overlapped == [False, False]
+    assert any(node.thread != threading.get_ident() for node in writes)  # threads still
 
 
 def test_no_thread_where_it_would_cost_more_than_it_saves(

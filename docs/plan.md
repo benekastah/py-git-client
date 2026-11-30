@@ -444,7 +444,10 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `thread_start_cost` for each thread: run at once, the round weighs its longest part (the
   calling thread's groups, or one thread's group), so the saving is what all its groups weigh
   less that. A round with one group that starts a process, or none, stays in the calling thread,
-  as does one whose threads would overlap little of the calling thread's work. The round ends
+  as does one whose threads would overlap little of the calling thread's work. Groups that
+  write any of the config (a `BranchConfig` too) take turns, by a lock of the round's: the
+  config is one file, whatever keys each writes, and git before 2.56 fails a write at once
+  while another git has it locked (`core.configLockTimeout`). The round ends
   with its groups: no process is left running between rounds. Costs are added per group and in
   group order, so they don't depend on which thread finished first. A failure halts the plan as
   before, but the groups started in threads with it have all started: the calling thread stops

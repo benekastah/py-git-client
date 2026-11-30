@@ -21,7 +21,7 @@ from git_client.plan.nodes import (
     Value,
     set_outcome,
 )
-from git_client.plan.resources import Access
+from git_client.plan.resources import CONFIG, Access
 
 _log = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ class Plan:
     conflict, so where overlapping them saves more than threads cost (plan.cost), each group
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
     once, and the rest in the calling thread; else all run in the calling thread, one after
-    another.
+    another. Groups that write the config take turns (see _runs).
     Either way the round ends with its groups, leaving no process running. Without
     `reorder`, nodes run one at a time, in program order. In both, a node may settle its
     outcome from what came before it without running (Node.settle), and say before
@@ -886,7 +886,18 @@ class Plan:
     def _runs(self, groups: list[list[Node[object]]]) -> _Round:
         """The round's groups as runs, each with what it weighs, and those to run in threads
         (see _workers)."""
-        runs = [_Run(group, type(group[0]).group_cost(group, self)) for group in groups]
+        # Whatever keys two groups write, the config is one file, and git before 2.56
+        # (core.configLockTimeout) fails a write at once while another git has it locked: so
+        # the groups that write it take turns, by the round's lock.
+        config = threading.Lock()
+        runs = [
+            _Run(
+                group,
+                type(group[0]).group_cost(group, self),
+                config if self._writes_config(group) else None,
+            )
+            for group in groups
+        ]
         return _Round(runs, self._workers(runs))
 
     def _workers(self, runs: list[_Run]) -> list[_Run]:
@@ -901,11 +912,32 @@ class Plan:
         saving = sum(run.cost for run in runs) - longest
         return workers if saving > plan_cost.thread_start() * len(workers) else []
 
+    def _writes_config(self, group: list[Node[object]]) -> bool:
+        """Whether a node of the group writes any of the config, or declared nothing."""
+        for node in group:
+            access = self.access(node)
+            if access is None or any(write.overlaps(CONFIG) for write in access.writes):
+                return True
+        return False
+
     def _run_group(self, run: _Run) -> None:
         """Run the group by its class's execute_group, in this thread, unless the round was
         interrupted: an Exception fails its members left without an outcome, and so does
         giving them none; any other is kept in `run.raised`, for the calling thread to raise
-        (see _run)."""
+        (see _run). A group that writes the config waits for its turn first (see _Run)."""
+        if run.config is None:
+            self._run_group_now(run)
+            return
+        # In steps, so Ctrl-C reaches the calling thread on Windows (see _join).
+        while not run.config.acquire(timeout=_STOP_STEP):
+            pass
+        try:
+            self._run_group_now(run)
+        finally:
+            run.config.release()
+
+    def _run_group_now(self, run: _Run) -> None:
+        """_run_group's work, once the group's turn has come."""
         with self._lock:
             if self._aborted:
                 return
@@ -964,6 +996,9 @@ class _Run:
 
     group: list[Node[object]]
     cost: float
+    # The round's lock the groups that write the config take turns by (see Plan._runs), or
+    # None for one that writes none of it.
+    config: threading.Lock | None = None
     started: bool = False
     finished: bool = False  # it gave every member an outcome
     raised: BaseException | None = field(default=None, repr=False)  # not an Exception
