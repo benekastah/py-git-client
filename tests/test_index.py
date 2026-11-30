@@ -587,6 +587,31 @@ def test_apply_changes_the_worktrees_files_and_not_the_index(repo: Git) -> None:
     assert status(repo).entries == (Changed("a", ".", "M", None), Untracked("b"))
 
 
+def test_three_way_in_the_worktree_changes_the_index_too(repo: Git) -> None:
+    changed, other = _apart(repo)
+
+    apply(repo, _patch(repo, changed), three_way=True)
+
+    assert (Path(repo.directory) / "a").read_bytes() == _lines(3, 5)
+    assert status(repo).entries == (Changed("a", "M", ".", None),)
+    assert other == rev(repo, "HEAD")
+
+
+def test_apply_is_from_the_top_where_the_client_is_outside_the_worktree(
+    repo: Git, tmp_path: Path
+) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "dir/b": b"b\n"})
+    top = Path(repo.directory)
+    (tmp_path / "elsewhere").mkdir()
+    outside = Git(tmp_path / "elsewhere", git_dir=top / ".git", work_tree=top)
+    assert Path(outside.cdup()).is_absolute()
+
+    with TemporaryIndex(outside) as index:
+        index.read_tree(Ancestor(changed, 1))
+        index.apply(_patch(repo, changed))
+        assert index.write_tree() == rev(repo, f"{changed}^{{tree}}")
+
+
 def test_apply_is_from_the_top_in_a_subdirectory(repo: Git) -> None:
     changed = _commit(repo, {"a": b"a2\n", "dir/b": b"b\n"})
     sub = Git(Path(repo.directory) / "dir")
@@ -617,6 +642,31 @@ def test_a_patch_that_doesnt_apply_changes_nothing(
         with pytest.raises(PatchFailedError):
             index.apply(_patch(repo, changed))
         assert index.write_tree() == rev(repo, f"{target}^{{tree}}")  # not even c
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "three_way"),
+    [
+        pytest.param("a", None, False, id="a file it changes not there"),
+        pytest.param("b", b"b\n", False, id="a file it adds there"),
+        pytest.param("a", b"x\n", True, id="not as the index has it"),
+    ],
+)
+def test_a_patch_that_doesnt_apply_to_the_worktree_changes_nothing(
+    repo: Git, path: str, content: bytes | None, three_way: bool
+) -> None:
+    changed = _commit(repo, {"a": b"a2\n", "b": b"b\n", "c": b"c\n"})
+    switch(repo, Ancestor(changed, 1), detach=True)
+    if content is None:
+        (Path(repo.directory) / path).unlink()
+    else:
+        _write(repo, path, content)
+    before = status(repo)
+
+    with pytest.raises(PatchFailedError):
+        apply(repo, _patch(repo, changed), three_way=three_way)
+
+    assert status(repo) == before  # not even c
 
 
 def test_apply_takes_whitespace_as_it_is_whatever_the_config(repo: Git) -> None:

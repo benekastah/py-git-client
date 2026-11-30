@@ -29,6 +29,7 @@ from git_client.client import (
     read_output,
     stdout_of,
 )
+from git_client.errors import PatchFailedError
 from git_client.revisions import Rev, revision_arg
 
 if TYPE_CHECKING:
@@ -280,6 +281,17 @@ def update_index(
         raise error_from(args, result)
 
 
+# What git apply says of each file's part it can't apply: its lines aren't there; the file it
+# changes isn't there, or the file it adds is (in the index, then in the worktree); or, for
+# --3way in the worktree, the file isn't as the index has it. Matched here, not in errors.py,
+# as other commands say "No such file or directory" of other things.
+_PATCH_FAILED = re.compile(
+    r"^error: .*: (?:patch does not apply|does not exist in index|already exists in index"
+    r"|No such file or directory|already exists in working directory|does not match index)$",
+    re.MULTILINE,
+)
+
+
 def apply(
     git: Git,
     patch: bytes,
@@ -297,8 +309,12 @@ def apply(
     client is (git leaves out the paths outside a subdirectory it's run in), which costs a
     `git rev-parse` (see `cdup()`) unless the client's cache knows it.
 
-    All or nothing: if any file's part doesn't apply, nothing changes, and it raises
-    PatchFailedError. With `three_way` (`--3way`), a file's part that doesn't apply as it is
+    A binary file's part applies only as `diff_tree`'s `Patch(binary=True)` gives it (git's
+    `--binary`), not "Binary files ... differ".
+
+    All or nothing: if any file's part doesn't apply (its lines, or the file it changes,
+    aren't there, or the file it adds is; with `three_way` and not `cached`, a file isn't as
+    the index has it), nothing changes, and it raises PatchFailedError. With `three_way` (`--3way`), a file's part that doesn't apply as it is
     is merged into the file from the blob the patch says it changes, which the repository
     must have (a patch with full ids, as `diff_tree`'s `Patch` gives, names it); without
     `cached`, it changes the index too, as git does. A conflict raises ConflictError, with
@@ -323,6 +339,10 @@ def apply(
     result = git_process(
         git, *args, capture_output=True, input=patch, env=_index_env(index), timeout=timeout
     )
+    # Before stdout_of's ConflictError: where a file's part fails, git changes nothing, even
+    # a file it could merge with a conflict.
+    if result.returncode and _PATCH_FAILED.search(said := decode(result.stderr)):
+        raise PatchFailedError(args, result.returncode, said, decode(result.stdout))
     stdout_of(args, result)
 
 

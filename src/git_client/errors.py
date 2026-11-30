@@ -330,12 +330,6 @@ _EMPTY_CHERRY_PICK = re.compile(
 _UNMERGED = re.compile(
     r"^error: [\w-]+ is not possible because you have unmerged files\.", re.MULTILINE
 )
-# What git apply says of each file's part it can't apply: its lines aren't there; or, in the
-# index, the file it changes isn't there, or the file it adds is.
-_PATCH_FAILED = re.compile(
-    r"^error: .*: (?:patch does not apply|does not exist in index|already exists in index)$",
-    re.MULTILINE,
-)
 # What git apply --3way says of a file it merged with a conflict.
 _APPLIED_WITH_CONFLICTS = re.compile(r"^Applied patch to '.*' with conflicts\.$", re.MULTILINE)
 # What git says (on stderr, but for a conflict: on stdout) for each failure, in the order
@@ -467,9 +461,7 @@ _STDERR_SAYS: tuple[tuple[type[GitError], re.Pattern[str]], ...] = (
     # The second is -C's, for a directory that isn't there.
     (NotARepositoryError, re.compile("not a git repository|cannot change to '")),
     (OperationInProgressError, _IN_PROGRESS),
-    # Before ConflictError: where a file's part fails, git apply changes nothing, even a file
-    # it could merge with a conflict.
-    (PatchFailedError, _PATCH_FAILED),
+    # apply's: its PatchFailedError, which comes first, is index.apply's own.
     (ConflictError, _APPLIED_WITH_CONFLICTS),
     (UnmergedPathsError, _UNMERGED),
     (EmptyCherryPickError, _EMPTY_CHERRY_PICK),
