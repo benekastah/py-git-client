@@ -8,6 +8,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+- `push(..., inherit_output=True)` leaves `stderr` None, `PushRejectedError`'s `result.stderr`
+  too: a tool printing it allows None. The terminal shows no ref lines then (`--porcelain`'s are
+  in `stdout`): a tool shows each ref's outcome from `destinations`.
 - A `ReadOnlyGit`'s `status`, and `in_progress`, run no filter driver's program
   (`filter.<driver>.clean` or `.process`), which an untrusted repository's config could name:
   they read the config and turn each driver off, so a file a driver (e.g. git-lfs's) changes may

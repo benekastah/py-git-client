@@ -24,7 +24,10 @@ is done, remove it in the same change. What's wrong with what's built is in
   - **It governs stderr freely, stdout only where the library doesn't consume it.** Where
     stdout is parsed (`push --porcelain`) or is the protocol (`CatFile`'s batch stream), it
     can't simply be handed to the terminal. `inherit_output` already splits the streams for
-    exactly this reason.
+    exactly this reason. Its cost, which git-stack noticed: a push's ref lines go to the
+    parsed stdout in `--porcelain`'s form, so with `inherit_output` the user sees none (not
+    git's `! [rejected] x -> x (stale info)`), and `result.stderr` is None. Decide what
+    `quiet=False` shows for them (the forwarded porcelain lines, or git's form from the report).
   - **Progress must stay live; capture-then-print isn't good enough**, and doesn't have to be.
     Git writes progress to **stderr** and results to **stdout**: measured here, `git clone
     --progress` wrote 0 bytes to stdout and every byte of "Counting objects"/"Receiving

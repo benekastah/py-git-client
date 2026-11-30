@@ -1019,7 +1019,11 @@ error) has `done` False, and its refs rejected, and git goes on to the next push
 
 `push(..., inherit_output=True)` leaves git's stdin and stderr to the tool, so the user sees its progress, hints and the remote's messages, and can
 answer a prompt (e.g. for a password); its stdout is still captured, for the report, and
-`stderr` is None. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
+`stderr` is None (`PushRejectedError`'s `result.stderr` too). So the refs' lines are
+`--porcelain`'s, in `stdout` (`!<TAB>main:refs/heads/main<TAB>[rejected] (stale info)`), and the
+terminal shows none of git's own (`! [rejected] main -> main (stale info)`), only its stderr
+(`error: failed to push some refs`, hints): a tool shows each ref's outcome from the report's
+`destinations`. A pre-push hook's stdout is git's, so what it prints is in `stdout`, before
 the report, for the tool to print once git is done: it doesn't show as the hook runs (its
 stderr does).
 
