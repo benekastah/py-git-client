@@ -227,9 +227,7 @@ def rev_list(
     One `git rev-list`, given the revisions on its stdin, so there can be as many as git
     takes. Raises UnknownRevisionError for a revision git can't resolve."""
     options = [f"--max-count={max_count}"] if max_count is not None else []
-    options += [
-        switch for switch, on in (("--reverse", reverse), ("--topo-order", topo_order)) if on
-    ]
+    options += walk_order(reverse=reverse, topo_order=topo_order)
     if count:
         listing = {
             "messages": messages,
@@ -270,6 +268,11 @@ def rev_list(
             )
         )
     return found
+
+
+def walk_order(*, reverse: bool, topo_order: bool) -> list[str]:
+    """rev_list's (and a walk's diff_tree's) options for the order of the commits it lists."""
+    return [switch for switch, on in (("--reverse", reverse), ("--topo-order", topo_order)) if on]
 
 
 def _signature(name: str, email: str, date: str) -> Signature:

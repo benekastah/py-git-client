@@ -5,6 +5,7 @@ from typing import Literal
 
 import pytest
 from conftest import rev
+from oracle import git_output
 
 import git_client.diffs
 from git_client import (
@@ -662,3 +663,12 @@ def test_diff_tree_of_a_walk_takes_its_range_and_paths(diffs: Git) -> None:
         p1: patches
     }
     assert diff_tree(reader, Revisions("p1", exclude="p1")) == {}
+
+
+def test_diff_tree_of_a_walk_takes_rev_lists_order(diffs: Git) -> None:
+    reader = diffs.read_only()
+    expected = git_output(diffs.directory, "rev-list", "--reverse", "--topo-order", "m").split()
+
+    assert list(diff_tree(reader, Revisions("m"), reverse=True, topo_order=True)) == expected
+    with pytest.raises(ValueError, match="only for a walk"):
+        diff_tree(reader, ["p1"], reverse=True)  # pyright: ignore[reportArgumentType]

@@ -23,7 +23,7 @@ from git_client.client import (
     stdout_of,
 )
 from git_client.errors import GitError, WrongTypeError
-from git_client.history import Revisions, walk_arguments
+from git_client.history import Revisions, walk_arguments, walk_order
 from git_client.performance import record_read
 from git_client.revisions import MergeBase, Peel, Rev, revision_arg
 
@@ -137,6 +137,8 @@ def diff_tree(
     git: ReadOnlyGit,
     diffs: Revisions,
     *,
+    reverse: bool = False,
+    topo_order: bool = False,
     output: Literal["raw"] = "raw",
     renames: bool = True,
     ignore_submodules: bool = False,
@@ -161,6 +163,8 @@ def diff_tree(
     git: ReadOnlyGit,
     diffs: Revisions,
     *,
+    reverse: bool = False,
+    topo_order: bool = False,
     output: Literal["numstat"],
     renames: bool = True,
     ignore_submodules: bool = False,
@@ -185,6 +189,8 @@ def diff_tree(
     git: ReadOnlyGit,
     diffs: Revisions,
     *,
+    reverse: bool = False,
+    topo_order: bool = False,
     output: Patch,
     renames: bool = True,
     ignore_submodules: bool = False,
@@ -197,6 +203,8 @@ def diff_tree(
     git: ReadOnlyGit,
     diffs: Sequence[Diff] | Revisions,
     *,
+    reverse: bool = False,
+    topo_order: bool = False,
     output: Literal["raw", "numstat"] | Patch = "raw",
     renames: bool = True,
     ignore_submodules: bool = False,
@@ -216,7 +224,8 @@ def diff_tree(
     compares. A merge's changes against its first parent are the pair (first parent, merge).
     `diffs` can be a walk, `Revisions`, instead: each commit it lists, against its parent, as
     a commit in `diffs` is (a merge not diffed, its list empty), by its full id, in the order
-    `rev_list` gives them (newest first), as `git log --raw` does; one `git rev-list` (for
+    `rev_list` gives them (newest first, or as its `reverse` and `topo_order`, which only a
+    walk takes: ValueError otherwise), as `git log --raw` does; one `git rev-list` (for
     the walk, within `timeout`), then the `git diff-tree --stdin` below, given its ids, with
     no CatFile (none for a walk that lists no commit). Its `paths` limit the walk; diff_tree's
     `paths` and `pathspecs` limit the paths given of each commit.
@@ -274,14 +283,18 @@ def diff_tree(
         raise ValueError(f"diff_tree's output is raw, numstat or a Patch, not {output!r}")
     if not isinstance(diffs, Revisions):
         check_sequence(diffs, "diff_tree's diffs")
+        if reverse or topo_order:
+            raise ValueError("diff_tree takes reverse and topo_order only for a walk")
     check_sequence(paths, "diff_tree's paths")
     check_sequence(pathspecs, "diff_tree's pathspecs")
     for path in (*paths, *pathspecs):
         if "\0" in path:
             raise ValueError(f"a path can't hold a NUL: {path!r}")
     if isinstance(diffs, Revisions):
+        order = walk_order(reverse=reverse, topo_order=topo_order)
         walk, input, env = walk_arguments(diffs)
-        listed = read_output(git, "rev-list", *walk, input=input, env=env, timeout=timeout)
+        args = ("rev-list", *order, *walk)
+        listed = read_output(git, *args, input=input, env=env, timeout=timeout)
         lines = commits = listed.split()
     else:
         lines = commits = None

@@ -607,8 +607,10 @@ for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]
 [counts] = diff_tree(reader, [("a", "main")], output="numstat", paths=["src", "README.md"])
 for count in counts:  # only those paths, literally; one list each diff
     count.path, count.added, count.removed  # both None for a binary file
-# Or each commit a walk lists, by its id (git log --raw): one git rev-list and the diff-tree.
-for commit_id, changes in diff_tree(reader, Revisions("a", exclude="main")).items():
+# Or each commit a walk lists, by its id (git log --raw): one git rev-list and the diff-tree,
+# newest first, or as rev_list's reverse=True and topo_order=True say.
+walk = Revisions("a", exclude="main")
+for commit_id, changes in diff_tree(reader, walk, reverse=True, topo_order=True).items():
     [change.path for change in changes]  # [] for a merge, which isn't diffed
 ```
 
