@@ -1943,7 +1943,8 @@ nothing used: work to drop from the tool.
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose
 arguments come from another's result shows that node as a placeholder (`<RevParse HEAD>`),
-and runs alone in the prediction, as what it touches isn't known yet. After, it shows what
+till it has run, then its result, and runs alone in the prediction, as what it touches isn't
+known yet. After, it shows what
 ran, each node with its outcome (`ok`, `failed: <error>`, `not run` or `interrupted`).
 Describing a plan runs nothing.
 
@@ -1970,6 +1971,36 @@ print(plan)
 #     Push a to origin: ok
 #     Push b to origin: ok
 #   Push main to upstream --atomic: ok
+```
+
+**Dry runs.** `plan.execute(dry_run=True)` runs, in the same rounds and batches, what changes
+nothing (the reads, `Map`s), and none of the writes, nor any hook: each would run
+(`PlanState.would_run`). A read after a write it may read, or needing what a write gives,
+isn't run (it would answer for the repository before the write): it's left unknown. So a tool
+can read what the plan's reads answered, add the writes they decide, dry-run again, and show
+its user the plan, each write with the values it would be given. Running it for real, or dry
+again, doesn't make the reads again: so nothing else should write the repository in between
+(a tool that waits for its user makes a fresh plan).
+
+```python
+from git_client import Git
+from git_client.plan import ConfigValue, Plan, Push
+
+plan = Plan(Git("path/to/repo"))
+remote_of = {name: plan.add(ConfigValue(f"branch.{name}.remote")) for name in ("main", "a")}
+plan.execute(dry_run=True)
+for name, node in remote_of.items():
+    if (remote := node.get()) is not None:  # a read decides what the plan writes
+        plan.add(Push(remote, name))
+plan.execute(dry_run=True)
+print(plan)
+# Prints:
+# Plan (dry run)
+#   Batch: in-process
+#     ConfigValue branch.main.remote: ok
+#     ConfigValue branch.a.remote: ok
+#   Push main to origin: would run
+plan.execute()  # the push alone
 ```
 
 Its nodes, each a typed function of the same name (or the one it names) as an object, run in

@@ -143,11 +143,20 @@ class UpdateRef(RefWrite[None]):
 
     @override
     def describe(self) -> str:
-        return described("UpdateRef", *(shown(u, lambda u: u.ref) for u in self.updates))
+        return described("UpdateRef", *(shown(u, _update_text) for u in self.updates))
 
     @override
     def __repr__(self) -> str:
         return f"UpdateRef({', '.join(repr(update) for update in self.updates)})"
+
+
+def _update_text(update: RefUpdate) -> str:
+    """An update as UpdateRef's description shows it, as `git update-ref` takes it: the ref,
+    then its new value and its old one, if given, or `-d` and the ref."""
+    old = "" if update.old is None else f" {shown(update.old)}"
+    if update.new is None:
+        return f"-d {update.ref}{old}"
+    return f"{update.ref} {shown(update.new)}{old}"
 
 
 def _branch_ref(name: str) -> LocalRef:

@@ -182,6 +182,19 @@ class Plan:
         # kept for the plan as it was then.
         self._version = 0
         self._prediction: tuple[Hashable, list[_Round], _Simulation] | None = None
+        # Whether the last run was a dry run, and of it: the nodes it didn't make that would
+        # run (see execute), those it left unknown and why (after a node it didn't make, or
+        # needing one: see _unknown), and the writes it didn't make (or made only as a dry
+        # run) with what each declared, which a later node that may read them waits for for
+        # ever (see _unknown).
+        self._dry = False
+        self._would_run: set[Node[object]] = set()
+        self._unknown: dict[Node[object], tuple[str, Node[object]]] = {}
+        self._unmade: dict[Node[object], Access | None] = {}
+        # What dry runs answered since the last run that wasn't one: no barrier to the next
+        # run (see ran_before), as nothing outside the plan writes in between.
+        self._dry_answered: set[Node[object]] = set()
+        self._dried = False  # whether a dry run ran: costs then add up across runs
 
     def __enter__(self) -> Self:
         """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
@@ -284,9 +297,23 @@ class Plan:
                     reading.add(input)
         return order
 
-    def execute(self) -> None:
+    def execute(self, *, dry_run: bool = False) -> None:
         """Run every node not done yet, in program order among themselves (see Plan). Raises
         graphlib.CycleError, running nothing, if nodes read each other.
+
+        With `dry_run`, it runs, in the same rounds and groups, only what changes nothing
+        (Node.pure: the reads, Maps and the pushes' probes), and none of the user's hooks;
+        each write it doesn't make, and each read that must be made for its own sake
+        (`ConfigRead(pure=False)`), would run (PlanState.would_run). A read after a write it
+        doesn't make that may change what it reads (they conflict), or that needs the result
+        of a node it doesn't run, would answer for the repository as it was before the write,
+        or can't run: it's left unknown, not run, never shown with a wrong answer. A read
+        nothing in the plan consumes still runs: the caller may `get()` it, to decide what to
+        add. So once it has run, `str(plan)` shows the reads' answers and the writes with the
+        values they'd be given, where their inputs are known (see __str__). The caller may
+        add nodes and dry-run again, or run for real: neither runs again what a dry run
+        answered, taking the repository to be as it was (no one writes it in between: a
+        caller that waits, or lets the user change it, makes a fresh plan).
 
         The first failure halts the plan: no later round starts, and of the round's groups
         not started, only those with a node before the round's first failure in program
@@ -304,9 +331,17 @@ class Plan:
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
         left = [node for node in order if not node.done]
-        # What ran in earlier runs (not a Value, done from the start), probes too.
+        # What ran in earlier runs (not a Value, done from the start), probes too, but what a
+        # dry run since the last real one answered: the state it read is the run's.
         self._interrupted.clear()
-        self._done_before = {node for node in order if node.done and not isinstance(node, Value)}
+        done = {node for node in order if node.done and not isinstance(node, Value)}
+        self._done_before = done - self._dry_answered
+        if not dry_run:
+            self._dry_answered.clear()
+        self._dry, self._dried = dry_run, self._dried or dry_run
+        self._would_run.clear()
+        self._unknown.clear()
+        self._unmade.clear()
         for node in left:
             set_outcome(node, done=False)
         for node in left:  # asked again, once their inputs are done: they may change
@@ -322,14 +357,30 @@ class Plan:
                 ran = _Round([], [])
                 self._ran.append(ran)  # first: a Ctrl-C as a node settles leaves it recorded
                 groups = self._round(left, settled=ran.settled)
+                if dry_run:  # what it doesn't make, it records as what would run
+                    ran.skipped = [s for g in groups if (s := [n for n in g if self._skips(n)])]
+                    groups = [r for g in groups if (r := [n for n in g if not self._skips(n)])]
+                    for node in (node for group in ran.skipped for node in group):
+                        self._would_run.add(node)
+                        if isinstance(node, Effect):
+                            self._unmade[node] = self._access.get(node)
                 for group in groups:
                     groups_of.update((node, group) for node in group)
                 scheduled = self._runs(groups)
                 ran.runs, ran.workers = scheduled.runs, scheduled.workers
                 self._run(ran)
+                if dry_run:
+                    self._dry_answered.update(node for group in groups for node in group)
                 if any(node.error is not None for node in left):
                     break  # the first failure halts the plan
-                still = [node for node in left if not node.done and node.error is None]
+                still = [
+                    node
+                    for node in left
+                    if not node.done
+                    and node.error is None
+                    and node not in self._would_run
+                    and node not in self._unknown
+                ]
                 # Each round finishes at least one node: the first left (all before it have
                 # finished), or the reads that run before it. So this is a bug's, never a
                 # plan's.
@@ -354,7 +405,9 @@ class Plan:
         """Check the run's costs, and raise for its first failure (see execute)."""
         state = self.state()
         self._failed = self._failed or bool(state.failed)
-        if self.reorder and not self._failed and state.optimized_cost > state.initial_cost:
+        # After a dry run, the next run runs what's left of the plan, costs adding up.
+        adds_up = self._failed or self._dried
+        if self.reorder and not adds_up and state.optimized_cost > state.initial_cost:
             # An optimization that costs more than none is the plan's bug, not the caller's.
             warnings.warn(
                 f"the plan optimized to {state.optimized_cost}, more than its initial"
@@ -377,10 +430,15 @@ class Plan:
         return PlanState(
             ran=tuple(node for node in order if node.done),
             failed={node: node.error for node in order if node.error is not None},
-            not_run=tuple(node for node in left if node not in self._interrupted),
+            not_run=tuple(
+                node
+                for node in left
+                if node not in self._interrupted and node not in self._would_run
+            ),
             initial_cost=self.initial_cost,
             optimized_cost=self.optimized_cost,
             interrupted=tuple(node for node in left if node in self._interrupted),
+            would_run=tuple(node for node in left if node in self._would_run),
         )
 
     def _round(
@@ -400,7 +458,11 @@ class Plan:
         none settles (it runs where it would if it didn't), and none fails.
 
         `settled` gets the nodes given an outcome without running (settled, or failed as
-        their questions raised), in order."""
+        their questions raised), in order.
+
+        In a dry run (see execute), a node it doesn't make is chosen as a node that runs,
+        once its inputs are done or won't be (it settles nothing); one it would make, but
+        that can't run as a real run would run it, is left unknown, at once (see _unknown)."""
         may_run: list[Node[object]] = []
         running: set[Node[object]] = set()  # may_run's
         before: list[Node[object]] = []  # the nodes left before this one
@@ -409,8 +471,17 @@ class Plan:
             return sim is None and node in self._failing
 
         for node in left:
+            skips = sim is None and self._skips(node)
+            if sim is None and self._dry and not skips:
+                why = self._unknowable(node)
+                if why is not None:
+                    self._unknown[node] = why
+                    continue  # never runs, nor keeps another from running
             if all(
-                input.done or (sim is not None and input in sim.finished) for input in node.inputs()
+                input.done
+                or (sim is not None and input in sim.finished)
+                or (skips and self._unran(input))
+                for input in node.inputs()
             ):
                 self._known(node, sim)  # asked now, as a node is once its inputs are done
                 if not failing(node) and not any(
@@ -418,7 +489,7 @@ class Plan:
                     and not self._joins(earlier, node, running, sim)
                     for earlier in before
                 ):
-                    if sim is None and self._settle(node):
+                    if sim is None and not skips and self._settle(node):
                         if settled is not None:
                             settled.append(node)
                         continue  # given its outcome: finished
@@ -491,12 +562,58 @@ class Plan:
         if sim is None:
             if all(input.done for input in node.inputs()):
                 self._ask(node)
+            elif self._skips(node) and all(i.done or self._unran(i) for i in node.inputs()):
+                self._ask_unmade(node)
             return (self._key[node], self._access[node]) if node in self._key else None
         if not all(input.done or input in sim.finished for input in node.inputs()):
             return None
         if node not in sim.asked:
             sim.asked[node] = self._peek(node)
         return sim.asked[node]
+
+    def _skips(self, node: Node[object]) -> bool:
+        """Whether the run is a dry run that doesn't make the node (see execute)."""
+        return self._dry and not node.pure
+
+    def _unran(self, node: Node[object]) -> bool:
+        """Whether the dry run running, or the last, didn't run the node, nor will."""
+        return node in self._would_run or node in self._unknown
+
+    def _ask_unmade(self, node: Node[object]) -> None:
+        """Ask a node the dry run doesn't make, some of whose inputs it doesn't run either,
+        what the plan needs: as a real run asks it, where the inputs its questions read
+        (an Effect's, but its `after`) are done; else it declares nothing, alone."""
+        values = node._reads() if isinstance(node, Effect) else node.inputs()  # pyright: ignore[reportPrivateUsage]
+        if all(input.done for input in values):
+            self._ask(node)
+        elif node not in self._key:
+            self._key[node] = (type(node), id(node))
+            self._access[node] = None
+
+    def _unknowable(self, node: Node[object]) -> tuple[str, Node[object]] | None:
+        """Why a dry run can't run the node, which it would (see execute), if it can't: it
+        needs the result of a node the run doesn't run ("needs" it), or a write before it in
+        program order that the run doesn't make may change what it reads (it's "after" it,
+        as `conflicts` judges them, a node whose resources aren't known conflicting with
+        every other). Its answer would be the repository's before that write: so it's left
+        unknown. None while its inputs haven't run, as what it reads isn't known yet."""
+        for input in node.inputs():
+            if self._unran(input):
+                return "needs", input
+        if not all(input.done for input in node.inputs()):
+            return None
+        known = self._known(node, None)
+        access = None if known is None else known[1]
+        position = self._position[node]
+        for write, declared in self._unmade.items():
+            if self._position[write] < position and (
+                declared is None
+                or access is None
+                or self._hooked(write, node)
+                or declared.conflicts(access)
+            ):
+                return "after", write
+        return None
 
     def _peek(self, node: Node[object]) -> tuple[Hashable, Access | None] | None:
         """What _ask would keep of the node, without keeping it: None if the inputs it reads
@@ -628,10 +745,15 @@ class Plan:
         own share of them in turn). A node given its outcome without running (a repeated
         push, settled as the one before) says so; one predicted alone, as its inputs haven't
         run, says that; and a prediction says where reads the plan makes only to find out
-        whether it may run more at once (Node.probes, not shown) may let it. Each node is `str(node)` (Node.describe), a value that comes from
-        another node's result a placeholder naming that node (`<RevParse HEAD>`). The plan's
-        own reads (probes) aren't shown; a plan with nothing to run says so. It runs nothing,
-        and changes nothing."""
+        whether it may run more at once (Node.probes, not shown) may let it. Each node is
+        `str(node)` (Node.describe), a value that comes from another node's result that
+        result once it has run, and till then a placeholder naming that node (`<RevParse
+        HEAD>`). The plan's own reads (probes) aren't shown; a plan with nothing to run says
+        so. After a dry run (`Plan (dry run)`: see execute), the writes it didn't make are
+        where it chose them, each that `would run` (a batch of them as it would run), and
+        the reads it left unknown come last, each `not run, after <the write>` it may read,
+        or `not run, needs <the node>` whose result it needs; the writes an earlier dry run
+        didn't make aren't shown. It runs nothing, and changes nothing."""
         if not self._ran:
             lines = ["Plan (predicted)"]
             predicted, sim = self._predict()
@@ -642,9 +764,9 @@ class Plan:
             if any(scheduled.probing for scheduled in predicted):
                 lines.append("  (it may run more at once: what its probes read may let it)")
             return "\n".join(lines)
-        lines = ["Plan"]
-        for ran in self._ran:
-            lines += self._round_lines(ran, None)
+        lines = ["Plan (dry run)" if self._dry else "Plan"]
+        for index, ran in enumerate(self._ran):
+            lines += self._round_lines(ran, None, skipped=index >= self._last_run)
         recorded = {node for ran in self._ran[self._last_run :] for node in ran.nodes()}
         lines += [
             f"  {node.describe()}: {self._outcome(node)}"
@@ -653,9 +775,11 @@ class Plan:
         ]
         return "\n".join(lines)
 
-    def _round_lines(self, scheduled: _Round, sim: _Simulation | None) -> list[str]:
-        """A round's lines in __str__: what it ran, with each node's outcome, or, with
-        `sim`, what it would run."""
+    def _round_lines(
+        self, scheduled: _Round, sim: _Simulation | None, *, skipped: bool = False
+    ) -> list[str]:
+        """A round's lines in __str__: what it ran, with each node's outcome, and with
+        `skipped`, what a dry run didn't make; or, with `sim`, what it would run."""
 
         def line(node: Node[object], depth: int, note: str = "") -> str:
             if scheduled.outcomes is not None:
@@ -678,13 +802,16 @@ class Plan:
         if workers + any(run not in scheduled.workers for run in runs) > 1:
             found.append("  Parallel")
             depth = 2
-        for run in runs:
-            if len(run.group) == 1:
-                found.append(line(run.group[0], depth))
+        groups = [(run.group, depth) for run in runs]
+        if skipped:  # after the groups that ran, as the run chose them
+            groups += [(group, 1) for group in scheduled.skipped if type(group[0]).reported]
+        for group, depth in groups:
+            if len(group) == 1:
+                found.append(line(group[0], depth))
                 continue
-            command = type(run.group[0]).describe_group(run.group, self)
+            command = type(group[0]).describe_group(group, self)
             found.append(f"{'  ' * depth}Batch: {command}")
-            found += [line(node, depth + 1) for node in run.group]
+            found += [line(node, depth + 1) for node in group]
         return found
 
     def _outcome(self, node: Node[object]) -> str:
@@ -693,6 +820,11 @@ class Plan:
             return "ok"
         if node.error is not None:
             return f"failed: {type(node.error).__name__}"
+        if node in self._would_run:
+            return "would run"
+        if node in self._unknown:
+            why, other = self._unknown[node]
+            return f"not run, {why} {other.describe()}"
         return "interrupted" if node in self._interrupted else "not run"
 
     def _batchable(self) -> bool:
@@ -1050,11 +1182,14 @@ class _Round:
     outcomes: dict[Node[object], str] | None = None
     # Predicted: whether it runs probes that read (see _probes).
     probing: bool = False
+    # In a dry run: the groups it chose that the run didn't make (see Plan.execute).
+    skipped: list[list[Node[object]]] = field(default_factory=list[list[Node[object]]])
 
     def nodes(self) -> list[Node[object]]:
         """The nodes it gave an outcome without running, then those of its groups that
-        started."""
-        return [*self.settled, *(node for run in self.runs if run.started for node in run.group)]
+        started, then those a dry run didn't make."""
+        started = (node for run in self.runs if run.started for node in run.group)
+        return [*self.settled, *started, *(node for group in self.skipped for node in group)]
 
 
 @dataclass(eq=False)

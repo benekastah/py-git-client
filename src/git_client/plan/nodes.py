@@ -29,10 +29,11 @@ class PlanState:
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
     error), those that didn't run (`not_run`), and those a Ctrl-C (or SystemExit) stopped as
     they ran or settled (`interrupted`: what they did is unknown; a push may have updated the remote, or some
-    of its branches), each in program order (but Values); `irreversible` are the nodes
-    that ran, or may have, that can't be undone (e.g. a push); `initial_cost` and
-    `optimized_cost` are the plan's (see Plan.report). A retry runs the interrupted nodes
-    again, as it does the ones that failed."""
+    of its branches), and, after a dry run (see Plan.execute), the writes it didn't make
+    (`would_run`: in `not_run` otherwise), each in program order (but Values); `irreversible`
+    are the nodes that ran, or may have, that can't be undone (e.g. a push); `initial_cost`
+    and `optimized_cost` are the plan's (see Plan.report). A retry runs the interrupted nodes
+    again, as it does the ones that failed, and a run after a dry run those that would run."""
 
     ran: tuple[Node[object], ...]
     failed: Mapping[Node[object], Exception]
@@ -40,6 +41,7 @@ class PlanState:
     initial_cost: float = 0.0
     optimized_cost: float = 0.0
     interrupted: tuple[Node[object], ...] = ()
+    would_run: tuple[Node[object], ...] = ()
 
     @property
     def irreversible(self) -> tuple[Node[object], ...]:
@@ -87,6 +89,11 @@ class Node[T]:
 
     reported: ClassVar[bool] = True
     """Whether PlanState lists the node (not a Value, done from the start)."""
+
+    pure: bool = True
+    """Whether a dry run runs the node (see Plan.execute): it changes nothing, and is wanted
+    for its result alone. An Effect isn't; nor a read that must be made for its own sake
+    (`ConfigRead(pure=False)`), which a dry run doesn't make either."""
 
     irreversible: bool = False
     """Whether the node's operation can't be undone (e.g. a push): see PlanState. A class says
@@ -223,7 +230,8 @@ class Node[T]:
         """The node in a few words, in git's terms, for a plan's description (see
         `Plan.__str__`): by default, its class's name and its arguments that say something
         (not None, False or empty), each as `shown` writes it: an argument that's another
-        node's result is a placeholder naming that node, as it isn't known till it runs."""
+        node's result is that result once the node has run, and till then a placeholder
+        naming that node."""
         return described(type(self).__name__, *self._arguments())
 
     def _arguments(self) -> Iterable[object]:
@@ -302,13 +310,21 @@ class Value[T](Node[T]):
 _REVISIONS = get_args(Rev.__value__)
 
 
+def resolved(value: object) -> object:
+    """`value`, or, for a node that has its result (a Value, or a node that has run), that
+    result: not counted as read (see Plan.__exit__)."""
+    if isinstance(value, Node):
+        node = cast(Node[object], value)
+        return node._result if node.done else node  # pyright: ignore[reportPrivateUsage]
+    return value
+
+
 def shown(value: object, text: Callable[[Any], str] | None = None) -> str:
-    """An argument of a node as its `describe` shows it: a node's result as a placeholder
-    naming that node (`<RevParse HEAD>`), as it isn't known till the node runs (a Value's,
-    known already, as its value); else `text` of it, if given, or a revision as git's syntax
-    and anything else as text."""
-    if isinstance(value, Value):
-        value = cast(Value[object], value).value
+    """An argument of a node as its `describe` shows it: a node's result once it has one (a
+    Value's, from the start), and till then a placeholder naming that node (`<RevParse
+    HEAD>`); else `text` of it, if given, or a revision as git's syntax and anything else as
+    text."""
+    value = resolved(value)
     if isinstance(value, Node):
         return f"<{cast(Node[object], value).describe()}>"
     if text is not None:
@@ -345,8 +361,7 @@ def described(name: str, *arguments: object) -> str:
 def says_something(argument: object) -> bool:
     """Whether a node's argument says something in its description: not None, False or
     empty (a node's result, not known yet, may)."""
-    if isinstance(argument, Value):
-        argument = cast(Value[object], argument).value
+    argument = resolved(argument)
     if argument is None or argument is False:
         return False
     return argument not in ("", b"") and not (isinstance(argument, tuple | list) and not argument)
@@ -408,6 +423,8 @@ class Effect[T](Node[T]):
     """A node that changes something, which can be ordered after other nodes with `after`,
     on top of what it reads (see Plan.sequence). A subclass's constructor calls
     `super().__init__(after)`."""
+
+    pure = False
 
     def __init__(self, after: Iterable[Node[object]] = ()) -> None:
         self.after = list(after)

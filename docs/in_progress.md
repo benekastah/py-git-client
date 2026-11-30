@@ -179,6 +179,7 @@ CHANGELOG one entry for it.
   the batching gains are in the per-branch reads across a stack, and fetching several remotes
   at once.
 - Done: the export (branch `plan-export`).
+- In review: a dry run (`execute(dry_run=True)`, branch `plan-dry-run`).
 - A fresh review of each branch, the full suite, push to `main`.
 - After the Plan: declared costs checked by tests, and nodes for the other typed functions as
   tools need them (`roadmap.md`).
