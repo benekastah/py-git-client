@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import pytest
@@ -383,3 +384,19 @@ def test_the_plans_config_nodes_dont_shadow_git_clients_names() -> None:
         assert name in git_client.plan.__all__
         assert name not in git_client.__all__ or name == "ConfigValue"
     assert not hasattr(git_client, "WriteConfig")
+
+
+def test_a_read_that_must_run_isnt_logged_unused(
+    repo: Git, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="git_client.plan")
+    with Plan(repo) as plan:
+        wasted = plan.add(ConfigValue("example.wasted"))
+        performed = plan.add(ConfigValue("example.performed", pure=False))
+        typed = plan.add(ConfigValue("example.typed", pure=False).as_bool())
+        plan.execute()
+
+    [message] = [r.getMessage() for r in caplog.records if "neither" in r.getMessage()]
+    assert repr(wasted) in message
+    assert repr(performed) not in message
+    assert repr(typed) not in message

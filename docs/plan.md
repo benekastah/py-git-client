@@ -357,8 +357,9 @@ threshold says why.
   belongs in the cost model; in exchange it is free whenever the group would have run anyway. It
   also narrows the debug log of reads nothing used rather than silencing it: the group runs, so an
   unread pure result costs no git work, but it still holds memory until the plan is discarded,
-  which is what the log is for. A `pure=False` read is never named in it. What it is *not* for: a read that must
-  observe a config change a hook made. `safe_hooks` already models that (its default assumes a hook
+  which is what the log is for. A `pure=False` read is never named in it
+  (`ConfigRead.logged_if_unused`). What it is *not* for: a read that must observe a config
+  change a hook made. `safe_hooks` already models that (its default assumes a hook
   "touches no unrelated ref or config", and `safe_hooks=False` makes every hook-running node a
   barrier), and `pure=False` guarantees nothing about ordering.
 - Not planned: **config-read elision** beyond the rule above (reads are cheap, under

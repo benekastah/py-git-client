@@ -41,12 +41,19 @@ class ConfigRead[T](Node[T]):
     nor its group, which reads every key at once either way: a group of config reads runs if
     any member is `pure=False` or wanted (see docs/plan.md, ConfigRead(pure=False)). It
     changes nothing else: the read still runs as early as it may, and in a group with the
-    others. Today the plan drops no read, so every config read runs. It doesn't order the read
+    others, and is never named in the debug log of reads nothing used (logged_if_unused).
+    Today the plan drops no read, so every config read runs. It doesn't order the read
     after a hook's change of config: that's `Plan(safe_hooks=False)`'s."""
 
     def __init__(self, key: str | Node[str], *, pure: bool = True) -> None:
         self.key = lift(key)
         self.pure = pure
+
+    @property
+    @override
+    def logged_if_unused(self) -> bool:
+        """A `pure=False` read is kept whether or not anything uses it: never logged."""
+        return self.pure and super().logged_if_unused
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
