@@ -116,8 +116,9 @@ class Revisions:
       pass `""`, not `"."` (as `PurePosixPath("b").parent` gives). With `no_walk`, git 2.55.0
       and 2.55.1 ignore them and list each commit given (git's bug, fixed in 2.56.0).
 
-    Raises ValueError for a str that isn't only a name (see `Rev`), and TypeError for a path
-    (`TreePath`, `IndexPath`), which names no commit (see `commit_arg`).
+    Raises ValueError for a str that isn't only a name (see `Rev`), and for a path with a NUL,
+    which git's command line, where each path goes as a pathspec, can't hold; TypeError for a
+    path object (`TreePath`, `IndexPath`), which names no commit (see `commit_arg`).
     """
 
     include: tuple[WalkRev, ...]
@@ -158,6 +159,9 @@ class Revisions:
             raise ValueError("no_walk lists the commits given, not a SymmetricDifference")
         if since is not None and since.utcoffset() is None:
             raise ValueError(f"since is naive, so its zone is unknown: {since!r}")
+        for path in paths:
+            if "\0" in path:
+                raise ValueError(f"a path can't hold a NUL: {path!r}")
         values = {
             "include": include,
             "exclude": exclude,

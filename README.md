@@ -463,7 +463,8 @@ The revisions reach git on its stdin, as many as it takes, each a `Rev` (see "Re
 so none is read as an option or as more than one revision. Each message is read as UTF-8
 whatever `i18n.logOutputEncoding` says. A date is None where the commit records none, or one a
 datetime can't hold (a bad zone, a year past 9999), which git takes and fsck only warns of.
-`first_parent=True` follows only each merge's first parent.
+`first_parent=True` follows only each merge's first parent. A path with a NUL raises
+ValueError: git's command line, where each goes as a pathspec, can't hold one.
 
 ### Reflogs
 
@@ -592,7 +593,8 @@ other diff config changes what git reports (not `diff.noprefix` or `diff.context
 overrides `diff.suppressBlankEmpty` and `core.quotePath`), but the attributes git reads (the
 worktree's `.gitattributes`, `info/attributes` and `core.attributesFile`, not the diffed trees'),
 e.g. `binary` or `-diff`, apply to a file's patch. A name that is empty or holds a
-newline, a carriage return or a NUL raises ValueError; one that names nothing,
+newline, a carriage return or a NUL, and a path or pathspec that holds a NUL (git's command
+line, where they go, can't hold one), raise ValueError; a name that names nothing,
 `UnknownRevisionError`; one that names what isn't a commit (in a pair, a tree),
 `WrongTypeError`. As it uses a `CatFile`, a `FakeGit` can't answer it (it raises
 `UnexpectedCommand`): a project tests the code that calls it on a real repository (e.g. one of
@@ -701,7 +703,8 @@ for line in lines:  # one for each line of the file, in order
 Only the commits `ignore_revs_file=Path(...)` lists (git's `--ignore-revs-file`, a path from the
 client's directory) are passed over, not `blame.ignoreRevsFile`'s, and a root commit isn't a
 boundary, whatever `blame.showRoot` says. Moved and copied lines (`-M`, `-C`) aren't looked
-for. A str revision that isn't only a name (see "Revisions"), an empty path, or `reverse` with
+for. A str revision that isn't only a name (see "Revisions"), a path that is empty or holds a
+NUL (git's command line, where it goes, can't hold one), or `reverse` with
 no start raise ValueError; a revision that names nothing, `UnknownRevisionError`. A `FakeGit`
 test responds to `["blame", "--porcelain"]` with git's output; as `blame` asks `cdup()` first,
 the test's `FakeGit` subclass can override `cdup`.

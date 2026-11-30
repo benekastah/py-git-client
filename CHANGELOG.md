@@ -1332,6 +1332,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   its group or tree) at once, where it skipped the kill and left them running (#52).
 - A `PerformanceRecorder` records a `read` event for `format_patch`, as it does for every
   other typed read: it recorded only the git process the read started.
+- `Revisions`' `paths`, `diff_tree`'s `paths` and `pathspecs`, and a `BlameRequest`'s `path`
+  raise the library's own ValueError for a path holding a NUL, which git's command line can't
+  hold, where subprocess raised its "embedded null byte" instead, and later: after a `cdup()`
+  for `blame`, and after a CatFile had resolved every name for `diff_tree`.
 
 ## 0.0.2 (2026-11-17)
 
