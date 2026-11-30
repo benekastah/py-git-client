@@ -563,9 +563,15 @@ def local_refs(git: Git) -> list[tuple[str, str]]:
     return [(name, ref.object) for name, ref in for_each_ref(git).items()]
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(15), range(15, 30)], ids=str)
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
 def test_reordering_fetches_gives_what_program_order_gives(
-    repo_templates: RepoTemplates, tmp_path: Path, backend: Backend, git_calls: list[GitCall]
+    repo_templates: RepoTemplates,
+    tmp_path: Path,
+    backend: Backend,
+    git_calls: list[GitCall],
+    seeds: range,
 ) -> None:
     def make(directory: Path) -> None:
         make_repo(directory)
@@ -577,7 +583,7 @@ def test_reordering_fetches_gives_what_program_order_gives(
 
     repo_templates.build("plan-fetch-remotes", make)
     compared = together = 0
-    for seed in range(30):
+    for seed in seeds:
         results: list[tuple[list[str], list[tuple[str, str]]]] = []
         for reorder in (False, True):
             copy = repo_templates.copy("plan-fetch-remotes", tmp_path / f"{seed}-{reorder}")
@@ -608,5 +614,5 @@ def test_reordering_fetches_gives_what_program_order_gives(
                 else:
                     assert got == expected, seed
             compared += 1
-    assert compared >= 15
+    assert compared >= len(seeds) // 2
     assert together  # fetches of two remotes in one git, in some

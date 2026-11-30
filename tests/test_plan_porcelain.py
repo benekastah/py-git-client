@@ -496,11 +496,13 @@ def porcelain_outcome(node: Node[object]) -> str:
     return outcome(node)
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(15), range(15, 30)], ids=str)
 def test_reordering_porcelain_among_reads_gives_what_program_order_gives(
-    repo: Git, tmp_path: Path
+    repo: Git, tmp_path: Path, seeds: range
 ) -> None:
     merged = halted = 0
-    for seed in range(30):
+    for seed in seeds:
         results: list[tuple[list[str], list[str], dict[str, str]]] = []
         reads: list[bool] = []  # whether each node declared no writes
         for reorder in (False, True):

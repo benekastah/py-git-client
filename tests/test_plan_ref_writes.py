@@ -734,21 +734,25 @@ def repository_state(git: Git) -> tuple[object, ...]:
     return refs, config, heads
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(10), range(10, 20)], ids=str)
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
 def test_reordering_ref_writes_gives_what_program_order_gives(
-    remotes: Git, tmp_path: Path, backend: Backend
+    remotes: Git, tmp_path: Path, backend: Backend, seeds: range
 ) -> None:
     symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/a")
     remotes.write_configs(ConfigSet("branch.a.remote", "origin"))
+    # The same in every copy: asked once.
+    commits = [rev(remotes, "HEAD~1"), rev(remotes, "HEAD")]
+    branches = {name: rev(remotes, name) for name in ("a", "b", "main")}
     merged = 0
-    for seed in range(20):
+    for seed in seeds:
         results: list[tuple[list[str], tuple[object, ...]]] = []
         for reorder in (False, True):
             copy = tmp_path / f"{seed}-{reorder}"
             shutil.copytree(remotes.directory, copy)
             git = Git(copy, backend=backend)
-            commits = [rev(git, "HEAD~1"), rev(git, "HEAD")]
-            model = Model({name: rev(git, name) for name in ("a", "b", "main")})
+            model = Model(dict(branches))
             rng = random.Random(seed)
             plan = Plan(git, reorder=reorder)
             nodes = [plan.add(random_write_node(rng, model, commits)) for _ in range(16)]

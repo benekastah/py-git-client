@@ -822,8 +822,10 @@ def test_an_interrupted_push_may_have_pushed(remotes: Git, monkeypatch: pytest.M
     assert state.irreversible == (first, second)
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(10), range(10, 20)], ids=str)
 def test_reordering_gives_what_program_order_gives_with_git(
-    repo_templates: RepoTemplates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    repo_templates: RepoTemplates, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seeds: range
 ) -> None:
     def make(directory: Path) -> None:
         make_repo(directory)
@@ -836,7 +838,7 @@ def test_reordering_gives_what_program_order_gives_with_git(
     repo_templates.build("plan-remotes-c", make)
     untouched = remote_refs(copy("untouched"))
     compared = 0
-    for seed in range(20):
+    for seed in seeds:
         reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), reorder=True)
         with monkeypatch.context() as unsettled:  # program order, as git answers each push
             unsettled.setattr(Push, "settle", never_settles)
@@ -856,7 +858,7 @@ def test_reordering_gives_what_program_order_gives_with_git(
             else:
                 assert got == expected, seed
         compared += 1
-    assert compared >= 10  # the plans that succeeded, in both modes
+    assert compared >= len(seeds) * 2 // 5  # the plans that succeeded, in both modes
 
 
 def two_copies(repo_templates: RepoTemplates, tmp_path: Path) -> tuple[Git, Git]:

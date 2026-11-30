@@ -460,8 +460,10 @@ def run_random_ref_plan(seed: int, git: Git, reorder: bool) -> list[str]:
     return [outcome(node) for node in nodes]
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(15), range(15, 30)], ids=str)
 def test_reordering_ref_reads_gives_what_program_order_gives(
-    repo_templates: RepoTemplates, tmp_path: Path
+    repo_templates: RepoTemplates, tmp_path: Path, seeds: range
 ) -> None:
     def make(directory: Path) -> None:
         make_repo(directory)
@@ -471,7 +473,7 @@ def test_reordering_ref_reads_gives_what_program_order_gives(
         symbolic_ref(git, "refs/remotes/origin/HEAD", "refs/remotes/origin/a")
 
     repo_templates.build("plan-refs", make)
-    for seed in range(30):
+    for seed in seeds:
         copies = [
             Git(repo_templates.copy("plan-refs", tmp_path / f"{seed}-{reorder}") / "repo")
             for reorder in (True, False)

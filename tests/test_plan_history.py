@@ -551,19 +551,22 @@ def random_history_node(rng: random.Random, ids: dict[str, str], blobs: list[str
     return PatchId(DiffPatch(rev_of(name if by_name else target)))
 
 
+# Seeds in parts, which the test runners share out: each a few seconds where processes are slow.
+@pytest.mark.parametrize("seeds", [range(20), range(20, 40), range(40, 60)], ids=str)
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
 def test_reordering_history_reads_gives_what_program_order_gives(
-    history: Git, tmp_path: Path, backend: Backend
+    history: Git, tmp_path: Path, backend: Backend, seeds: range
 ) -> None:
+    # The same in every copy: asked once.
+    ids = {n: rev(history, n) for n in ("main", "main~1", "topic", "other", "rival")}
+    blobs = hash_object(history, BLOBS)  # their ids, not written yet
     merged = 0
-    for seed in range(60):
+    for seed in seeds:
         results: list[list[str]] = []
         for reorder in (False, True):
             copy = tmp_path / f"{seed}-{reorder}"
             shutil.copytree(history.directory, copy)
             git = Git(copy, backend=backend)
-            ids = {n: rev(git, n) for n in ("main", "main~1", "topic", "other", "rival")}
-            blobs = hash_object(git, BLOBS)  # their ids, not written yet
             rng = random.Random(seed)
             plan = Plan(git, reorder=reorder)
             nodes = [plan.add(random_history_node(rng, ids, blobs)) for _ in range(12)]
