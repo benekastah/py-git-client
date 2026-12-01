@@ -213,9 +213,13 @@ inputs haven't run (its resources aren't known yet).
   such a push waits for the pushes before it unless their probe has read the refspecs. It runs
   hooks (pre-push, reference-transaction) but commutes with other pushes (`commute_class`), and
   can't be undone (`irreversible`).
-- **No `inherit_output`.** Its output is captured, as the porcelain writes' is: a plan's gits
-  may run at once, in threads, and two can't share a terminal (their progress mixed, two
-  prompts at once). Its dry run (`push --dry-run`) is the roadmap's.
+- **`inherit_output`.** Its output is captured, but with `inherit_output` (see Live output):
+  then its stderr and input are the tool's, and its stdout, `--porcelain`'s report, still
+  captured and parsed, so the terminal shows no ref lines (as `push` documents). Such a push
+  is a git push of its own: batched with others, the pre-push hook would run once for all
+  their refs, and its refusal of one would fail them all, where alone the others succeed; and
+  the terminal would show their output as one. Its dry run (`push --dry-run`) is the
+  roadmap's.
 - **Repeats.** A push of one ref of one remote with nothing between it and an earlier one that
   may change what it pushes, where, or what git leaves in its tracking ref (`Push.settle`) is
   settled with the earlier one's outcome if they're alike, and fails with `ConflictingPushes`
@@ -558,7 +562,7 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   thread, or a thread's after its turn) runs only if one of its nodes comes before the
   round's first failed write in program order; a read's failure keeps no group from starting.
   `ExecutionException` names the first failure in program order, whichever thread failed
-  first.
+  first. A round with a node whose git takes the terminal starts no thread (see Live output).
 - **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
   reach the calling thread alone, the typed function running there stops its git as it
   always does; no group of the round starts that hadn't, `Plan.aborting` says so (as it does
@@ -574,6 +578,33 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   member they had given an outcome before: a node whose git the plan stopped is interrupted,
   not failed, as what it did is unknown (a push may have updated the remote, wholly or in
   part), so its irreversible nodes count in `irreversible`; a retry runs them again.
+- **Live output** (`Node.inherit_output`). The nodes whose typed functions take
+  `inherit_output` take it too (`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`,
+  `Commit`, `Sequence`, `Fetch`, `Push`), passed to the typed function: git's output, and its
+  input for prompts and editors, are the tool's terminal as it runs (the porcelain's without
+  `--quiet`), so a tool shows git's progress and hooks' output live, and a hook can ask the
+  user (on /dev/tty: git gives a hook no terminal on stdin). Two gits can't share a terminal
+  (their output mixed, two prompts at once), and Ctrl-C must reach the git that has it:
+  - Such a node is a group of its own, its batch key its own (`Plan._declared`), so it never
+    shares a git with a node that captures, nor with another that shows its output: their
+    output would be one, and a batch's hooks run once for all (a pre-push hook refusing one
+    push's ref would fail the others, which alone succeed).
+  - Its round starts no thread (`Plan._workers`): every group of it runs in the calling thread,
+    one after another, so nothing runs beside it, and Ctrl-C reaches its git (from the
+    terminal) and the calling thread, whose typed function stops it as outside a plan. The
+    plan has no thread's git to stop, so it calls no `stop_running`: git gets no second
+    signal from it. The node is `interrupted`, and the round's groups after it don't start.
+    Groups that write the config still take their lock, uncontested.
+  - Its result is its typed function's, read from the repository (a push's report from its
+    captured `--porcelain` stdout); its failure too, so where git's message went to the
+    terminal it's a plain `GitError` (a conflict still `OperationStopped`, from the unmerged
+    paths; an empty cherry-pick not).
+  - A dry run never inherits output: its writes don't run, and a `Fetch`'s dry run
+    captures, so its round may start threads, and `str(plan)` shows no mark on it.
+  - It costs the same processes (each is one group anyway, or would be, batched, one of a
+    few): what it gives up is the overlap of its round's other groups, which `Plan.report`
+    doesn't weigh, as costs never count threads.
+  - `str(plan)` marks it `(output shown)` after the node.
 - **Reads nothing used are logged.** A read has no global side effect, so a result nobody
   reads is pure waste: the process or disk read that got it, and the memory the plan holds it
   in. The plan can't *elide* it: a result is observable through another node's `inputs()`,
@@ -725,7 +756,8 @@ aren't shown otherwise. A Map that may add nodes says so till it has run, and th
 the nodes it added beneath it (see Maps that add nodes). Each node is `str(node)`
 (`Node.describe`: its class and main arguments in git's terms; an argument from another
 node's result is that result once the node
-has run, and a placeholder naming that node till then). The plan's probes aren't shown.
+has run, and a placeholder naming that node till then), and `(output shown)` after it where
+its git takes the terminal (see Live output). The plan's probes aren't shown.
 
 There's one scheduler. Before `execute()`, the schedule is `_predict`'s: the rounds `_round`
 chooses and the threads `_runs` gives them, as when the plan runs, from a simulation of what

@@ -120,6 +120,13 @@ class Node[T]:
     """Whether the node's operation can't be undone (e.g. a push): see PlanState. A class says
     it of its nodes, or a node of itself (e.g. a `reset --hard`'s, not another reset's)."""
 
+    inherit_output: bool = False
+    """Whether the node's git takes the tool's terminal (its typed function's
+    `inherit_output`): git's output, and its input for prompts, are the tool's as it runs. Such
+    a node is a group of its own, and runs in the calling thread, in a round that runs no other
+    group at the same time (see Plan, and docs/plan.md, Live output); but in a dry run, whose
+    gits capture their output."""
+
     runs_hooks: ClassVar[bool] = False
     """Whether any hook can run as part of the node's operation (see githooks): with
     `Plan(safe_hooks=False)`, such a node conflicts with every node, but those of its own

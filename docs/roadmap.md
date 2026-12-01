@@ -103,6 +103,9 @@ is done, remove it in the same change. What's wrong with what's built is in
     operations a caller named.
   - Taking `quiet` and `inherit_output` out of that many public functions is breaking, so it
     goes in a breaking release.
+  - A plan's nodes take `inherit_output` already (0.1.1: `docs/plan.md`, Live output), each
+    such node a git of its own in the calling thread, its round threadless; with the
+    client's `quiet`, they'd take the client's default as the typed functions would.
 - **Declared costs, checked by tests (after the Plan).** Each typed function declares what it
   costs, as a model rather than a number, since cost depends on the backend, the number of
   items and whether a repository needs a fallback: e.g. `@cost(git=Processes(1))` for a git
@@ -163,10 +166,6 @@ is done, remove it in the same change. What's wrong with what's built is in
   though git checks every branch of one `git branch --delete` before deleting any, so a
   round of them could share one. It needs a node to declare that its group reads before it
   writes, or a read of each branch's upstream first ([plan.md](plan.md), Ref writes).
-- **A plan's fetch with its output the user's** (`fetch(inherit_output=True)`, which git-stack
-  uses to show a fetch's progress): its gits may prompt (a password), so its groups must not
-  run in threads beside each other, which `Node.starts_process` can't say per group yet.
-  Until then a tool shows its own summary, or fetches outside the plan.
 - **Which nodes are safe to run again.** A plan can't say, so `execute()`'s resume runs
   everything without an outcome, interrupted nodes included, and the caller decides whether
   that's safe from `PlanState`'s `failed`, `interrupted` and `irreversible`. With the
@@ -223,8 +222,6 @@ is done, remove it in the same change. What's wrong with what's built is in
   a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,
   as git's own report), so a tool prints what git would have, from the parsed result.
 - **The nodes git-stack needs to make no direct git call (0.1.1, the maintainer's choice).**
-  git-stack will run every git operation through a plan; the gaps its inventory found: nodes
-  for replaying commits' patches in a `TemporaryIndex` (read-tree, `apply --cached --3way`,
-  write-tree; sequential per branch, branches in parallel), for its `is_rebased_copy`; a
-  per-node live output, git's progress and hook output shown as they run (see the `quiet`
-  entry above).
+  git-stack will run every git operation through a plan; the gap its inventory found that's
+  left: nodes for replaying commits' patches in a `TemporaryIndex` (read-tree, `apply --cached
+  --3way`, write-tree; sequential per branch, branches in parallel), for its `is_rebased_copy`.

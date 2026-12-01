@@ -15,7 +15,14 @@ order, as the plan's resources are of its client's worktree, whose HEAD isn't th
 A write git stops part-way (a conflict, or an empty commit, in a rebase, cherry-pick, revert
 or merge, or going on with one: Sequence) fails with OperationStopped, which holds the
 operation (`stopped`, a StoppedRebase, ...) to go on with or abort, and git's error. Any
-other failure is git's error alone (see WorktreeWrite._stop_after)."""
+other failure is git's error alone (see WorktreeWrite._stop_after).
+
+The writes whose typed functions take `inherit_output` (Switch, Reset, Merge, CherryPick,
+Revert, Rebase, Commit and Sequence) take it too: git's output, and its input for prompts, are
+then the tool's as it runs (not `--quiet`), and the node runs as Node.inherit_output says. Its
+result is the same, read from the repository; its failure is the typed function's then: a
+conflict still fails it with OperationStopped (from git's exit status and the unmerged paths),
+but an empty commit is a plain GitError, git's message having gone to the terminal."""
 
 from collections import abc
 from collections.abc import Hashable, Iterable
@@ -255,10 +262,12 @@ class Switch(WorktreeWrite[str | None]):
         detach: bool = False,
         force: bool = False,
         warn_ambiguous_refs: bool = True,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.target = lift(target)
         self.create = create
         self.orphan = orphan
@@ -300,8 +309,9 @@ class Switch(WorktreeWrite[str | None]):
             orphan=self.orphan,
             detach=self.detach,
             force=self.force,
-            quiet=True,
+            quiet=not self.inherit_output,
             warn_ambiguous_refs=self.warn_ambiguous_refs,
+            inherit_output=self.inherit_output,
         )
 
     @override
@@ -335,10 +345,12 @@ class Reset(_Moving[str | None]):
         commit: Rev | None | Node[Rev | None] = None,
         *,
         mode: ResetMode = "mixed",
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.commit = lift(commit)
         self.mode: ResetMode = mode
         # It throws away changes, which nothing brings back ("keep" and "merge" keep them).
@@ -350,7 +362,13 @@ class Reset(_Moving[str | None]):
 
     @override
     def _run(self, git: Git) -> str | None:
-        return reset(git, self.commit.get(), mode=self.mode, quiet=True)
+        return reset(
+            git,
+            self.commit.get(),
+            mode=self.mode,
+            quiet=not self.inherit_output,
+            inherit_output=self.inherit_output,
+        )
 
     @override
     def describe(self) -> str:
@@ -377,10 +395,12 @@ class Merge(_Moving[MergeResult]):
         no_commit: bool = False,
         author: Signature | None = None,
         committer: Signature | None = None,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.commit = lift(commit)
         self.ff: Literal["only", "no"] | None = ff
         self.message = message
@@ -400,7 +420,8 @@ class Merge(_Moving[MergeResult]):
             ff=self.ff,
             message=self.message,
             no_commit=self.no_commit,
-            quiet=True,
+            quiet=not self.inherit_output,
+            inherit_output=self.inherit_output,
             author=self.author,
             committer=self.committer,
         )
@@ -428,10 +449,12 @@ class CherryPick(_Moving[list[str]]):
         record_origin: bool = False,
         allow_empty: bool = False,
         committer: Signature | None = None,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.commits = tuple(lift(commit) for commit in commits)
         self.ff = ff
         self.record_origin = record_origin
@@ -451,6 +474,7 @@ class CherryPick(_Moving[list[str]]):
             record_origin=self.record_origin,
             allow_empty=self.allow_empty,
             committer=self.committer,
+            inherit_output=self.inherit_output,
         )
 
     @override
@@ -474,10 +498,12 @@ class Revert(_Moving[list[str]]):
         *commits: Rev | Node[Rev],
         author: Signature | None = None,
         committer: Signature | None = None,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.commits = tuple(lift(commit) for commit in commits)
         self.author = author
         self.committer = committer
@@ -489,7 +515,13 @@ class Revert(_Moving[list[str]]):
     @override
     def _run(self, git: Git) -> list[str]:
         commits = (commit.get() for commit in self.commits)
-        return revert(git, *commits, author=self.author, committer=self.committer)
+        return revert(
+            git,
+            *commits,
+            author=self.author,
+            committer=self.committer,
+            inherit_output=self.inherit_output,
+        )
 
     @override
     def _stopped(self, git: Git) -> Stopped | None:
@@ -524,10 +556,12 @@ class Rebase(_Moving[RebaseResult]):
         stop_at: abc.Sequence[str] | Node[abc.Sequence[str]] = (),
         apply: bool = False,
         committer: Signature | None = None,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         if not isinstance(stop_at, Node):
             # rebase reads it twice: refused now, before the plan runs, not as the node runs.
             check_sequence(stop_at, "Rebase's stop_at")
@@ -556,6 +590,7 @@ class Rebase(_Moving[RebaseResult]):
             stop_at=self.stop_at.get(),
             apply=self.apply,
             committer=self.committer,
+            inherit_output=self.inherit_output,
         )
 
     @override
@@ -602,10 +637,12 @@ class Commit(_Moving[str]):
         no_verify: bool = False,
         author: Signature | None = None,
         committer: Signature | None = None,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.message = message
         self.all = all
         self.amend = amend
@@ -623,7 +660,8 @@ class Commit(_Moving[str]):
             amend=self.amend,
             allow_empty=self.allow_empty,
             no_verify=self.no_verify,
-            quiet=True,
+            quiet=not self.inherit_output,
+            inherit_output=self.inherit_output,
             author=self.author,
             committer=self.committer,
         )
@@ -662,10 +700,12 @@ class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
         *,
         author: Signature | None = None,
         committer: Signature | None = None,
+        inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        self.inherit_output = inherit_output
         self.operation: SequenceOperation = operation
         self.action: SequenceAction = action
         self.author = author
@@ -676,7 +716,12 @@ class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
     @override
     def _run(self, git: Git) -> MergeResult | RebaseResult | list[str] | None:
         return sequence(
-            git, self.operation, self.action, author=self.author, committer=self.committer
+            git,
+            self.operation,
+            self.action,
+            author=self.author,
+            committer=self.committer,
+            inherit_output=self.inherit_output,
         )
 
     @override

@@ -97,7 +97,10 @@ class Plan:
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
     once, and the rest in the calling thread; else all run in the calling thread, one after
     another. Groups that write the config take turns, and on Windows every group of a round
-    with one (see _runs).
+    with one (see _runs). A node whose git takes the tool's terminal (Node.inherit_output) is
+    a group of its own, and but in a dry run (whose gits capture), its round starts no thread:
+    each of its groups runs in the calling thread, one after another, so that git alone has
+    the terminal, and Ctrl-C reaches it and the calling thread as from a shell.
     Either way the round ends with its groups, leaving no process running. Without
     `reorder`, nodes run one at a time, in program order. In both, a node may settle its
     outcome from what came before it without running (Node.settle), and say before
@@ -136,7 +139,9 @@ class Plan:
     and the plan stops the gits of the groups running in threads (`git.stop_running()`), then
     execute() raises it, the groups it was running (but a member they had given an outcome
     before), or the node it was settling, `interrupted` (see PlanState): a node whose git the
-    plan stopped is interrupted, not failed. An execute_group that goes on after a GitError
+    plan stopped is interrupted, not failed. A git that takes the terminal runs in the calling
+    thread, with no thread beside it, so its typed function stops it, and the plan stops
+    nothing more. An execute_group that goes on after a GitError
     checks `aborting` before starting another git. A group running pure Python can't be
     stopped, so Ctrl-C waits for it; Ctrl-C again abandons it: what it gives from then on is
     dropped, and its nodes stay interrupted.
@@ -791,7 +796,9 @@ class Plan:
         Raises what asking raises, and a PlanError for a node added by one that may add only
         reads (Node.adds) that may write: it declared nothing, or writes, or may add nodes
         that write, or, without safe_hooks, runs hooks."""
-        key = (type(node), node.batch_key(self))
+        # A node whose git takes the terminal is a group of its own (see Node.inherit_output).
+        batch = ("inherit_output", id(node)) if node.inherit_output else node.batch_key(self)
+        key = (type(node), batch)
         reads, writes = node.reads(self), node.writes(self)
         access = (
             None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
@@ -920,16 +927,17 @@ class Plan:
         round run at once, in threads, are beneath `Parallel` (the calling thread runs its
         own share of them in turn). A node given its outcome without running (a repeated
         push, settled as the one before) says so; one predicted alone, as its inputs haven't
-        run, says that; and a prediction says where reads the plan makes only to find out
-        whether it may run more at once (Node.probes, not shown) may let it. Each node is
-        `str(node)` (Node.describe), a value that comes from another node's result that
-        result once it has run, and till then a placeholder naming that node (`<RevParse
-        HEAD>`). The plan's own reads (probes) aren't shown; a plan with nothing to run says
-        so. After a dry run (`Plan (dry run)`: see execute), the writes it didn't make are
-        where it chose them, each that `would run` (a batch of them as it would run), and
-        the reads it left unknown come last, each `not run, after <the write>` it may read,
-        or `not run, needs <the node>` whose result it needs; the writes an earlier dry run
-        didn't make aren't shown. It runs nothing, and changes nothing."""
+        run, says that; one whose git takes the terminal (Node.inherit_output) says `(output
+        shown)` after it, but where a dry run ran it; and a prediction says where reads the
+        plan makes only to find out whether it may run more at once (Node.probes, not shown)
+        may let it. Each node is `str(node)` (Node.describe), a value that comes from another
+        node's result that result once it has run, and till then a placeholder naming that
+        node (`<RevParse HEAD>`). The plan's own reads (probes) aren't shown; a plan with
+        nothing to run says so. After a dry run (`Plan (dry run)`: see execute), the writes
+        it didn't make are where it chose them, each that `would run` (a batch of them as it
+        would run), and the reads it left unknown come last, each `not run, after <the
+        write>` it may read, or `not run, needs <the node>` whose result it needs; the writes
+        an earlier dry run didn't make aren't shown. It runs nothing, and changes nothing."""
         if not self._ran:
             lines = ["Plan (predicted)"]
             predicted, sim = self._predict()
@@ -999,10 +1007,14 @@ class Plan:
         return found
 
     def _node_lines(self, node: Node[object], depth: int, note: str) -> list[str]:
-        """A node's line in __str__, `note` after it, and if it expanded (see expand), how
-        many nodes it added, each beneath it (where it ran is in its own round). A dry run
-        that computes an expansion where its inputs are known would show it here."""
+        """A node's line in __str__, `note` after it (after "(output shown)" for a node whose
+        git takes the terminal), and if it expanded (see expand), how many nodes it added,
+        each beneath it (where it ran is in its own round). A dry run that computes an
+        expansion where its inputs are known would show it here."""
         indent = "  " * depth
+        # Its git takes the terminal (Node.inherit_output), but as a dry run ran it.
+        if node.inherit_output and node not in self._dry_made:
+            note = f" (output shown){note}"
         if node.added is None:
             return [f"{indent}{node.describe()}{note}"]
         count = len(node.added)
@@ -1333,13 +1345,21 @@ class Plan:
         their threads costs; else none. Run at once, the round weighs its longest part: the
         calling thread's groups, a thread's group, or the groups that take turns wherever
         they run (those that write the config; see _runs); so the saving is what all the
-        groups weigh less that."""
+        groups weigh less that. None in a round with a group whose git takes the terminal
+        (_shows_output): every group of it runs in the calling thread, one after another."""
+        if any(self._shows_output(run.group) for run in runs):
+            return []
         workers = [run for run in runs if type(run.group[0]).starts_process(self)][1:]
         calling = sum(run.cost for run in runs if run not in workers)
         in_turn = sum(run.cost for run in runs if run.config is not None)
         longest = max([calling, in_turn, *(run.cost for run in workers)])
         saving = sum(run.cost for run in runs) - longest
         return workers if saving > plan_cost.thread_start() * len(workers) else []
+
+    def _shows_output(self, group: list[Node[object]]) -> bool:
+        """Whether the group's git takes the tool's terminal (Node.inherit_output): never in a
+        dry run, whose gits capture their output."""
+        return not self._dry_running and any(node.inherit_output for node in group)
 
     def _writes_config(self, group: list[Node[object]]) -> bool:
         """Whether a node of the group writes any of the config, or declared nothing."""
