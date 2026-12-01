@@ -76,7 +76,7 @@ from git_client.plan.porcelain import (
     WorktreeList,
     WorktreeRemove,
 )
-from git_client.plan.pushing import ConflictingPushes, Push
+from git_client.plan.pushing import ConflictingPushes, Push, PushReport
 from git_client.plan.ref_writes import (
     BranchCreate,
     BranchDelete,
@@ -136,6 +136,7 @@ __all__ = [
     "PlanError",
     "PlanState",
     "Push",
+    "PushReport",
     "ReadObject",
     "Rebase",
     "RebaseInProgress",

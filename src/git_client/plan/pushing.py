@@ -1,26 +1,30 @@
-"""The node that pushes a branch, many to one remote in one push, and its probe of the
-remotes' tracking refs."""
+"""The node that pushes a ref (a branch, any revision to any ref, or a delete), many to one
+remote in one push, and its probe of the remotes' tracking refs."""
 
 from collections.abc import Hashable, Iterable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Self, override
 
 from git_client.batch import config_list
-from git_client.client import Backend
+from git_client.client import OBJECT_ID, Backend
 from git_client.errors import PushRejectedError
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
-from git_client.plan.nodes import Effect, Node, PlanError, lift, says_something, shown
+from git_client.plan.nodes import Effect, Node, PlanError, lift, resolved, says_something, shown
+from git_client.plan.refs import ref_reads, rev_reads
 from git_client.plan.resources import (
     CONFIG,
+    CONFIG_BESIDES_BRANCHES,
     Access,
+    BranchConfig,
     LocalRef,
     Refspecs,
     RemoteRef,
     Resource,
     TrackingRef,
 )
-from git_client.pushing import PushRef, PushResult, PushStatus, PushUpdate, push
+from git_client.pushing import PushDestination, PushResult, PushStatus, PushUpdate, push
+from git_client.revisions import Rev, revision_arg
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -36,9 +40,10 @@ _PUSHED = {
 
 
 class ConflictingPushes(PlanError):
-    """Two pushes of one ref of one remote that differ (force, lease or atomic), with
-    nothing between them that could change what they push: which to make is the plan's
-    author's to say. `first` and `second` are the pushes, in program order."""
+    """Two pushes of one ref of one remote that differ (in their source, force or lease, or
+    `atomic`, `set_upstream` or `no_verify`), with nothing between them that could change what
+    they push: which to make is the plan's author's to say. `first` and `second` are the
+    pushes, in program order."""
 
     def __init__(self, first: Push, second: Push) -> None:
         super().__init__(f"{first!r} and {second!r} push one ref otherwise")
@@ -46,28 +51,56 @@ class ConflictingPushes(PlanError):
         self.second = second
 
 
-class Push(Effect[tuple[PushRef, ...]]):
-    """Push the branch `branch` to the same branch of `remote` (a name or URL), forced if
-    `force` says so, or only if the remote's branch is at `lease` (see PushUpdate). Its
-    result is what git reported for the branch: a PushRef for each of the remote's push URLs.
+@dataclass(frozen=True)
+class PushReport:
+    """What git reported of a Push: `destinations`, each push URL git began a report for, as
+    `PushResult.destinations` has it but with this push's ref alone (none where git didn't
+    report it), so which URLs took it, and which didn't; and `result`, the whole report of
+    the git push it ran in, every push of its group at every URL (a repeat's, the push it
+    repeats: see Push), also where git rejected another of them (`returncode` not 0)."""
 
-    The pushes to one remote that run at once, with the same `atomic`, are one `push` with
-    an update each: atomic, all or nothing (which pushes run at once is the plan's choice, so
-    an atomic push is outside its sequential semantics); else each branch succeeds or fails
-    alone: one git rejected (`PushRejectedError`, from the report on it) fails, with that
-    error, and so does one a destination didn't finish reporting, or didn't report pushed;
-    the others are done. Any other failure of git's (e.g. a remote it can't reach, or the
-    pre-push hook refusing) fails the whole group.
+    destinations: tuple[PushDestination, ...]
+    result: PushResult
 
-    Pushes don't conflict with each other (see TrackingRef), but for two of one ref of any
-    remotes. Two of one ref of one remote with nothing between them that may change what they
-    push are one: the second is settled with the first's outcome if they're alike, and fails
-    with ConflictingPushes if they differ (raised before anything runs where `check` can tell).
 
-    It declares what git itself reads and writes for it, not what it may run or push
-    besides: the pre-push hook (any program), and the tags `push.followTags` and the
-    submodules `push.recurseSubmodules` push. A plan assumes those touch nothing its other
-    nodes read or write.
+class Push(Effect[PushReport]):
+    """Make `update` at `remote` (a name or URL), as `push` makes a PushUpdate: point its `target`
+    at its `source` (any revision, an id too), or delete it (`source` None), forced or leased as
+    it says. A str is a branch, pushed to the same branch of the remote (`refs/heads/<branch>`
+    both), forced if `force` says so, or only if the remote's branch is at `lease`; a PushUpdate
+    carries its own, and `force` True or a `lease` given with one, or a target that isn't a full
+    ref name (`refs/...`, which git would guess from the source), raises ValueError (once known,
+    where a node gives it). Its result is a PushReport: what git reported of the update's target
+    at each of the remote's push URLs, and the whole push's report.
+
+    `set_upstream` sets the upstream of the local branch it pushes (to a branch: see `push`),
+    and `no_verify` skips the pre-push hook. Output is captured, as the plan's other writes have
+    it: a plan has no `inherit_output`, as its gits may run at once, in threads, where two
+    couldn't share the terminal (their progress mixed, and two prompts at once).
+
+    The pushes to one remote that run at once, with the same `atomic`, `set_upstream` and
+    `no_verify` (which git applies to every ref of a push), are one `push` with an update each,
+    whose pre-push hook runs once for them all: atomic, all or nothing (which pushes run at once
+    is the plan's choice, so an atomic push is outside its sequential semantics); else each
+    branch succeeds or fails alone: one git rejected (`PushRejectedError`, from the report on
+    it) fails, with that error, and so does one a destination didn't finish reporting, or didn't
+    report pushed; the others are done. Any other failure of git's (e.g. a remote it can't
+    reach, or the pre-push hook refusing) fails the whole group.
+
+    It reads the config but the branches' sections (which a push of refspecs to a remote it's
+    given doesn't read), HEAD, and what its source names (as `rev_reads` says, but a full ref
+    name, which is that ref: see docs/plan.md, Assumptions); and writes the remote's target and
+    its remote-tracking ref (which a delete deletes), or with remote "." the local ref, and
+    with `set_upstream` the source's branch's section of the config (`upstream_writes`). Pushes don't conflict with each other
+    (see TrackingRef), but for two of one ref of any remotes. Two of one ref of one remote with
+    nothing between them that may change what they push are one: the second is settled with the
+    first's outcome if they're alike, and fails with ConflictingPushes if they differ (raised
+    before anything runs where `check` can tell).
+
+    It declares what git itself reads and writes for it, not what it may run or push besides:
+    the pre-push hook (any program), and the tags `push.followTags` and the submodules
+    `push.recurseSubmodules` push. A plan assumes those touch nothing its other nodes read or
+    write.
     """
 
     # pre-push, and reference-transaction as it updates the remote-tracking ref.
@@ -78,24 +111,30 @@ class Push(Effect[tuple[PushRef, ...]]):
     def __init__(
         self,
         remote: str | Node[str],
-        branch: str | Node[str],
+        update: str | PushUpdate | Node[str] | Node[PushUpdate],
         *,
         force: bool | Node[bool] = False,
         lease: str | None | Node[str | None] = None,
         atomic: bool = False,
+        set_upstream: bool = False,
+        no_verify: bool = False,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
+        if isinstance(update, PushUpdate):
+            _check_update(update, force, lease)
         self.remote = lift(remote)
-        self.branch = lift(branch)
+        self.update: Node[str | PushUpdate] = lift(update)
         self.force = lift(force)
         self.lease = lift(lease)
         self.atomic = atomic
+        self.set_upstream = set_upstream
+        self.no_verify = no_verify
         self.refspecs = RemoteRefspecs()
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
-        return (self.remote, self.branch, self.force, self.lease)
+        return (self.remote, self.update, self.force, self.lease)
 
     @override
     def probes(self) -> Iterable[Node[object]]:
@@ -103,21 +142,37 @@ class Push(Effect[tuple[PushRef, ...]]):
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
-        return self.remote.get(), self.atomic
+        return self.process_key()
+
+    def process_key(self) -> tuple[str, bool, bool, bool]:
+        """What one git push takes for every update: the remote and the switches."""
+        return self.remote.get(), self.atomic, self.set_upstream, self.no_verify
 
     @override
-    def reads(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
         # The remote's config (and HEAD: config depends on its branch, through includeIf
-        # "onbranch:"), and the local branch.
-        return CONFIG, LocalRef("HEAD"), LocalRef(self._ref())
+        # "onbranch:"), and what the source names.
+        found: set[Resource] = {CONFIG_BESIDES_BRANCHES, LocalRef("HEAD")}
+        if (source := self._update().source) is not None:
+            if (named := _source_reads(source)) is None:
+                return None
+            found |= named
+        return found
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
         # A probe of an earlier run read the config before what the caller did since.
         source = None if plan.ran_before(self.refspecs) else self.refspecs
-        return RemoteRef(self.remote.get(), self._ref()), TrackingRef(
-            self.remote.get(), self._ref(), source
-        )
+        update = self._update()
+        found = {
+            RemoteRef(self.remote.get(), update.target),
+            TrackingRef(self.remote.get(), update.target, source),
+        }
+        if self.set_upstream:
+            found |= upstream_writes(update)
+        if self.remote.get() == ".":  # this repository: the target is a local ref
+            found |= ref_reads(update.target)
+        return found
 
     @override
     def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
@@ -140,14 +195,14 @@ class Push(Effect[tuple[PushRef, ...]]):
         """The nearest earlier Push of this ref of this remote in this run, if nothing
         between them may have changed what they push, where, or what git leaves in this
         push's remote-tracking ref (it sets it even when the remote is up to date): no node
-        that may conflict with this one (one that writes the branch, the remote's ref, a ref
-        the tracking ref may be, or config such as the remote's URL, or whose resources
-        aren't known), nor one done before this run. It judges as if no remote's tracking
-        refs were known, so its answer doesn't depend on whether the plan read them; and
-        leaves out another push's tracking-ref write: one it shares with this push's is set
-        to the same branch's commit (a refspec maps a branch to a tracking ref by name),
-        which nothing between them changed."""
-        here = (self.remote.get(), self._ref())
+        that may conflict with this one (one that writes what its source names, the remote's
+        ref, a ref the tracking ref may be, or config such as the remote's URL, or whose
+        resources aren't known), nor one done before this run. It judges as if no remote's
+        tracking refs were known, so its answer doesn't depend on whether the plan read them;
+        and leaves out another push's tracking-ref write: a refspec maps a remote's ref to a
+        tracking ref by name, so one it shares with this push's is of a push of the same ref,
+        whose write of the remote's ref still counts."""
+        here = (self.remote.get(), self._update().target)
         for earlier in reversed(before):
             if plan.ran_before(earlier):
                 # What the caller did since, the plan can't see: so a retried push isn't
@@ -156,7 +211,7 @@ class Push(Effect[tuple[PushRef, ...]]):
             if (
                 isinstance(earlier, Push)
                 and plan.access(earlier) is not None
-                and (earlier.remote.get(), earlier._ref()) == here
+                and (earlier.remote.get(), earlier._update().target) == here
             ):
                 return earlier
             if self._may_change(plan, earlier):
@@ -178,56 +233,141 @@ class Push(Effect[tuple[PushRef, ...]]):
         return mine.conflicts(theirs)
 
     def _parameters(self) -> tuple[object, ...]:
-        """What the push makes: its remote, ref, force, lease and atomic."""
-        return self.remote.get(), self._ref(), self.force.get(), self.lease.get(), self.atomic
+        """What the push makes: its remote, switches and update."""
+        return *self.process_key(), self._update()
 
-    def _ref(self) -> str:
-        return f"refs/heads/{self.branch.get()}"
+    def _update(self) -> PushUpdate:
+        """The update, once the inputs are known: a branch's as a PushUpdate."""
+        update, force, lease = self.update.get(), self.force.get(), self.lease.get()
+        if isinstance(update, PushUpdate):
+            _check_update(update, force, lease)
+            return update
+        ref = f"refs/heads/{update}"
+        return PushUpdate(ref, ref, force=force, lease=lease)
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        updates = dict.fromkeys(
-            PushUpdate(node._ref(), node._ref(), force=node.force.get(), lease=node.lease.get())
-            for node in nodes
-        )
+        updates = dict.fromkeys(node._update() for node in nodes)
         try:
-            result = push(plan.git, nodes[0].remote.get(), updates, atomic=nodes[0].atomic)
+            remote, atomic, set_upstream, no_verify = nodes[0].process_key()
+            result = push(
+                plan.git,
+                remote,
+                updates,
+                atomic=atomic,
+                set_upstream=set_upstream,
+                no_verify=no_verify,
+            )
         except PushRejectedError as rejected:
             result = rejected.result
             for node in nodes:
-                if pushed(result, node._ref()):
-                    plan.set_result(node, _refs(result, node._ref()))
+                target = node._update().target
+                if pushed(result, target):
+                    plan.set_result(node, _report(result, target))
                 else:
                     plan.fail(node, rejected)
             return
         for node in nodes:
-            plan.set_result(node, _refs(result, node._ref()))
+            plan.set_result(node, _report(result, node._update().target))
 
     @override
     def describe(self) -> str:
-        found = ["Push", shown(self.branch), "to", shown(self.remote)]
-        if says_something(self.force):
-            found.append("--force" if self.force.done else f"--force={shown(self.force)}")
-        if says_something(self.lease):
-            found.append(f"--force-with-lease={shown(self.lease)}")
-        if self.atomic:
-            found.append("--atomic")
-        return " ".join(found)
+        update = resolved(self.update)
+        if isinstance(update, PushUpdate):
+            source = "" if update.source is None else revision_arg(update.source)
+            found = ["Push", f"{source}:{update.target}", "to", shown(self.remote)]
+            if update.force:
+                found.append("--force")
+            if update.lease is not None:
+                found.append(f"--force-with-lease={update.lease}")
+        else:
+            found = ["Push", shown(self.update), "to", shown(self.remote)]
+            if says_something(self.force):
+                found.append("--force" if self.force.done else f"--force={shown(self.force)}")
+            if says_something(self.lease):
+                found.append(f"--force-with-lease={shown(self.lease)}")
+        return " ".join([*found, *_switches(self)])
 
     @override
     @classmethod
     def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
-        return f"git push {shown(nodes[0].remote)}{' --atomic' if nodes[0].atomic else ''}"
+        return " ".join(["git push", shown(nodes[0].remote), *_switches(nodes[0])])
 
     @override
     def __repr__(self) -> str:
-        return f"Push({self.remote!r}, {self.branch!r})"
+        return f"Push({self.remote!r}, {self.update!r})"
 
 
-def _refs(result: PushResult, target: str) -> tuple[PushRef, ...]:
-    """What git reported of `target`, at each destination."""
-    return tuple(ref for d in result.destinations for ref in d.refs if ref.target == target)
+def _switches(node: Push) -> list[str]:
+    """The node's switches that say something, as git's options."""
+    switches = {
+        "--atomic": node.atomic,
+        "--set-upstream": node.set_upstream,
+        "--no-verify": node.no_verify,
+    }
+    return [switch for switch, on in switches.items() if on]
+
+
+def upstream_writes(update: PushUpdate) -> frozenset[Resource]:
+    """The config `--set-upstream` may write for `update`: the section of the local branch its
+    source names, which git sets where it pushed a branch to a branch (`set_upstreams` in
+    git's transport.c). git follows a symbolic ref (HEAD) to its branch, so a source that
+    may be one writes CONFIG (any branch's); a short name may be the branch of that name, or
+    after `heads/`, the branch it names (`refs/heads/<name>`, as gitrevisions finds it); an
+    id, another full ref name, or a delete, none. Any other revision (e.g. `c~1`, `@{u}`)
+    writes CONFIG, a bound: git doesn't take one for a branch, but the plan doesn't follow
+    how it reads one."""
+    source = update.source
+    if source is None or not update.target.startswith("refs/heads/"):
+        return frozenset()
+    if not isinstance(source, str) or source == "HEAD" or source.endswith("/HEAD"):
+        return frozenset({CONFIG})
+    if OBJECT_ID.fullmatch(source) or (
+        source.startswith("refs/") and not source.startswith("refs/heads/")
+    ):
+        return frozenset()
+    if source.startswith("refs/heads/"):
+        return frozenset({BranchConfig(source.removeprefix("refs/heads/"))})
+    names = {source, source.removeprefix("heads/")}
+    return frozenset(BranchConfig(name) for name in names)
+
+
+def _source_reads(source: Rev) -> frozenset[Resource] | None:
+    """What a push of `source` reads: what `rev_reads` says, but for a full ref name
+    ("refs/heads/a"), that ref alone. git matches a refspec's source among the local refs
+    (`match_explicit_lhs` in remote.c), where `refs/<name>` ("refs/refs/heads/a") is a strong
+    match too: git refuses the push if both exist, and pushes that one if only it does. A
+    plan assumes no tool makes such a ref (see docs/plan.md, Assumptions): declared, a
+    branch's push would conflict with every other push's unknown tracking ref."""
+    if isinstance(source, str) and source.startswith("refs/"):
+        return ref_reads(source)
+    return rev_reads(source)
+
+
+def _check_update(update: PushUpdate, force: object, lease: object) -> None:
+    """Raise ValueError for a PushUpdate whose target isn't a full ref name (git would guess
+    its full name from the source's, `guess_ref` in remote.c, which the plan can't declare:
+    "x" may be refs/heads/x), or given with `force` True or a `lease` (a node's value, once it
+    has one: till then, nothing), as it carries its own."""
+    if not update.target.startswith("refs/"):
+        raise ValueError(f"a plan's push names its target in full (refs/...): {update.target!r}")
+    force, lease = resolved(force), resolved(lease)
+    if (force is not False and not isinstance(force, Node)) or (
+        lease is not None and not isinstance(lease, Node)
+    ):
+        raise ValueError("a PushUpdate carries its own force and lease: give them there")
+
+
+def _report(result: PushResult, target: str) -> PushReport:
+    """What git reported of `target` at each destination, and the whole report."""
+    return PushReport(
+        tuple(
+            replace(d, refs=tuple(ref for ref in d.refs if ref.target == target))
+            for d in result.destinations
+        ),
+        result,
+    )
 
 
 def pushed(result: PushResult, target: str) -> bool:
@@ -268,8 +408,9 @@ class RemoteRefspecs(Node[Refspecs]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        # Config depends on HEAD's branch, through includeIf "onbranch:".
-        return CONFIG, LocalRef("HEAD")
+        # The remotes' sections (a push's set_upstream writes a branch's, which doesn't make
+        # it wait); config depends on HEAD's branch, through includeIf "onbranch:".
+        return CONFIG_BESIDES_BRANCHES, LocalRef("HEAD")
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -311,7 +452,7 @@ class RemoteRefspecs(Node[Refspecs]):
     def _pays_now(cls, plan: Plan) -> bool:
         """_pays, asked now (it reads every node of the plan)."""
         keys = [
-            (node.remote.get(), node.atomic)
+            node.process_key()
             for node in plan.order()
             if isinstance(node, Push)
             and not node.refspecs.done

@@ -17,7 +17,7 @@ from git_client import (
     ConfigSet,
     ConfigUnset,
     Git,
-    PushRef,
+    PushUpdate,
     RefUpdate,
     Revisions,
     for_each_ref,
@@ -44,6 +44,7 @@ from git_client.plan import (
     PatchId,
     Plan,
     Push,
+    PushReport,
     Reflog,
     RevParse,
     Status,
@@ -534,7 +535,8 @@ def outcome(node: Node[object]) -> str:
     except NotExecuted as failed:
         return f"failed: {type(failed.__cause__).__name__}" if failed.__cause__ else "not run"
     if isinstance(node, Push):
-        return repr([ref.status for ref in cast(tuple[PushRef, ...], result)])
+        report = cast(PushReport, result)
+        return repr([ref.status for place in report.destinations for ref in place.refs])
     return repr(result)
 
 
@@ -744,8 +746,9 @@ def git_branch(git: Git, name: str, at: str = "HEAD") -> None:
 
 
 def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
-    """A random push (by name, by URL, or to a remote read from config; after an earlier
-    node, at times), change of the remote's URL or of the config's remote, move of a
+    """A random push (of a branch, of one ref to another, or a delete; by name, by URL, or to
+    a remote read from config; atomic, setting upstreams or skipping hooks, and after an
+    earlier node, at times), change of the remote's URL or of the config's remote, move of a
     branch or of origin's tracking ref, read of that ref, or config write or read (typed,
     which a "maybe" fails)."""
     after: list[Node[object]] = [n for n in nodes if isinstance(n, Effect) and rng.random() < 0.15]
@@ -756,7 +759,23 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
         )
         if rng.random() < 0.25:
             remote = ConfigValue("x.remote").or_default("origin")
-        return Push(remote, rng.choice("acc"), force=rng.random() < 0.3, after=after)
+        force, shape = rng.random() < 0.3, rng.random()
+        atomic, set_upstream, no_verify = (rng.random() < 0.15 for _ in range(3))
+        update: str | PushUpdate = rng.choice("acc")
+        if shape < 0.15:
+            update = PushUpdate("refs/heads/c", None)
+        elif shape < 0.35:
+            target, source = (f"refs/heads/{rng.choice(name)}" for name in ("ct", "ac"))
+            update = PushUpdate(target, source, force=force)
+        return Push(
+            remote,
+            update,
+            force=force and isinstance(update, str),
+            atomic=atomic,
+            set_upstream=set_upstream,
+            no_verify=no_verify,
+            after=after,
+        )
     if kind < 0.5:
         url = rng.choice(["../origin.git", "../mirror.git"])
         return WriteConfig(ConfigSet("remote.origin.url", url), after=after)

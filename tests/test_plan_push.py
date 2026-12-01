@@ -10,6 +10,7 @@ import git_client.plan.cost
 import git_client.plan.pushing
 import git_client.revisions
 from git_client import (
+    Ancestor,
     Backend,
     ConfigAdd,
     ConfigSet,
@@ -20,7 +21,9 @@ from git_client import (
     PushRejectedError,
     PushResult,
     PushStatus,
+    PushUpdate,
     RemoteError,
+    Rev,
     commit,
 )
 from git_client.plan import (
@@ -36,8 +39,16 @@ from git_client.plan import (
     Value,
     WriteConfig,
 )
-from git_client.plan.pushing import RemoteRefspecs, pushed, tracking_prefixes
-from git_client.plan.resources import CONFIG, Access, LocalRef, RemoteRef, Resource, TrackingRef
+from git_client.plan.pushing import RemoteRefspecs, pushed, tracking_prefixes, upstream_writes
+from git_client.plan.resources import (
+    CONFIG,
+    Access,
+    BranchConfig,
+    LocalRef,
+    RemoteRef,
+    Resource,
+    TrackingRef,
+)
 from git_client.testing import GitCall, RepoTemplates
 from tests.plan_helpers import (
     COST_PROFILES,
@@ -65,7 +76,8 @@ CONFIG_LIST = ["config", "--list", "-z"]
 
 
 def statuses(*nodes: Push) -> list[PushStatus]:
-    return [ref.status for node in nodes for ref in node.get()]
+    """What git reported of each node's update, at each destination."""
+    return [ref.status for node in nodes for d in node.get().destinations for ref in d.refs]
 
 
 def test_pushes_to_a_remote_are_one_push_each_branch_alone_and_forced_as_asked(
@@ -297,6 +309,285 @@ def test_a_destination_that_failed_outright_fails_its_branches(
     assert raised.value.node is branch
     assert isinstance(raised.value.__cause__, PushRejectedError)
     assert remote_tip(remotes, "origin", "c") == rev(remotes, "c")
+
+
+@pytest.mark.parametrize("atomic", [False, True])
+def test_a_push_reports_its_ref_at_each_url_and_the_whole_push(remotes: Git, atomic: bool) -> None:
+    # origin pushes to both bare remotes, and mirror has d ahead of ours: d is rejected there
+    # alone, or with c too where atomic, and origin takes both either way.
+    git_branch(remotes, "d")
+    git_client.push(remotes, "mirror", [PushUpdate("refs/heads/d", "d")])
+    git_branch(remotes, "d", "HEAD~1")
+    git_branch(remotes, "c")
+    remotes.write_configs(
+        ConfigAdd("remote.origin.pushurl", "../origin.git"),
+        ConfigAdd("remote.origin.pushurl", "../mirror.git"),
+    )
+    plan = Plan(remotes)
+    c, d = (plan.add(Push("origin", branch, atomic=atomic)) for branch in "cd")
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    rejected = raised.value.failures[d]
+    assert isinstance(rejected, PushRejectedError)
+    assert rejected.result is not None
+    reported = [
+        (place.url, {ref.target: ref.status for ref in place.refs})
+        for place in rejected.result.destinations
+    ]
+    mirror = PushStatus.REJECTED if atomic else PushStatus.CREATED
+    assert reported == [
+        ("../origin.git", {"refs/heads/c": PushStatus.CREATED, "refs/heads/d": PushStatus.CREATED}),
+        ("../mirror.git", {"refs/heads/c": mirror, "refs/heads/d": PushStatus.REJECTED}),
+    ]
+    assert remote_tip(remotes, "origin", "d") == rev(remotes, "d")
+    if atomic:
+        assert set(raised.value.failures) == {c, d}
+        return
+    assert set(raised.value.failures) == {d}
+    assert c.get().result is rejected.result  # the whole push's report
+    assert [(place.url, place.refs, place.done) for place in c.get().destinations] == [
+        (place.url, tuple(ref for ref in place.refs if ref.target == "refs/heads/c"), True)
+        for place in rejected.result.destinations
+    ]
+
+
+def test_a_push_that_succeeded_reports_the_whole_push(remotes: Git) -> None:
+    git_branch(remotes, "c")
+    plan = Plan(remotes)
+    c, a = plan.add(Push("origin", "c")), plan.add(Push("origin", "a"))
+
+    plan.execute()
+
+    assert c.get().result is a.get().result
+    assert c.get().result.returncode == 0
+    ((url, (ref,)),) = [(place.url, place.refs) for place in c.get().destinations]
+    assert (url, ref.target, ref.status) == ("../origin.git", "refs/heads/c", PushStatus.CREATED)
+    assert sorted(ref.target for place in c.get().result.destinations for ref in place.refs) == [
+        "refs/heads/a",
+        "refs/heads/c",
+    ]
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_takes_any_revision_to_any_ref(
+    remotes: Git, git_calls: list[GitCall], reorder: bool
+) -> None:
+    # As push's PushUpdate: an id forced onto a, and c to a new ref t, read before c moves;
+    # a's tracking ref read after its push. Pushes of ids and full ref names share a git (a
+    # short name may be a remote-tracking ref, which another push may write).
+    git_branch(remotes, "c")
+    behind = rev(remotes, "HEAD~1")
+    git_calls.clear()
+    plan = Plan(remotes, reorder=reorder)
+    forced = plan.add(Push("origin", PushUpdate("refs/heads/a", behind, force=True)))
+    created = plan.add(Push("origin", PushUpdate("refs/heads/t", "refs/heads/c")))
+    plan.add(MoveRef("refs/heads/c", behind))
+    tracking = plan.add(ReadRef("refs/remotes/origin/a"))
+
+    plan.execute()
+
+    assert statuses(forced, created) == [PushStatus.FORCED, PushStatus.CREATED]
+    assert len(pushes(git_calls)) == (1 if reorder else 2)
+    assert remote_tip(remotes, "origin", "a") == behind == tracking.get()
+    assert remote_tip(remotes, "origin", "t") == rev(remotes, "HEAD")
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_deletes_a_remote_ref_and_its_tracking_ref(remotes: Git, reorder: bool) -> None:
+    plan = Plan(remotes, reorder=reorder)
+    before = plan.add(ReadRef("refs/remotes/origin/a"))
+    deleted = plan.add(Push("origin", PushUpdate("refs/heads/a", None)))
+    after = plan.add(ReadRef("refs/remotes/origin/a"))
+
+    plan.execute()
+
+    assert statuses(deleted) == [PushStatus.DELETED]
+    assert (before.get(), after.get()) == (rev(remotes, "a"), None)
+    assert [name for name, _ in remote_refs(remotes)[0]] == ["refs/heads/b"]
+
+
+def test_a_push_of_a_branch_is_its_update_in_full(remotes: Git, git_calls: list[GitCall]) -> None:
+    git_calls.clear()
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", "a", force=True))
+    again = plan.add(Push("origin", PushUpdate("refs/heads/a", "refs/heads/a", force=True)))
+
+    plan.execute()
+
+    assert len(pushes(git_calls)) == 1
+    assert again.get() == first.get()
+
+
+@pytest.mark.parametrize(
+    "update",
+    [PushUpdate("refs/heads/a", None), PushUpdate("refs/heads/a", "b"), "a"],
+    ids=["delete", "another source", "unforced"],
+)
+def test_pushes_of_one_ref_that_differ_in_their_update_conflict(
+    remotes: Git, update: str | PushUpdate
+) -> None:
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", PushUpdate("refs/heads/a", "refs/heads/a", force=True)))
+    second = plan.add(Push("origin", update))
+
+    with pytest.raises(ConflictingPushes) as raised:
+        plan.execute()
+
+    assert (raised.value.first, raised.value.second) == (first, second)
+
+
+def test_a_push_update_carries_its_own_force_and_lease(remotes: Git) -> None:
+    update = PushUpdate("refs/heads/a", "a")
+    with pytest.raises(ValueError, match="PushUpdate"):
+        Push("origin", update, force=True)
+    with pytest.raises(ValueError, match="PushUpdate"):
+        Push("origin", update, lease="")
+    plan = Plan(remotes)
+    given = plan.add(Push("origin", Value(update), force=Value(True)))  # known as it runs
+    plan.add(Push("mirror", update, force=ConfigValue("x.unset").as_bool(default=False)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is given
+    assert isinstance(raised.value.__cause__, ValueError)
+
+
+def test_only_pushes_whose_options_agree_share_a_git(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    # set_upstream and no_verify are the process's, as atomic is: a group of each.
+    for branch in "cdefg":
+        git_branch(remotes, branch)
+    git_calls.clear()
+    plan = Plan(remotes)
+    plan.add(Push("origin", "c"))
+    plan.add(Push("origin", "d", no_verify=True))
+    plan.add(Push("origin", "e", set_upstream=True))
+    plan.add(Push("origin", "f", no_verify=True))
+    plan.add(Push("origin", "g", set_upstream=True))
+    schedule = str(plan)
+
+    plan.execute()
+
+    found = {
+        tuple(call[4 : call.index("--")]): sorted(call[call.index("--") + 2 :])
+        for call in pushes(git_calls)
+    }
+    assert found == {
+        (): ["refs/heads/c:refs/heads/c"],
+        ("--no-verify",): ["refs/heads/d:refs/heads/d", "refs/heads/f:refs/heads/f"],
+        ("--set-upstream",): ["refs/heads/e:refs/heads/e", "refs/heads/g:refs/heads/g"],
+    }
+    assert len(pushes(git_calls)) == 3
+    assert "git push origin --set-upstream" in schedule
+    assert "git push origin --no-verify" in schedule
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_sets_the_upstream_of_each_branch_it_pushes(remotes: Git, reorder: bool) -> None:
+    git_branch(remotes, "c")
+    plan = Plan(remotes, reorder=reorder)
+    before = plan.add(ConfigValue("branch.c.merge"))
+    plan.add(Push("origin", "c", set_upstream=True))
+    plan.add(Push("mirror", PushUpdate("refs/heads/t", "refs/heads/a"), set_upstream=True))
+    read = [
+        plan.add(ConfigValue(f"branch.{branch}.{key}"))
+        for branch in "ca"
+        for key in ("remote", "merge")
+    ]
+
+    plan.execute()
+
+    assert before.get() is None
+    assert [node.get() for node in read] == ["origin", "refs/heads/c", "mirror", "refs/heads/t"]
+
+
+def test_set_upstream_writes_the_config_of_the_branch_a_source_may_be() -> None:
+    def writes(source: Rev | None, target: str = "refs/heads/t") -> frozenset[Resource]:
+        return upstream_writes(PushUpdate(target, source))
+
+    assert writes("refs/heads/c") == writes("c") == {BranchConfig("c")}
+    assert writes("heads/c") == {BranchConfig("heads/c"), BranchConfig("c")}
+    # HEAD's branch, any; and a revision git doesn't take for a branch, as a bound.
+    assert writes("HEAD") == writes("origin/HEAD") == writes(Ancestor("c", 1)) == {CONFIG}
+    assert writes("0" * 40) == writes("refs/tags/v1") == writes(None) == frozenset()
+    assert writes("c", "refs/tags/t") == frozenset()  # not pushed to a branch
+
+
+def test_the_pre_push_hook_runs_once_a_git_push_unless_no_verify(remotes: Git) -> None:
+    refusing_branch_d(remotes)  # which no_verify pushes all the same
+    hook = Path(remotes.directory) / ".git" / "hooks" / "pre-push"
+    refusing = hook.read_text(encoding="utf-8")
+    hook.write_text(refusing.replace("\n", '\necho ran >> "$0.runs"\n', 1), encoding="utf-8")
+    for branch in "cde":
+        git_branch(remotes, branch)
+    plan = Plan(remotes)
+    pushed_ = [plan.add(Push("origin", branch)) for branch in "ce"]
+    skipped = plan.add(Push("origin", "d", no_verify=True))
+
+    plan.execute()
+
+    assert statuses(*pushed_, skipped) == [PushStatus.CREATED] * 3
+    assert (hook.parent / "pre-push.runs").read_text(encoding="utf-8") == "ran\n"
+
+
+@pytest.mark.parametrize("no_verify", [False, True])
+def test_pushes_of_one_ref_that_differ_in_their_options_conflict(
+    remotes: Git, no_verify: bool
+) -> None:
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", "a"))
+    second = plan.add(Push("origin", "a", no_verify=no_verify, set_upstream=not no_verify))
+
+    with pytest.raises(ConflictingPushes) as raised:
+        plan.execute()
+
+    assert (raised.value.first, raised.value.second) == (first, second)
+
+
+def test_a_push_update_names_its_target_in_full(remotes: Git) -> None:
+    # git would guess the target's full name from the source's, which the plan can't declare.
+    with pytest.raises(ValueError, match="refs/"):
+        Push("origin", PushUpdate("x", "refs/heads/a"))
+    plan = Plan(remotes)
+    given = plan.add(Push("origin", Value(PushUpdate("x", "refs/heads/a"))))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is given
+    assert isinstance(raised.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_to_this_repository_writes_its_ref(remotes: Git, reorder: bool) -> None:
+    behind = rev(remotes, "HEAD~1")
+    plan = Plan(remotes, reorder=reorder)
+    plan.add(Push(".", PushUpdate("refs/heads/x", behind)))
+    plan.add(Push(".", PushUpdate("refs/heads/y", "refs/heads/a"), set_upstream=True))
+    read = plan.add(ReadRef("refs/heads/x"))
+    upstream = [plan.add(ConfigValue(f"branch.a.{key}")) for key in ("remote", "merge")]
+
+    plan.execute()
+
+    assert read.get() == behind
+    assert [node.get() for node in upstream] == [".", "refs/heads/y"]
+
+
+def test_a_push_update_is_described_as_its_refspec() -> None:
+    lease = PushUpdate("refs/heads/t", Ancestor("c", 1), lease="")
+    assert [
+        str(Push("origin", PushUpdate("refs/heads/t", "refs/heads/c", force=True))),
+        str(Push("origin", PushUpdate("refs/heads/c", None))),
+        str(Push("mirror", lease, atomic=True, set_upstream=True, no_verify=True)),
+    ] == [
+        "Push refs/heads/c:refs/heads/t to origin --force",
+        "Push :refs/heads/c to origin",
+        "Push c~1:refs/heads/t to mirror --force-with-lease= --atomic --set-upstream --no-verify",
+    ]
 
 
 def report(*destinations: PushDestination) -> PushResult:

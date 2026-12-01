@@ -1914,11 +1914,13 @@ with Plan(Git("path/to/repo")) as plan:
     # As git symbolic-ref reads it: None if not symbolic.
     default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
     # A round's pushes to one remote are one git push, each branch done or failed alone
-    # (atomic=True: all or nothing). Its result: what git reported of its branch at each URL.
+    # (atomic=True: all or nothing). Its result: what git reported of its branch at each URL
+    # (destinations), and the whole push's report (result).
     pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
     plan.execute()
     print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
-    print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
+    statuses = [ref.status for p in pushes for d in p.get().destinations for ref in d.refs]
+    print(statuses)  # [CREATED, CREATED]
 ```
 
 **Failures.** The first node to fail halts the plan: nothing more starts, and `execute()`
@@ -1973,8 +1975,8 @@ with Plan(Git("path/to/repo")) as plan:
 change the worktree or index, or refuse its operation, but makes no commit of its own and
 touches no unrelated ref or config, and a batched command runs each hook as the commands one
 at a time would. A tool that wants hooks out of the way passes `no_verify` where a node takes
-it (`Commit`). With `Plan(git, safe_hooks=False)`, no node moves past one whose git can run a
-hook.
+it (`Commit`, `Push`). With `Plan(git, safe_hooks=False)`, no node moves past one whose git
+can run a hook.
 
 **Costs, threads and the debug log.** `plan.report()` is a `CostReport`: what the nodes weigh
 each alone in order (`initial`) and as the plan runs them (`optimized`: an estimate before
