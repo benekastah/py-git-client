@@ -2081,6 +2081,18 @@ plan.execute()  # each in the calling thread, alone
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results
 nothing used: work to drop from the tool.
 
+**Handling failures and running cleanup.** Register `plan.on_failure(node, callback)` to
+accept an expected error. The callback receives the exception. Return `True` to continue
+independent work. The error is available in `plan.state().handled`, and nodes that need the
+failed result remain blocked. Use a callback for decisions or reporting, and keep Git
+operations in nodes. Callbacks run on the calling thread during real execution.
+
+Use `plan.error_boundary(body, cleanup=cleanup, after=prerequisites)` to run a fail-fast
+sequence and then cleanup, even when the body fails. For example, a boundary can run pushes
+in order and switch back to an earlier checkout in cleanup. The boundary still fails if
+the body failed, and reports both errors if cleanup also fails. A dry run lists the body
+and cleanup without executing either.
+
 **Seeing the schedule.** `str(plan)` (`print(plan)`) shows, before `execute()`, what the plan
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose

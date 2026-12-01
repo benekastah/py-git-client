@@ -48,6 +48,15 @@ roadmap has candidates (`Rebase` declaring narrower writes, a `CommitTree` node,
 with known answers, `str(plan)` saying a group has no batch form, the ~140 public signatures
 introspection can't evaluate). Release 0.1.1 once git-stack's planned commands work.
 
+### One Plan per git-stack command
+
+Sync can handle expected errors with node callbacks and express fail-fast work and
+cleanup as an error boundary. It still needs safe scheduling across linked worktrees
+and Git clients with temporary config or literal history. Track shared refs and objects
+separately from worktree-local HEAD, index and files, and keep reads with different
+effective configuration from batching together. GitHub calls can stay outside the Plan
+for the sync port.
+
 ## Picking this up
 
 **On git 2.55.0 and 2.55.1, one assertion is skipped** (`paths` with

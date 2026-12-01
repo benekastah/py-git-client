@@ -654,6 +654,23 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   group that failed before git reported anything) run again whole. A retry runs after
   everything the earlier run did, so it isn't program order. A node done in an earlier run is
   a barrier: nothing is judged across it (`Plan.ran_before`).
+- **Per-node failure callbacks.** `plan.on_failure(node, callback)` calls the callback in
+  the calling thread after an ordinary failure and before later work can start. A callback
+  returning `True` accepts the error, records it in `PlanState.handled` and prevents a retry
+  of that node. Dependents still lack its result. Returning anything else preserves the
+  usual failure policy. If the callback raises, both exceptions are reported. Plan errors
+  and dry-run failures bypass callbacks.
+- **Scoped cleanup.** `plan.error_boundary(body, cleanup=cleanup, after=prerequisites)`
+  adds a boundary node. Its body runs in program order without batching and stops at its
+  first unhandled error. Cleanup runs after the body finishes or stops. An error in the
+  body propagates after cleanup, with both exceptions grouped if cleanup also fails.
+  Boundary nodes run their scopes through the regular scheduler, but appear as one ordered
+  operation in the outer schedule. Body and cleanup nodes belong to their own scopes.
+  Use `after` for completed inputs from the enclosing plan, and keep cleanup independent
+  of body results that a failure could leave missing. A dry run describes both sequences
+  and leaves their results unknown. Retrying a failed boundary resumes its body and
+  repeats cleanup. Reestablish any state the remaining body depends on before retrying
+  if cleanup changed it.
 - **Independent groups overlap, in threads.** Each group is a call of a typed function, which
   starts its git process, waits for it and parses its answer as it would outside a plan. A
   round's groups never conflict, so where overlapping them pays, each group that starts a

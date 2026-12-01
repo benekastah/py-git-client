@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, get_args, overload, override
 
@@ -36,7 +36,9 @@ class PlanState:
     (`would_run`: in `not_run` otherwise), each in program order (but Values); `irreversible`
     are the nodes that ran, or may have, that can't be undone (e.g. a push); `initial_cost`
     and `optimized_cost` are the plan's (see Plan.report). A retry runs the interrupted nodes
-    again, as it does the ones that failed, and a run after a dry run those that would run."""
+    again, as it does the ones that failed, and a run after a dry run those that would run.
+    `handled` records errors accepted by a failure callback. Those nodes are neither
+    retried nor counted as successful results."""
 
     ran: tuple[Node[object], ...]
     failed: Mapping[Node[object], Exception]
@@ -45,6 +47,9 @@ class PlanState:
     optimized_cost: float = 0.0
     interrupted: tuple[Node[object], ...] = ()
     would_run: tuple[Node[object], ...] = ()
+    handled: Mapping[Node[object], Exception] = field(
+        default_factory=dict["Node[object]", Exception]
+    )
 
     @property
     def irreversible(self) -> tuple[Node[object], ...]:

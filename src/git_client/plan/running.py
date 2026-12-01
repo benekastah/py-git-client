@@ -9,7 +9,7 @@ import warnings
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from threading import Thread
-from typing import Self, cast
+from typing import Self, cast, override
 
 from git_client.batch import for_each_ref, rev_parse
 from git_client.client import Git
@@ -186,6 +186,11 @@ class Plan:
         # group not started whose nodes all follow it doesn't start (see _run).
         self._halt: int | None = None
         self._probes = 0.0
+        self._failure_handlers: dict[Node[object], Callable[[Exception], bool]] = {}
+        self._handled: dict[Node[object], Exception] = {}
+        self._notified_failures: set[Node[object]] = set()
+        self._fail_fast = False
+        self._boundary_bodies: dict[_ErrorBoundary, Plan] = {}
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -299,6 +304,72 @@ class Plan:
         self._ops.append(op)
         self._version += 1
         return op
+
+    def on_failure(self, node: Node[object], handler: Callable[[Exception], bool]) -> None:
+        """Register a callback for an ordinary failure of a node in this plan.
+
+        The callback runs in the calling thread. Return True to record the failure
+        as handled and continue independent work. The node still has no result.
+        A callback should only handle errors that leave Git safe to continue.
+        Dry runs and PlanError do not invoke callbacks.
+        """
+        self._failure_handlers[node] = handler
+        self._version += 1
+
+    def error_boundary(
+        self,
+        body: Iterable[Node[object]],
+        *,
+        cleanup: Iterable[Node[object]],
+        after: Iterable[Node[object]] = (),
+    ) -> Node[None]:
+        """Add a fail-fast sequence with cleanup that runs after success or failure.
+
+        Give earlier inputs in `after`. Keep the body and cleanup nodes within
+        this boundary. Use the returned node to depend on the boundary's success.
+        """
+        return self.add(_ErrorBoundary(tuple(body), tuple(cleanup), tuple(after)))
+
+    def _execute_boundary(self, boundary: _ErrorBoundary) -> None:
+        body = self._boundary_bodies.get(boundary)
+        if body is None:
+            body = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
+            for op in boundary.body:
+                body.add(op)
+            self._boundary_bodies[boundary] = body
+        cleanup = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
+        for op in boundary.cleanup:
+            cleanup.add(op)
+        body._fail_fast = cleanup._fail_fast = True
+        body._failure_handlers = cleanup._failure_handlers = self._failure_handlers.copy()
+        before = set(self._order[: self._position[boundary]])
+        body_order, cleanup_order = set(body.order()), set(cleanup.order())
+        body_nodes = body_order - before
+        cleanup_nodes = cleanup_order - before
+        scoped = {node for node in body_nodes | cleanup_nodes if not isinstance(node, Value)}
+        shared = body_nodes & cleanup_nodes
+        roots = set(boundary.body + boundary.cleanup)
+        if (scoped | roots).intersection(self._order) or any(
+            not isinstance(node, Value) for node in shared
+        ):
+            raise PlanError("Error boundary nodes must be exclusive to their body or cleanup")
+        if any(not node.done for node in before.intersection(body_order | cleanup_order)):
+            raise PlanError("Error boundary inputs must have completed before it runs")
+        # Cleanup belongs to an attempt. A retry may change repository state again.
+        for node in cleanup_nodes:
+            if not isinstance(node, Value):
+                set_outcome(node, done=False)
+        try:
+            body.execute()
+        except BaseException as failure:
+            try:
+                cleanup.execute()
+            except BaseException as cleanup_failure:  # noqa: BLE001 - preserve both failures
+                raise BaseExceptionGroup(
+                    "Error boundary body and cleanup failed", [failure, cleanup_failure]
+                ) from None
+            raise
+        cleanup.execute()
 
     def sequence[N: Effect[object]](self, *ops: N) -> tuple[N, ...]:
         """Add `ops`, each to run after the one before it (added to its `after`, so to the
@@ -424,11 +495,16 @@ class Plan:
         self._order = order
         if not dry_run:
             self._redo_dry_made(order)
-        left = [node for node in order if not node.done]
+        left = [node for node in order if not node.done and node not in self._handled]
         # What ran in earlier runs (not a Value, done from the start), probes too, but what a
         # dry run since the last real one answered: the state it read is the run's.
         self._interrupted.clear()
-        done = {node for node in order if node.done and not isinstance(node, Value)}
+        self._notified_failures.clear()
+        done = {
+            node
+            for node in order
+            if node.done and not isinstance(node, Value) and node not in self._handled
+        }
         self._done_before = done - self._dry_answered
         if not dry_run:
             self._dry_answered.clear()
@@ -473,11 +549,14 @@ class Plan:
                         if not node.pure and node.done:  # its git's dry run (Node.dry_runs)
                             self._dry_made.add(node)
                             self._unmade[node] = self._access.get(node)
+                if self._failure_handlers:
+                    for node in left:
+                        self._handle_failure(node)
                 expanded, self._expanded = self._expanded, []
                 if expanded:
                     left = self._grow(left)
                 self._complete(left)
-                if any(_halts(node) for node in left):
+                if any(self._halts(node) for node in left):
                     break  # a write's failure halts the plan; a read's fails it alone
                 still = [
                     node
@@ -548,10 +627,17 @@ class Plan:
             added = node.added
             if added is None or node.done or node.error is not None or self._unran(node):
                 continue
-            failed = next((each for each in added if each.error is not None), None)
+            failed = next(
+                (each for each in added if each.error is not None or each in self._handled),
+                None,
+            )
             unran = next((each for each in added if self._unran(each)), None)
             if failed is not None:
-                set_outcome(node, done=False, error=failed.error)
+                if failed in self._handled:
+                    self._leave(node, failed)
+                else:
+                    set_outcome(node, done=False, error=failed.error)
+                    self._handle_failure(node)
             elif unran is not None:
                 self._leave(node, unran)
             elif all(each.done for each in added):
@@ -563,6 +649,37 @@ class Plan:
                 else:
                     result = results
                 set_outcome(node, done=True, result=result)
+
+    def _handle_failure(self, node: Node[object]) -> None:
+        error = node.error
+        handler = self._failure_handlers.get(node)
+        if (
+            error is None
+            or handler is None
+            or node in self._notified_failures
+            or _plan_misuse(error)
+            or self._dry_running
+        ):
+            return
+        self._notified_failures.add(node)
+        try:
+            if handler(error) is True:
+                self._handled[node] = error
+        except Exception as callback_error:  # noqa: BLE001 - report both failures
+            set_outcome(
+                node,
+                done=False,
+                error=ExceptionGroup(
+                    "Node and its failure handler failed", [error, callback_error]
+                ),
+            )
+
+    def _halts(self, node: Node[object]) -> bool:
+        return (
+            node.error is not None
+            and node not in self._handled
+            and (self._fail_fast or not _fails_alone(node, node.error))
+        )
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
         """Check the run's costs, and raise for its first failure (see execute)."""
@@ -589,10 +706,19 @@ class Plan:
     def state(self) -> PlanState:
         """Where the plan stands: what ran, failed and didn't run (see PlanState)."""
         order = [node for node in self.order() if type(node).reported]
-        left = [node for node in order if not node.done and node.error is None]
+        left = [
+            node
+            for node in order
+            if not node.done and node.error is None and node not in self._handled
+        ]
         return PlanState(
-            ran=tuple(node for node in order if node.done),
-            failed={node: node.error for node in order if node.error is not None},
+            ran=tuple(node for node in order if node.done and node not in self._handled),
+            failed={
+                node: node.error
+                for node in order
+                if node.error is not None and node not in self._handled
+            },
+            handled={node: self._handled[node] for node in order if node in self._handled},
             not_run=tuple(
                 node
                 for node in left
@@ -636,6 +762,8 @@ class Plan:
             return sim is None and node in self._failing
 
         for node in left:
+            if node.added is None and node in self._failure_handlers and before:
+                break  # let earlier work finish before deciding whether to handle a failure
             if node.added is not None:
                 continue  # expanded: it waits for what it added, reading and writing nothing
             failed = None if sim is not None else self._failed_input(node)
@@ -672,16 +800,16 @@ class Plan:
                         may_run.append(node)
                         running.add(node)
                 if failing(node):
-                    alone = _fails_alone(node, self._failing[node])
+                    alone = not self._fail_fast and _fails_alone(node, self._failing[node])
                     if alone or not before:  # a read, or all before it have finished
                         set_outcome(node, done=False, error=self._failing.pop(node))
                         if settled is not None:
                             settled.append(node)
-                    if alone:
+                    if alone and node not in self._failure_handlers:
                         continue  # it fails alone: it keeps nothing after it from running
                     break  # a write's failure halts the plan: nothing after it is chosen
             before.append(node)
-            if self._bars(node, running, sim):
+            if node in self._failure_handlers or self._bars(node, running, sim):
                 break  # nothing after it may be chosen: asking them would change nothing
         if not self.reorder:
             may_run = may_run[:1]
@@ -769,7 +897,7 @@ class Plan:
         read that failed (see _leave), if any: the node needs it, so it can't run. (One whose
         input is a write that failed is never asked: the plan halts first.)"""
         for input in node.inputs():
-            if input.error is not None or input in self._needs_failed:
+            if input.error is not None or input in self._handled or input in self._needs_failed:
                 return input
         return None
 
@@ -780,7 +908,7 @@ class Plan:
         change what follows it (see _unknowable), as a real run would leave it too, adding
         nothing."""
         self._unknown[node] = ("needs", needs)
-        if needs.error is not None or needs in self._needs_failed:
+        if needs.error is not None or needs in self._handled or needs in self._needs_failed:
             self._needs_failed.add(node)
 
     def _ask_unmade(self, node: Node[object]) -> None:
@@ -891,7 +1019,13 @@ class Plan:
         if self._prediction is not None and self._prediction[0] == version:
             return self._prediction[1], self._prediction[2]
         sim = _Simulation()
-        left = [node for node in order if not node.done]
+        blocked = set(self._handled)
+        left: list[Node[object]] = []
+        for node in order:
+            if node in blocked or (not node.done and any(dep in blocked for dep in _read_by(node))):
+                blocked.add(node)
+            elif not node.done:
+                left.append(node)
         rounds: list[_Round] = []
         self._threads.order, self._threads.kept = order, {}
         try:
@@ -1089,7 +1223,8 @@ class Plan:
         if node.done:
             return node.describe_dry_run() if node in self._dry_made else "ok"
         if node.error is not None:
-            return f"failed: {type(node.error).__name__}"
+            status = "handled" if node in self._handled else "failed"
+            return f"{status}: {type(node.error).__name__}"
         if node in self._would_run:
             return "would run"
         if node in self._unknown:
@@ -1481,7 +1616,7 @@ class Plan:
                     error = PlanError(f"{node!r} was given no result")
                 set_outcome(node, done=False, error=error)
             run.finished = True
-            failed = [self._position[node] for node in group if _halts(node)]
+            failed = [self._position[node] for node in group if self._halts(node)]
             if self._halt is not None:
                 failed.append(self._halt)
             self._halt = min(failed, default=None)
@@ -1502,6 +1637,33 @@ class Plan:
             if not node.done:
                 set_outcome(node, done=False)
                 self._interrupted.add(node)
+
+
+class _ErrorBoundary(Effect[None]):
+    """One scheduling barrier containing separate fail-fast body and cleanup scopes."""
+
+    def __init__(
+        self,
+        body: tuple[Node[object], ...],
+        cleanup: tuple[Node[object], ...],
+        after: tuple[Node[object], ...],
+    ) -> None:
+        super().__init__(after)
+        self.body = body
+        self.cleanup = cleanup
+
+    @override
+    def describe(self) -> str:
+        body = ", ".join(node.describe() for node in self.body)
+        cleanup = ", ".join(node.describe() for node in self.cleanup)
+        return f"Error boundary [{body}] finally [{cleanup}]"
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            plan._execute_boundary(node)  # pyright: ignore[reportPrivateUsage]
+            plan.set_result(node, None)
 
 
 @dataclass(eq=False)
@@ -1573,17 +1735,22 @@ def _probes(scheduled: _Round, plan: Plan) -> bool:
     )
 
 
+def _plan_misuse(error: BaseException) -> bool:
+    """Whether a direct or scoped failure indicates an invalid Plan."""
+    if isinstance(error, ExecutionException):
+        return any(_plan_misuse(failure) for failure in error.failures.values())
+    if isinstance(error, BaseExceptionGroup):
+        group = cast(BaseExceptionGroup[BaseException], error)
+        return any(_plan_misuse(failure) for failure in group.exceptions)
+    return isinstance(error, PlanError)
+
+
 def _fails_alone(node: Node[object], error: Exception) -> bool:
     """Whether the node, failing with `error`, fails alone (see Plan.execute): a read
     (Node.pure), unless the error is a PlanError, the caller's plan's bug (a Map that may
     add only reads adding a write, a cycle), which halts the plan as a write's failure
     does."""
     return node.pure and not isinstance(error, PlanError)
-
-
-def _halts(node: Node[object]) -> bool:
-    """Whether the node failed so that the plan halts (see _fails_alone)."""
-    return node.error is not None and not _fails_alone(node, node.error)
 
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:

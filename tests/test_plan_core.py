@@ -4,7 +4,7 @@ import graphlib
 import subprocess
 import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from typing import Any, assert_type, override
+from typing import Any, assert_type, cast, override
 
 import pytest
 
@@ -12,6 +12,7 @@ import git_client
 import git_client.plan
 import git_client.plan.cost
 from git_client import Git
+from git_client.current import head_branch
 from git_client.plan import (
     ExecutionException,
     Map,
@@ -21,6 +22,7 @@ from git_client.plan import (
     PlanError,
     PlanState,
     RevParse,
+    Switch,
     Value,
     lift,
 )
@@ -920,3 +922,108 @@ def test_a_node_whose_questions_dont_read_its_inputs_keeps_nothing_after_it_wait
     assert (doubled.get(), after.get()) == (2, 2)
     # Both Takes in one group: the one after Doubled didn't wait for Doubled's input.
     assert str(plan).splitlines()[1:4] == ["  Batch: git", "    Take: ok", "    Take: ok"]
+
+
+def test_handled_failure_preserves_error_and_runs_independent_work(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    seen: list[Exception] = []
+    plan = Plan(repo)
+    failed = plan.add(FailingWrite())
+    blocked = plan.add(Put(cells, Value("blocked"), Value(1), after=[failed]))
+    later = plan.add(Put(cells, Value("later"), Value(2)))
+
+    def ignore(error: Exception) -> bool:
+        seen.append(error)
+        return True
+
+    plan.on_failure(failed, ignore)
+    plan.execute()
+    plan.execute()
+    assert seen == [failed.error]
+    assert plan.state().handled == {failed: failed.error}
+    assert plan.state().not_run == (blocked,)
+    assert later.get() == 3
+
+
+def test_error_boundary_stops_body_and_runs_cleanup(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    failed = FailingWrite()
+    skipped = Put(cells, Value("skipped"), Value(1))
+    cleanup = Put(cells, Value("cleanup"), Value(1))
+    boundary = plan.error_boundary([failed, skipped], cleanup=[cleanup])
+    plan.add(Put(cells, Value("outside"), Value(1)))
+
+    assert "cleanup" in str(plan)
+    plan.execute(dry_run=True)
+    assert not cells
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+    assert raised.value.node is boundary
+    assert isinstance(boundary.error, ExecutionException)
+    assert boundary.error.node is failed
+    assert cells == {"cleanup": 2}
+
+
+def test_error_boundary_preserves_both_failures(repo: Git) -> None:
+    plan = Plan(repo)
+    body = FailingWrite()
+    cleanup = FailingWrite()
+    plan.error_boundary([body], cleanup=[cleanup])
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+    group = raised.value.__cause__
+    assert isinstance(group, ExceptionGroup)
+    errors = cast(ExceptionGroup[Exception], group).exceptions
+    assert all(isinstance(error, ExecutionException) for error in errors)
+    assert [error.node for error in errors if isinstance(error, ExecutionException)] == [
+        body,
+        cleanup,
+    ]
+
+
+def test_error_boundary_runs_cleanup_after_success(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    push = Put(cells, Value("body"), Value(1))
+    restore = Put(cells, Value("cleanup"), Value(2))
+    boundary = plan.error_boundary([push], cleanup=[restore])
+    plan.execute()
+    assert boundary.get() is None
+    assert list(cells) == ["body", "cleanup"]
+
+
+def test_failure_callback_declines_the_error(repo: Git) -> None:
+    plan = Plan(repo)
+    failed = plan.add(FailingWrite())
+    plan.on_failure(failed, lambda _error: False)
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+    assert raised.value.node is failed
+    assert not raised.value.state.handled
+
+
+def test_error_boundary_restores_the_checkout_after_a_failure(repo: Git) -> None:
+    plan = Plan(repo)
+    restore = Switch("main")
+    plan.error_boundary([Switch(create="temporary"), FailingWrite()], cleanup=[restore])
+
+    plan.execute(dry_run=True)
+    assert head_branch(repo) == "refs/heads/main"
+    with pytest.raises(ExecutionException):
+        plan.execute()
+    assert restore.done
+    assert head_branch(repo) == "refs/heads/main"
+
+
+def test_boundary_failure_can_be_handled_after_cleanup(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    cleanup = Put(cells, Value("cleanup"), Value(1))
+    boundary = plan.error_boundary([FailingWrite()], cleanup=[cleanup])
+    plan.on_failure(boundary, lambda _error: cleanup.done)
+
+    plan.add(Put(cells, Value("later"), Value(1)))
+    plan.execute()
+    assert boundary in plan.state().handled
+    assert list(cells) == ["cleanup", "later"]
