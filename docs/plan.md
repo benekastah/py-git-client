@@ -5,7 +5,7 @@ runs a tool's typed git operations in as few git processes as git's batch forms 
 result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
-`TypedConfig`, `WriteConfig`; see Config); `Push` (see Pushes); the ref reads (`RevParse`,
+`TypedConfig`, `ConfigColorbool`, `WriteConfig`; see Config); `Push` (see Pushes); the ref reads (`RevParse`,
 `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); the
 history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`,
 `RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`; see History
@@ -163,6 +163,13 @@ inputs haven't run (its resources aren't known yet).
 - **`TypedConfig`** (from `as_bool`, `as_int`, `as_type`): read by git as a type, through
   `config_get(type=...)`, one git process for each type of a round, whatever the backend:
   libgit2 doesn't read values as git does. A value git can't type fails its group.
+- **`ConfigColorbool(key, stdout_is_tty=)`**: whether to color output, as
+  `config_get_colorbool` (`git config --get-colorbool`) decides from `key` (or color.ui) and
+  `stdout_is_tty`: a node of its own, not a mode of `ConfigValue`, as it's another typed
+  function and git command, with its own answer (git's decision, a bool) and key matching
+  (lower case only, as git matches it). git takes one key a process, so a round's of one key
+  and `stdout_is_tty` share one git, and each other pair is a git of its own, whatever the
+  backend (libgit2 doesn't decide color). It reads what the other config reads read.
 - **`WriteConfig(change, scope=None)`**: one `write_configs` change, writing `CONFIG`. A
   round's WriteConfigs of one scope are one `write_configs`, in program order
   (`batches_in_order`, though they conflict): under `Backend.SMART`, libgit2 makes each set
@@ -176,7 +183,7 @@ inputs haven't run (its resources aren't known yet).
   the repository's config may still be one git reads (an include), so a node that took one
   would declare `CONFIG` written too.
 - **`ConfigRead`** is their base, with `pure` (below). Groups are keyed by class, so a
-  ConfigValue and a TypedConfig never share a group.
+  ConfigValue, a TypedConfig and a ConfigColorbool never share a group.
 
 ## Pushes
 
@@ -665,6 +672,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `Map`, `Value` | in-process | in-process |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
+| `ConfigColorbool` | git: one `git config --get-colorbool` a round's of one key and `stdout_is_tty` (git takes one key) | the same |
 | `WriteConfig` | in-process for a set or unset of the repository's own config, a round's of one scope in one `write_configs`, in order († one `git config`; in a linked worktree, one `git rev-parse` for where the config is); any other change one `git config` each (again while the file is locked) | one `git config` each (again while the file is locked) |
 | `RevParse` | in-process, a round's of one `symbolic_full_name` together; † one `git cat-file --batch-check` for all their names (one more after each name git exits on), or with `symbolic_full_name`, one `git rev-parse` a name | one `git cat-file --batch-check` a round (as †); with `symbolic_full_name`, one `git rev-parse` a name (each name once, as the plan weighs it) |
 | `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`) | one `git rev-parse` a round's of one `which` |
