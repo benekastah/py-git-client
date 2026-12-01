@@ -2044,6 +2044,8 @@ git's output, and its input for prompts, are then the tool's terminal as it runs
 sees its progress and its hooks' output live, and a hook can ask a question (on /dev/tty).
 `CherryPick` and `Rebase` also accept `stdout=` with `inherit_output=True`, for example
 `stdout=sys.stderr` when the tool writes JSON to stdout.
+`Merge` accepts `quiet=False` to retain Git's diagnostics in captured errors, or `quiet=True`
+to suppress progress with live output. Its default uses `--quiet` only with captured output.
 Such a node runs as a git of its own, never batched with another, in the calling thread, and
 its round runs no group in a thread, so nothing else has the terminal and Ctrl-C reaches git
 as from a shell. Its result is its function's, read from the repository (a push's report from

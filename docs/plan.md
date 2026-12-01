@@ -450,7 +450,7 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
 ## Porcelain and worktrees
 
 - **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
-  warn_ambiguous_refs=)`, `Reset(commit=Head(), mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+  warn_ambiguous_refs=)`, `Reset(commit=Head(), mode=)`, `Merge(commit, ff=, message=, no_commit=, quiet=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,
@@ -459,6 +459,8 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
   conflict with. All but `WorktreeRemove` run hooks (`runs_hooks`), which the plan takes to be
   well behaved (see Assumptions). Each weighs its git and the typed function's reads of what
   it did (`reads_around`: a git each under `Backend.GIT`, in-process otherwise).
+  `Merge` defaults to `--quiet` when captured and omits it with `inherit_output=True`.
+  Pass `quiet=True` or `quiet=False` to control `--quiet` independently of capture.
 - **What they declare.** One that moves HEAD's branch (`Reset`, `Merge`, `CherryPick`, `Revert`,
   `Rebase`, `Commit`) writes every ref (`RefPattern("")`: HEAD's branch may be any ref, a
   rebase's `update_refs` may move any branch, and they write ORIG_HEAD, MERGE_HEAD and the other
@@ -681,8 +683,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
 - **Live output** (`Node.inherit_output`). The nodes whose typed functions take
   `inherit_output` take it too (`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`,
   `Commit`, `Sequence`, `Fetch`, `Push`), passed to the typed function: git's output, and its
-  input for prompts and editors, are the tool's terminal as it runs (the porcelain's without
-  `--quiet`), so a tool shows git's progress and hooks' output live, and a hook can ask the
+  input for prompts and editors, are the tool's terminal as it runs (the porcelain's normally
+  without `--quiet`), so a tool shows git's progress and hooks' output live, and a hook can ask the
   user (on /dev/tty: git gives a hook no terminal on stdin). `CherryPick` and `Rebase` pass
   `stdout=` through to git with `inherit_output=True`. Two gits can't share a terminal
   (their output mixed, two prompts at once), and Ctrl-C must reach the git that has it:

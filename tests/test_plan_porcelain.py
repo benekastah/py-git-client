@@ -268,6 +268,33 @@ def test_a_write_git_refuses_fails_with_its_error(repo: Git) -> None:
     assert isinstance(raised.value.__cause__, UnknownRevisionError)
 
 
+@pytest.mark.parametrize(
+    ("inherit_output", "quiet", "expected_quiet"),
+    [(False, None, True), (True, None, False), (False, False, False), (True, True, True)],
+)
+def test_merge_quiet_can_override_the_output_mode(
+    repo: Git,
+    git_calls: list[GitCall],
+    capfd: pytest.CaptureFixture[str],
+    inherit_output: bool,
+    quiet: bool | None,
+    expected_quiet: bool,
+) -> None:
+    plan = Plan(repo)
+    merged = plan.add(
+        Merge("ahead", ff="only", inherit_output=inherit_output)
+        if quiet is None
+        else Merge("ahead", ff="only", inherit_output=inherit_output, quiet=quiet)
+    )
+
+    plan.execute()
+
+    [call] = [call for call in git_calls if call[0] == "merge"]
+    assert ("--quiet" in call) is expected_quiet
+    assert bool(capfd.readouterr().out) is (inherit_output and not expected_quiet)
+    assert merged.get().head == rev(repo, "ahead")
+
+
 def test_reads_of_a_worktree_give_what_their_typed_functions_do(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
