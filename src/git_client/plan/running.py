@@ -88,9 +88,9 @@ class Plan:
     may conflict with it (writes what it reads or writes, or reads what it writes). A node
     whose resources aren't known (it declares none, or its inputs haven't run) may conflict
     with anything; one that may add nodes (a Map: Node.adds) and hasn't run, with each node
-    after it that what it may add could conflict with. Each round runs every node that may run, but for those that write, while
-    a read may run: so reads run as early as they can, and then the writes that are left
-    wait for nothing but each other, and share groups. Each group is one call of its class's
+    after it that what it may add could conflict with. Each round runs every node that may
+    run, but for those that write, while a read may run: so reads run as early as they can,
+    and then the writes that are left wait for nothing but each other, and share groups. Each group is one call of its class's
     `execute_group`, which runs the library's typed functions. A round's groups don't
     conflict, so where overlapping them saves more than threads cost (plan.cost), each group
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
@@ -185,6 +185,9 @@ class Plan:
         # node added by one that may add only reads, with that node (see _declared).
         self._expanded: list[Node[object]] = []
         self._reads_only: dict[Node[object], Node[object]] = {}
+        # The nodes each node that expanded gave that were in the plan already (see
+        # _node_lines).
+        self._returned_placed: dict[Node[object], set[Node[object]]] = {}
         # Bumped as ops are added and as a run starts and ends: the prediction (_predict) is
         # kept for the plan as it was then.
         self._version = 0
@@ -747,10 +750,7 @@ class Plan:
         )
         adder = self._reads_only.get(node)
         if adder is not None and not self._reads(node, access):
-            raise PlanError(
-                f"{adder!r} added {node!r}, which may write: one that may add a write takes"
-                " adds_writes=True"
-            )
+            raise PlanError(_writes_message(adder, node))
         return key, access
 
     def _reads(self, node: Node[object], access: Access | None) -> bool:
@@ -958,7 +958,12 @@ class Plan:
             return [f"{indent}{node.describe()}{note}"]
         count = len(node.added)
         lines = [f"{indent}{node.describe()}: {count} node{'' if count == 1 else 's'}{note}"]
-        return lines + [f"{indent}  {added.describe()}" for added in node.added]
+        # One that was in the plan already is shown where it runs, here as a placeholder.
+        placed = self._returned_placed.get(node, set())
+        return lines + [
+            f"{indent}  {f'<{added.describe()}>' if added in placed else added.describe()}"
+            for added in node.added
+        ]
 
     def _adds_note(self, node: Node[object]) -> str:
         """What __str__ says after a node that may add nodes and hasn't run (see Node.adds):
@@ -1067,11 +1072,13 @@ class Plan:
         """Give the node (one that may add nodes: Node.adds), from its class's execute_group,
         the nodes `added` (a node, or a list or tuple of them) in place of a result: they're
         placed in its place in program order, before it (with the nodes they read that aren't
-        in the plan), and run as any others; once they're done, its result is theirs (that
-        node's, or a list or tuple of theirs, in order), and once one fails, it fails with
-        its error (see execute). A node in the plan already is used, not added again. Raises
-        PlanError, or does nothing, as set_result does; and if the nodes read the node (it
-        doesn't add them)."""
+        before it already), and run as any others; once they're done, its result is theirs
+        (that node's, or a list or tuple of theirs, in order), and once one fails, it fails
+        with its error (see execute). A node in the plan already is used, not added again: one
+        after the node moves before it. Raises PlanError, or does nothing, as set_result does;
+        and, adding nothing, if the nodes read the node, or if it may add only reads (Node.adds)
+        and one it places that the plan has asked already may write (one it hasn't is asked
+        as it's placed: see _declared)."""
         if node.adds is None:
             raise PlanError(f"{node!r} adds no nodes")
         one = isinstance(added, Node)
@@ -1088,9 +1095,15 @@ class Plan:
             except graphlib.CycleError as cycle:
                 object.__setattr__(node, "_added", None)
                 raise PlanError(f"{node!r} added a node that reads it") from cycle
+            brought = _brought(node, self._position)
+            if node.adds == "reads":  # what it places must only read (see _declared)
+                for each in brought:
+                    if each in self._key and not self._reads(each, self._access[each]):
+                        object.__setattr__(node, "_added", None)
+                        raise PlanError(_writes_message(node, each))
+                self._reads_only.update((each, node) for each in brought)
             self._expanded.append(node)
-            if node.adds == "reads":  # what it brings must only read (see _declared)
-                self._reads_only.update((each, node) for each in _brought(node, self._position))
+            self._returned_placed[node] = {each for each in nodes if each in self._position}
 
     def set_result(self, node: Node[object], result: object) -> None:
         """Give the node its result (from its class's execute_group, or settle). Raises
@@ -1472,15 +1485,22 @@ def _read_by(node: Node[object]) -> Iterator[Node[object]]:
     return itertools.chain(node.inputs(), node.added or ())
 
 
+def _writes_message(adder: Node[object], node: Node[object]) -> str:
+    """The error of a node `adder`, which may add only reads, placed though it may write."""
+    return f"{adder!r} added {node!r}, which may write: one that may add a write takes adds_writes=True"
+
+
 def _brought(node: Node[object], old: dict[Node[object], int]) -> list[Node[object]]:
-    """The nodes not in `old` that the nodes `node` added reach: those, and what they read,
-    added to the plan with them."""
+    """The nodes not done that the nodes `node` added (`old`: program order before it added
+    them) place before it: those, and what they read, that weren't before it, new to the plan
+    or after it (moving before it)."""
+    limit = old[node]
     brought: list[Node[object]] = []
     seen: set[Node[object]] = set()
     stack = list(node.added or ())
     while stack:
         each = stack.pop()
-        if each in old or each in seen:
+        if each in seen or each.done or old.get(each, limit) < limit:
             continue
         seen.add(each)
         brought.append(each)

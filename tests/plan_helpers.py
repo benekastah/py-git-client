@@ -402,16 +402,22 @@ def cell_of(number: int) -> str:
     return "xy"[number % 2]
 
 
-def expansion(cells: dict[str, int], kind: str, name: str, value: int) -> list[Node[object]]:
+def expansion(
+    cells: dict[str, int], kind: str, name: str, existing: Node[object] | None, value: int
+) -> list[Node[object]]:
     """What a random expanding Map adds (see random_node): nothing for an odd value; else a
     take of the cell `name`, a Map that does this of it ("nested"), a put of the value to it,
-    or a stamp of it."""
+    a stamp of it, or `existing`, a node in the plan already, before the Map or after it
+    ("existing", "existing read")."""
     if value % 2:
         return []
+    if kind.startswith("existing"):
+        return [] if existing is None else [existing]
     if kind == "take":
         return [Take(cells, name)]
     if kind == "nested":
-        return [Map(functools.partial(expansion, cells, "take", name), Take(cells, name))]
+        adding = functools.partial(expansion, cells, "take", name, None)
+        return [Map(adding, Take(cells, name))]
     if kind == "put":
         return [Put(cells, Value(name), Value(value))]
     return [Stamp(cells, name, value % 3)]
@@ -431,10 +437,18 @@ def random_node(
     expansion), writes too where it may."""
     name = rng.choice("xy")
     if expanding and rng.random() < 0.3:
-        kind = rng.choice(["take", "nested", "put", "stamp"])
+        kind = rng.choice(["take", "nested", "put", "stamp", "existing", "existing read"])
         source = rng.choice(numbers) if numbers else Value(rng.randrange(4))
-        adding = functools.partial(expansion, cells, kind, name)
-        nodes.append(Map(adding, source, adds_writes=kind in ("put", "stamp")))
+        # A node made before the Map, so it can't read it: a take ordered after nothing, for
+        # a Map that may add only reads, which a node it moves must be, with its `after`.
+        if kind == "existing read":
+            found = [node for node in nodes if type(node) is Take and not node.after]
+        else:
+            found = [node for node in nodes if type(node) in (Put, Stamp, Take)]
+        existing = rng.choice(found) if found else None
+        adding = functools.partial(expansion, cells, kind, name, existing)
+        writes = kind in ("put", "stamp", "existing")
+        nodes.append(Map(adding, source, adds_writes=writes))
         return
     after: list[Node[object]] = [node for node in nodes if rng.random() < 0.2]
     kind = rng.random()

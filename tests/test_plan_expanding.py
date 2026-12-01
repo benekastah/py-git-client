@@ -368,3 +368,56 @@ def test_a_push_isnt_a_repeat_of_one_before_a_map_that_may_add_writes(remotes: G
     plan.execute()  # no ConflictingPushes: the Map moved the branch between them
 
     assert [ref.status for ref in again.get()] == [PushStatus.FORCED]
+
+
+def test_a_map_that_may_add_only_reads_fails_returning_a_later_write(repo: Git) -> None:
+    cells = {"x": 1}
+    plan = Plan(repo)
+    write = Put(cells, Value("x"), Value(10))
+    first = plan.add(Map(lambda: write))
+    plan.add(Take(cells, "x"))
+    plan.add(write)  # after the Map: returned, it would move before it
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is first
+    assert isinstance(first.error, PlanError)
+    assert "adds_writes=True" in str(first.error)
+    assert (first.added, cells) == (None, {"x": 1})  # nothing moved, nothing written
+
+
+def test_a_map_that_may_add_writes_moves_a_later_one_before_what_follows_it(repo: Git) -> None:
+    cells = {"x": 1}
+    plan = Plan(repo)
+    first, second = Put(cells, Value("x"), Value(10)), Put(cells, Value("x"), Value(20))
+    mapped = plan.add(Map(lambda: second, adds_writes=True))
+    plan.add(first)
+    plan.add(second)
+    read = plan.add(Take(cells, "x"))
+
+    plan.execute()
+
+    # As one at a time: the second put in the Map's place, then the first, then the read.
+    assert [n for n in plan.order() if not isinstance(n, Value)] == [second, mapped, first, read]
+    assert (mapped.get(), cells["x"], read.get()) == (21, 11, 11)
+    # Shown beneath the Map as the plan's own node, which runs where it's shown.
+    assert str(plan).splitlines()[2:] == [
+        "    <Put x 20>",
+        "  Put x 20: ok",
+        "  Put x 10: ok",
+        "  Take: ok",
+    ]
+
+
+def test_a_map_that_may_add_only_reads_fails_adding_one_that_may_add_writes(repo: Git) -> None:
+    cells = {"x": 1}
+    plan = Plan(repo)
+    first = plan.add(Map(lambda: Map(functools.partial(put_x, cells), Value(0), adds_writes=True)))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert isinstance(first.error, PlanError)
+    assert "adds_writes=True" in str(first.error)
+    assert cells == {"x": 1}

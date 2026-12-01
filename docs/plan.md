@@ -700,8 +700,8 @@ in a Map node."
 - **Where they go.** In the Map's place in program order: `order()` places the nodes a node
   added (`Node.added`) after its inputs and before it, with the nodes they read that aren't
   placed yet, so before every node after the Map. One already in the plan is used where it is,
-  not added again; one after the Map moves before it, as running the plan one node at a time
-  would run it then. A node that reads the Map (a cycle) fails it with a PlanError. They're
+  not added again; one after the Map moves before it (with what it reads that was after the
+  Map), as running the plan one node at a time would run it then. A node that reads the Map (a cycle) fails it with a PlanError. They're
   asked, checked (`Node.check`), scheduled, batched, threaded, settled and conflict-checked
   like any others, in the same `execute()`: the round after the Map's, the plan re-orders
   (`_grow`). They may be Maps that add nodes: a loop is a Map returning a Map, till one
@@ -722,10 +722,12 @@ in a Map node."
   run is pure, and what each adds is judged against the other's once placed. As it reads and
   writes nothing itself, a Map's questions are asked without its inputs (`_asked_after`), so
   one whose inputs haven't run no longer keeps every node after it from a round (`_bars`): the
-  reads after it run before it. A node a "reads" Map adds (or brings: what it reads that
-  wasn't in the plan) that may write (declares writes or nothing, may add writes, or runs hooks
-  without `safe_hooks`) fails with a PlanError once it's asked, before it runs (`_declared`),
-  in both modes: a read after the Map may already have run, taking it to add only reads. A
+  reads after it run before it. A node a "reads" Map places (one it adds, or moves from after
+  it, and what they read that wasn't before it) that may write (declares writes or nothing,
+  may add writes, or runs hooks without `safe_hooks`) fails with a PlanError, before it runs,
+  in both modes: one the plan has asked already fails the Map as it expands, which then places
+  nothing (`Plan.expand`); one it hasn't, as it's asked (`_declared`), failing the Map with
+  it. A read after the Map may already have run, taking it to add only reads. A
   push isn't settled as a repeat of one before such a Map, nor refused as conflicting with it
   (`Push._may_change`), as what the Map adds may move its branch.
 - **Why "reads" by default, with no flag for a Map that adds nothing.** Measured over the
@@ -742,8 +744,8 @@ in a Map node."
 - **Describing.** Before a Map has run, it's shown with `(it may add reads)` or `(it may add
   nodes)` after it, what follows it predicted as if it added none: the prediction counts what
   it can know (as for a node whose inputs haven't run, which it shows alone). Once it has
-  expanded, it's `Map f(...): N nodes`, each added node beneath it (where they ran is in their
-  own rounds). `initial_cost` and `optimized_cost` count the added nodes from then on.
+  expanded, it's `Map f(...): N nodes`, each node it gave beneath it (where they ran is in
+  their own rounds), one that was in the plan already as a placeholder (`<Put x 20>`). `initial_cost` and `optimized_cost` count the added nodes from then on.
 - **Dry runs.** A Map is pure: a dry run runs one whose inputs it knows, and what it adds joins
   the run (reads run, writes would run); one whose added nodes won't run is left unknown,
   `needs` the first of them, as is one whose inputs won't run (`not run, needs <the node>
