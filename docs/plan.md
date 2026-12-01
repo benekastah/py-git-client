@@ -1222,6 +1222,19 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
   **dead-write elimination** (a write has global side effects, so the plan may never drop one
   however little its result is read; git performs both writes anyway), and cancelling writes.
 
+## Restoring the checkout
+
+`Plan(git, restore_checkout=True)` records the plan client's checkout before each real
+execution. After the scheduler finishes, it attempts a quiet switch to the starting
+branch at its current tip, or detaches at the saved commit. If already at the saved
+checkout, it does nothing. A branch that disappeared is a restoration error. If the
+run also failed, both errors are reported in an exception group.
+
+The switch runs outside the node graph, so node outcomes still describe the execution.
+On retry, completed nodes retain their outcomes. A caller whose remaining nodes
+depend on the checkout left by a completed switch must return to that checkout before
+retrying. Dry runs leave the checkout alone.
+
 ## Planned: undo (design only, not implemented)
 
 Undo is optional, and costs extra reads, so it's opt-in (`Plan(undo=...)`, or per node). A

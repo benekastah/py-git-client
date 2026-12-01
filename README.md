@@ -1928,6 +1928,14 @@ must wait for a node it doesn't read takes `after=[node]`; `plan.sequence(a, b, 
 writes each after the one before. `Plan(git, reorder=False)` runs every node alone, in
 order: the same results, in more processes.
 
+`Plan(git, restore_checkout=True)` attempts to restore the checkout of the plan's Git
+client after each real execution, including on failure. It returns to the starting
+branch at its current tip, or to the starting commit if HEAD was detached. Restoration
+uses an ordinary switch when needed. If execution and restoration both fail, an
+exception group carries both failures. Plan results describe the nodes as they ran.
+When retrying a failed plan, reestablish the checkout the pending nodes expect if they
+depend on a switch that already ran.
+
 ```python
 from git_client import Git, Upstream
 from git_client.plan import ForEachRef, Plan, Push, RevParse, SymbolicRef
