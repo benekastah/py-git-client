@@ -22,7 +22,7 @@ from git_client.client import (
 from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
-from git_client.revisions import Head, Rev, revision_arg
+from git_client.revisions import Head, Rev, refuse_none_for_head, revision_arg
 
 # merge-base's exit status for a no: not an ancestor, or no merge base or fork point found.
 _NO = 1
@@ -72,6 +72,9 @@ class ForkPoint:
 
     upstream: Rev
     commit: Rev = Head()
+
+    def __post_init__(self) -> None:
+        refuse_none_for_head(self.commit, self)
 
 
 @overload

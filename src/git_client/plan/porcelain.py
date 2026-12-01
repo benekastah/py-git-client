@@ -72,7 +72,7 @@ from git_client.porcelain import (
     sequence,
     switch,
 )
-from git_client.revisions import CurrentBranch, Head, Rev, Upstream
+from git_client.revisions import CurrentBranch, Head, Rev, Upstream, refuse_none_for_head
 from git_client.stopped import (
     StoppedAm,
     StoppedCherryPick,
@@ -376,6 +376,7 @@ class Reset(_Moving[str | None]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
+        refuse_none_for_head(commit, "Reset")
         self.commit = lift(commit, git=git)
         self.mode: ResetMode = mode
         # It throws away changes, which nothing brings back ("keep" and "merge" keep them).

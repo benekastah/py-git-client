@@ -11,6 +11,7 @@ from oracle import git_result
 
 from git_client import (
     Backend,
+    ConfigSet,
     CreateBranch,
     CurrentBranch,
     DetachedHeadError,
@@ -20,8 +21,10 @@ from git_client import (
     Revisions,
     UnknownRevisionError,
     Upstream,
+    branch,
     clone,
     commit,
+    config_get,
     ls_remote,
     remote_add,
     rev_list,
@@ -30,6 +33,7 @@ from git_client import (
 from git_client.plan import (
     BranchCreate,
     ExecutionException,
+    ForkPoint,
     MergeBases,
     Plan,
     Push,
@@ -39,6 +43,8 @@ from git_client.plan import (
     Switch,
 )
 from git_client.plan.head import ReadHead
+from git_client.plan.nodes import Node
+from git_client.plan.resources import LocalRef
 from git_client.testing import GitCall
 
 
@@ -96,7 +102,7 @@ def test_each_is_resolved_as_git_reads_it(branched: Git) -> None:
         feat,
         Upstream("feat"),
         Reflog("refs/heads/feat", 1),
-        CreateBranch("x", feat),
+        CreateBranch("x", Head()),  # as git reads "HEAD" there (see plan.head)
     ]
     assert short.get() == "feat"
 
@@ -246,8 +252,12 @@ def test_defaults_of_head_are_reads_of_head(branched: Git) -> None:
     switched = plan.add(Switch(create="there"))
     reset = plan.add(Reset())
 
-    for node in (created, switched, reset):
-        assert any(isinstance(read, ReadHead) for read in node.inputs())
+    assert any(isinstance(read, ReadHead) for read in reset.inputs())
+    # A branch's start point at Head() goes to git as "HEAD", which git reads symbolically
+    # (see test_a_branch_at_head_tracks_as_git_does): the node reads HEAD itself.
+    for node in (created, switched):
+        assert not any(isinstance(read, ReadHead) for read in node.inputs())
+        assert LocalRef("HEAD") in set(node.reads(plan) or ())
     plan.execute()
 
     assert rev(branched, "here") == rev(branched, "there") == rev(branched, "feat")
@@ -257,3 +267,46 @@ def test_defaults_of_head_are_reads_of_head(branched: Git) -> None:
 def test_a_switch_to_the_current_branch_is_refused_as_its_made() -> None:
     with pytest.raises(ValueError, match=r"switch to CurrentBranch\(\)"):
         Switch(CurrentBranch())
+
+
+def _switch_creating(name: str) -> Node[object]:
+    return Switch(create=name)
+
+
+@pytest.mark.parametrize("make", [BranchCreate, _switch_creating])
+def test_a_branch_at_head_tracks_as_git_does(
+    branched: Git, tmp_path: Path, make: Callable[[str], Node[object]]
+) -> None:
+    # git takes HEAD's branch to track for "HEAD", not for its commit's id.
+    branched.write_configs(ConfigSet("branch.autoSetupMerge", "always"))
+    typed = Git(shutil.copytree(branched.directory, tmp_path / "typed"))
+    branch(typed, create="x")
+    plan = Plan(branched)
+    plan.add(make("x"))
+    plan.execute()
+
+    keys = ("branch.x.remote", "branch.x.merge")
+    assert (
+        config_get(branched, *keys)
+        == config_get(typed, *keys)
+        == {
+            "branch.x.remote": ".",
+            "branch.x.merge": "refs/heads/main",
+        }
+    )
+
+
+def test_none_for_head_is_refused_as_its_made() -> None:
+    with pytest.raises(TypeError, match=r"Head\(\)"):
+        Reset(None)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match=r"Head\(\)"):
+        ForkPoint("main", None)  # pyright: ignore[reportArgumentType]
+
+
+def test_a_read_of_another_worktrees_head_weighs_by_its_backend(branched: Git) -> None:
+    plan = Plan(branched)  # Backend.SMART: in-process
+    by_git = Git(branched.directory, backend=Backend.GIT)
+
+    assert ReadHead(CurrentBranch(), git=by_git).weight(plan) > ReadHead(CurrentBranch()).weight(
+        plan
+    )

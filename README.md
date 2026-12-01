@@ -1178,7 +1178,7 @@ branch(git, create="topic")  # CreateBranch("topic"): at Head(), HEAD's commit, 
 # At a start point; force=True moves an existing one. track: True follows the start point,
 # False nothing, "inherit" the start point's upstream, None (the default) as
 # branch.autoSetupMerge says; to follow the current branch, CurrentBranch() is the start
-# point (Head() is a commit, which tracks nothing: ValueError). switch and worktree_add take
+# point (Head() names a commit, not a branch: ValueError). switch and worktree_add take
 # a CreateBranch (or a name) too.
 branch(git, create=CreateBranch("mine", "origin/main", track=False))
 branch(git, set_upstream=SetUpstream("mine", "origin/main"))  # branch.mine.remote and .merge
@@ -2008,13 +2008,15 @@ with Plan(Git("path/to/repo")) as plan:
 
 **HEAD as it is then.** `CurrentBranch()` and `Head()` name HEAD as it is when the node given
 one runs, so in a plan each is a node of its own: given to a node (in any argument, e.g.
-`Upstream(CurrentBranch())` or a `CreateBranch` at `Head()`), it's a `ReadHead`, a read of HEAD
+`Upstream(CurrentBranch())` or `Reset`'s default `Head()`), it's a `ReadHead`, a read of HEAD
 placed just before that node, so after every write of HEAD before it (a `Switch`, `Reset`,
 `Rebase`, `Commit`, ...) and before every one after it, as running the plan line by line
 would read it. It resolves `CurrentBranch()` to the branch's full ref (`refs/heads/feat`; its
 bare name in an `Upstream` or `Push`, and as `Push`'s update or `Rebase`'s branch), failing
 with `DetachedHeadError` where HEAD is detached (a read, so alone), and `Head()` to HEAD's
-commit id. So `plan.add(Switch("feat")); plan.add(Push("origin", CurrentBranch()))` pushes
+commit id; but a `CreateBranch` at `Head()` goes to git as "HEAD", which git reads as it does
+no start point (`branch.autoSetupMerge` tracking HEAD's branch), the node reading HEAD itself.
+So `plan.add(Switch("feat")); plan.add(Push("origin", CurrentBranch()))` pushes
 feat, whatever switches later. A round's reads of HEAD share one read (in-process under
 `Backend.SMART`). `Rebase(Upstream(CurrentBranch()), CurrentBranch())` is git's own form, as for
 `rebase`, once its reads are done.

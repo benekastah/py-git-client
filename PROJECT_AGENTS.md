@@ -304,12 +304,15 @@ the shape of the code or a rule here changes.
   `tests/test_current_branch.py` has a case for every parameter that can hold one); HEAD's
   commit is `Head()` ("HEAD" is still a name). A default may be `Head()` itself, never None
   meaning it, as "Head() is then part of the tree once constructed" (the maintainer's rule), so
-  a plan's node lifts it into a read of HEAD: `reset`'s commit, a `CreateBranch`'s start point
+  a plan's node reads HEAD for it (a `ReadHead`, or for a `CreateBranch`'s, which git reads as
+  "HEAD", the node's own read): `reset`'s commit, a `CreateBranch`'s start point
   (so `create="x"` is `CreateBranch("x")`), a `ForkPoint`'s commit, `tag`'s target and
   `bisect_bad`'s commit. Nothing defaults to `CurrentBranch()`: `rebase`'s upstream and branch
   and `pull`'s source are given, as are `bisect_good`'s and `bisect_skip`'s commits (one at
   least) and `restore`'s source with `staged`; where None means something else (`restore`'s
-  source alone: the index; `bisect_reset`'s: where the bisect started), it stays, documented. In a plan, each is a read of HEAD where it's given (`plan.head`).
+  source alone: the index; `bisect_reset`'s: where the bisect started), it stays, documented;
+  an explicit None where it once meant HEAD raises TypeError naming `Head()`. In a plan, each is
+  a read of HEAD where it's given (`plan.head`).
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
   than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for

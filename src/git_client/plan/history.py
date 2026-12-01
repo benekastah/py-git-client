@@ -289,6 +289,7 @@ class ForkPoint(HistoryRead[str | None]):
         upstream: revs.Rev | Node[revs.Rev],
         commit: revs.Rev | Node[revs.Rev] = revs.Head(),
     ) -> None:
+        revs.refuse_none_for_head(commit, "ForkPoint")
         self.upstream = lift(upstream)
         self.commit = lift(commit)
 

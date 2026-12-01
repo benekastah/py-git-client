@@ -408,7 +408,7 @@ its patches; it still runs only once every input has).
 `CurrentBranch()` (the branch HEAD points at) and `Head()` (HEAD's commit) name HEAD as it is
 when the node given one runs: a dependency on the plan's state, so on its writes of HEAD
 (`Switch` above all). So each is a node, `ReadHead` (`plan/head.py`), which `lift` makes of a
-node's argument holding one at any depth (`Upstream(CurrentBranch())`, a `CreateBranch` at
+node's argument holding one at any depth (`Upstream(CurrentBranch())`, `Reset`'s default
 `Head()`, a `PushUpdate` from `CurrentBranch()`): an input of the node given it, so placed just
 before it in program order. It's a pure read of HEAD (`rev_reads("HEAD")`: `LocalRef("HEAD")`
 and every ref it may point at), so ordered after every earlier write of HEAD (`Switch`, `Reset`,
@@ -421,9 +421,17 @@ give it: a write of HEAD after it changes nothing it resolved.
   where the node takes a bare name (`short_branch`: `Push`'s str update, `Rebase`'s branch,
   which git would detach at given a full ref). Where HEAD is detached (or on no branch), it
   fails with `DetachedHeadError`, a read failing alone, what needs it left.
-- `Head()` resolves to HEAD's commit id (`UnknownRevisionError` on an unborn branch): in a plan,
-  a commit, not HEAD's ref, so a `CreateBranch` at it tracks nothing, as `CurrentBranch()`'s
-  would.
+- `Head()` resolves to HEAD's commit id (`UnknownRevisionError` on an unborn branch) where git
+  takes what it's given as a commit, so the id means the same: `Reset`'s commit, `ForkPoint`'s,
+  a `PushUpdate`'s source, a revision a read is given, ...
+- But not where git reads "HEAD" symbolically: a `CreateBranch`'s start point (`BranchCreate`,
+  `Switch(create=)`, `WorktreeAdd(create=)`), from which git sets the new branch's upstream to
+  HEAD's branch where `branch.autoSetupMerge` says (`always`), as for no start point, and from
+  an id it would set none. There `Head()` stays, git is given "HEAD", and no ReadHead is made:
+  those nodes read HEAD themselves (`rev_reads` of their start point, HEAD's refs), so they're
+  ordered after the writes of HEAD before them as a ReadHead is, and git reads HEAD as they
+  run, which nothing between could have changed. (`track=True` or `"inherit"` with `Head()`
+  raises ValueError anyway: `CurrentBranch()` says a branch to track.)
 - `Rebase(Upstream(CurrentBranch()), CurrentBranch())` is git's own form (`git rebase`, with its
   `--fork-point`): its ReadHeads still order and check it, and it runs as `rebase` does given
   that form, the typed function checking HEAD again in-process.

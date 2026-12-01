@@ -3,7 +3,7 @@ given.
 
 They name the current state, HEAD as it is when the node that takes them runs, so a plan
 makes each a node of its own (`lift` does, for any node's argument holding one, at any depth,
-e.g. `Upstream(CurrentBranch())` or a `CreateBranch` starting at `Head()`): placed in program
+e.g. `Upstream(CurrentBranch())` or a `PushUpdate` from `Head()`): placed in program
 order just before the node it's given to (as an input is), it reads HEAD, so it's ordered after
 every earlier node that writes HEAD (a `Switch`, `Reset`, `Rebase`, `Commit`, `UpdateRef` of
 HEAD's branch, ...), and never hoisted before one. Its result is the argument with each
@@ -15,9 +15,13 @@ HEAD after it changes nothing of what it resolved.
   `Push`, its bare name (git's `feat@{upstream}`), and where a node takes a branch's bare
   name (`short_branch`: `Push`'s str update, `Rebase`'s branch). Where HEAD is detached, it
   fails with DetachedHeadError: a read, so alone (see Plan.execute), what needs it left.
-- `Head()` is HEAD's commit, its full id: UnknownRevisionError on a branch with no commits
-  yet. In a plan, it names that commit, never HEAD's ref, so git reads nothing of HEAD from it
-  later: a `CreateBranch` starting at it tracks no branch, as `CurrentBranch()` would.
+- `Head()` is HEAD's commit, its full id, where git takes what it's given as a commit (reset's,
+  tag's, a fork point's, ...): UnknownRevisionError on a branch with no commits yet.
+- But a `CreateBranch` at `Head()` is left as it is, no ReadHead made: git is given "HEAD",
+  which it reads symbolically there (with `branch.autoSetupMerge=always`, tracking HEAD's
+  branch, as for no start point), where an id would track nothing; and Switch, WorktreeAdd
+  and BranchCreate read HEAD themselves (they declare it), so they're ordered as a ReadHead
+  is.
 
 A round's ReadHeads of one client are one group, reading HEAD once (where the branch, and
 where the commit, is asked): in-process under Backend.SMART, a `git symbolic-ref` and a `git
@@ -32,9 +36,11 @@ from dataclasses import fields, is_dataclass, replace
 from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client.batch import rev_parse
+from git_client.branches import CreateBranch
 from git_client.client import Backend, Git
 from git_client.current import detached, head_branch
 from git_client.errors import DetachedHeadError, UnknownRevisionError
+from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import Node, shown
 from git_client.plan.refs import rev_reads
 from git_client.plan.resources import Resource
@@ -45,7 +51,11 @@ if TYPE_CHECKING:
 
 
 def reads_head(value: object) -> bool:
-    """Whether `value` holds a `CurrentBranch()` or a `Head()`, at any depth (see `held`)."""
+    """Whether `value` holds a `CurrentBranch()` or a `Head()`, at any depth (see `held`), for
+    the plan to resolve: not a `CreateBranch` at `Head()`, which git is given as "HEAD" (see
+    the module)."""
+    if _symbolic_head(value):
+        return False
     return any(isinstance(found, CurrentBranch | Head) for found in held(value))
 
 
@@ -62,12 +72,13 @@ class ReadHead[T](Node[T]):
         self.short_branch = short_branch
         self.git = git
 
-    def _client(self, plan: Plan) -> Git:
+    def client(self, plan: Plan) -> Git:
+        """The client whose HEAD it reads: `git`, or the plan's."""
         return plan.git if self.git is None else self.git
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
-        return id(self._client(plan))
+        return id(self.client(plan))
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
@@ -88,12 +99,21 @@ class ReadHead[T](Node[T]):
     @classmethod
     def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
         # Opening the repository and reading HEAD, for the branch and for the commit.
-        return 0 if cls.starts_process(plan) else 2
+        return 0 if _by_git(nodes, plan) else 2
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        # By the backend of the client that reads (another worktree's, with `git`): whether
+        # a group may run in a thread (starts_process) is the plan's client's to say.
+        start = plan_cost.process_start() if _by_git(nodes, plan) else 0
+        io = plan_cost.disk_io() * cls.disk_reads(nodes, plan)
+        return start + io + plan_cost.node_base_cost * len(nodes)
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        git = nodes[0]._client(plan)
+        git = nodes[0].client(plan)
         found = [held(node.template) for node in nodes]
         wanted = {type(value) for each in found for value in each}
         branch = head_branch(git) if CurrentBranch in wanted else None
@@ -115,6 +135,14 @@ class ReadHead[T](Node[T]):
         return f"ReadHead({self.template!r})"
 
 
+def _symbolic_head(value: object) -> bool:
+    """Whether `value` is a `CreateBranch` at `Head()`, which goes to git as "HEAD": git reads
+    it symbolically there (it tracks HEAD's branch, with `branch.autoSetupMerge=always`, as for
+    no start point), which its commit's id wouldn't, and the node taking it reads HEAD itself
+    (Switch, WorktreeAdd and BranchCreate declare it), so it's ordered as a ReadHead is."""
+    return isinstance(value, CreateBranch) and isinstance(value.start_point, Head)
+
+
 def _text(value: object) -> str:
     """`value` as a ReadHead's description shows it: one alone by its own name, which git's
     syntax would show as "HEAD"."""
@@ -131,6 +159,8 @@ def _resolve(value: object, branch: str | None, commit: str | None, *, short: bo
     def bare() -> str:
         return _branch(branch).removeprefix("refs/heads/")
 
+    if _symbolic_head(value):
+        return value
     match value:
         case CurrentBranch():
             return Name(bare() if short else _branch(branch))
@@ -166,6 +196,11 @@ def _resolve(value: object, branch: str | None, commit: str | None, *, short: bo
             return replace(value, **changes)
         case _:
             return value
+
+
+def _by_git(nodes: Sequence[Node[object]], plan: Plan) -> bool:
+    """Whether git answers a group of ReadHeads: their client's backend is Backend.GIT."""
+    return cast("ReadHead[object]", nodes[0]).client(plan).backend is Backend.GIT
 
 
 def _branch(branch: str | None) -> str:

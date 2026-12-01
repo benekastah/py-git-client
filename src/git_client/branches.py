@@ -23,7 +23,7 @@ from git_client.client import (
 from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
-from git_client.revisions import Head, Rev, revision_arg
+from git_client.revisions import Head, Rev, refuse_none_for_head, revision_arg
 
 # What `git branch --delete` prints of each branch it deleted, in English (see git_process),
 # with core.abbrev=no: what it pointed at is a full id (a symbolic ref's target, or "broken").
@@ -55,9 +55,11 @@ class CreateBranch:
     `track`: whether the new branch's upstream is `start_point` (True, `--track`: a
     remote-tracking or local branch, or `CurrentBranch()`), none (False, `--no-track`),
     `start_point`'s own upstream ("inherit"), or as git's config `branch.autoSetupMerge` says
-    (None). A `Head()` start point with `track` True or "inherit" raises ValueError: it's a
-    commit (in a plan, its id), which has no upstream and is no branch to track; the current
-    branch is `CurrentBranch()`."""
+    (None). A `Head()` start point with `track` True or "inherit" raises ValueError: it names
+    HEAD's commit, not a branch (though git, given "HEAD", would track HEAD's branch), and
+    `CurrentBranch()` says the branch. With `track` None, git still reads "HEAD" as it does
+    given no start point (`branch.autoSetupMerge=always` tracking HEAD's branch), a plan's
+    too (see plan.head)."""
 
     name: str
     start_point: Rev = Head()
@@ -65,10 +67,11 @@ class CreateBranch:
     track: bool | Literal["inherit"] | None = None
 
     def __post_init__(self) -> None:
+        refuse_none_for_head(self.start_point, self)
         if isinstance(self.start_point, Head) and self.track in (True, "inherit"):
             raise ValueError(
-                f"{self!r}: Head() is a commit, which tracks nothing: track the current branch"
-                " with CurrentBranch() as the start point"
+                f"{self!r}: Head() names HEAD's commit, not a branch to track: track the"
+                " current branch with CurrentBranch() as the start point"
             )
 
 

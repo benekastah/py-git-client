@@ -22,9 +22,15 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   (`Push(...)`), and `parse_revision("@{2}")` `Reflog(CurrentBranch(), 2)`, where they gave
   `Upstream()` and `Reflog(None, 2)`.
 - `CreateBranch(name, track=True)` (or `"inherit"`), at its default start point, now `Head()`,
-  raises ValueError (and `create="x"` keeps meaning `CreateBranch("x")`): Head() is a commit,
-  which tracks nothing → `CreateBranch(name, CurrentBranch(), track=True)`, which git reads as
-  it did "HEAD", tracking the current branch.
+  raises ValueError (and `create="x"` keeps meaning `CreateBranch("x")`): Head() names a
+  commit, not a branch to track → `CreateBranch(name, CurrentBranch(), track=True)`, which git
+  reads as it did "HEAD", tracking the current branch. With `track` None, a branch at `Head()`
+  still goes to git as "HEAD", a plan's too, so `branch.autoSetupMerge=always` tracks HEAD's
+  branch as before.
+- An explicit None where it meant HEAD's commit (`reset(git, None)`, `tag(git, name, None)`,
+  `CreateBranch(name, None)`, `ForkPoint(upstream, None)`, `bisect_bad(git, None)`, the plan's
+  `Reset(None)` and `ForkPoint(upstream, None)`) raises TypeError → leave it out, or `Head()`.
+  None anywhere a revision is taken raises TypeError naming `Head()`, before git runs.
 - `switch(git, CurrentBranch())` raises ValueError before git runs (git refuses "HEAD").
 - `rebase(git, upstream)` → `rebase(git, upstream, CurrentBranch())` (the branch checked out;
   `Head()` rebases HEAD's commit detached, as git does given "HEAD"); `rebase(git)` (git's

@@ -344,6 +344,7 @@ def revision_arg(rev: Rev) -> str:
     own: given here, git would read it as a range where one revision was meant."""
     if isinstance(rev, _RANGES):  # not one of `rev`'s types, but a caller can give one anyway
         raise TypeError(f"a range where one revision was meant: {rev!r}")
+    refuse_none_for_head(rev, "a revision")
     match rev:
         case str():
             check_name(rev)
@@ -429,15 +430,23 @@ def _check_branch(branch: str | CurrentBranch, of: object) -> None:
         )
 
 
+def refuse_none_for_head(given: object, of: object) -> None:
+    """Raise TypeError for None where a revision is meant: where it once meant HEAD's commit
+    (reset's commit, tag's target, ...), that's `Head()`, their default now."""
+    if given is None:
+        raise TypeError(f"{of!s} takes a revision, not None: Head() for HEAD's commit")
+
+
 def uses_current_branch(value: object) -> bool:
     """Whether `value` holds a `CurrentBranch()`: it, or an object, sequence (not a str or
-    bytes, nor an iterator, which this would use up) or mapping holding one, at any depth."""
+    bytes, nor an iterator, which this would use up), set or mapping holding one, at any
+    depth."""
     return any(isinstance(found, CurrentBranch) for found in held(value))
 
 
 def held(value: object) -> Iterator[object]:
-    """`value`, and what it holds, at any depth: a dataclass's fields, a list's or tuple's
-    items, a mapping's keys and values. Not a str's characters, nor an iterator's items."""
+    """`value`, and what it holds, at any depth: a dataclass's fields, a list's, tuple's or
+    set's items, a mapping's keys and values. Not a str's characters, nor an iterator's items."""
     stack = [value]
     while stack:
         found = stack.pop()
@@ -446,8 +455,8 @@ def held(value: object) -> Iterator[object]:
             continue
         if is_dataclass(found) and not isinstance(found, type):
             stack += [getattr(found, f.name) for f in fields(found)]
-        elif isinstance(found, list | tuple):
-            stack += cast("Sequence[object]", found)
+        elif isinstance(found, list | tuple | set | frozenset):
+            stack += cast("Iterable[object]", found)
         elif isinstance(found, Mapping):
             stack += [*cast("Mapping[object, object]", found).items()]
 

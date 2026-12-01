@@ -80,6 +80,7 @@ from git_client import (
     update_ref,
     worktree_add,
 )
+from git_client.current import check_on_branch
 from git_client.testing import GitCall
 
 
@@ -351,3 +352,41 @@ def test_a_call_without_one_reads_nothing_of_head(detached: Git, git_calls: list
     rev_parse(git, "main", Head())
 
     assert [call[0] for call in git_calls] == ["cat-file"]
+
+
+def test_a_current_branch_in_a_set_is_found(detached: Git) -> None:
+    with pytest.raises(DetachedHeadError):
+        check_on_branch(detached, frozenset({CurrentBranch()}), {Upstream(CurrentBranch())})
+
+
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+def test_a_linked_worktrees_own_head_is_checked(
+    repo: Git, tmp_path: Path, backend: Backend
+) -> None:
+    worktree_add(repo, tmp_path / "linked", "main", detach=True)
+    linked = Git(tmp_path / "linked", backend=backend)
+    on_main = Git(repo.directory, backend=backend)
+
+    with pytest.raises(DetachedHeadError):
+        rev_parse(linked, Upstream(CurrentBranch()))
+    assert rev_parse(on_main, CurrentBranch()) == [rev(repo, "main")]
+
+
+# None once meant HEAD's commit where these took it: it's Head() now, as their default.
+NONE_FOR_HEAD: list[Callable[[Git], Any]] = [
+    lambda git: reset(git, None),  # pyright: ignore[reportArgumentType]
+    lambda git: tag(git, "t", None),  # pyright: ignore[reportArgumentType]
+    lambda git: CreateBranch("x", None),  # pyright: ignore[reportArgumentType]
+    lambda git: ForkPoint("main", None),  # pyright: ignore[reportArgumentType]
+    lambda git: bisect_bad(git, None),  # pyright: ignore[reportArgumentType]
+    lambda git: rev_parse(git, None),  # pyright: ignore[reportArgumentType]
+]
+
+
+@pytest.mark.parametrize("call", NONE_FOR_HEAD)
+def test_none_for_head_raises_naming_head_before_git_runs(
+    repo: Git, git_calls: list[GitCall], call: Callable[[Git], object]
+) -> None:
+    with pytest.raises(TypeError, match=r"Head\(\)"):
+        call(repo)
+    assert git_calls == []
