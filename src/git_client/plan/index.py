@@ -67,18 +67,18 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
     it, and nodes replaying into other indexes are independent (see docs/plan.md, Replaying
     patches).
 
-    It runs alone: a group of its own, and gits of its own (git has no batch form of `apply`
-    or `write-tree`): a `git read-tree`, then for each patch a `git apply` (and the `git
-    rev-parse` of where the top of the worktree is, which `apply` needs, asked once for all
-    the patches, and not where the client's cache knows it) and a `git write-tree` (none for an empty patch after another tree: the tree is
-    the one before; its weight counts every patch as one that isn't empty). It never shares a
-    git with another node, as no git command applies patches to several indexes. Its groups
-    may run in threads beside others (each starts gits): each git it runs writes only its own
-    index, a file in a directory of its own (git locks an index as `<index>.lock`, beside
-    it: lockfile.c), and objects, which git writes each to a temporary file it then links or
-    renames into place, an object that exists already being no error (object-file.c's
-    `finalize_object_file`); so two at once, or another git reading objects, see what each
-    alone would (`tests/test_plan_index.py` compares them with `reorder=False`).
+    It runs alone: a group of its own, and gits of its own (git has no batch form of `apply` or
+    `write-tree`): a `git read-tree`, then for each patch a `git apply` (and the `git rev-parse`
+    of where the top of the worktree is, which `apply` needs, asked once for all the patches,
+    and not where the client's cache knows it) and a `git write-tree` (none for an empty patch
+    after another tree: the tree is the one before; its weight counts every patch as one that
+    isn't empty). It never shares a git with another node, as no git command applies patches to
+    several indexes. Its groups may run in threads beside others (each starts gits): each git it
+    runs writes only its own index, a file in a directory of its own (git locks an index as
+    `<index>.lock`, beside it: lockfile.c), and objects, which git writes each to a temporary
+    file it then links or renames into place, an object that exists already being no error
+    (object-file.c's `finalize_object_file`); so two at once, or another git reading objects,
+    see what each alone would (`tests/test_plan_index.py` compares them with `reorder=False`).
 
     What it declares doesn't depend on its patches (`asked_after`: its tree alone), so it
     keeps no node after it from a round while they run: every branch's DiffTrees of a round
