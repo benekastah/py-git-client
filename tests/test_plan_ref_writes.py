@@ -39,6 +39,7 @@ from git_client.plan import (
     Node,
     Plan,
     Reflog,
+    RefTransaction,
     RevParse,
     SymbolicRef,
     SymbolicRefWrite,
@@ -537,6 +538,132 @@ def test_a_ref_check_sees_the_writes_before_it(remotes: Git, reorder: bool) -> N
     plan.execute()
 
 
+@pytest.mark.parametrize(
+    ("stale", "delete"),
+    [
+        (None, False),
+        (None, True),
+        ("refs/heads/a", False),
+        ("refs/heads/main", False),
+        ("refs/heads/b", False),
+    ],
+    ids=["update", "delete", "stale-input", "unexpected-input", "stale-target"],
+)
+def test_a_ref_transaction_checks_every_lease_before_updating(
+    remotes: Git, git_calls: list[GitCall], stale: str | None, delete: bool
+) -> None:
+    first, second = rev(remotes, "HEAD~1"), rev(remotes, "HEAD")
+    refs: dict[str, str | None] = {
+        "refs/heads/a": first if stale == "refs/heads/a" else second,
+        "refs/heads/absent": None,
+    }
+    if stale == "refs/heads/main":
+        refs[stale] = None
+    new = None if delete else first
+    update = RefUpdate("refs/heads/b", new, first if stale == "refs/heads/b" else second)
+    plan = Plan(remotes)
+    publish = plan.add(RefTransaction(refs, update=update))
+    git_calls.clear()
+
+    if stale is None:
+        plan.execute()
+        assert publish.done
+    else:
+        with pytest.raises(ExecutionException) as failed:
+            plan.execute()
+        assert failed.value.node is publish
+        assert isinstance(publish.error, GitError)
+        assert stale in publish.error.stderr
+
+    assert counted(git_calls, "update-ref") == 1
+    assert rev_parse(remotes, "refs/heads/b") == [new if stale is None else second]
+
+
+def test_a_ref_transaction_can_publish_to_an_absent_ref(remotes: Git) -> None:
+    second = rev(remotes, "HEAD")
+    plan = Plan(remotes)
+    plan.add(
+        RefTransaction({"refs/heads/a": second}, update=RefUpdate("refs/heads/new", second, ABSENT))
+    )
+
+    plan.execute()
+
+    assert rev(remotes, "refs/heads/new") == second
+
+
+def test_a_verify_only_ref_transaction_aborts_and_runs_alone(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    second = rev(remotes, "HEAD")
+    before = reflog(remotes, "refs/heads/a")
+    log = log_transactions(remotes)
+    refs = {"refs/heads/a": second, "refs/heads/absent": None}
+    plan = Plan(remotes)
+    for _ in range(2):
+        plan.add(RefTransaction(refs))
+    git_calls.clear()
+
+    plan.execute()
+
+    assert counted(git_calls, "update-ref") == 2
+    assert {line.split()[0] for line in log.read_text(encoding="utf-8").splitlines()} == {
+        "prepared",
+        "aborted",
+    }
+    assert reflog(remotes, "refs/heads/a") == before
+
+
+def test_a_ref_transaction_updates_the_named_symbolic_ref(remotes: Git) -> None:
+    first, second = rev(remotes, "HEAD~1"), rev(remotes, "HEAD")
+    alias = "refs/remotes/origin/HEAD"
+    target = "refs/remotes/origin/a"
+    # Unlike a dereferencing update, a no-deref update replaces the symbolic ref.
+    symbolic_ref(remotes, alias, target)
+    plan = Plan(remotes)
+    plan.add(RefTransaction({}, update=RefUpdate(alias, first, second)))
+
+    plan.execute()
+
+    assert rev_parse(remotes, alias, target) == [first, second]
+
+
+def test_a_ref_transaction_accepts_a_dangling_symref_as_a_zero_lease(remotes: Git) -> None:
+    second = rev(remotes, "HEAD")
+    alias = "refs/remotes/origin/HEAD"
+    target = "refs/remotes/origin/missing"
+    symbolic_ref(remotes, alias, target)
+    plan = Plan(remotes)
+    plan.add(RefTransaction({alias: None}))
+
+    plan.execute()
+
+    assert symbolic_ref(remotes, alias) == target
+    plan.add(RefTransaction({}, update=RefUpdate(alias, second, ABSENT)))
+    plan.execute()
+
+    assert rev_parse(remotes, alias, target) == [second, None]
+
+
+@pytest.mark.parametrize("also_verified", [True, False], ids=["duplicate", "unleased"])
+def test_a_ref_transaction_requires_one_lease_for_its_update(
+    remotes: Git, git_calls: list[GitCall], also_verified: bool
+) -> None:
+    ref = "refs/heads/a"
+    first, second = rev(remotes, "HEAD~1"), rev(remotes, "HEAD")
+    refs = {ref: second} if also_verified else {}
+    plan = Plan(remotes)
+    lease = second if also_verified else None
+    update = plan.add(RefTransaction(refs, update=RefUpdate(ref, first, lease)))
+    git_calls.clear()
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert isinstance(update.error, ValueError)
+    assert counted(git_calls, "update-ref") == 0
+    assert rev(remotes, "a") == second
+
+
 def hooked_plan(git: Git, **options: bool) -> tuple[Plan, list[Node[object]]]:
     """A plan of ref writes, a read among them, the last refused by log_transactions' hook."""
     first = rev(git, "HEAD~1")
@@ -668,6 +795,10 @@ def test_a_branch_checked_out_in_another_worktree_isnt_deleted(
 def test_what_ref_writes_declare(remotes: Git) -> None:
     plan = Plan(remotes)
     head = UpdateRef(RefUpdate("HEAD", "a"))
+    transaction = RefTransaction(
+        {"refs/remotes/origin/HEAD": "b"},
+        update=RefUpdate("refs/heads/c", "a", ABSENT),
+    )
     remote_head = SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/a")
     delete = BranchDelete("a", force=True)
     no_track = BranchCreate(CreateBranch("c", "main", track=False))
@@ -675,6 +806,11 @@ def test_what_ref_writes_declare(remotes: Git) -> None:
     # A write through HEAD writes any ref; its new value reads what names it.
     assert set(head.writes(plan)) == {LocalRef("HEAD"), RefPattern("refs/")}
     assert LocalRef("refs/heads/a") in set(head.reads(plan) or ())
+    assert set(transaction.writes(plan)) == {
+        LocalRef("refs/remotes/origin/HEAD"),
+        LocalRef("refs/heads/c"),
+    }
+    assert RefPattern("refs/remotes/origin/") in set(transaction.reads(plan) or ())
     assert set(remote_head.writes(plan)) == {LocalRef("refs/remotes/origin/HEAD")}
     assert set(delete.writes(plan)) == {LocalRef("refs/heads/a"), BranchConfig("a")}
     assert CONFIG not in set(delete.reads(plan))
@@ -693,6 +829,7 @@ def test_what_ref_writes_declare(remotes: Git) -> None:
         BranchMove(MoveBranch("a", "c")),
         BranchSetUpstream(SetUpstream("a", None)),
         VerifyRefs({"refs/heads/a": None}),
+        transaction,
     ]
     for node in writers:
         assert {CONFIG_BESIDES_BRANCHES, LocalRef("HEAD")} <= set(node.reads(plan) or ()), node

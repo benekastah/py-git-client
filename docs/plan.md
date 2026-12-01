@@ -14,7 +14,8 @@ writes and the reads of a worktree (`Switch`, `Reset`, `Merge`, `CherryPick`, `R
 `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`,
 `RebaseInProgress` and the other `*InProgress`, `RepositoryState`, `WorktreeList`; see
 Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`, `BranchDelete`,
-`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); the
+`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`, `RefTransaction`) and `VerifyRefs`
+(see Ref writes); the
 remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes); and `ReadHead`, what `CurrentBranch()`
 and `Head()` are in a plan (see HEAD as it is then). The other typed functions get nodes as
 tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what a
@@ -160,10 +161,13 @@ its patches; it still runs only once every input has).
   `FilePatch`es, joined) `apply(patch, cached=True, three_way=, index=)` and
   `write_tree(index=)`; its result, `AppliedPatches`, the tree after each patch that applied,
   and `failed`, the `PatchFailedError` (or with `three_way` the `ConflictError`) of the first
-  that didn't, after which none is applied. For git-stack's `is_rebased_copy`: per branch, a
-  `RevList` of each side, then a `Map` adding the replay of one side's commits' patches onto the
-  other's base and the other side's trees (`RevParse(Peel(id, "tree"))`), then a `Map`
-  comparing them.
+  that didn't, after which none is applied.
+- **`CompareReplayedTrees(tree, pairs)`**: for git-stack's `is_rebased_copy`. A `Map` of
+  the two walks can check commit identities and pass ordered source and expected commit pairs
+  to this node. The node reads a full binary diff, applies it three-way to its temporary index,
+  and checks the expected commit's tree before reading the next diff. It returns False for a
+  mismatch or `PatchFailedError`. A `ConflictError` or other Git error fails the node. Each
+  replay runs in its own group so a later diff's error cannot mask an earlier mismatch.
 - **One node for the `with` block, not a node a typed function** (the maintainer's rule is one
   node a typed function; this is the justified exception). With a node each (a TemporaryIndex
   handle, `ReadTree`, `Apply`, `WriteTree`, the index a resource), the index would outlive the
@@ -175,10 +179,9 @@ its patches; it still runs only once every input has).
   As one node, the index lives in its `execute_group`'s `with` block, removed however the
   block ends (a Ctrl-C in a thread too, as the plan stops its git and the block unwinds), and
   no other node can name it, so it declares no resource of it.
-- **Failures are results.** A patch that doesn't apply is an answer git-stack branches on
-  (not a copy), so it's in the result, not a failure: a caller writes the comparison as a
-  `Map`, with no `try` around `execute()`. Any other failure of git's (a tree that names
-  nothing, a patch git can't read) fails the node alone, as a read's.
+- **Patch failures.** `ApplyPatches` returns the error for a patch that fails to apply or
+  conflicts. `CompareReplayedTrees` returns False for a patch that fails to apply and raises
+  on a conflict. A missing initial tree or unreadable patch fails either node.
 - **A read.** It changes no ref, index or worktree of the repository: it writes objects,
   declared no more than `MergeTree`'s (their ids are known only from its result), and its own
   index. So it's pure: a dry run runs it (as a dry run of the replay git-stack would make),
@@ -195,7 +198,7 @@ its patches; it still runs only once every input has).
   directory of its own, locked as `<index>.lock` beside it: git's lockfile.c) and objects,
   each written to a temporary file then linked or renamed into place, an existing object no
   error (object-file.c's `finalize_object_file`); `tests/test_plan_index.py` checks threads
-  give what `reorder=False` gives. What it declares doesn't depend on its patches
+  give what `reorder=False` gives. What `ApplyPatches` declares doesn't depend on its patches
   (`asked_after` is its tree), so while they're read it keeps nothing after it from a round:
   every branch's `DiffTree`s of a round are one `git diff-tree --stdin`.
 - **Costs:** a `git read-tree`, for each patch a `git apply` and a `git write-tree`, and one
@@ -203,7 +206,9 @@ its patches; it still runs only once every input has).
   (`index.apply_from_top`; none where the client's cache knows it, which the estimate takes it
   not to): every patch counted as one that applies and isn't empty (an empty one after a tree
   writes none, but whether a patch is empty isn't known until its DiffTree has run, and a
-  node's weight doesn't change as the plan runs).
+  node's weight doesn't change as the plan runs). `CompareReplayedTrees` counts the diff,
+  tree lookup and worktree location for each pair, with name resolution and tree lookups
+  in-process where the backend permits.
 
 ## Config
 
@@ -450,7 +455,7 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
 ## Porcelain and worktrees
 
 - **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
-  warn_ambiguous_refs=)`, `Reset(commit=Head(), mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+  warn_ambiguous_refs=)`, `Reset(commit=Head(), mode=)`, `Merge(commit, ff=, message=, no_commit=, quiet=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,
@@ -459,6 +464,8 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
   conflict with. All but `WorktreeRemove` run hooks (`runs_hooks`), which the plan takes to be
   well behaved (see Assumptions). Each weighs its git and the typed function's reads of what
   it did (`reads_around`: a git each under `Backend.GIT`, in-process otherwise).
+  `Merge` defaults to `--quiet` when captured and omits it with `inherit_output=True`.
+  Pass `quiet=True` or `quiet=False` to control `--quiet` independently of capture.
 - **What they declare.** One that moves HEAD's branch (`Reset`, `Merge`, `CherryPick`, `Revert`,
   `Rebase`, `Commit`) writes every ref (`RefPattern("")`: HEAD's branch may be any ref, a
   rebase's `update_refs` may move any branch, and they write ORIG_HEAD, MERGE_HEAD and the other
@@ -515,7 +522,7 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
 Each but `BranchSetUpstream` (which writes config alone) runs the reference-transaction hook
 (`RefWrite.runs_hooks`, and `VerifyRefs`'), and each reads
 `CONFIG_BESIDES_BRANCHES` (`core.hooksPath`, `core.logAllRefUpdates`) and HEAD (includeIf
-"onbranch:"). A ref write of a ref named HEAD writes where it may point too (`ref_reads`: any
+"onbranch:"). A ref write through a ref named HEAD writes where it may point too (`ref_reads`: any
 ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes through it.
 
 - **`UpdateRef(*updates, message=None)`**: `RefUpdate`s, made as `update_ref` makes them, all or
@@ -568,9 +575,18 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `ref_transaction` that verifies them, prepares, then aborts: a round's in one transaction,
   isolated as UpdateRef's. It reads the refs and writes nothing, so it runs among the reads,
   and it's never logged as a read nothing used. A guard: a node that must run only once it
-  passed takes it as an input or `after=`. Under the no-concurrent-writers assumption, a check
-  and an UpdateRef `after=` it are what git-stack's single transaction of both is. A `FakeGit`
-  can't run it (it can't start a ref transaction).
+  passed takes it as an input or `after=`. Use `RefTransaction` to keep the locks through an
+  update. A `FakeGit` can't run it (it can't start a ref transaction).
+- **`RefTransaction(refs, update=...)`**: verify expectations and make one leased
+  `RefUpdate` in a single no-deref transaction. `refs` maps each full refname to its
+  expected revision. The update has its own lease in `old` and its ref must be omitted
+  from `refs`. None in `refs` or an all-zero `old` requires the ref to resolve to no
+  object ID, which includes a dangling symbolic ref. Git prepares and
+  commits the update. Without an update it prepares and aborts. Each node uses a separate
+  transaction and declares the refs locked as writes for scheduling, so their locks cannot
+  contend within the plan. It declares the resolution of each compared value as a read,
+  including the target of a symbolic ref where the plan expects one. Git locks only the
+  named refs and makes an update to a symbolic ref itself.
 - **Names git would expand** (`@{-1}`) fail a branch node before git runs (`revision_arg`
   refuses them), as the plan couldn't name the ref it writes.
 - **`ref_transaction` held open** (prepare, then do something else, then commit or abort)
@@ -681,9 +697,10 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
 - **Live output** (`Node.inherit_output`). The nodes whose typed functions take
   `inherit_output` take it too (`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`,
   `Commit`, `Sequence`, `Fetch`, `Push`), passed to the typed function: git's output, and its
-  input for prompts and editors, are the tool's terminal as it runs (the porcelain's without
-  `--quiet`), so a tool shows git's progress and hooks' output live, and a hook can ask the
-  user (on /dev/tty: git gives a hook no terminal on stdin). Two gits can't share a terminal
+  input for prompts and editors, are the tool's terminal as it runs (the porcelain's normally
+  without `--quiet`), so a tool shows git's progress and hooks' output live, and a hook can ask the
+  user (on /dev/tty: git gives a hook no terminal on stdin). `CherryPick` and `Rebase` pass
+  `stdout=` through to git with `inherit_output=True`. Two gits can't share a terminal
   (their output mixed, two prompts at once), and Ctrl-C must reach the git that has it:
   - Such a node is a group of its own, its batch key its own (`Plan._declared`), so it never
     shares a git with a node that captures, nor with another that shows its output: their
@@ -699,8 +716,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
     captured `--porcelain` stdout); its failure too, so where git's message went to the
     terminal it's a plain `GitError` (a conflict still `OperationStopped`, from the unmerged
     paths; an empty cherry-pick not).
-  - A dry run never inherits output: its writes don't run, and a `Fetch`'s dry run
-    captures, so its round may start threads, and `str(plan)` shows no mark on it.
+  - `Fetch` accepts `stdout=` with `inherit_output=True` to route git's live stdout.
+    A dry run captures its output, so its round may start threads and `str(plan)` shows
+    no mark on it.
   - It gives up batching: N such pushes to one remote are N `git push`es, where batched they
     would be one (`Plan.report` counts them, a group each); and the overlap of its round's
     other groups, which it doesn't weigh, as costs never count threads.
@@ -831,8 +849,10 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
 | `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
+| `CompareReplayedTrees` | git: one `git read-tree`, then diff, apply and tree comparison for each pair reached before a mismatch | the same, with revision and tree lookups through git |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
+| `RefTransaction` | git: one `git update-ref --no-deref --stdin` per node | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
 | `BranchDelete` | git: one `git branch -d` (or `-D`) a round's of one `force` (where git deletes not all, one more each, after a read of their branches, in-process) | the same, the read a `git cat-file` |
 | `Fetch` | git: one `git fetch --multiple` a round's run of fetches with the same options (one each with refspecs, `write_fetch_head` or a URL); a dry run one `git remote` more each | the same |

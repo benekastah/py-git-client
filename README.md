@@ -2050,11 +2050,18 @@ thread.
 `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `Fetch`, `Push`):
 git's output, and its input for prompts, are then the tool's terminal as it runs, so the user
 sees its progress and its hooks' output live, and a hook can ask a question (on /dev/tty).
+`CherryPick` and `Rebase` also accept `stdout=` with `inherit_output=True`, for example
+`stdout=sys.stderr` when the tool writes JSON to stdout.
+`Merge` accepts `quiet=False` to retain Git's diagnostics in captured errors, or `quiet=True`
+to suppress progress with live output. Its default uses `--quiet` only with captured output.
 Such a node runs as a git of its own, never batched with another, in the calling thread, and
 its round runs no group in a thread, so nothing else has the terminal and Ctrl-C reaches git
 as from a shell. Its result is its function's, read from the repository (a push's report from
 its captured stdout, so the terminal shows no ref lines), and so is its failure: a plain
 `GitError` where git's message went to the terminal. A dry run captures its output.
+
+`Fetch` also takes `stdout=` with `inherit_output=True`. For example, pass `sys.stderr`
+to keep the tool's stdout available for JSON.
 
 ```python
 from git_client import CurrentBranch, Git
@@ -2152,8 +2159,8 @@ a round with others of their kind in one git where git batches it:
 | Config | `ConfigValue` (`.as_bool()`, `.as_int()`, `.as_type()`: a `TypedConfig`), `ConfigColorbool`, `WriteConfig` | `config_list`, `config_get`, `config_get_colorbool`, `Git.write_configs` |
 | Refs | `RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var` | `rev_parse`, `for_each_ref`, `symbolic_ref`, `check_ref_format`, `Git.var` |
 | History | `IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`, `RevCount`, `Reflog`, `PatchId` | `merge_base`, `rev_list`, `reflog`, `patch_id` |
-| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject`, `ApplyPatches` (a temporary index's `with` block) | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile`; `read_tree`, `apply`, `write_tree` |
-| Ref writes | `UpdateRef`, `VerifyRefs`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
+| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject`, `ApplyPatches`, `CompareReplayedTrees` | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile`; `read_tree`, `apply`, `write_tree` |
+| Ref writes | `UpdateRef`, `VerifyRefs`, `RefTransaction`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
 | Remotes | `Fetch`, `LsRemote`, `Remote`, `Push` | `fetch`, `ls_remote`, `remote`, `push` |
 | Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
 | Worktrees | `Status`, `InProgress`, `RebaseInProgress` (and the other `*InProgress`), `RepositoryState`, `WorktreeList`, `WorktreeAdd`, `WorktreeRemove` | `status`, `in_progress`, `rebase_in_progress`, ..., `repository_state`, `worktree_list`, `worktree_add`, `worktree_remove` |
@@ -2194,8 +2201,10 @@ fallback isn't foreseen.
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
 | `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
+| `CompareReplayedTrees` | git: one `git read-tree`, then diff, apply and tree comparison for each pair reached before a mismatch | the same, with revision and tree lookups through git |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
+| `RefTransaction` | git: one `git update-ref --no-deref --stdin` per node | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
 | `BranchDelete` | git: one `git branch -d` (or `-D`) a round's of one `force` (where git deletes not all, one more each, after a read of their branches, in-process) | the same, the read a `git cat-file` |
 | `Fetch` | git: one `git fetch --multiple` a round's run of fetches with the same options (one each with refspecs, `write_fetch_head` or a URL); a dry run one `git remote` more each | the same |
@@ -2238,6 +2247,11 @@ applied. It changes no ref, index or worktree of the repository (it writes only 
 with `core.splitIndex=true` git's `sharedindex.*` files in the git directory), so a dry run
 runs it, and a `Map` may add it. Each runs its own gits; those of several run at
 once, in threads, and their patches, `DiffTree`s, as one git.
+
+`CompareReplayedTrees(tree, pairs)` takes ordered `(source, expected)` commit pairs.
+It applies each source's full binary patch three-way in a temporary index and compares the
+result with the expected commit's tree before reading the next patch. A different tree or a
+`PatchFailedError` yields False. A `ConflictError` or another Git error fails the node.
 
 ```python
 from git_client import Git, Patch, Peel
@@ -2291,6 +2305,12 @@ with Plan(Git("path/to/repo")) as plan:
     plan.execute()
     print([node.get() == tip.get() for node in deleted])  # [True, True]
 ```
+
+Use `RefTransaction(refs, update=RefUpdate(target, new, old))` from `git_client.plan`
+when the verified refs must stay locked through the update. `refs` maps full refnames
+to their expected revisions. Give the target's expectation in `old` alone. None in
+`refs` or an all-zero `old` requires the ref to resolve to no object ID, which includes
+a dangling symbolic ref. Without an update, the transaction prepares and aborts.
 
 ```python
 from git_client import Git

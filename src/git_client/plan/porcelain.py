@@ -19,7 +19,7 @@ other failure is git's error alone (see WorktreeWrite._stop_after).
 
 The writes whose typed functions take `inherit_output` (Switch, Reset, Merge, CherryPick,
 Revert, Rebase, Commit and Sequence) take it too: git's output, and its input for prompts, are
-then the tool's as it runs (not `--quiet`), and the node runs as Node.inherit_output says. Its
+then the tool's as it runs (normally without `--quiet`), and the node runs as Node.inherit_output says. Its
 result is the same, read from the repository; its failure is the typed function's then: a
 conflict still fails it with OperationStopped (from git's exit status and the unmerged paths),
 but an empty commit is a plain GitError, git's message having gone to the terminal."""
@@ -103,6 +103,7 @@ if TYPE_CHECKING:
     import os
 
     from git_client.plan.running import Plan
+    from git_client.porcelain import Stdout
 
 # Every ref, HEAD and the pseudo-refs (ORIG_HEAD, MERGE_HEAD, CHERRY_PICK_HEAD, ...): what a
 # write that moves HEAD's branch (which may be any ref), or one it can't name before it runs,
@@ -407,8 +408,9 @@ class Reset(_Moving[str | None]):
 
 class Merge(_Moving[MergeResult]):
     """`merge` of `commit` into HEAD's branch (`ff`, `message`, `no_commit`, `author` and
-    `committer` as its), giving its MergeResult. A conflict fails it with OperationStopped,
-    the merge left in progress (a StoppedMerge)."""
+    `committer` as its), giving its MergeResult. `quiet` controls `--quiet` independently of
+    output capture. Its default, None, uses `--quiet` when output is captured. A conflict
+    fails it with OperationStopped, the merge left in progress (a StoppedMerge)."""
 
     reads_around = 2
 
@@ -421,6 +423,7 @@ class Merge(_Moving[MergeResult]):
         no_commit: bool = False,
         author: Signature | None = None,
         committer: Signature | None = None,
+        quiet: bool | None = None,
         inherit_output: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
@@ -433,6 +436,7 @@ class Merge(_Moving[MergeResult]):
         self.no_commit = no_commit
         self.author = author
         self.committer = committer
+        self.quiet = quiet
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
@@ -446,7 +450,7 @@ class Merge(_Moving[MergeResult]):
             ff=self.ff,
             message=self.message,
             no_commit=self.no_commit,
-            quiet=not self.inherit_output,
+            quiet=not self.inherit_output if self.quiet is None else self.quiet,
             inherit_output=self.inherit_output,
             author=self.author,
             committer=self.committer,
@@ -464,7 +468,8 @@ class Merge(_Moving[MergeResult]):
 class CherryPick(_Moving[list[str]]):
     """`cherry_pick` of `commits` onto HEAD (`ff`, `record_origin`, `allow_empty` and
     `committer` as its), giving the commits it made. A conflict (or an empty commit) fails
-    it with OperationStopped, the cherry-pick left in progress (a StoppedCherryPick)."""
+    it with OperationStopped, the cherry-pick left in progress (a StoppedCherryPick).
+    With `inherit_output`, `stdout` sets where git's stdout goes."""
 
     reads_around = 2
 
@@ -476,11 +481,15 @@ class CherryPick(_Moving[list[str]]):
         allow_empty: bool = False,
         committer: Signature | None = None,
         inherit_output: bool = False,
+        stdout: Stdout = None,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        if stdout is not None and not inherit_output:
+            raise ValueError("stdout is where an inherited output goes: give inherit_output")
         self.inherit_output = inherit_output
+        self.stdout = stdout
         self.commits = tuple(lift(commit, git=git) for commit in commits)
         self.ff = ff
         self.record_origin = record_origin
@@ -501,6 +510,7 @@ class CherryPick(_Moving[list[str]]):
             allow_empty=self.allow_empty,
             committer=self.committer,
             inherit_output=self.inherit_output,
+            stdout=self.stdout,
         )
 
     @override
@@ -570,7 +580,7 @@ class Rebase(_Moving[RebaseResult]):
     stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase).
     With `stop_at` (a sequence, or a node of one: an iterator raises TypeError), it succeeds
     where git stops at the first, as `rebase` does, leaving the rebase in progress for the
-    nodes after it."""
+    nodes after it. With `inherit_output`, `stdout` sets where git's stdout goes."""
 
     reads_around = 2
     reads_worktrees = True
@@ -587,11 +597,15 @@ class Rebase(_Moving[RebaseResult]):
         apply: bool = False,
         committer: Signature | None = None,
         inherit_output: bool = False,
+        stdout: Stdout = None,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(git, after)
+        if stdout is not None and not inherit_output:
+            raise ValueError("stdout is where an inherited output goes: give inherit_output")
         self.inherit_output = inherit_output
+        self.stdout = stdout
         if not isinstance(stop_at, Node):
             # rebase reads it twice: refused now, before the plan runs, not as the node runs.
             check_sequence(stop_at, "Rebase's stop_at")
@@ -627,6 +641,7 @@ class Rebase(_Moving[RebaseResult]):
             apply=self.apply,
             committer=self.committer,
             inherit_output=self.inherit_output,
+            stdout=self.stdout,
         )
 
     @override

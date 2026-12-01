@@ -52,6 +52,12 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- Plan `RefTransaction` verifies ref values under lock and can make a leased ref update
+  in that same transaction.
+
+- Plan `Fetch` can redirect inherited stdout with `stdout=`, for tools that reserve stdout
+  for structured output.
+
 - `Plan(git, restore_checkout=True)` attempts to restore the starting checkout after
   execution, including on failure.
 - `CurrentBranch()`, the branch HEAD points at, always a branch: given to any function (in any
@@ -75,10 +81,15 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `Fetch` and `Push` gives git's
   progress and hook output (and stdin, for a hook's prompt) to the terminal as it runs. Such a
   node is a git of its own, and its round runs in the calling thread, one group at a time.
+  `CherryPick` and `Rebase` accept `stdout=` with `inherit_output=True` so tools can reserve
+  stdout for structured output.
+- `Merge` accepts `quiet=` to control Git's `--quiet` independently of `inherit_output`.
 - `ApplyPatches(tree, patches, three_way=...)`: a plan node that replays patches onto a tree in
   a temporary index of its own (read-tree, `apply --cached`, write-tree), giving the tree after
   each, or the patch that didn't apply as its result (`AppliedPatches`), for checking whether a
   branch's commits are a copy of another's. Replays of different branches run in parallel.
+- `CompareReplayedTrees(tree, pairs)` compares a replay's intermediate trees in order and
+  stops before reading the next patch when a tree differs.
 
 ## 0.1.0 (2026-11-30)
 

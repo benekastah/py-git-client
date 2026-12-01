@@ -25,19 +25,24 @@ from git_client import (
     CurrentBranch,
     Git,
     Head,
+    Parent,
     PushStatus,
     RefUpdate,
+    Rev,
     Signature,
+    add,
     branch,
     commit,
     rebase,
     reset,
     rev_parse,
     switch,
+    symbolic_ref,
     tag,
     update_ref,
 )
 from git_client.plan import (
+    CherryPick,
     Commit,
     ExecutionException,
     Fetch,
@@ -227,7 +232,7 @@ def test_ctrl_c_as_it_shows_output_interrupts_it_and_stops_nothing_else(
 # Real git
 
 
-def tip(git: Git, name: str) -> str:
+def tip(git: Git, name: Rev) -> str:
     [found] = rev_parse(git, name)
     assert found is not None
     return found
@@ -351,6 +356,44 @@ def test_porcelain_writes_that_show_output_give_what_their_typed_functions_do(
     assert "one" in shown.out  # commit's summary, on stdout
 
 
+@pytest.mark.parametrize("operation", ["cherry-pick", "rebase"])
+def test_replay_can_redirect_inherited_stdout(
+    repo: Git, tmp_path: Path, capfd: pytest.CaptureFixture[str], operation: str
+) -> None:
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
+    (Path(repo.directory) / "topic.txt").write_text("topic change\n", encoding="utf-8")
+    add(repo, ["topic.txt"])
+    commit(repo, "topic change", quiet=True)
+    switch(repo, "main", quiet=True)
+    base = commit(repo, "main advances", allow_empty=True, quiet=True)
+    capfd.readouterr()
+    plan = Plan(repo)
+    output = tmp_path / "replay-output"
+    with output.open("wb") as destination:
+        if operation == "rebase":
+            replay = plan.add(
+                Rebase("main", "topic", apply=True, inherit_output=True, stdout=destination)
+            )
+        else:
+            replay = plan.add(CherryPick("topic", inherit_output=True, stdout=destination))
+        plan.execute()
+
+    assert "topic change" in output.read_text(encoding="utf-8")
+    assert capfd.readouterr().out == ""
+    assert tip(repo, Parent(Head())) == base
+    if isinstance(replay, Rebase):
+        assert replay.get().head == tip(repo, "HEAD")
+    else:
+        assert replay.get() == [tip(repo, "HEAD")]
+
+
+def test_replay_stdout_needs_inherited_output() -> None:
+    with pytest.raises(ValueError, match="inherit_output"):
+        CherryPick("topic", stdout=subprocess.DEVNULL)
+    with pytest.raises(ValueError, match="inherit_output"):
+        Rebase("main", "topic", stdout=subprocess.DEVNULL)
+
+
 @pytest.mark.needs_git(2, 41, reason="a dry run's fetch reports what it would do from 2.41")
 def test_a_dry_run_captures_its_fetches_output(
     remotes: Git, started: list[Started], capfd: pytest.CaptureFixture[str]
@@ -358,7 +401,7 @@ def test_a_dry_run_captures_its_fetches_output(
     branch(Git(Path(remotes.directory).parent / "origin.git"), create=CreateBranch("new", "a"))
     capfd.readouterr()
     plan = Plan(remotes)
-    fetch = plan.add(Fetch("origin", inherit_output=True))
+    fetch = plan.add(Fetch("origin", inherit_output=True, stdout=subprocess.DEVNULL))
     push = plan.add(Push("mirror", "main", inherit_output=True))
 
     plan.execute(dry_run=True)
@@ -369,6 +412,34 @@ def test_a_dry_run_captures_its_fetches_output(
     lines = str(plan).splitlines()
     assert "  Fetch origin: would create refs/remotes/origin/new " in "\n".join(lines)
     assert f"  {push.describe()} (output shown): would run" in lines
+
+
+@pytest.mark.needs_git(2, 48, reason="for followRemoteHEAD")
+def test_fetch_can_redirect_inherited_stdout(
+    remotes: Git, capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    origin = Git(Path(remotes.directory).parent / "origin.git")
+    symbolic_ref(origin, "HEAD", "refs/heads/a")
+    branch(origin, create=CreateBranch("new", "a"))
+    symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/b")
+    remotes.write_configs(ConfigSet("remote.origin.followRemoteHEAD", "warn"))
+    capfd.readouterr()
+    plan = Plan(remotes)
+    output = tmp_path / "fetch-output"
+    with output.open("wb") as destination:
+        plan.add(Fetch("origin", inherit_output=True, stdout=destination))
+        plan.execute()
+
+    redirected = output.read_text(encoding="utf-8")
+    assert "'HEAD' at 'origin' is 'a', but we have 'b' locally." in redirected
+    shown = capfd.readouterr()
+    assert shown.out == ""
+    assert "origin/new" in shown.err
+
+
+def test_fetch_stdout_needs_inherited_output() -> None:
+    with pytest.raises(ValueError, match="inherit_output"):
+        Fetch("origin", stdout=subprocess.DEVNULL)
 
 
 def test_a_failure_as_it_shows_output_is_gits(remotes: Git) -> None:
