@@ -1,19 +1,22 @@
 """libgit2 reads: opening a client's repository as git would find it (`open_repository`),
-objects by full SHA-1 id (`read_local_objects`), and `read_repository_state`.
+objects by full SHA-1 id (`read_local_objects`), and `read_repository_state`; and the one
+libgit2 write, of the repository's own config (`write_config`).
 
-Each raises Unanswerable where libgit2 would answer differently from git, saying why; the
+Each raises Unanswerable where libgit2 would answer (or write) differently from git, saying why; the
 client's backend then runs git or raises NeedsGitError (see client.libgit2_read). Each call
 opens the repository afresh, so it sees whatever git wrote before it: libgit2 keeps nothing
 between calls."""
 
 import os
 import re
+import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn, cast
 
+from git_client.config_file import ConfigResult, ConfigSet, ConfigUnset
 from git_client.errors import GitError
 from git_client.performance import note_backend_read
 
@@ -730,6 +733,161 @@ def config_list(directory: str, env: Mapping[str, str | bytes]) -> list[tuple[by
         if key.startswith((b"include.", b"includeif.")) or key == b"extensions.worktreeconfig":
             raise Unanswerable(f"the config sets {key.decode(errors='replace')}")
     return entries
+
+
+# How `git config` sets and unsets a key of the repository's own config (git's config.c,
+# repo_config_set_multivar_in_file_gently, from builtin/config.c), and how libgit2 does
+# (config_file.c: config_file_set, config_file_delete, config_file_write), decided from their
+# sources (git 2.56, libgit2 1.9). Both lock the file (config.lock beside it), read it under
+# the lock, write it whole to the lock file and rename that over it. write_config has libgit2
+# make a change where git would read what it writes as it reads what git writes, and raises
+# Unanswerable, for git to make it, where they would differ:
+#
+# - The key. libgit2 refuses some keys git takes (a section starting with "-") and takes some
+#   git refuses (a name starting with a digit, "a.1b": git wants a letter): a key libgit2
+#   refuses, or whose name starts with a digit, is git's, which makes it or says why. A
+#   subsection with a tab or a backspace is git's: libgit2 escapes them in a new section's
+#   header ("\t"), which git reads as the letter. Otherwise both match a key as config_key
+#   says (section and name in any case, the subsection as written).
+# - The value. Both escape a newline, a tab, '"' and '\', and quote a value with ';' or '#' in
+#   it or a space at either end. libgit2 also escapes a backspace ("\b", which git reads as
+#   one) and quotes an empty value (`""`, which git reads as empty): insignificant. git quotes
+#   a carriage return, libgit2 doesn't, and git reads an unquoted one before the line's end
+#   as part of the line's end: a value with one is git's.
+# - Text that isn't UTF-8, or has a NUL (no process takes one: git's raises as it does).
+# - Several values of the key in the file: git refuses to set the key, and unsets one value
+#   of several by matching it exactly, which libgit2 does only by a regex: both are git's.
+#   An unset of a key with one value, or none, and a set of a key with one or none, are
+#   libgit2's; one of several values (SEVERAL_VALUES) or none (NOT_FOUND) is said without
+#   writing, as git writes nothing then.
+# - An include in the file (include.path, includeIf.*.path): libgit2 counts the values of the
+#   files it includes as the file's (refusing to set a key one sets), git the file's alone,
+#   and where a new key goes relative to an include decides which wins: git's.
+# - The file's permissions. git gives the file it writes the old one's (a chmod of the lock),
+#   libgit2 0666 less the umask: a file with other permissions is git's (on Windows, a
+#   read-only one).
+# - A symbolic link: both write the file it leads to, but follow a chain of links unlike each
+#   other past five: git's.
+# - A held lock: libgit2 fails at once, git 2.56 waits core.configLockTimeout, and
+#   write_configs tries git again: git's. libgit2 fails at nothing else but before it
+#   renames its lock over the file (a failure re-reading what it wrote can't happen to a file
+#   with no includes, but for want of memory), so any failure is git's, which says why.
+# - Insignificant: libgit2 leaves a key's value as it is where it's set to it (git writes it
+#   again), puts a new key at the end of its section's first block (git after the last entry
+#   of its last), leaves a section an unset empties (git removes it if nothing comments on
+#   it), and writes a line it replaces in its own form: git reads the same values from either.
+# - No difference: extensions.worktreeConfig. libgit2 writes only the local level
+#   (repository.c's load_config sets that write order), as git config does without
+#   --worktree; and this writes the file it's given, the repository's own. Nor a file with
+#   CRLF line endings: both copy the lines they don't change as they are, end their own with
+#   LF, and read a value before a CRLF without the CR (git's get_next_char, libgit2's parser
+#   trimming the line's end).
+# - Accepted: a write another process makes after libgit2 has read the file to check it and
+#   before it has locked it (git checks under the lock). A write while another process holds
+#   the lock is git's, above; tools that write the config take turns (see the Plan).
+
+
+def _created_mode() -> int:
+    """The permissions a file libgit2 creates gets: 0666 less the process's umask (POSIX's
+    open(2)); on Windows, where Python gives a writable file 0666, that. On Linux the umask
+    is read from /proc; elsewhere it's _probed_mode's. A default ACL on the git directory,
+    which would give libgit2's file other permissions, isn't seen."""
+    if sys.platform == "win32":
+        return 0o666
+    try:
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("Umask:"):
+                    return 0o666 & ~int(line.split()[1], 8)
+    except OSError:
+        pass
+    return _probed_mode()
+
+
+def _probed_mode() -> int:
+    """The permissions of a file created with 0666 in the temporary directory, for
+    _created_mode: setting the umask to read it back would change it for every thread
+    meanwhile."""
+    import tempfile  # here, not at the top: it takes a few milliseconds to import
+
+    probe = os.path.join(tempfile.gettempdir(), f"git-client-umask-{os.urandom(8).hex()}")
+    descriptor = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        return stat.S_IMODE(os.fstat(descriptor).st_mode)
+    finally:
+        os.close(descriptor)
+        os.unlink(probe)
+
+
+def _refuse_unlike_text(change: ConfigSet | ConfigUnset) -> tuple[bytes, bytes | None]:
+    """The change's key, and value, as UTF-8. Raises Unanswerable for text git and libgit2
+    would take or write differently (see write_config)."""
+    value = change.value
+    texts = (change.key,) if value is None else (change.key, value)
+    if any("\0" in text for text in texts):
+        raise Unanswerable("the change has a NUL")
+    try:
+        encoded = [text.encode("utf-8") for text in texts]
+    except UnicodeEncodeError:
+        raise Unanswerable("the change isn't UTF-8") from None
+    name = change.key.rpartition(".")[2]
+    if name[:1].isascii() and name[:1].isdigit():
+        raise Unanswerable("git refuses a key's name starting with a digit, libgit2 takes it")
+    _, dot, rest = change.key.partition(".")
+    if dot and any(c in rest.rpartition(".")[0] for c in "\t\b"):
+        raise Unanswerable("libgit2 escapes a tab or backspace in a subsection, which git reads")
+    if isinstance(change, ConfigSet) and "\r" in change.value:
+        raise Unanswerable("libgit2 doesn't quote a value's carriage return, as git does")
+    return encoded[0], encoded[1] if len(encoded) > 1 else None
+
+
+@_answers
+def write_config(
+    directory: str,
+    env: Mapping[str, str | bytes],
+    own_config: Callable[[], Path | None],
+    change: ConfigSet | ConfigUnset,
+) -> ConfigResult:
+    """Make `change` to the repository's own config file, which `own_config` gives (its
+    common directory's `config`, asked only once the change and the repository pass, as it
+    may take git), through libgit2, as `git config` would make it (see Git.write_configs), and
+    say what it did; or raise Unanswerable where libgit2 would write it otherwise, or can't:
+    where open_repository does, where `own_config` gives None (git can't tell), and for the
+    cases above. Opens the file afresh, so it sees what was written before it."""
+    key, value = _refuse_unlike_text(change)
+    open_repository(directory, env)  # where git config would write elsewhere, or not at all
+    if (file := own_config()) is None:
+        raise Unanswerable("git can't tell where the repository's config is")
+    if os.path.islink(file):
+        raise Unanswerable("the config is a symbolic link")
+    if stat.S_IMODE(os.stat(file).st_mode) != _created_mode():
+        raise Unanswerable("libgit2 wouldn't keep the config's permissions")
+    pygit2 = _pygit2()
+    config = pygit2.Config(file)  # the file alone, at the local level
+    for entry in config:
+        if entry.raw_name.startswith((b"include.", b"includeif.")):
+            raise Unanswerable("the config has an include")
+    try:
+        values = list(config.get_multivar(key))
+    except UnicodeDecodeError:
+        raise Unanswerable("a value of the key isn't UTF-8") from None
+    if isinstance(change, ConfigSet):
+        assert value is not None
+        if len(values) > 1:
+            raise Unanswerable("the key has several values")
+        config[key] = value
+        return ConfigResult.CHANGED
+    # git matches a key with no value whatever value an unset gives (from 2.46.1).
+    wanted = change.value
+    removing = [found for found in values if wanted is None or found in (None, wanted)]
+    if not removing:
+        return ConfigResult.NOT_FOUND
+    if len(removing) > 1:
+        return ConfigResult.SEVERAL_VALUES
+    if len(values) > 1:
+        raise Unanswerable("the key has several values, one of which to remove")
+    del config[key]
+    return ConfigResult.CHANGED
 
 
 # What makes git -C <directory> find another worktree's state than libgit2 would discover from

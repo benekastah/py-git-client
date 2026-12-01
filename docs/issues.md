@@ -92,3 +92,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   tool (git-stack's `rebasing_in`) relies on those refusals, or records the branches it passed
   to its own `rebase(update_refs=True)`; `StoppedRebase.branch()` gives the rebased branch.
   Fix: a git command that lists them, if git adds one.
+
+- **A config write from a linked worktree asks git where the config is.** pygit2 gives no
+  common directory, so `Git.write_configs`' in-process sets and unsets take one `git rev-parse`
+  per call there (none with a `GitCache` that holds the answer), and `Backend.LIBGIT2` raises
+  `NeedsGitError`; a `PerformanceRecorder` sees that `rev_parse` as a read. libgit2 also checks
+  the file (a key's values, the includes) before it locks it, where git checks under the lock,
+  so another process's write between the two is met unlike git would meet it (a set of a key
+  that has just gained a second value leaves one, where git refuses). Tools that write the
+  config at once are rare, and the Plan's groups take turns. Fix: the common directory from
+  pygit2, if it offers it; the race, if libgit2 checks under its lock.

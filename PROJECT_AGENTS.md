@@ -8,13 +8,16 @@ the shape of the code or a rule here changes.
 
 - `src/git_client/client.py`: `ReadOnlyGit`, which the library's reads take (commands it
   fixes), `Git`, which extends it and which its writes take, and `find_git`; `Backend`, what answers
-  a client's reads, and `libgit2_read`, where every in-process read applies it (libgit2's
+  a client's reads (and config writes), and `libgit2_read`, where every in-process read and
+  config write applies it (libgit2's
   answer, `GIT_NEEDED` for git's, or `NeedsGitError`); `start_process` and
   `start_popen`, where every git process starts, through a client's private `_process` and
   `_popen`; `check_sequence`, which refuses an iterable that isn't a sequence where the
   library reads a parameter twice; `read_process`, `read_popen` and `read_output`, which the reads run through, and
   the private runners the writes run through (`git_process`, `git_popen`, `git_run`,
-  `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); and
+  `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); `write_config_changes`,
+  `Git.write_configs`' work a change at a time (for a caller that must know how far a
+  failure got); and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
   for every command (`git_dir`, `work_tree`, `config`, `literal_history`, ...) reach git as
   the variables it reads (`client_variables`, and `environment_for`, which builds each
@@ -32,7 +35,9 @@ the shape of the code or a rule here changes.
   names), `ls_tree` and `config_list`; `merge_base`, `is_ancestor` and `independent`
   (`merge_base`'s); `branch_heads` (porcelain's `rebase`, as `for_each_ref` gives them);
   `operation_state`; and `read_repository_state`
-  (`repository_state`'s). There are no libgit2 writes.
+  (`repository_state`'s); and the one libgit2 write, `write_config` (`Git.write_configs`'
+  sets and unsets of the repository's own config, the differences from git's documented
+  there).
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Uses one monotonic clock so callers can combine intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
@@ -201,7 +206,7 @@ the shape of the code or a rule here changes.
   and when it takes a git process). A client's backend chooses: git alone, libgit2 alone
   (strict: it raises where a case needs a workaround or git), or libgit2 with workarounds and
   fallbacks applied automatically (the default): `Backend.GIT`, `Backend.LIBGIT2` and
-  `Backend.SMART`, through `libgit2_read`. A read with no libgit2 path yet runs git under every
+  `Backend.SMART`, through `libgit2_read` (config writes too). A read with no libgit2 path yet runs git under every
   backend, and says so. `FakeGit` uses `Backend.GIT`, as it can't fake in-process reads.
   `repository_state` is libgit2's own answer by the maintainer's choice, beside
   `in_progress`, git's. Some differences can't be detected without
@@ -210,9 +215,15 @@ the shape of the code or a rule here changes.
   would itself reimplement git), signing, filters, merge strategy (libgit2's merge isn't
   merge-ort), and what depends on git config semantics (`--fork-point`, `status`). So a
   write that can trigger a hook (`update-ref`'s reference-transaction hook, commit, merge,
-  rebase, cherry-pick, checkout, reset, worktree commands) is a git process, and so are
-  config writes; but where hooks are the only difference and the caller skips them
-  (`no_verify=True`), it's pygit2.
+  rebase, cherry-pick, checkout, reset, worktree commands) is a git process; but where hooks
+  are the only difference and the caller skips them (`no_verify=True`), it's pygit2. Config
+  writes run no hook: a set or unset of the repository's own config is pygit2's (by the
+  maintainer's decision, 2026-11-30: `native.write_config`, through `libgit2_read`), but a
+  key with several values, an include in the file, keys and values the two take or write
+  differently, the file's permissions or a symbolic link, a held lock and an environment
+  libgit2 can't be given, which are git's (documented there, each detection tested); adds,
+  section renames and other files or scopes stay git processes (libgit2's `set_multivar`
+  writes a value unescaped, and its section rename reads every level).
 - **A git client only: never reimplement git.** The library starts git (or asks libgit2
   where it's equivalent, above) and parses the answer. It never decides in Python what git
   decides: no walking objects, refs or worktrees, no reading or editing files in a git

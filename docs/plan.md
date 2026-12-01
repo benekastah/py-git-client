@@ -147,8 +147,9 @@ inputs haven't run (its resources aren't known yet).
 - **`TypedConfig`** (from `as_bool`, `as_int`, `as_type`): read by git as a type, through
   `config_get(type=...)`, one git process for each type of a round, whatever the backend:
   libgit2 doesn't read values as git does. A value git can't type fails its group.
-- **`WriteConfig(change, scope=None)`**: one `write_configs` change, writing `CONFIG`; a group
-  of its own, as git config makes one change a process. A read never moves past it: no
+- **`WriteConfig(change, scope=None)`**: one `write_configs` change (libgit2's, in-process,
+  under `Backend.SMART` where it may: see `write_configs`), writing `CONFIG`; a group of its
+  own. A read never moves past it: no
   config read is known from the plan's own write, since an include may override it. It takes
   no `file=` (write_configs' `--file`), on purpose: no node needs one yet, and a file outside
   the repository's config may still be one git reads (an include), so a node that took one
@@ -464,10 +465,11 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   write any of the config (a `BranchConfig` too) take turns, by a lock of the round's: the
   config is one file, whatever keys each writes, and git before 2.56 fails a write at once
   while another git has it locked (2.56 retries for `core.configLockTimeout`, a second by
-  default). On Windows, every group of a round with such a writer takes turns with it: every
-  git reads the config as it starts, and there a read fails while another git renames
-  config.lock over the config (`unable to access '.git/config': Permission denied`), where
-  elsewhere the rename is atomic. Groups that take turns are weighed one after another, so a
+  default; libgit2 fails at once, and git then makes the change). On Windows, every group of a
+  round with such a writer takes turns with it: every git reads the config as it starts, and
+  there a read fails while another git renames config.lock over the config (`unable to access
+  '.git/config': Permission denied`), where elsewhere the rename is atomic. libgit2's in-process
+  write renames its config.lock over the config just as git does, so it takes turns too. Groups that take turns are weighed one after another, so a
   round of them starts no threads that would buy nothing. The round ends with its groups: no
   process is left running between rounds. Costs are added per group and in group order, so
   they don't depend on which thread finished first. A failure halts the plan as

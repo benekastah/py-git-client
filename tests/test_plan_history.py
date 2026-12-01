@@ -13,6 +13,7 @@ from git_client import (
     Ancestor,
     Backend,
     CommitPatches,
+    ConfigAdd,
     ConfigSet,
     DiffPatch,
     Git,
@@ -480,7 +481,8 @@ def test_a_read_by_id_waits_for_a_write_of_objects(history: Git) -> None:
 def test_a_config_write_orders_every_history_read(history: Git, git_calls: list[GitCall]) -> None:
     main = rev(history, "main")
     plan = Plan(history)
-    plan.add(WriteConfig(ConfigSet("example.key", "v")))
+    # An add, git's whatever the backend (a set is libgit2's, in-process): its git shows the order.
+    plan.add(WriteConfig(ConfigAdd("example.key", "v")))
     count = plan.add(RevCount(Revisions(main)))
     git_calls.clear()
 

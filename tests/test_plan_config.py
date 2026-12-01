@@ -240,8 +240,10 @@ def test_reads_between_two_writes_share_one_read(client: Git, git_calls: list[Gi
     plan.execute()
 
     assert (a.get(), b.get(), later.get()) == ("1", None, "2")
-    # A write each (git config writes one change a process), and a read before the second.
-    assert len([call for call in git_calls if call != CONFIG_LIST]) == 2
+    # A write each (a git config each under Backend.GIT, in-process else), and a read before
+    # the second.
+    writes = [call for call in git_calls if call != CONFIG_LIST]
+    assert len(writes) == len(processes(client, CONFIG_LIST, CONFIG_LIST))
     lists = [call for call in git_calls if call == CONFIG_LIST]
     assert lists == processes(client, CONFIG_LIST, CONFIG_LIST)
 
