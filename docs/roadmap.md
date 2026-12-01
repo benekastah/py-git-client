@@ -226,3 +226,11 @@ is done, remove it in the same change. What's wrong with what's built is in
   which `push(inherit_output=True)` gives but a plan's `Push`, its output captured, doesn't):
   a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,
   as git's own report), so a tool prints what git would have, from the parsed result.
+- **The nodes git-stack needs to make no direct git call (0.1.1, the maintainer's choice).**
+  git-stack will run every git operation through a plan; the gaps its inventory found: a node
+  for `config_get_colorbool` (joining the config round); nodes for replaying commits' patches in
+  a `TemporaryIndex` (read-tree, `apply --cached --3way`, write-tree; sequential per branch,
+  branches in parallel), for its `is_rebased_copy`; a per-node live output, git's progress and
+  hook output shown as they run (see the `quiet` entry above); `Switch`'s per-call config (its
+  `core.warnAmbiguousRefs=false`), or a per-node `config=`; and `RepositoryPath("git_path")`
+  (`rev-parse --git-path`).

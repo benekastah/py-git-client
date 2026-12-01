@@ -131,3 +131,10 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   writes no commit-graph while they're there, so it takes one written before them. Fix: send a
   repository with grafts to git, once the library can tell without reading its git directory
   (pygit2 doesn't say).
+- **Many public signatures can't be evaluated at runtime.** Names used only in annotations
+  (`Plan`, `PushResult`, `os`, ...) are imported under `TYPE_CHECKING`, the library's way
+  around circular imports, so `inspect.signature`, `typing.get_type_hints` and tools built on
+  them raise NameError for about 140 public callables (e.g. `PushRejectedError.__init__`,
+  `WorktreeAdd.__init__`, every node's `reads`); type checkers and the library itself are
+  unaffected. Fix, if a tool introspects the API: import what annotations name at runtime where
+  no cycle forbids it, and a test that every public signature evaluates.
