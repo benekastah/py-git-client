@@ -23,6 +23,7 @@ from git_client import (
     PushStatus,
     PushUpdate,
     RemoteError,
+    Rev,
     commit,
 )
 from git_client.plan import (
@@ -38,8 +39,16 @@ from git_client.plan import (
     Value,
     WriteConfig,
 )
-from git_client.plan.pushing import RemoteRefspecs, pushed, tracking_prefixes
-from git_client.plan.resources import CONFIG, Access, LocalRef, RemoteRef, Resource, TrackingRef
+from git_client.plan.pushing import RemoteRefspecs, pushed, tracking_prefixes, upstream_writes
+from git_client.plan.resources import (
+    CONFIG,
+    Access,
+    BranchConfig,
+    LocalRef,
+    RemoteRef,
+    Resource,
+    TrackingRef,
+)
 from git_client.testing import GitCall, RepoTemplates
 from tests.plan_helpers import (
     COST_PROFILES,
@@ -445,16 +454,109 @@ def test_a_push_update_carries_its_own_force_and_lease(remotes: Git) -> None:
     assert isinstance(raised.value.__cause__, ValueError)
 
 
+def test_only_pushes_whose_options_agree_share_a_git(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    # set_upstream and no_verify are the process's, as atomic is: a group of each.
+    for branch in "cdefg":
+        git_branch(remotes, branch)
+    git_calls.clear()
+    plan = Plan(remotes)
+    plan.add(Push("origin", "c"))
+    plan.add(Push("origin", "d", no_verify=True))
+    plan.add(Push("origin", "e", set_upstream=True))
+    plan.add(Push("origin", "f", no_verify=True))
+    plan.add(Push("origin", "g", set_upstream=True))
+    schedule = str(plan)
+
+    plan.execute()
+
+    found = {
+        tuple(call[4 : call.index("--")]): sorted(call[call.index("--") + 2 :])
+        for call in pushes(git_calls)
+    }
+    assert found == {
+        (): ["refs/heads/c:refs/heads/c"],
+        ("--no-verify",): ["refs/heads/d:refs/heads/d", "refs/heads/f:refs/heads/f"],
+        ("--set-upstream",): ["refs/heads/e:refs/heads/e", "refs/heads/g:refs/heads/g"],
+    }
+    assert len(pushes(git_calls)) == 3
+    assert "git push origin --set-upstream" in schedule
+    assert "git push origin --no-verify" in schedule
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_sets_the_upstream_of_each_branch_it_pushes(remotes: Git, reorder: bool) -> None:
+    git_branch(remotes, "c")
+    plan = Plan(remotes, reorder=reorder)
+    before = plan.add(ConfigValue("branch.c.merge"))
+    plan.add(Push("origin", "c", set_upstream=True))
+    plan.add(Push("mirror", PushUpdate("refs/heads/t", "refs/heads/a"), set_upstream=True))
+    read = [
+        plan.add(ConfigValue(f"branch.{branch}.{key}"))
+        for branch in "ca"
+        for key in ("remote", "merge")
+    ]
+
+    plan.execute()
+
+    assert before.get() is None
+    assert [node.get() for node in read] == ["origin", "refs/heads/c", "mirror", "refs/heads/t"]
+
+
+def test_set_upstream_writes_the_config_of_the_branch_a_source_may_be() -> None:
+    def writes(source: Rev | None, target: str = "refs/heads/t") -> frozenset[Resource]:
+        return upstream_writes(PushUpdate(target, source))
+
+    assert writes("refs/heads/c") == writes("c") == {BranchConfig("c")}
+    assert writes("heads/c") == {BranchConfig("heads/c"), BranchConfig("c")}
+    # HEAD's branch, any; and a revision git doesn't take for a branch, as a bound.
+    assert writes("HEAD") == writes("origin/HEAD") == writes(Ancestor("c", 1)) == {CONFIG}
+    assert writes("0" * 40) == writes("refs/tags/v1") == writes(None) == frozenset()
+    assert writes("c", "refs/tags/t") == frozenset()  # not pushed to a branch
+
+
+def test_the_pre_push_hook_runs_once_a_git_push_unless_no_verify(remotes: Git) -> None:
+    refusing_branch_d(remotes)  # which no_verify pushes all the same
+    hook = Path(remotes.directory) / ".git" / "hooks" / "pre-push"
+    refusing = hook.read_text(encoding="utf-8")
+    hook.write_text(refusing.replace("\n", '\necho ran >> "$0.runs"\n', 1), encoding="utf-8")
+    for branch in "cde":
+        git_branch(remotes, branch)
+    plan = Plan(remotes)
+    pushed_ = [plan.add(Push("origin", branch)) for branch in "ce"]
+    skipped = plan.add(Push("origin", "d", no_verify=True))
+
+    plan.execute()
+
+    assert statuses(*pushed_, skipped) == [PushStatus.CREATED] * 3
+    assert (hook.parent / "pre-push.runs").read_text(encoding="utf-8") == "ran\n"
+
+
+@pytest.mark.parametrize("no_verify", [False, True])
+def test_pushes_of_one_ref_that_differ_in_their_options_conflict(
+    remotes: Git, no_verify: bool
+) -> None:
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", "a"))
+    second = plan.add(Push("origin", "a", no_verify=no_verify, set_upstream=not no_verify))
+
+    with pytest.raises(ConflictingPushes) as raised:
+        plan.execute()
+
+    assert (raised.value.first, raised.value.second) == (first, second)
+
+
 def test_a_push_update_is_described_as_its_refspec() -> None:
     lease = PushUpdate("refs/heads/t", Ancestor("c", 1), lease="")
     assert [
         str(Push("origin", PushUpdate("refs/heads/t", "refs/heads/c", force=True))),
         str(Push("origin", PushUpdate("refs/heads/c", None))),
-        str(Push("mirror", lease, atomic=True)),
+        str(Push("mirror", lease, atomic=True, set_upstream=True, no_verify=True)),
     ] == [
         "Push refs/heads/c:refs/heads/t to origin --force",
         "Push :refs/heads/c to origin",
-        "Push c~1:refs/heads/t to mirror --force-with-lease= --atomic",
+        "Push c~1:refs/heads/t to mirror --force-with-lease= --atomic --set-upstream --no-verify",
     ]
 
 

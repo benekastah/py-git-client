@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Self, override
 
 from git_client.batch import config_list
-from git_client.client import Backend
+from git_client.client import OBJECT_ID, Backend
 from git_client.errors import PushRejectedError
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
@@ -14,7 +14,9 @@ from git_client.plan.nodes import Effect, Node, PlanError, lift, resolved, says_
 from git_client.plan.refs import ref_reads, rev_reads
 from git_client.plan.resources import (
     CONFIG,
+    CONFIG_BESIDES_BRANCHES,
     Access,
+    BranchConfig,
     LocalRef,
     Refspecs,
     RemoteRef,
@@ -39,9 +41,9 @@ _PUSHED = {
 
 class ConflictingPushes(PlanError):
     """Two pushes of one ref of one remote that differ (in their source, force or lease, or
-    `atomic`), with
-    nothing between them that could change what they push: which to make is the plan's
-    author's to say. `first` and `second` are the pushes, in program order."""
+    `atomic`, `set_upstream` or `no_verify`), with nothing between them that could change what
+    they push: which to make is the plan's author's to say. `first` and `second` are the
+    pushes, in program order."""
 
     def __init__(self, first: Push, second: Push) -> None:
         super().__init__(f"{first!r} and {second!r} push one ref otherwise")
@@ -62,34 +64,42 @@ class PushReport:
 
 
 class Push(Effect[PushReport]):
-    """Make `update` at `remote` (a name or URL), as `push` makes a PushUpdate: point its
-    `target` at its `source` (any revision, an id too), or delete it (`source` None), forced
-    or leased as it says. A str is a branch, pushed to the same branch of the remote
-    (`refs/heads/<branch>` both), forced if `force` says so, or only if the remote's branch is
-    at `lease`; a PushUpdate carries its own, and `force` or `lease` given with one raises
-    ValueError (once the node's inputs are known, where they're nodes). Its result is a
-    PushReport: what git reported of the update's target at each of the remote's push URLs,
-    and the whole push's report.
+    """Make `update` at `remote` (a name or URL), as `push` makes a PushUpdate: point its `target`
+    at its `source` (any revision, an id too), or delete it (`source` None), forced or leased as
+    it says. A str is a branch, pushed to the same branch of the remote (`refs/heads/<branch>`
+    both), forced if `force` says so, or only if the remote's branch is at `lease`; a PushUpdate
+    carries its own, and `force` or `lease` given with one raises ValueError (once the node's
+    inputs are known, where they're nodes). Its result is a PushReport: what git reported of the
+    update's target at each of the remote's push URLs, and the whole push's report.
 
-    The pushes to one remote that run at once, with the same `atomic`, are one `push` with
-    an update each: atomic, all or nothing (which pushes run at once is the plan's choice, so
-    an atomic push is outside its sequential semantics); else each branch succeeds or fails
-    alone: one git rejected (`PushRejectedError`, from the report on it) fails, with that
-    error, and so does one a destination didn't finish reporting, or didn't report pushed;
-    the others are done. Any other failure of git's (e.g. a remote it can't reach, or the
-    pre-push hook refusing) fails the whole group.
+    `set_upstream` sets the upstream of the local branch it pushes (to a branch: see `push`),
+    and `no_verify` skips the pre-push hook. Output is captured, as the plan's other writes have
+    it: a plan has no `inherit_output`, as its gits may run at once, in threads, where two
+    couldn't share the terminal (their progress mixed, and two prompts at once).
 
-    It reads what its source names (as `rev_reads` says, but a full ref name, which is that
-    ref: see docs/plan.md, Assumptions), and writes the remote's target
-    and its remote-tracking ref (which a delete deletes). Pushes don't conflict with each other (see TrackingRef), but for two of one ref of any
-    remotes. Two of one ref of one remote with nothing between them that may change what they
-    push are one: the second is settled with the first's outcome if they're alike, and fails
-    with ConflictingPushes if they differ (raised before anything runs where `check` can tell).
+    The pushes to one remote that run at once, with the same `atomic`, `set_upstream` and
+    `no_verify` (which git applies to every ref of a push), are one `push` with an update each,
+    whose pre-push hook runs once for them all: atomic, all or nothing (which pushes run at once
+    is the plan's choice, so an atomic push is outside its sequential semantics); else each
+    branch succeeds or fails alone: one git rejected (`PushRejectedError`, from the report on
+    it) fails, with that error, and so does one a destination didn't finish reporting, or didn't
+    report pushed; the others are done. Any other failure of git's (e.g. a remote it can't
+    reach, or the pre-push hook refusing) fails the whole group.
 
-    It declares what git itself reads and writes for it, not what it may run or push
-    besides: the pre-push hook (any program), and the tags `push.followTags` and the
-    submodules `push.recurseSubmodules` push. A plan assumes those touch nothing its other
-    nodes read or write.
+    It reads the config but the branches' sections (which a push of refspecs to a remote it's
+    given doesn't read), HEAD, and what its source names (as `rev_reads` says, but a full ref
+    name, which is that ref: see docs/plan.md, Assumptions); and writes the remote's target and
+    its remote-tracking ref (which a delete deletes), and with `set_upstream` the source's
+    branch's section of the config (`upstream_writes`). Pushes don't conflict with each other
+    (see TrackingRef), but for two of one ref of any remotes. Two of one ref of one remote with
+    nothing between them that may change what they push are one: the second is settled with the
+    first's outcome if they're alike, and fails with ConflictingPushes if they differ (raised
+    before anything runs where `check` can tell).
+
+    It declares what git itself reads and writes for it, not what it may run or push besides:
+    the pre-push hook (any program), and the tags `push.followTags` and the submodules
+    `push.recurseSubmodules` push. A plan assumes those touch nothing its other nodes read or
+    write.
     """
 
     # pre-push, and reference-transaction as it updates the remote-tracking ref.
@@ -105,6 +115,8 @@ class Push(Effect[PushReport]):
         force: bool | Node[bool] = False,
         lease: str | None | Node[str | None] = None,
         atomic: bool = False,
+        set_upstream: bool = False,
+        no_verify: bool = False,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
@@ -115,6 +127,8 @@ class Push(Effect[PushReport]):
         self.force = lift(force)
         self.lease = lift(lease)
         self.atomic = atomic
+        self.set_upstream = set_upstream
+        self.no_verify = no_verify
         self.refspecs = RemoteRefspecs()
 
     @override
@@ -127,13 +141,17 @@ class Push(Effect[PushReport]):
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
-        return self.remote.get(), self.atomic
+        return self.process_key()
+
+    def process_key(self) -> tuple[str, bool, bool, bool]:
+        """What one git push takes for every update: the remote and the switches."""
+        return self.remote.get(), self.atomic, self.set_upstream, self.no_verify
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
         # The remote's config (and HEAD: config depends on its branch, through includeIf
         # "onbranch:"), and what the source names.
-        found: set[Resource] = {CONFIG, LocalRef("HEAD")}
+        found: set[Resource] = {CONFIG_BESIDES_BRANCHES, LocalRef("HEAD")}
         if (source := self._update().source) is not None:
             if (named := _source_reads(source)) is None:
                 return None
@@ -144,8 +162,14 @@ class Push(Effect[PushReport]):
     def writes(self, plan: Plan) -> Iterable[Resource]:
         # A probe of an earlier run read the config before what the caller did since.
         source = None if plan.ran_before(self.refspecs) else self.refspecs
-        target = self._update().target
-        return RemoteRef(self.remote.get(), target), TrackingRef(self.remote.get(), target, source)
+        update = self._update()
+        found = {
+            RemoteRef(self.remote.get(), update.target),
+            TrackingRef(self.remote.get(), update.target, source),
+        }
+        if self.set_upstream:
+            found |= upstream_writes(update)
+        return found
 
     @override
     def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
@@ -206,8 +230,8 @@ class Push(Effect[PushReport]):
         return mine.conflicts(theirs)
 
     def _parameters(self) -> tuple[object, ...]:
-        """What the push makes: its remote, update and atomic."""
-        return self.remote.get(), self._update(), self.atomic
+        """What the push makes: its remote, switches and update."""
+        return *self.process_key(), self._update()
 
     def _update(self) -> PushUpdate:
         """The update, once the inputs are known: a branch's as a PushUpdate."""
@@ -223,7 +247,15 @@ class Push(Effect[PushReport]):
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         updates = dict.fromkeys(node._update() for node in nodes)
         try:
-            result = push(plan.git, nodes[0].remote.get(), updates, atomic=nodes[0].atomic)
+            remote, atomic, set_upstream, no_verify = nodes[0].process_key()
+            result = push(
+                plan.git,
+                remote,
+                updates,
+                atomic=atomic,
+                set_upstream=set_upstream,
+                no_verify=no_verify,
+            )
         except PushRejectedError as rejected:
             result = rejected.result
             for node in nodes:
@@ -252,18 +284,50 @@ class Push(Effect[PushReport]):
                 found.append("--force" if self.force.done else f"--force={shown(self.force)}")
             if says_something(self.lease):
                 found.append(f"--force-with-lease={shown(self.lease)}")
-        if self.atomic:
-            found.append("--atomic")
-        return " ".join(found)
+        return " ".join([*found, *_switches(self)])
 
     @override
     @classmethod
     def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
-        return f"git push {shown(nodes[0].remote)}{' --atomic' if nodes[0].atomic else ''}"
+        return " ".join(["git push", shown(nodes[0].remote), *_switches(nodes[0])])
 
     @override
     def __repr__(self) -> str:
         return f"Push({self.remote!r}, {self.update!r})"
+
+
+def _switches(node: Push) -> list[str]:
+    """The node's switches that say something, as git's options."""
+    switches = {
+        "--atomic": node.atomic,
+        "--set-upstream": node.set_upstream,
+        "--no-verify": node.no_verify,
+    }
+    return [switch for switch, on in switches.items() if on]
+
+
+def upstream_writes(update: PushUpdate) -> frozenset[Resource]:
+    """The config `--set-upstream` may write for `update`: the section of the local branch its
+    source names, which git sets where it pushed a branch to a branch (`set_upstreams` in
+    git's transport.c). git follows a symbolic ref (HEAD) to its branch, so a source that
+    may be one writes CONFIG (any branch's); a short name may be the branch of that name, or
+    after `heads/`, the branch it names (`refs/heads/<name>`, as gitrevisions finds it); an
+    id, another full ref name, or a delete, none. Any other revision (e.g. `c~1`, `@{u}`)
+    writes CONFIG, a bound: git doesn't take one for a branch, but the plan doesn't follow
+    how it reads one."""
+    source = update.source
+    if source is None or not update.target.startswith("refs/heads/"):
+        return frozenset()
+    if not isinstance(source, str) or source == "HEAD" or source.endswith("/HEAD"):
+        return frozenset({CONFIG})
+    if OBJECT_ID.fullmatch(source) or (
+        source.startswith("refs/") and not source.startswith("refs/heads/")
+    ):
+        return frozenset()
+    if source.startswith("refs/heads/"):
+        return frozenset({BranchConfig(source.removeprefix("refs/heads/"))})
+    names = {source, source.removeprefix("heads/")}
+    return frozenset(BranchConfig(name) for name in names)
 
 
 def _source_reads(source: Rev) -> frozenset[Resource] | None:
@@ -332,8 +396,9 @@ class RemoteRefspecs(Node[Refspecs]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        # Config depends on HEAD's branch, through includeIf "onbranch:".
-        return CONFIG, LocalRef("HEAD")
+        # The remotes' sections (a push's set_upstream writes a branch's, which doesn't make
+        # it wait); config depends on HEAD's branch, through includeIf "onbranch:".
+        return CONFIG_BESIDES_BRANCHES, LocalRef("HEAD")
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -375,7 +440,7 @@ class RemoteRefspecs(Node[Refspecs]):
     def _pays_now(cls, plan: Plan) -> bool:
         """_pays, asked now (it reads every node of the plan)."""
         keys = [
-            (node.remote.get(), node.atomic)
+            node.process_key()
             for node in plan.order()
             if isinstance(node, Push)
             and not node.refspecs.done

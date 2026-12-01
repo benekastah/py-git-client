@@ -170,43 +170,57 @@ inputs haven't run (its resources aren't known yet).
 
 ## Pushes
 
-- **`Push(remote, update, force=, lease=, atomic=False)`**: `update` is `push`'s `PushUpdate`
-  (any revision, or an id, to any ref; a delete with `source` None; its own `force` and
-  `lease`), or a branch's name, pushed to the remote's same branch, forced or leased as
-  `force=` and `lease=` say (which a PushUpdate refuses). The pushes to one remote with one
-  `atomic` that run in a round are one typed `push`, an update each. Each node's result is a
-  `PushReport`: what git reported of its branch at each destination (each push URL, so a tool
-  sees which took it), and the whole push's `PushResult`, every node of its group at every
-  URL (also on a node that succeeded where git rejected another). Where git rejects some
-  (`PushRejectedError`), each node is done or not from its `result`: done where every
-  destination finished its report and pushed the branch, else failed with that error, so a
-  retry pushes only the rest. Any other failure of git's (a remote it can't reach, the
-  pre-push hook) fails the whole group. It reads `CONFIG`, `HEAD` and what its source names
-  (`rev_reads`, but a full ref name is that ref alone: see Assumptions), and writes the
-  target's `RemoteRef` and `TrackingRef` (a delete deletes both). A source given by a short
-  name may be a remote-tracking ref, which a push to another remote may write: so such a push
-  waits for the pushes before it unless their probe has read the refspecs. It runs hooks (pre-push, reference-transaction) but
+- **`Push(remote, update, force=, lease=, atomic=False, set_upstream=False,
+  no_verify=False)`**: `update` is `push`'s `PushUpdate` (any revision, or an id, to any ref;
+  a delete with `source` None; its own `force` and `lease`), or a branch's name, pushed to the
+  remote's same branch, forced or leased as `force=` and `lease=` say (which a PushUpdate
+  refuses). `set_upstream` and `no_verify` are `push`'s. The pushes to one remote with one
+  `atomic`, `set_upstream` and `no_verify` (git applies them to every ref of a push) that run
+  in a round are one typed `push`, an update each, whose pre-push hook runs once for them all.
+  Each node's result is a `PushReport`: what git reported of its ref at each destination
+  (each push URL, so a tool sees which took it), and the whole push's `PushResult`, every
+  node of its group at every URL (also on a node that succeeded where git rejected another).
+  Where git rejects some (`PushRejectedError`), each node is done or not from its `result`:
+  done where every destination finished its report and pushed the ref, else failed with that
+  error, so a retry pushes only the rest. Any other failure of git's (a remote it can't
+  reach, the pre-push hook) fails the whole group.
+- **What it declares.** It reads `CONFIG_BESIDES_BRANCHES` (a push of refspecs to a remote
+  it's given reads no branch's section), `HEAD` and what its source names (`rev_reads`, but a
+  full ref name is that ref alone: see Assumptions), and writes the target's `RemoteRef` and
+  `TrackingRef` (a delete deletes both), and with `set_upstream` the `BranchConfig` of the
+  branch its source may be (`CONFIG` for HEAD, which git follows to its branch, or a revision
+  other than a name; none for an id, another full ref, a delete, or a target that isn't a
+  branch). So pushes with `set_upstream` still batch, and a read of a branch's upstream waits
+  for the push that sets it. A source given by a short name may be a remote-tracking ref,
+  which a push to another remote may write: such a push waits for the pushes before it unless
+  their probe has read the refspecs. It runs hooks (pre-push, reference-transaction) but
   commutes with other pushes (`commute_class`), and can't be undone (`irreversible`).
+- **No `inherit_output`.** Its output is captured, as the porcelain writes' is: a plan's gits
+  may run at once, in threads, and two can't share a terminal (their progress mixed, two
+  prompts at once). Its dry run (`push --dry-run`) is the roadmap's.
 - **Repeats.** A push of one ref of one remote with nothing between it and an earlier one that
   may change what it pushes, where, or what git leaves in its tracking ref (`Push.settle`) is
   settled with the earlier one's outcome if they're alike, and fails with `ConflictingPushes`
-  if they differ (source, force, lease, atomic): raised before anything runs (`Push.check`) where the
-  pushes' inputs are known then. It judges as if no tracking refs were known, so its answer
-  doesn't depend on whether the probe read them, and leaves out another push's tracking-ref
-  write (set to the same branch's commit), but not its own: git sets it even when the remote
-  is up to date, so a push after a move of its tracking ref isn't a repeat. Nothing done in
-  an earlier run counts (`Plan.ran_before`): a push retried, or added, after a run that made
-  the same push isn't settled from it, but runs again (an up-to-date push, if nothing moved).
+  if they differ (source, force, lease, `atomic`, `set_upstream`, `no_verify`): raised before
+  anything runs (`Push.check`) where the pushes' inputs are known then. It judges as if no
+  tracking refs were known, so its answer doesn't depend on whether the probe read them, and
+  leaves out another push's tracking-ref write (a refspec maps a remote's ref to a tracking ref
+  by name, so one shared is of a push of the same ref, whose `RemoteRef` write still counts),
+  but not its own: git sets it even when the remote is up to date, so a push after a move of
+  its tracking ref isn't a repeat. Nothing done in an earlier run counts (`Plan.ran_before`): a
+  push retried, or added, after a run that made the same push isn't settled from it, but runs
+  again (an up-to-date push, if nothing moved).
 - **The probe, `RemoteRefspecs`.** Each push has one (`Node.probes`): placed just before it in
-  program order, so it reads the config the push would, but not an input, so the push is
-  asked, and judged against its neighbours, without waiting for it; its `TrackingRef` reads
-  the probe's result lazily. A round's probes are one `config_list` (in-process under
-  `Backend.SMART`), made only where it may pay: where the pushes left, in program order, run in
-  more groups than they have batch keys, by more process starts than the read weighs. So under
-  `Backend.SMART` nearly any saving pays for it; under `Backend.GIT` it must save two
-  processes. A read that fails leaves the tracking refs unknown, which costs only order. A
-  probe done in an earlier run tells nothing (the caller may have changed the refspecs). With
-  `safe_hooks=False` it commutes with pushes, as they do among themselves.
+  program order, so it reads the config the push would (the remotes' sections, which a push's
+  `set_upstream` doesn't write), but not an input, so the push is asked, and judged against its
+  neighbours, without waiting for it; its `TrackingRef` reads the probe's result lazily. A
+  round's probes are one `config_list` (in-process under `Backend.SMART`), made only where it
+  may pay: where the pushes left, in program order, run in more groups than they have batch
+  keys, by more process starts than the read weighs. So under `Backend.SMART` nearly any saving
+  pays for it; under `Backend.GIT` it must save two processes. A read that fails leaves the
+  tracking refs unknown, which costs only order. A probe done in an earlier run tells nothing
+  (the caller may have changed the refspecs). With `safe_hooks=False` it commutes with pushes,
+  as they do among themselves.
 - **`Node.probes`** is the engine's: `order()` places a node's probes after its inputs, just
   before it, and `ran_before` covers them (Values aside).
 

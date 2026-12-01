@@ -1975,8 +1975,8 @@ with Plan(Git("path/to/repo")) as plan:
 change the worktree or index, or refuse its operation, but makes no commit of its own and
 touches no unrelated ref or config, and a batched command runs each hook as the commands one
 at a time would. A tool that wants hooks out of the way passes `no_verify` where a node takes
-it (`Commit`). With `Plan(git, safe_hooks=False)`, no node moves past one whose git can run a
-hook.
+it (`Commit`, `Push`). With `Plan(git, safe_hooks=False)`, no node moves past one whose git
+can run a hook.
 
 **Costs, threads and the debug log.** `plan.report()` is a `CostReport`: what the nodes weigh
 each alone in order (`initial`) and as the plan runs them (`optimized`: an estimate before

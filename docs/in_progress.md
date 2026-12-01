@@ -182,6 +182,9 @@ CHANGELOG one entry for it.
   (`fetch --dry-run`) in it; the other writes' git dry runs are in `roadmap.md`.
 - In progress, for 0.1.0: Maps that add nodes (conditions and loops, git-stack's request, in
   place of conditional nodes; branch `plan-expanding-map`; see `docs/plan.md`).
+- In review: `Push` takes every option `push` does (a `PushUpdate`: any revision to any ref,
+  or a delete; `set_upstream`, `no_verify`) and gives a `PushReport` with the whole push's
+  report (branch `plan-push-options`), so git-stack can plan its pushes.
 - A fresh review of each branch, the full suite, push to `main`.
 - After the Plan: declared costs checked by tests, and nodes for the other typed functions as
   tools need them (`roadmap.md`).
