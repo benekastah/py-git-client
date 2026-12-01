@@ -73,6 +73,9 @@ the shape of the code or a rule here changes.
   `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
+  `read_walk_output` uses the client's OS argument budget to move line-safe path filters
+  to stdin. An argument-size launch failure is a typed error, and a walk retries once
+  when it can move paths off the command line.
 - `src/git_client/ancestry.py`: `merge_base`, libgit2's where it answers as git does (see
   `native.merge_base`) or one `git merge-base`, in its modes too
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).

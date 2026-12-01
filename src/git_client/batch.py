@@ -63,7 +63,7 @@ from git_client.errors import (
     UnknownRevisionError,
     WrongTypeError,
 )
-from git_client.history import Revisions, walk_arguments, walk_in_process
+from git_client.history import Revisions, read_walk_output, walk_in_process
 from git_client.performance import record_read
 from git_client.revisions import Peel, Rev, many, revision_arg
 
@@ -1078,16 +1078,19 @@ def patch_id(
         elif (ids := walked[i - 1]) is not GIT_NEEDED:
             pieces.extend(next(diff_patches) for _ in ids)
         else:
-            walk, input, env = walk_arguments(spec.revisions)
             settings = _diff_settings(spec.reverse, spec.context)
             full_diff = ["--full-diff"] if spec.full_diff else []
             log = (
                 *PATCH_CONFIG,
                 *OWN_ATTRIBUTES_CONFIG,
-                *("log", *settings, *_LOG_SETTINGS, *full_diff, *walk),
+                "log",
+                *settings,
+                *_LOG_SETTINGS,
+                *full_diff,
             )
-            env = {**(env or {}), **OWN_ATTRIBUTES_ENV}
-            pieces.append(read_output(git, *log, input=input, env=env, timeout=timeout))
+            pieces.append(
+                read_walk_output(git, spec.revisions, *log, env=OWN_ATTRIBUTES_ENV, timeout=timeout)
+            )
         pieces.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}".encode())
     args = ("patch-id", "--stable")
     output = decode(read_output(git, *args, input=b"".join(pieces), timeout=timeout))

@@ -103,9 +103,13 @@ class GitTimeoutError(NoAnswerError):
 
 
 class NotStartedError(NoAnswerError):
-    """git wasn't started: the client's `stopping` said the tool is stopping (see Git)."""
+    """Git did not start, for example because the client's `stopping` said the tool is stopping."""
 
     _without_exit_status: ClassVar[str] = "not started"
+
+
+class ArgumentListTooLongError(NotStartedError):
+    """The operating system refused to launch Git because its arguments were too large."""
 
 
 class NeedsGitError(RuntimeError):

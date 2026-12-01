@@ -33,6 +33,7 @@ import pytest
 import git_client
 import git_client.plan
 from git_client import (
+    ArgumentListTooLongError,
     BlameRequest,
     ConfigLockedError,
     ConfigSet,
@@ -163,6 +164,7 @@ ERRORS = (
     GitError,
     GitTimeoutError,
     MissingObjectError,
+    ArgumentListTooLongError,
     NoAnswerError,
     NotARepositoryError,
     NotStartedError,

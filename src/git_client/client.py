@@ -7,6 +7,7 @@ import functools
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -43,10 +44,12 @@ from git_client.native import (
     write_config,
 )
 from git_client.performance import (
+    WINDOWS_COMMAND_LIMIT,
     PerformanceRecorder,
     note_backend_read,
     open_git_process,
     record_read,
+    windows_command_units,
 )
 
 type Arg = str | bytes
@@ -469,6 +472,38 @@ def environment_for(
     # A copy of the one kept (see _Environments), which costs little: a dict's, not
     # os.environ's, which decodes each variable.
     return dict(_environments.get((english, read_only, tuple(added.items()), config), build))
+
+
+def read_arguments_fit(
+    git: ReadOnlyGit, args: Sequence[Arg], env: Mapping[str, EnvValue] | None
+) -> bool:
+    """Conservatively estimate whether a captured read's command fits its launch budget.
+
+    This is a cue for the caller to compact or split its own operation. The OS still
+    decides whether a process can start.
+    """
+    read_only = not isinstance(git, Git)
+    actual = (*_NO_FSMONITOR, *args) if read_only and args[0] != "config" else args
+    command = command_line(git, actual)
+    if sys.platform == "win32":
+        return windows_command_units(command) <= WINDOWS_COMMAND_LIMIT - 1024
+
+    # The POSIX limit includes argv and envp together. Leave space for alignment,
+    # pointers, executable metadata and any launcher overhead the estimate missed.
+    environment = environment_for(git, env, english=True, read_only=read_only)
+    argv_bytes = sum(len(os.fsencode(arg)) + 1 for arg in command)
+    env_bytes = sum(
+        len(os.fsencode(key)) + len(os.fsencode(value)) + 2 for key, value in environment.items()
+    )
+    pointers = (len(command) + len(environment) + 2) * struct.calcsize("P")
+    try:
+        limit = os.sysconf("SC_ARG_MAX")
+    except OSError, ValueError:
+        limit = -1
+    if limit <= 0:
+        # A conservative budget for a platform that does not report ARG_MAX.
+        limit = 32 * 1024
+    return argv_bytes + env_bytes + pointers <= limit - 4096
 
 
 # A count git takes in GIT_CONFIG_COUNT: as strtoul reads it in base 10, all of it.

@@ -11,6 +11,7 @@ from conftest import git_version_of_tests, rev
 from git_client import (
     AllParents,
     Ancestor,
+    ArgumentListTooLongError,
     Backend,
     CommitPatches,
     ConfigAdd,
@@ -684,3 +685,29 @@ def test_reordering_history_reads_gives_what_program_order_gives(
         assert plan.optimized_cost <= plan.initial_cost, seed
         merged += plan.optimized_cost < plan.initial_cost
     assert merged  # reordering merged groups in some
+
+
+def test_an_oversized_patch_id_walk_fails_alone(
+    history: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    oversized = CommitPatches(Revisions("main", paths=["src/c"]))
+    small = DiffPatch("main")
+    expected = patch_id(history, [small])[0]
+
+    def bounded(
+        git: Git, specs: Sequence[CommitPatches | DiffPatch]
+    ) -> list[list[tuple[str, str]]]:
+        if oversized in specs:
+            raise ArgumentListTooLongError(("log",), None, "argument list too long")
+        return patch_id(git, specs)
+
+    monkeypatch.setattr("git_client.plan.history.patch_id", bounded)
+    plan = Plan(history)
+    failed = plan.add(PatchId(oversized))
+    independent = plan.add(PatchId(small))
+
+    with pytest.raises(ExecutionException) as caught:
+        plan.execute()
+
+    assert set(caught.value.failures) == {failed}
+    assert independent.get() == expected

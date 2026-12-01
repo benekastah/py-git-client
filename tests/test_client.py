@@ -1,3 +1,4 @@
+import errno
 import inspect
 import os
 import pickle
@@ -5,7 +6,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ import git_client
 from git_client import (
     Ancestor,
     Arg,
+    ArgumentListTooLongError,
     Backend,
     CatFile,
     ConfigAdd,
@@ -83,7 +85,9 @@ from git_client.client import (
     git_run,
     git_run_bytes,
     git_succeeds,
+    read_arguments_fit,
 )
+from git_client.performance import windows_command_units
 from git_client.testing import FakeGit, GitCall, RepoTemplates
 
 
@@ -1540,3 +1544,40 @@ def test_object_id_length_given_starts_no_git(
 def test_object_id_length_given_is_40_or_64(length: int) -> None:
     with pytest.raises(ValueError, match="40 or 64"):
         Git(object_id_length=length)
+
+
+def test_argument_list_too_long_is_a_launch_error(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def too_large(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.E2BIG, "argument list too long")
+
+    monkeypatch.setattr("git_client.performance.subprocess.Popen", too_large)
+    with pytest.raises(ArgumentListTooLongError) as caught:
+        git_run(repo, "version")
+    assert caught.value.command == ["version"]
+    assert caught.value.returncode is None
+    assert isinstance(caught.value.__cause__, OSError)
+
+
+def test_windows_command_budget_measures_quoted_utf16_and_terminator() -> None:
+    assert windows_command_units(["git", "x 😀"]) == 11
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses the quoted command line budget")
+def test_posix_argument_budget_counts_encoded_arguments_and_environment(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def limit(_name: str) -> int:
+        return 16_384
+
+    def environment(
+        _git: ReadOnlyGit, env: Mapping[str, str] | None, **_options: object
+    ) -> dict[str, str]:
+        return dict(env or {})
+
+    monkeypatch.setattr("git_client.client.os.sysconf", limit)
+    monkeypatch.setattr("git_client.client.environment_for", environment)
+    assert read_arguments_fit(repo, ["log", "x" * 7_000], None)
+    assert not read_arguments_fit(repo, ["log", "é" * 7_000], None)
+    assert not read_arguments_fit(repo, ["log"], {"GIT_BUDGET_TEST": "x" * 13_000})

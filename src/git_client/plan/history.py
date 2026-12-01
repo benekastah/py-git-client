@@ -12,7 +12,7 @@ from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
 from git_client.client import GIT_NEEDED, Backend
-from git_client.errors import GitError, NeedsGitError
+from git_client.errors import ArgumentListTooLongError, GitError, NeedsGitError
 from git_client.history import (
     Commit,
     ReflogEntry,
@@ -99,7 +99,8 @@ def run_isolated[N: Node[object], R](
     that would fail it fails alone: first each is checked (`check`, which raises ValueError or
     TypeError, as the typed function would, before any git starts) and one that doesn't pass
     fails with that error; then if git fails the call (a GitError), each member runs again
-    alone, failing or not on its own, which costs more only where a group fails.
+    alone, failing or not on its own, which costs more only where a group fails. A batch
+    of pure reads without hooks also isolates argument-size launch errors.
 
     With `halt` (a write's), members run as if one at a time, in program order (the group's
     order), up to the first that fails: the members after it are left without an outcome
@@ -120,9 +121,12 @@ def run_isolated[N: Node[object], R](
             valid.append(node)
     if not valid:
         return
+    recoverable = (GitError,)
+    if all(node.pure and not node.runs_hooks for node in valid):
+        recoverable = (GitError, ArgumentListTooLongError)
     try:
         found = run(valid)
-    except GitError:
+    except recoverable:
         if len(valid) == 1:
             raise
         for index, node in enumerate(valid):
@@ -130,7 +134,7 @@ def run_isolated[N: Node[object], R](
                 return
             try:
                 [result] = run([node])
-            except GitError as error:
+            except recoverable as error:
                 plan.fail(node, error)
                 if halt:
                     for later in valid[index + 1 :]:

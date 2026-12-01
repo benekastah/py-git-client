@@ -77,6 +77,7 @@ from git_client.diffs import (
     ls_tree,
 )
 from git_client.errors import (
+    ArgumentListTooLongError,
     ConfigLockedError,
     ConflictError,
     CorruptObjectError,
@@ -258,6 +259,7 @@ __all__ = [
     "Amend",
     "Ancestor",
     "Arg",
+    "ArgumentListTooLongError",
     "Backend",
     "Bisect",
     "BisectStep",

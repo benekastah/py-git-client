@@ -2408,7 +2408,14 @@ When git gives no answer, every call raises a `NoAnswerError`, which isn't a `Gi
 | Error | When |
 | --- | --- |
 | `GitTimeoutError` | git ran past its timeout, and was stopped. |
-| `NotStartedError` | git wasn't started: the client's `stopping` said so. |
+| `NotStartedError` | Git did not start, for example because the client is stopping. |
+| `ArgumentListTooLongError` | A `NotStartedError` for an argument list that the OS refused to launch. |
+
+History walks move literal path filters to standard input when the process approaches its
+OS argument budget. Paths containing line breaks stay in the argument list so Git receives
+the exact names. The command still walks the complete filter set in one process. Some
+batched reads retry independently after an argument-size error, so one oversized read
+can fail without taking the other reads with it.
 
 It has a `GitError`'s attributes, its `returncode` None. An error's message starts
 `git <command> failed (<status>):`, then its `stderr`. The status is git's exit status or,

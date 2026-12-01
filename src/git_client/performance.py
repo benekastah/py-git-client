@@ -1,7 +1,9 @@
 """In-memory timing for public reads, Git subprocesses, and active CatFile work."""
 
+import errno
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
@@ -10,6 +12,18 @@ from functools import wraps
 from threading import Lock
 from time import monotonic
 from typing import IO, Literal, Protocol, TypedDict, Unpack, cast
+
+from git_client.errors import ArgumentListTooLongError
+
+# CreateProcessW includes the terminating NUL in its command-line limit.
+WINDOWS_COMMAND_LIMIT = 32_767
+
+
+def windows_command_units(command: Sequence[str | bytes]) -> int:
+    """UTF-16 code units for subprocess's quoted Windows command, including its NUL."""
+    quoted = subprocess.list2cmdline(command)
+    return len(quoted.encode("utf-16-le", "surrogatepass")) // 2 + 1
+
 
 type EventKind = Literal["read", "process", "process_work"]
 
@@ -238,7 +252,20 @@ def open_git_process(
     Popen closes extra inheritable descriptors and handles by default. This prevents
     one Git process from holding open a pipe that another thread is setting up.
     """
-    if recorder is None:
-        return subprocess.Popen(command, **options)
-    note_backend_read()
-    return _RecordedProcess(command, recorder, args, persistent, **options)
+    try:
+        if recorder is None:
+            return subprocess.Popen(command, **options)
+        note_backend_read()
+        return _RecordedProcess(command, recorder, args, persistent, **options)
+    except OSError as error:
+        # Windows uses ERROR_FILENAME_EXCED_RANGE for an oversized command line, and
+        # also for long executable paths. Classify it only when the line exceeds the limit.
+        if error.errno == errno.E2BIG or (
+            sys.platform == "win32"
+            and getattr(error, "winerror", None) == 206
+            and windows_command_units(command) > WINDOWS_COMMAND_LIMIT
+        ):
+            raise ArgumentListTooLongError(
+                args, None, "the operating system rejected the argument list as too long"
+            ) from error
+        raise
