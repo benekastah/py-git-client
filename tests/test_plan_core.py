@@ -1168,3 +1168,15 @@ def test_with_git_inside_a_scoped_error_boundary(repo: Git) -> None:
     plan.execute()
 
     assert (first.get(), second.get()) == ("outer", "inner")
+
+
+def test_with_git_registration_rejects_conflicting_clients_without_adding_nodes(repo: Git) -> None:
+    alternate = Git(repo.directory)
+    plan = Plan(repo)
+    existing = plan.add(ConfigValue("example.existing"))
+    extra = ConfigValue("example.extra")
+
+    with pytest.raises(PlanError, match="more than one Git client"):
+        plan.add(WithGit(alternate, [extra, existing]))
+
+    assert plan.ops == (existing,)

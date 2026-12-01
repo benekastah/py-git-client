@@ -126,6 +126,7 @@ from git_client.plan import (
     UpdateRef,
     Value,
     VerifyRefs,
+    WithGit,
     WorktreeAdd,
     WorktreeRemove,
     WriteConfig,
@@ -371,6 +372,7 @@ CASES: dict[str, Case] = {
     "ExecutionException.group": Case(
         lambda fake, items: ExecutionException(EARLIER, items, _failed_state()).group, [EARLIER]
     ),
+    "plan.WithGit.nodes": Case(lambda fake, items: WithGit(fake, items).nodes, [EARLIER]),
     "plan.ApplyPatches.patches": Case(
         lambda fake, items: [p.get() for p in ApplyPatches(None, items).patches], [b"patch"]
     ),

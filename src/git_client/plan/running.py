@@ -346,17 +346,14 @@ class Plan:
         return op
 
     def _add_scope(self, scope: WithGit) -> None:
-        for node in scope.nodes:
-            if isinstance(node, WithGit):
-                self._add_scope(node)
-            else:
-                if (
-                    node in self._ops
-                    and self._root_clients.get(node, self._default_git) is not scope.git
-                ):
-                    raise PlanError("A node belongs to more than one Git client")
-                self._root_clients[node] = scope.git
-                self._ops.append(node)
+        # Validate every root before appending any, including roots in nested scopes.
+        existing = dict.fromkeys(self._ops, self._default_git) | self._root_clients
+        pending = list(_scoped_roots(scope))
+        for node, git in pending:
+            if existing.setdefault(node, git) is not git:
+                raise PlanError("A node belongs to more than one Git client")
+        self._root_clients.update(pending)
+        self._ops.extend(node for node, _ in pending)
 
     def _bind_clients(self) -> None:
         """Bind explicit roots first. Implicit dependencies and expansions inherit a client."""
@@ -1939,6 +1936,15 @@ def _join(threads: list[Thread], timeout: float | None = None) -> None:
         while thread.is_alive() and (timeout is None or waited < timeout):
             thread.join(_STOP_STEP)
             waited += _STOP_STEP
+
+
+def _scoped_roots(scope: WithGit) -> Iterator[tuple[Node[object], Git]]:
+    """Flatten explicit roots while preserving their scopes and program order."""
+    for node in scope.nodes:
+        if isinstance(node, WithGit):
+            yield from _scoped_roots(node)
+        else:
+            yield node, scope.git
 
 
 def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
