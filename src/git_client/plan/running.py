@@ -6,7 +6,8 @@ import logging
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from threading import Thread
 from typing import Self, cast, override
@@ -81,6 +82,18 @@ class CostReport:
         """See the class."""
         large = self.initial >= plan_cost.process_start()
         return self.batchable and large and self.ratio > 0.9
+
+
+@dataclass(frozen=True)
+class WithGit:
+    """Assign a client to a group of nodes without adding a scheduling dependency."""
+
+    git: Git
+    nodes: tuple[Node[object] | WithGit, ...]
+
+    def __init__(self, git: Git, nodes: Iterable[Node[object] | WithGit]) -> None:
+        object.__setattr__(self, "git", git)
+        object.__setattr__(self, "nodes", tuple(nodes))
 
 
 class Plan:
@@ -171,7 +184,10 @@ class Plan:
         safe_hooks: bool = True,
         restore_checkout: bool = False,
     ) -> None:
-        self.git = git
+        self._default_git = git
+        self._root_clients: dict[Node[object], Git] = {}
+        self._clients: dict[Node[object], Git] = {}
+        self._enclosing_clients: dict[Node[object], Git] = {}
         self.reorder = reorder
         self.safe_hooks = safe_hooks
         self.restore_checkout = restore_checkout
@@ -300,20 +316,80 @@ class Plan:
         """The ops added, in order."""
         return tuple(self._ops)
 
-    def add[N: Node[object]](self, op: N) -> N:
-        """Add `op` (and so what it reads) to the plan, after what's there, and give it
-        back."""
-        self._ops.append(op)
+    @property
+    def git(self) -> Git:
+        """The default client, or the current node's client while a node hook runs."""
+        return getattr(self._threads, "git", self._default_git)
+
+    def client_for(self, node: Node[object]) -> Git:
+        """The scoped client bound to a node (including a dependency or probe)."""
+        return self._clients.get(node, self._default_git)
+
+    @contextmanager
+    def _using_client(self, node: Node[object]) -> Generator[None]:
+        previous = self.git
+        self._threads.git = self.client_for(node)
+        try:
+            yield
+        finally:
+            self._threads.git = previous
+
+    def add[N: Node[object] | WithGit](self, op: N) -> N:
+        """Add a node or scoped group and return it, keeping its body in program order."""
+        if isinstance(op, WithGit):
+            self._add_scope(op)
+        else:
+            if self._root_clients.get(op, self._default_git) is not self._default_git:
+                raise PlanError("A node belongs to more than one Git client")
+            self._ops.append(op)
         self._version += 1
         return op
+
+    def _add_scope(self, scope: WithGit) -> None:
+        for node in scope.nodes:
+            if isinstance(node, WithGit):
+                self._add_scope(node)
+            else:
+                if (
+                    node in self._ops
+                    and self._root_clients.get(node, self._default_git) is not scope.git
+                ):
+                    raise PlanError("A node belongs to more than one Git client")
+                self._root_clients[node] = scope.git
+                self._ops.append(node)
+
+    def _bind_clients(self) -> None:
+        """Bind explicit roots first. Implicit dependencies and expansions inherit a client."""
+        if not self._root_clients and not self._enclosing_clients:
+            return
+        roots = {node: self._root_clients.get(node, self._default_git) for node in self._ops}
+        roots.update(self._enclosing_clients)
+        clients: dict[Node[object], Git] = {}
+        pending = [(node, roots[node]) for node in reversed(self._ops)]
+        while pending:
+            node, inherited = pending.pop()
+            if isinstance(node, Value):
+                continue
+            git = roots.get(node, inherited)
+            if node in clients:
+                if clients[node] is not git:
+                    raise PlanError("A dependency belongs to more than one Git client")
+                continue
+            if node.done and node in self._position and self.client_for(node) is not git:
+                raise PlanError("A completed node cannot change Git clients")
+            clients[node] = git
+            pending.extend((child, git) for child in _placed_before(node))
+        self._clients = clients
 
     def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
         body = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
         body._fail_fast = True
-        body._ops.extend(boundary.body)
+        for op in boundary.body:
+            body.add(op)
         body._boundary_owner = boundary
         body._boundary_owners = self._boundary_owners
         body._boundary_inputs = self._boundary_inputs | set(self._order[: self._position[boundary]])
+        body._enclosing_clients = {node: self.client_for(node) for node in body._boundary_inputs}
         try:
             body.execute()
         except ExecutionException as failure:
@@ -471,6 +547,7 @@ class Plan:
 
     def _execute(self, *, dry_run: bool) -> None:
         order = self.order()
+        self._bind_clients()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
         if not dry_run:
@@ -587,6 +664,7 @@ class Plan:
         whether the plan is wrong (Node.check), as nodes are before a run."""
         old = self._position
         self._order = self.order()
+        self._bind_clients()
         self._position = {node: index for index, node in enumerate(self._order)}
         new = [node for node in self._order if node not in old]
         self._check_boundary_inputs(new)
@@ -929,7 +1007,8 @@ class Plan:
         position = self._position[node]
         for write, declared in self._unmade.items():
             if self._position[write] < position and (
-                declared is None
+                self.client_for(write) is not self.client_for(node)
+                or declared is None
                 or access is None
                 or self._hooked(write, node)
                 or declared.conflicts(access)
@@ -964,9 +1043,10 @@ class Plan:
         reads (Node.adds) that may write: it declared nothing, or writes, or may add nodes
         that write, or, without safe_hooks, runs hooks."""
         # A node whose git takes the terminal is a group of its own (see Node.inherit_output).
-        batch = ("inherit_output", id(node)) if node.inherit_output else node.batch_key(self)
-        key = (type(node), batch)
-        reads, writes = node.reads(self), node.writes(self)
+        with self._using_client(node):
+            batch = ("inherit_output", id(node)) if node.inherit_output else node.batch_key(self)
+            key = (type(node), id(self.git), batch)
+            reads, writes = node.reads(self), node.writes(self)
         access = (
             None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
         )
@@ -996,6 +1076,7 @@ class Plan:
         cost), stays the same while it runs: so a plan of n nodes, each waiting for the one before it (n rounds), is
         predicted in O(n²) cheap steps, not O(n²) orders of the plan."""
         order = self.order()
+        self._bind_clients()
         version = (
             self._version,
             (self.git, self.reorder, self.safe_hooks),
@@ -1023,7 +1104,7 @@ class Plan:
                 if not groups:  # never: the first node left may run (see execute)
                     break
                 scheduled = self._runs(groups)
-                scheduled.probing = _probes(scheduled, self)
+                scheduled.probing = _probes(scheduled)
                 rounds.append(scheduled)
                 sim.finished.update(node for group in groups for node in group)
                 left = _finish_expanded(left, sim)
@@ -1048,7 +1129,8 @@ class Plan:
         """Ask settle() for the node's outcome: whether it gave one, and the node succeeded.
         One it fails is kept to fail when the plan reaches it (see _round)."""
         self._giving = {node}  # left on an interrupt, for execute to mark it
-        settled = node.settle(self, self._order[: self._position[node]])
+        with self._using_client(node):
+            settled = node.settle(self, self._order[: self._position[node]])
         self._giving = set()
         settled = settled or node.done or node.error is not None  # an outcome is one
         if settled and not node.done and node.error is None:
@@ -1067,7 +1149,22 @@ class Plan:
     def initial_cost(self) -> float:
         """What the plan's nodes weigh run each alone, in program order: no batching,
         hoisting or settling (see plan.cost)."""
-        return sum(node.weight(self) for node in self.order() if type(node).reported)
+        order = self.order()
+        self._bind_clients()
+        total = 0.0
+        for node in order:
+            if type(node).reported:
+                with self._using_client(node):
+                    total += node.weight(self)
+        return total
+
+    def _group_cost(self, group: list[Node[object]]) -> float:
+        with self._using_client(group[0]):
+            return type(group[0]).group_cost(group, self)
+
+    def _starts_process(self, node: Node[object]) -> bool:
+        with self._using_client(node):
+            return type(node).starts_process(self)
 
     @property
     def optimized_cost(self) -> float:
@@ -1081,7 +1178,7 @@ class Plan:
         for predicted in self._predict()[0]:
             for run in predicted.runs:
                 group = [node for node in run.group if node.error is None and type(node).reported]
-                left += type(group[0]).group_cost(group, self) if group else 0
+                left += self._group_cost(group) if group else 0
         return self._cost + left
 
     def report(self) -> CostReport:
@@ -1174,7 +1271,8 @@ class Plan:
             if len(group) == 1:
                 found += line(group[0], depth)
                 continue
-            command = type(group[0]).describe_group(group, self)
+            with self._using_client(group[0]):
+                command = type(group[0]).describe_group(group, self)
             found.append(f"{'  ' * depth}Batch: {command}")
             found += [text for node in group for text in line(node, depth + 1)]
         return found
@@ -1232,7 +1330,7 @@ class Plan:
         keys = [
             self._key[node]
             for node in self.order()
-            if type(node).reported and node in self._key and type(node).starts_process(self)
+            if type(node).reported and node in self._key and self._starts_process(node)
         ]
         return len(keys) > len(set(keys))
 
@@ -1279,10 +1377,11 @@ class Plan:
                 if node in active:
                     raise PlanError("Error boundaries cannot contain themselves")
                 child = Plan(self.git)
-                child._ops.extend(node.body)
+                for op in node.body:
+                    child.add(op)
                 body_order = child.order()
                 if any(
-                    member in before and not isinstance(member, Value) for member in node.body
+                    member in before and not isinstance(member, Value) for member in child.ops
                 ) or any(
                     member in order and member not in before and not isinstance(member, Value)
                     for member in body_order
@@ -1307,7 +1406,8 @@ class Plan:
                 self._ask(node)
         for node in left:
             if node in self._key:
-                node.check(self, self._order[: self._position[node]])
+                with self._using_client(node):
+                    node.check(self, self._order[: self._position[node]])
 
     def conflicts(self, first: Node[object], then: Node[object]) -> bool:
         """Whether the order of two nodes may matter: as they declared (see `access`), a
@@ -1318,6 +1418,8 @@ class Plan:
 
     def _conflict(self, first: Node[object], then: Node[object], sim: _Simulation | None) -> bool:
         """`conflicts`, or, with `sim`, as a prediction knows them (see _round)."""
+        if self.client_for(first) is not self.client_for(then):
+            return True
         if self._may_add(first):
             return self._may_affect(first, then, sim)
         a, b = self._known(first, sim), self._known(then, sim)
@@ -1336,6 +1438,8 @@ class Plan:
         reads and writes nothing (if it may add any). Its own run is pure, so this is all
         that orders them; and what it adds takes its place, before `then`, which is judged
         against it once it's there."""
+        if self.client_for(first) is not self.client_for(then):
+            return True
         known = self._known(then, sim)
         if known is None or known[1] is None or self._hooked(first, then):
             return True
@@ -1560,7 +1664,7 @@ class Plan:
         writes = [self._writes_config(group) for group in groups]
         every = _WRITING_CONFIG_STOPS_READS and any(writes)
         runs = [
-            _Run(group, type(group[0]).group_cost(group, self), config if every or w else None)
+            _Run(group, self._group_cost(group), config if every or w else None)
             for group, w in zip(groups, writes, strict=True)
         ]
         return _Round(runs, self._workers(runs))
@@ -1575,7 +1679,7 @@ class Plan:
         (_shows_output): every group of it runs in the calling thread, one after another."""
         if any(self._shows_output(run.group) for run in runs):
             return []
-        workers = [run for run in runs if type(run.group[0]).starts_process(self)][1:]
+        workers = [run for run in runs if self._starts_process(run.group[0])][1:]
         calling = sum(run.cost for run in runs if run not in workers)
         in_turn = sum(run.cost for run in runs if run.config is not None)
         longest = max([calling, in_turn, *(run.cost for run in workers)])
@@ -1632,7 +1736,8 @@ class Plan:
         self._threads.run = run
         failure: Exception | None = None
         try:
-            type(group[0]).execute_group(group, self)
+            with self._using_client(group[0]):
+                type(group[0]).execute_group(group, self)
         # Whatever it raises is its members' failure.
         except Exception as error:  # noqa: BLE001
             failure = error
@@ -1667,7 +1772,8 @@ class Plan:
         Python can't be stopped, so this waits for it, unless it's interrupted (Ctrl-C
         again), which abandons it (see _run)."""
         while any(thread.is_alive() for thread in threads):
-            self.git.stop_running()
+            for git in {self._default_git, *self._clients.values()}:
+                git.stop_running()
             _join(threads, timeout=_STOP_STEP)
 
     def _mark_interrupted(self, nodes: list[Node[object]]) -> None:
@@ -1690,7 +1796,7 @@ class ErrorBoundary(Effect[PlanState]):
 
     def __init__(
         self,
-        body: Iterable[Node[object]],
+        body: Iterable[Node[object] | WithGit],
         *,
         after: Iterable[Node[object]] = (),
     ) -> None:
@@ -1699,7 +1805,9 @@ class ErrorBoundary(Effect[PlanState]):
 
     @override
     def describe(self) -> str:
-        body = ", ".join(node.describe() for node in self.body)
+        body = ", ".join(
+            node.describe() if isinstance(node, Node) else "WithGit" for node in self.body
+        )
         return f"Error boundary [{body}]"
 
     def _run_body(self, plan: Plan) -> PlanState:
@@ -1791,12 +1899,11 @@ def _finish_expanded(left: list[Node[object]], sim: _Simulation) -> list[Node[ob
     return [node for node in left if node not in sim.finished]
 
 
-def _probes(scheduled: _Round, plan: Plan) -> bool:
+def _probes(scheduled: _Round) -> bool:
     """Whether the round runs probes (Node.probes: a class that isn't `reported`) that read
     something (weigh more than their nodes' base)."""
     return any(
-        not (kind := type(run.group[0])).reported
-        and kind.group_cost(run.group, plan) > plan_cost.node_base_cost * len(run.group)
+        not type(run.group[0]).reported and run.cost > plan_cost.node_base_cost * len(run.group)
         for run in scheduled.runs
     )
 

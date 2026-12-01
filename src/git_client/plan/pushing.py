@@ -10,7 +10,16 @@ from git_client.client import OBJECT_ID, Backend
 from git_client.errors import PushRejectedError
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
-from git_client.plan.nodes import Effect, Node, PlanError, lift, resolved, says_something, shown
+from git_client.plan.nodes import (
+    Effect,
+    Node,
+    PlanError,
+    Value,
+    lift,
+    resolved,
+    says_something,
+    shown,
+)
 from git_client.plan.refs import ref_reads, rev_reads
 from git_client.plan.resources import (
     CONFIG,
@@ -214,6 +223,8 @@ class Push(Effect[PushReport]):
         whose write of the remote's ref still counts."""
         here = (self.remote.get(), self._update().target)
         for earlier in reversed(before):
+            if not isinstance(earlier, Value) and plan.client_for(earlier) is not plan.git:
+                return None
             if plan.ran_before(earlier):
                 # What the caller did since, the plan can't see: so a retried push isn't
                 # settled from an earlier run's, but runs again (up to date, if nothing moved).
@@ -463,7 +474,7 @@ class RemoteRefspecs(Node[Refspecs]):
         by URL too (whose tracking refs stay unknown), and no node between them."""
         if not plan.reorder:
             return False  # one node at a time: nothing runs together
-        return plan.kept((RemoteRefspecs, "pays"), lambda: cls._pays_now(plan))
+        return plan.kept((RemoteRefspecs, "pays", id(plan.git)), lambda: cls._pays_now(plan))
 
     @classmethod
     def _pays_now(cls, plan: Plan) -> bool:
@@ -473,6 +484,7 @@ class RemoteRefspecs(Node[Refspecs]):
             id(node) if node.inherit_output else node.process_key()
             for node in plan.order()
             if isinstance(node, Push)
+            and plan.client_for(node) is plan.git
             and not node.refspecs.done
             and not node.done
             and node.error is None

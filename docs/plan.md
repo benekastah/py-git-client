@@ -1239,6 +1239,20 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
   **dead-write elimination** (a write has global side effects, so the plan may never drop one
   however little its result is read; git performs both writes anyway), and cancelling writes.
 
+## Git clients within a plan
+
+`plan.add(WithGit(git, nodes))` adds the body's nodes in program order. The scope
+selects the Git client for those nodes, implicit inputs and probes, and new nodes a
+Map adds. An explicitly added input keeps its own scope. A shared implicit input
+must have one unambiguous client. Use a nested scope to select a different client.
+
+Batch keys include Git object identity. Two scopes selecting the same object have
+no ordering barrier of their own. The scheduler orders work using distinct
+clients conservatively, even across linked worktrees or across clients that differ
+only in configuration. This preserves shared-ref ordering and lets every HEAD,
+index and worktree operation run in the right context. An error boundary still
+runs as its own schedule. A boundary inside a scope uses that scope as its default.
+
 ## Restoring the checkout
 
 `Plan(git, restore_checkout=True)` uses a boundary around the original execution and

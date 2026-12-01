@@ -2081,6 +2081,14 @@ plan.execute()  # each in the calling thread, alone
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results
 nothing used: work to drop from the tool.
 
+**Choosing a Git client for part of a plan.** Add `WithGit(git, nodes)` from
+`git_client.plan` to run those nodes, their implicit inputs and their Map expansions
+with that client. Nested scopes may select another client. To reuse an input from
+another scope, add the input explicitly to its owning scope and pass it to the nodes
+that need it. Ready nodes can batch across scopes using the same Git object.
+Distinct clients keep their work in program order, including when linked worktrees
+share refs.
+
 **Handling failures.** Use `node.on_failure(callback)` to attach a callback to any
 node, including one inside a boundary. The callback receives the exception. Return
 `True` to accept it and continue independent work. The error is available in

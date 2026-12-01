@@ -103,7 +103,7 @@ from git_client.plan.refs import (
     Var,
 )
 from git_client.plan.remotes import Fetch, LsRemote, Remote
-from git_client.plan.running import CostReport, ErrorBoundary, Plan, PlanCostWarning
+from git_client.plan.running import CostReport, ErrorBoundary, Plan, PlanCostWarning, WithGit
 from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
@@ -175,6 +175,7 @@ __all__ = [
     "Value",
     "Var",
     "VerifyRefs",
+    "WithGit",
     "WorktreeAdd",
     "WorktreeList",
     "WorktreeRemove",

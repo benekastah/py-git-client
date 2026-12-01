@@ -52,6 +52,9 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- `WithGit(git, nodes)` scopes Plan nodes to a Git client for linked worktrees or different
+  settings. Nodes using the same client object may batch across scopes.
+
 - `Node.on_failure()` lets callers handle a node error while independent work continues.
   `ErrorBoundary` contains failures in an ordered body so later Plan nodes can still run.
 

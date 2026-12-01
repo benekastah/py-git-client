@@ -153,10 +153,10 @@ the shape of the code or a rule here changes.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
-- `src/git_client/plan/`: the `Plan` (`running`), which handles optional checkout restoration around execution
-  runs failure callbacks in the calling thread, schedules fail-fast error boundaries that contain errors, and runs typed operations as a graph of
-  nodes in program order, hoisting reads and batching each round's nodes of one class and
-  batch key into one `execute_group`, which calls the library's typed functions, or, as a
+- `src/git_client/plan/`: the `Plan` (`running`), which handles optional checkout restoration,
+  failure callbacks and error boundaries. It binds Git clients to nodes, probes and expansions
+  through `WithGit`, hoists reads and batches each round's nodes of one client, class and batch
+  key into one `execute_group`. That method calls the library's typed functions. In a
   dry run (`execute(dry_run=True)`), only its pure nodes (`Node.pure`) and the writes' own
   dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler; what every
   node has, `Map` (whose function may add nodes: `Plan.expand`), `Value` and `Effect`
