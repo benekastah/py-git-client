@@ -447,11 +447,12 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
 class PatchId(HistoryRead[list[tuple[str, str]]]):
     """The (patch id, commit) of each patch of `spec` (a `CommitPatches` or a `DiffPatch`), as
     `patch_id` gives them. A round's PatchIds are one `patch_id` call: one `git patch-id` for
-    all of them, with a `git log -p` for each CommitPatches, and for the DiffPatches a
-    `git diff-tree -p --stdin` for each `reverse` and `context` among them, after a CatFile
-    resolves their names; and the object format, as `object_id_length()` reads it. Both are
-    in-process under Backend.SMART, as they are for `patch_id`. Where git fails the call, each
-    runs again alone (see run_isolated).
+    all of them, with a `git log -p` for each CommitPatches libgit2 doesn't walk (all under
+    Backend.GIT), and for the DiffPatches, and the commits libgit2 walks, a `git diff-tree -p
+    --stdin` for each `reverse` and `context` among them, after a CatFile resolves their
+    names; and the object format, as `object_id_length()` reads it. Both are in-process under
+    Backend.SMART, as they are for `patch_id`. Where git fails the call, each runs again alone
+    (see run_isolated).
     It reads the repository's attributes too (the worktree's `.gitattributes`: WORKTREE)."""
 
     reads_attributes = True
@@ -471,12 +472,17 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
         specs = [node.spec.get() for node in nodes if isinstance(node, PatchId) and node.spec.done]
-        walks = sum(isinstance(spec, CommitPatches) for spec in specs)
-        diffs = {(s.reverse, s.context) for s in specs if isinstance(s, DiffPatch)}
         by_git = plan.git.backend is Backend.GIT
-        # The patch-id; a log each walk; a diff-tree each kind of diff, after a CatFile; and
-        # the object format: the last two in-process but under Backend.GIT.
-        starts = 1 + walks + len(diffs) + (1 if diffs and by_git else 0) + by_git
+        # A walk libgit2 walks is its commits' diffs.
+        logs = [
+            s
+            for s in specs
+            if isinstance(s, CommitPatches) and (by_git or not walks_in_process(s.revisions))
+        ]
+        diffs = {(s.reverse, s.context) for s in specs if s not in logs}
+        # The patch-id; a log each walk git walks; a diff-tree each kind of diff, after a
+        # CatFile; and the object format: the last two in-process but under Backend.GIT.
+        starts = 1 + len(logs) + len(diffs) + (1 if diffs and by_git else 0) + by_git
         reads = 0 if by_git else IN_PROCESS_READS * (1 + bool(diffs))
         return (
             plan_cost.process_start() * starts

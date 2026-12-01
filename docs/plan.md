@@ -114,10 +114,11 @@ inputs haven't run (its resources aren't known yet).
   a ref with no reflog). It reads what `rev_reads` says of its ref: for HEAD every ref too,
   as HEAD's reflog grows as its branch moves.
 - **`PatchId(spec)`:** a round's are one `patch_id`: one `git patch-id`, a `git log -p` each
-  `CommitPatches`, and for the `DiffPatch`es a `git diff-tree` for each `reverse` and
-  `context` among them, after a CatFile, and the object format (`object_id_length()`): both
-  in-process under `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each
-  (the format's none where the client knows it).
+  `CommitPatches` libgit2 doesn't walk (each under `Backend.GIT`), and for the `DiffPatch`es,
+  and the commits libgit2 walks, a `git diff-tree` for each `reverse` and `context` among
+  them, after a CatFile, and the object format (`object_id_length()`): both in-process under
+  `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each (the format's
+  none where the client knows it).
 - **`MergeTree(pair)`:** a round's are one `merge_tree`: a CatFile for the names that aren't
   full ids (in-process under `Backend.SMART`), and one `git merge-tree --stdin`; a pair git
   can't merge (unrelated histories, a name that names nothing) is a result that says why, not

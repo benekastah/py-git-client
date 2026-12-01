@@ -63,7 +63,7 @@ the shape of the code or a rule here changes.
   git's revision syntax (e.g. a user's) into those objects, and a `Revisions`.
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
   describes, parsed into `Commit`s (or counted, `count=True`, in-process where libgit2 walks
-  as git does: `walk_in_process`, which `diff_tree`'s walk takes too); and
+  as git does: `walk_in_process`, which `diff_tree`'s and `patch_id`'s walks take too); and
   `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.

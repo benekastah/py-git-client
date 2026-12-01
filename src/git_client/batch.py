@@ -62,7 +62,7 @@ from git_client.errors import (
     UnknownRevisionError,
     WrongTypeError,
 )
-from git_client.history import Revisions, walk_arguments
+from git_client.history import Revisions, walk_arguments, walk_in_process
 from git_client.performance import record_read
 from git_client.revisions import Peel, Rev, many, revision_arg
 
@@ -1028,11 +1028,14 @@ def patch_id(
     but not the user's (`core.attributesFile`) or the system's: a file marked `binary` or
     `-diff` there, or with a `diff.<driver>.binary` driver, is hashed by its blobs' ids.
 
-    One `git log -p` for each CommitPatches, one `git diff-tree -p --stdin` for the DiffPatches
-    (one for each `reverse` and `context` among them), after a CatFile resolves their names
-    (raising as `diff_tree` does), and one `git patch-id` for all, each within `timeout`; and
+    One `git diff-tree -p --stdin` for the DiffPatches (one for each `reverse` and `context`
+    among them), after a CatFile resolves their names (raising as `diff_tree` does); each
+    CommitPatches' commits too, each as a DiffPatch of it, where libgit2 walks them as git does
+    (see `history.walk_in_process`: in-process, with its diffs resolved in-process too), else
+    one `git log -p` for it; and one `git patch-id` for all, each within `timeout`; and
     the object format, `git.object_id_length()`'s (in-process where libgit2 reads the
-    repository; a `git rev-parse` where it can't, or under Backend.GIT, unless known).
+    repository; a `git rev-parse` where it can't, or under Backend.GIT, unless known). So for
+    any number of specs libgit2 walks, two processes (the diff-tree and the patch-id).
     After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
     one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
     """
@@ -1040,13 +1043,26 @@ def patch_id(
     if not specs:
         return []
     length = git.object_id_length()
-    diffs = [spec for spec in specs if isinstance(spec, DiffPatch)]
+    # Each CommitPatches' commits, where libgit2 walks them, each a commit's DiffPatch.
+    walked = {
+        i: walk_in_process(git, spec.revisions)
+        for i, spec in enumerate(specs)
+        if isinstance(spec, CommitPatches)
+    }
+    diffs: list[DiffPatch] = []
+    for i, spec in enumerate(specs):
+        if isinstance(spec, DiffPatch):
+            diffs.append(spec)
+        elif (ids := walked[i]) is not GIT_NEEDED:
+            diffs.extend(DiffPatch(commit, spec.reverse, spec.context) for commit in ids)
     # Each DiffPatch's patches, in order, after a line naming its commit.
     diff_patches = iter(_diff_patches(git, diffs, length, timeout))
     pieces: list[bytes] = []
     for i, spec in enumerate(specs, 1):
         if isinstance(spec, DiffPatch):
             pieces.append(next(diff_patches))
+        elif (ids := walked[i - 1]) is not GIT_NEEDED:
+            pieces.extend(next(diff_patches) for _ in ids)
         else:
             walk, input, env = walk_arguments(spec.revisions)
             settings = _diff_settings(spec.reverse, spec.context)

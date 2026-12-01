@@ -679,7 +679,8 @@ A name that names nothing raises `UnknownRevisionError`, and one of a blob `Wron
 ### Patch ids
 
 `patch_id` gives the patch id (`git patch-id --stable`) of each patch of many specs, a
-`CommitPatches` (each commit a `Revisions` walks, from one `git log -p` each) or a `DiffPatch`
+`CommitPatches` (each commit a `Revisions` walks, from one `git log -p` each, or where libgit2
+walks it as git does, in-process, its commits diffed as a `DiffPatch` each) or a `DiffPatch`
 (a `Diff`, all of them from one `git diff-tree -p --stdin`, after a `CatFile` resolves their
 names), with one `git patch-id` for all. Two patches with the same id make the same change, as
 `git cherry` sees it:
@@ -1756,8 +1757,8 @@ So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}`
 linked worktrees, and the worktree's top where no worktree's own config sets `core.worktree`; but
 not `git_path`), `CatFile` (names in that syntax that git warns nothing of), `merge_base`
 (`is_ancestor`, `independent`, and two commits where one is the other's ancestor or they share no
-history; not `fork_point`, `octopus` or more commits), the walks of `rev_list(count=True)` and
-`diff_tree` (one include, a revision, and any excludes, in git's default order,
+history; not `fork_point`, `octopus` or more commits), the walks of `rev_list(count=True)`,
+`diff_tree` and `patch_id` (one include, a revision, and any excludes, in git's default order,
 maybe `first_parent` and `merges`: not `topo_order`, more includes, a `SymmetricDifference`, or a
 filter by date, author or path; where a commit is dated before its parent, git's walk stops
 excluding by a heuristic libgit2 applies a little differently, accepted as insignificant),

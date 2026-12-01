@@ -261,8 +261,10 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
 
     calls = ran
     assert calls.count("patch-id") == 1
-    assert calls.count("log") == 2  # one each walk
-    assert calls.count("diff-tree") == 2  # one each kind of diff: reversed or not
+    # Under Backend.GIT, a log each walk, and a diff-tree each kind of diff (reversed or not);
+    # else libgit2 walks them, and their commits are diffs too, of a third kind (context=1).
+    assert calls.count("log") == 2 * by_git(client)
+    assert calls.count("diff-tree") == 3 - by_git(client)
     assert [i.get() for i in ids] == patch_id(client, specs)
     assert ids[3].get()[0][1] == rev(client, "topic")
 
