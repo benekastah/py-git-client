@@ -5,24 +5,23 @@ runs a tool's typed git operations in as few git processes as git's batch forms 
 result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
-`TypedConfig`, `ConfigColorbool`, `WriteConfig`; see Config); `Push` (see Pushes); the ref reads (`RevParse`,
-`RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); the
-history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`,
-`RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`; see History
-and trees); the porcelain and worktree writes and the reads of a worktree (`Switch`, `Reset`,
-`Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`;
-`Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
-`WorktreeList`; see Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`,
-`BranchDelete`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see
-Ref writes); and the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed
-functions get nodes as tools need them (`roadmap.md`). Node classes outside the library aren't
-supported yet: what a node class implements, and the `Plan` methods it calls, are the
-library's own.
-Its fields are nodes too (`lift` wraps a plain value),
-read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
-not done yet. A node's operation is the library's typed functions, called with the plan's client
-(`Plan.git`; a worktree node, with another worktree's, if given one: see Porcelain and
-worktrees): never a command line (the raw runners are private), and never `env=`.
+`TypedConfig`, `ConfigColorbool`, `WriteConfig`; see Config); `Push` (see Pushes); the ref
+reads (`RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see
+Refs); the history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`,
+`RevList`, `RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`;
+see History and trees); the porcelain and worktree writes and the reads of a worktree
+(`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`,
+`WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`, `RebaseInProgress` and the other
+`*InProgress`, `RepositoryState`, `WorktreeList`; see Porcelain and worktrees); the ref writes
+(`UpdateRef`, `BranchCreate`, `BranchDelete`, `BranchMove`, `BranchSetUpstream`,
+`SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); and the remotes' (`Fetch`, `LsRemote`,
+`Remote`; see Remotes). The other typed functions get nodes as tools need them (`roadmap.md`).
+Node classes outside the library aren't supported yet: what a node class implements, and the
+`Plan` methods it calls, are the library's own. Its fields are nodes too (`lift` wraps a plain
+value), read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs
+every node not done yet. A node's operation is the library's typed functions, called with the
+plan's client (`Plan.git`; a worktree node, with another worktree's, if given one: see
+Porcelain and worktrees): never a command line (the raw runners are private), and never `env=`.
 
 ## Semantics
 

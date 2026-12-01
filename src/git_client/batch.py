@@ -860,7 +860,7 @@ def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list
     found: dict[str, bytes] = {}
     for name in dict.fromkeys(names):
         question = git_path_question(name)
-        known = None if _moved_by_config(name) else recall_where(git, where, question)
+        known = None if moved_by_config(name) else recall_where(git, where, question)
         if known is not None:
             found[name] = known[question]
     new = [name for name in dict.fromkeys(names) if name not in found]
@@ -951,8 +951,9 @@ def _git_path_alone(git: ReadOnlyGit, name: str, timeout: Timeout) -> bytes:
     return output.removesuffix(b"\n")
 
 
-def _moved_by_config(name: str) -> bool:
-    """Whether config (core.hooksPath) can move where git keeps name."""
+def moved_by_config(name: str) -> bool:
+    """Whether config (core.hooksPath) can move where git keeps `name`: the hooks, as git's
+    path.c (adjust_git_path) moves them, and nothing else by config."""
     return name == "hooks" or name.startswith("hooks/")
 
 

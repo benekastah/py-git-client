@@ -8,7 +8,14 @@ from collections.abc import Hashable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Self, overload, override
 
-from git_client.batch import Ref, SortKey, check_git_path, for_each_ref, rev_parse
+from git_client.batch import (
+    Ref,
+    SortKey,
+    check_git_path,
+    for_each_ref,
+    moved_by_config,
+    rev_parse,
+)
 from git_client.branches import check_ref_format, symbolic_ref
 from git_client.client import OBJECT_ID, Backend
 from git_client.plan import cost as plan_cost
@@ -195,12 +202,6 @@ type Location = Literal["git_dir", "git_common_dir", "show_toplevel"]
 """Which of the client's directories a RepositoryPath reads (rev_parse's modes)."""
 
 
-def _hooks(name: str) -> bool:
-    """Whether config (core.hooksPath) can move where git keeps `name`: the hooks, as git's
-    path.c (adjust_git_path) moves them, and nothing else by config."""
-    return name == "hooks" or name.startswith("hooks/")
-
-
 class RepositoryPath(Node[Path | None]):
     """One of the client's directories, as `rev_parse` gives it with the mode `which`: its
     git directory (`git_dir`), the common one (`git_common_dir`), or the top of its worktree
@@ -243,7 +244,7 @@ class RepositoryPath(Node[Path | None]):
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
         name = self.name.get()
-        return (CONFIG, LocalRef("HEAD")) if name is not None and _hooks(name) else ()
+        return (CONFIG, LocalRef("HEAD")) if name is not None and moved_by_config(name) else ()
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
