@@ -147,9 +147,14 @@ inputs haven't run (its resources aren't known yet).
 - **`TypedConfig`** (from `as_bool`, `as_int`, `as_type`): read by git as a type, through
   `config_get(type=...)`, one git process for each type of a round, whatever the backend:
   libgit2 doesn't read values as git does. A value git can't type fails its group.
-- **`WriteConfig(change, scope=None)`**: one `write_configs` change (libgit2's, in-process,
-  under `Backend.SMART` where it may: see `write_configs`), writing `CONFIG`; a group of its
-  own. A read never moves past it: no
+- **`WriteConfig(change, scope=None)`**: one `write_configs` change, writing `CONFIG`. A
+  round's WriteConfigs of one scope are one `write_configs`, in program order
+  (`batches_in_order`, though they conflict): under `Backend.SMART`, libgit2 makes each set
+  and unset of the repository's own config in-process (git where it would write it
+  otherwise), and git config the rest, a process each. The first that fails leaves the rest of
+  its group unmade (`Plan.leave`). Its cost takes libgit2 to make what it may (the config
+  files' reads and the write, in-process), a process each for the rest; a fallback isn't
+  foreseen. A read never moves past it: no
   config read is known from the plan's own write, since an include may override it. It takes
   no `file=` (write_configs' `--file`), on purpose: no node needs one yet, and a file outside
   the repository's config may still be one git reads (an include), so a node that took one

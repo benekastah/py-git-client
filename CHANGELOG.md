@@ -300,7 +300,8 @@ The README describes each.
 - A `ReadOnlyGit`'s reads run no `core.fsmonitor` hook, and starting git costs less.
 - `Git.write_configs`' sets and unsets of the repository's own config are libgit2's, in-process,
   under `Backend.SMART` (`git config` where it would write otherwise; `Backend.LIBGIT2` raises
-  `NeedsGitError` there): a test counting their `git config` processes finds none.
+  `NeedsGitError` there), and a Plan's WriteConfigs of a round are one `write_configs`: a test
+  counting their `git config` processes finds none.
 
 ### Fixed
 

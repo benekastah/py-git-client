@@ -16,7 +16,7 @@ the shape of the code or a rule here changes.
   library reads a parameter twice; `read_process`, `read_popen` and `read_output`, which the reads run through, and
   the private runners the writes run through (`git_process`, `git_popen`, `git_run`,
   `git_run_bytes`, `git_ok`, `git_succeeds`, `git_passthrough`); `write_config_changes`,
-  `Git.write_configs`' work a change at a time (for a caller that must know how far a
+  `Git.write_configs`' work a change at a time (the Plan's `WriteConfig` reads how far a
   failure got); and
   `GitCache`, the opt-in repository metadata store shared across clients. A client's settings
   for every command (`git_dir`, `work_tree`, `config`, `literal_history`, ...) reach git as

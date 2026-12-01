@@ -26,6 +26,7 @@ from git_client.plan import (
     Value,
     WriteConfig,
 )
+from git_client.plan import cost as plan_cost
 from git_client.testing import GitCall
 from tests.oracle import git_result
 from tests.plan_helpers import SwitchHead
@@ -248,6 +249,34 @@ def test_reads_between_two_writes_share_one_read(client: Git, git_calls: list[Gi
     assert lists == processes(client, CONFIG_LIST, CONFIG_LIST)
 
 
+def test_a_rounds_writes_are_one_write_configs_in_program_order(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    client.write_configs(ConfigSet("example.gone", "x"))
+    git_calls.clear()
+    plan = Plan(client)
+    first = plan.add(WriteConfig(ConfigSet("example.k", "1")))
+    added = plan.add(WriteConfig(ConfigAdd("example.k", "2")))
+    unset = plan.add(WriteConfig(ConfigUnset("example.k", "1")))
+    gone = plan.add(WriteConfig(ConfigUnset("example.gone")))
+    missing = plan.add(WriteConfig(ConfigUnset("example.missing")))
+
+    plan.execute()
+
+    assert [node.get() for node in (first, added, unset, gone, missing)] == [
+        ConfigResult.CHANGED,
+        ConfigResult.CHANGED,
+        ConfigResult.CHANGED,
+        ConfigResult.CHANGED,
+        ConfigResult.NOT_FOUND,
+    ]
+    assert git_client.config_list(client)["example.k"] == ["2"]
+    # libgit2 makes the sets and unsets, but the unset of one of two values, which git makes,
+    # as it does the add.
+    writes = [call for call in git_calls if call != CONFIG_LIST]
+    assert len(writes) == (5 if client.backend is Backend.GIT else 2)
+
+
 def test_a_write_to_another_scope_is_read_too(repo: Git) -> None:
     plan = Plan(repo)
     plan.add(WriteConfig(ConfigSet("example.global", "g"), scope="global"))
@@ -369,12 +398,34 @@ def test_config_reads_weigh_a_process_only_where_git_answers(repo: Git, backend:
     in_process = backend is not Backend.GIT
     assert ConfigValue.starts_process(plan) is not in_process
     assert TypedConfig.starts_process(plan)  # git reads values as a type
-    assert WriteConfig.starts_process(plan)
     # One read of the config files for the whole group, in-process.
     assert ConfigValue.disk_reads(reads, plan) == ConfigValue.disk_reads(reads[:1], plan)
     assert bool(ConfigValue.disk_reads(reads, plan)) is in_process
     assert TypedConfig.disk_reads([typed], plan) == 0
     assert ConfigValue.group_cost(reads, plan) < 2 * reads[0].weight(plan)
+
+
+@pytest.mark.parametrize("backend", list(Backend))
+def test_config_writes_weigh_a_process_only_where_git_makes_them(
+    repo: Git, backend: Backend
+) -> None:
+    plan = Plan(Git(repo.directory, backend=backend))
+    sets = [WriteConfig(ConfigSet("example.a", "1")), WriteConfig(ConfigUnset("example.b"))]
+    by_git = [
+        WriteConfig(ConfigAdd("example.a", "2")),
+        WriteConfig(ConfigSet("a.b", "c"), scope="global"),
+    ]
+
+    in_process = backend is not Backend.GIT
+    assert WriteConfig.starts_process(plan) is not in_process
+    one_git = plan_cost.process_start() + plan_cost.node_base_cost
+    assert all(node.weight(plan) == one_git for node in by_git)
+    assert all((node.weight(plan) < one_git) is in_process for node in sets)
+    assert WriteConfig.group_cost([*sets, *by_git], plan) == sum(
+        node.weight(plan) for node in (*sets, *by_git)
+    )
+    assert WriteConfig.describe_group(sets, plan) == ("in-process" if in_process else "git config")
+    assert WriteConfig.describe_group([*sets, *by_git], plan) == "git config"
 
 
 def test_the_plans_config_nodes_dont_shadow_git_clients_names() -> None:

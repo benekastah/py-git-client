@@ -1594,7 +1594,7 @@ def write_config_changes(
     wait: float = 5.0,
 ) -> Iterator[ConfigResult]:
     """Git.write_configs' work, giving what each change did as it's made, for a caller that
-    must know which change a failure stopped at. It checks the
+    must know which change a failure stopped at (the Plan's WriteConfig). It checks the
     arguments, all the changes too, as the first result is asked for, before making any."""
     if file is not None and scope is not None:
         raise ValueError("write_configs takes a file or a scope, not both")
