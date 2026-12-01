@@ -34,9 +34,10 @@ Renamed or replaced:
 - `git.resolve(name)` (on `Git` and `ReadOnlyGit`) → `rev_parse(git, name)[0]`, many names
   in one call; `CatFile.resolve` stays.
 - `git_paths(git, *names)` → `rev_parse(git, git_path=[*names])`; `git_dir(git)` →
-  `rev_parse(git, git_dir=True)`; `git_common_dir(path)` → `rev_parse(Git(path),
-  git_common_dir=True)`, which asks git: it raises `NotARepositoryError` where it returned
-  None, and follows `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` in `os.environ`.
+  `rev_parse(git, git_dir=True)`; `git_common_dir(path)` (or of a client,
+  `git_common_dir(git)`) → `rev_parse(Git(path), git_common_dir=True)`, which asks git: it
+  raises `NotARepositoryError` where it returned None, and follows `GIT_DIR`,
+  `GIT_COMMON_DIR` and `GIT_WORK_TREE` in `os.environ`.
 - `git_paths_and_head(git, *names)` and `Head` → `rev_parse(git, git_path=[*names])` and
   `rev_parse(git, "HEAD", symbolic_full_name=True)` (a branch's full name, "HEAD" when
   detached, None on an unborn branch).
@@ -57,13 +58,19 @@ tool calls the typed function for each command. A subclass that overrides one of
 test that patches `Git.process` or `Git.popen`, no longer sees anything: to see or count
 processes, a test uses the testing plugin's `git_calls` fixture (each `GitCall` with its
 `directory`), or a tool a `PerformanceRecorder`; to answer commands, a `FakeGit`. A test that
-needs git's own answer, or a command with no typed function, runs git with `subprocess`. The
-commands the tools ran become:
+needs git's own answer, or a command with no typed function, runs git with `subprocess`.
+`passthrough(*args, stdout=)` becomes the typed function with `inherit_output=True,
+stdout=...` (`push` takes no `stdout`). A tool that ran `git stack ...` through a client runs
+git-stack's entry point or API instead, with a timeout of its own. A `-c` option given for one
+command has no typed form: a client's `config=` sets it, e.g. to turn off what `push` and
+`fetch` honor from the user's config (`push.followTags`, `push.pushOption`, ...) or
+`core.warnAmbiguousRefs` before a `switch`. The commands the tools ran become:
 
 - `rev-parse` of names (`--verify` too) → `rev_parse(git, *names)`; `--abbrev-ref HEAD`,
   `--symbolic-full-name` and `branch --show-current` → `rev_parse(git, "HEAD",
   symbolic_full_name=True)`; `--show-toplevel`, `--absolute-git-dir` and `--git-path` →
-  `show_toplevel=True`, `git_dir=True` and `git_path=[...]`; `--abbrev-ref <b>@{upstream}` →
+  `show_toplevel=True`, `git_dir=True` and `git_path=[...]`; `show-ref --verify --quiet` →
+  `rev_parse` (None for a ref that isn't there); `--abbrev-ref <b>@{upstream}` →
   `for_each_ref(..., short_names=True)`'s `upstream_short_name` ("" with none; it names a
   gone upstream too, which `track=True` reports).
 - `merge-base` (`--all`, `--octopus`) → `merge_base(git, *commits, all=, octopus=)`;
@@ -73,7 +80,13 @@ commands the tools ran become:
 - `rev-list`, `log --format=...` and `show -s --format=...` → `rev_list(git,
   Revisions(...), max_count=, reverse=, messages=, short_ids=)`, whose `Commit`s have the
   parents, author, committer, dates, message and short id; `--count` → `count=True`; `log
-  --walk-reflogs` → `reflog`.
+  --walk-reflogs` → `reflog`; `rev-list --left-right --count a...b` → `for_each_ref(git, a,
+  ahead_behind=b)`'s `ahead_behind`; `rev-list --cherry-pick --right-only --no-merges m...r` →
+  `Revisions(r, exclude=m, cherry_pick=True, merges=False)`.
+- `log --since --author --name-only` → `Revisions(since=, author=, paths=)` given to
+  `rev_list`, and to `diff_tree` for each commit's paths. `author` ignores the mailmap, and
+  `paths` are always from the top (`patch_ids`' `paths_from_top=` is gone): the top is `""`,
+  not `"."`, which matches nothing.
 - `diff` and `diff-tree` (`--quiet`, `--name-only`, `--name-status`, `--numstat`, `-p`) →
   `diff_tree(git, diffs, output="raw" | "numstat" | Patch(...))`; `ls-tree` → `ls_tree`;
   `cat-file` → `CatFile`; `mktree` → `mktree`; `commit-tree` → `commit_tree`;
@@ -85,7 +98,8 @@ commands the tools ran become:
   or `ref_transaction` to prepare and then commit or abort.
 - `switch`, `reset`, `merge`, `cherry-pick`, `revert`, `rebase`, `commit`, `restore`,
   `pull` and `am` → the function of that name; their `--continue`, `--abort` and `--skip` →
-  `continue_`, `abort` and `skip`.
+  `continue_`, `abort` and `skip`; `checkout --detach --force` → `switch(git, target,
+  detach=True, force=True)`.
 - `status --porcelain`, `ls-files -u` and `diff --cached --quiet` → `status`; `worktree
   list`, `add`, `remove`, `prune`, `lock` → `worktree_list`, `worktree_add`,
   `worktree_remove`, `worktree_prune`, `worktree_lock`; `add`, `mv`, `ls-files`,
@@ -114,7 +128,9 @@ TemporaryIndex(git) as index:` and its methods); GIT_AUTHOR_* and GIT_COMMITTER_
 `author=` and `committer=` `Signature`s, with a date, on `commit_tree` and the porcelain
 writes; a GIT_SEQUENCE_EDITOR that marks commits "edit" is `rebase(..., stop_at=[...])`. Any
 other variable (GIT_TRACE, GIT_SSH_COMMAND, ...) a tool sets in `os.environ`. `FakeGit`'s
-`Call.env` holds the settings' variables and the command's own, as text.
+`Call.env` holds the settings' variables and the command's own, as text. No per-client
+variable reaches the hooks git runs, as an override of `Git.environment` did: git-stack's
+GIT_STACK_LOCK_HELD moves into its lock file's contents, which a nested git-stack reads.
 
 **Revisions are objects, not git's syntax** (the README's "Revisions"). A `str` revision is
 only a name: one holding `~`, `^`, `:`, `..` or `@{`, or "", "@", a leading `-` or a control
@@ -138,6 +154,15 @@ A revision a user typed is read with `parse_revision(text)`, or a walk's with
 don't read (a message search, a reflog date, `x^!`, `x^-`). `Name(...)` gives the operators
 as methods.
 
+**What reads give where a tool ran git with `check=False`.** `config_get` gives None for a
+key that isn't set; `rev_parse` gives None for a name that names nothing, and with
+`symbolic_full_name`, for an `Upstream` or `Push` that names nothing (no upstream); `git.var`
+gives None where no identity is set (GitError for an unknown variable); `merge_base` gives []
+for no merge base (`fork_point`, None); `reflog` gives [] for a ref with no reflog. They
+raise `UnknownRevisionError` for a revision or ref that names nothing (`ls_tree`, `reflog`,
+`merge_base` and its `is_ancestor`), and `ls_remote` raises `GitError` for a remote that
+isn't there or can't be reached (no match is an empty result).
+
 **Errors.**
 
 - `GitTimeoutError` and `NotStartedError` are `NoAnswerError`s, no longer `GitError`s: a tool
@@ -157,6 +182,18 @@ force=, lease=)` (a None source deletes). It raises when git fails, where it ret
 report: `PushRejectedError` for a rejected ref, with the report as its `result`, otherwise the
 `GitError` git's message names, with no report. `PushResult.stderr` is `str | None` (None with
 `inherit_output`), and `PushDestination` has a required `done`.
+
+**Branches and fetch.** `branch(git, delete=names)` (`DeleteBranches(names, force=True)` for
+`-D`) returns `DeletedBranches`, which says which it deleted and why not the rest: it doesn't
+raise for a branch git couldn't delete. `fetch(git, remotes, refspecs, *, prune=, tags=,
+write_fetch_head=, dry_run=, inherit_output=, stdout=)` takes a sequence of remotes (a str
+raises TypeError), refspecs as `FetchRefspec(source, destination, force=)` (`fetch .
+<commit>:refs/heads/<b>` → `fetch(git, ["."], [FetchRefspec(commit, "refs/heads/<b>")])`),
+and raises `FetchRejectedError` for a rejected ref, with its `result`.
+
+**Rebase.** `rebase(git, None)` meant `--root`; now `upstream=None` is the branch's upstream,
+as `git rebase` takes it, and a root rebase is `rebase(git, root=True)`. `rebase` flattens
+merges (it has no `--rebase-merges`), with `stop_at` too, as `git rebase -i` does.
 
 **Patch ids.** `patch_id` takes typed specs: `CommitPatches(Revisions(...), reverse=,
 full_diff=, context=)` for a `git log -p` walk, or `DiffPatch(commit_or_pair, reverse=,
