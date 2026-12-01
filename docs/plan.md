@@ -826,6 +826,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
+| `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
 | `ConfigColorbool` | git: one `git config --get-colorbool` a round's of one key and `stdout_is_tty` (git takes one key) | the same |

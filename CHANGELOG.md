@@ -52,6 +52,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- Plan `ConfigList` reads all effective configuration values, including repeated keys.
+
 - Plan `RefTransaction` verifies ref values under lock and can make a leased ref update
   in that same transaction.
 
