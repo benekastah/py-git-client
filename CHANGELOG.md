@@ -4,7 +4,7 @@ What each version of py-git-client changes for a tool that uses it. Versions are
 as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the README's
 "Releasing". The version `main` carries, not yet released, says "(unreleased)".
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-11-30)
 
 Every git operation is now a typed function named after its git command, taking typed
 revisions and options and returning parsed results; a client runs no command line of a
