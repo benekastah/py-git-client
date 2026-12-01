@@ -170,7 +170,10 @@ inputs haven't run (its resources aren't known yet).
 
 ## Pushes
 
-- **`Push(remote, branch, force=, lease=, atomic=False)`**: the pushes to one remote with one
+- **`Push(remote, update, force=, lease=, atomic=False)`**: `update` is `push`'s `PushUpdate`
+  (any revision, or an id, to any ref; a delete with `source` None; its own `force` and
+  `lease`), or a branch's name, pushed to the remote's same branch, forced or leased as
+  `force=` and `lease=` say (which a PushUpdate refuses). The pushes to one remote with one
   `atomic` that run in a round are one typed `push`, an update each. Each node's result is a
   `PushReport`: what git reported of its branch at each destination (each push URL, so a tool
   sees which took it), and the whole push's `PushResult`, every node of its group at every
@@ -178,13 +181,16 @@ inputs haven't run (its resources aren't known yet).
   (`PushRejectedError`), each node is done or not from its `result`: done where every
   destination finished its report and pushed the branch, else failed with that error, so a
   retry pushes only the rest. Any other failure of git's (a remote it can't reach, the
-  pre-push hook) fails the whole group. It reads `CONFIG`, `HEAD` and the branch, and writes
-  the `RemoteRef` and the `TrackingRef`. It runs hooks (pre-push, reference-transaction) but
+  pre-push hook) fails the whole group. It reads `CONFIG`, `HEAD` and what its source names
+  (`rev_reads`, but a full ref name is that ref alone: see Assumptions), and writes the
+  target's `RemoteRef` and `TrackingRef` (a delete deletes both). A source given by a short
+  name may be a remote-tracking ref, which a push to another remote may write: so such a push
+  waits for the pushes before it unless their probe has read the refspecs. It runs hooks (pre-push, reference-transaction) but
   commutes with other pushes (`commute_class`), and can't be undone (`irreversible`).
 - **Repeats.** A push of one ref of one remote with nothing between it and an earlier one that
   may change what it pushes, where, or what git leaves in its tracking ref (`Push.settle`) is
   settled with the earlier one's outcome if they're alike, and fails with `ConflictingPushes`
-  if they differ (force, lease, atomic): raised before anything runs (`Push.check`) where the
+  if they differ (source, force, lease, atomic): raised before anything runs (`Push.check`) where the
   pushes' inputs are known then. It judges as if no tracking refs were known, so its answer
   doesn't depend on whether the probe read them, and leaves out another push's tracking-ref
   write (set to the same branch's commit), but not its own: git sets it even when the remote
@@ -910,6 +916,9 @@ threshold says why.
   objects (git keeps the first a fetch brings). Fetches keep program order, so the plan gives
   what program order does even then; the assumption is kept so a later relaxation (fetches of
   other options reordered) stays sound.
+- **A full ref name is that ref.** A push's source written in full (`refs/heads/a`) is that
+  ref, though git's refspec matching would find `refs/<name>` too (`refs/refs/heads/a`),
+  which no tool makes.
 - **Remotes are other repositories**, but `.`: a remote configured, or a URL given, that is
   this repository isn't seen as one, so a fetch or ls-remote of it doesn't declare that it
   reads the local refs (nor a push to it that it writes them).

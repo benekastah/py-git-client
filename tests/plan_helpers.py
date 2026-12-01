@@ -17,6 +17,7 @@ from git_client import (
     ConfigSet,
     ConfigUnset,
     Git,
+    PushUpdate,
     RefUpdate,
     Revisions,
     for_each_ref,
@@ -745,8 +746,8 @@ def git_branch(git: Git, name: str, at: str = "HEAD") -> None:
 
 
 def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[object]:
-    """A random push (by name, by URL, or to a remote read from config; after an earlier
-    node, at times), change of the remote's URL or of the config's remote, move of a
+    """A random push (of a branch, of one ref to another, or a delete; by name, by URL, or to
+    a remote read from config; after an earlier node, at times), change of the remote's URL or of the config's remote, move of a
     branch or of origin's tracking ref, read of that ref, or config write or read (typed,
     which a "maybe" fails)."""
     after: list[Node[object]] = [n for n in nodes if isinstance(n, Effect) and rng.random() < 0.15]
@@ -757,7 +758,13 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
         )
         if rng.random() < 0.25:
             remote = ConfigValue("x.remote").or_default("origin")
-        return Push(remote, rng.choice("acc"), force=rng.random() < 0.3, after=after)
+        force, shape = rng.random() < 0.3, rng.random()
+        if shape < 0.15:
+            return Push(remote, PushUpdate("refs/heads/c", None), after=after)
+        if shape < 0.35:
+            target, source = (f"refs/heads/{rng.choice(name)}" for name in ("ct", "ac"))
+            return Push(remote, PushUpdate(target, source, force=force), after=after)
+        return Push(remote, rng.choice("acc"), force=force, after=after)
     if kind < 0.5:
         url = rng.choice(["../origin.git", "../mirror.git"])
         return WriteConfig(ConfigSet("remote.origin.url", url), after=after)

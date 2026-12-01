@@ -10,6 +10,7 @@ import git_client.plan.cost
 import git_client.plan.pushing
 import git_client.revisions
 from git_client import (
+    Ancestor,
     Backend,
     ConfigAdd,
     ConfigSet,
@@ -357,6 +358,103 @@ def test_a_push_that_succeeded_reports_the_whole_push(remotes: Git) -> None:
     assert sorted(ref.target for place in c.get().result.destinations for ref in place.refs) == [
         "refs/heads/a",
         "refs/heads/c",
+    ]
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_takes_any_revision_to_any_ref(
+    remotes: Git, git_calls: list[GitCall], reorder: bool
+) -> None:
+    # As push's PushUpdate: an id forced onto a, and c to a new ref t, read before c moves;
+    # a's tracking ref read after its push. Pushes of ids and full ref names share a git (a
+    # short name may be a remote-tracking ref, which another push may write).
+    git_branch(remotes, "c")
+    behind = rev(remotes, "HEAD~1")
+    git_calls.clear()
+    plan = Plan(remotes, reorder=reorder)
+    forced = plan.add(Push("origin", PushUpdate("refs/heads/a", behind, force=True)))
+    created = plan.add(Push("origin", PushUpdate("refs/heads/t", "refs/heads/c")))
+    plan.add(MoveRef("refs/heads/c", behind))
+    tracking = plan.add(ReadRef("refs/remotes/origin/a"))
+
+    plan.execute()
+
+    assert statuses(forced, created) == [PushStatus.FORCED, PushStatus.CREATED]
+    assert len(pushes(git_calls)) == (1 if reorder else 2)
+    assert remote_tip(remotes, "origin", "a") == behind == tracking.get()
+    assert remote_tip(remotes, "origin", "t") == rev(remotes, "HEAD")
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_deletes_a_remote_ref_and_its_tracking_ref(remotes: Git, reorder: bool) -> None:
+    plan = Plan(remotes, reorder=reorder)
+    before = plan.add(ReadRef("refs/remotes/origin/a"))
+    deleted = plan.add(Push("origin", PushUpdate("refs/heads/a", None)))
+    after = plan.add(ReadRef("refs/remotes/origin/a"))
+
+    plan.execute()
+
+    assert statuses(deleted) == [PushStatus.DELETED]
+    assert (before.get(), after.get()) == (rev(remotes, "a"), None)
+    assert [name for name, _ in remote_refs(remotes)[0]] == ["refs/heads/b"]
+
+
+def test_a_push_of_a_branch_is_its_update_in_full(remotes: Git, git_calls: list[GitCall]) -> None:
+    git_calls.clear()
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", "a", force=True))
+    again = plan.add(Push("origin", PushUpdate("refs/heads/a", "refs/heads/a", force=True)))
+
+    plan.execute()
+
+    assert len(pushes(git_calls)) == 1
+    assert again.get() == first.get()
+
+
+@pytest.mark.parametrize(
+    "update",
+    [PushUpdate("refs/heads/a", None), PushUpdate("refs/heads/a", "b"), "a"],
+    ids=["delete", "another source", "unforced"],
+)
+def test_pushes_of_one_ref_that_differ_in_their_update_conflict(
+    remotes: Git, update: str | PushUpdate
+) -> None:
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", PushUpdate("refs/heads/a", "refs/heads/a", force=True)))
+    second = plan.add(Push("origin", update))
+
+    with pytest.raises(ConflictingPushes) as raised:
+        plan.execute()
+
+    assert (raised.value.first, raised.value.second) == (first, second)
+
+
+def test_a_push_update_carries_its_own_force_and_lease(remotes: Git) -> None:
+    update = PushUpdate("refs/heads/a", "a")
+    with pytest.raises(ValueError, match="PushUpdate"):
+        Push("origin", update, force=True)
+    with pytest.raises(ValueError, match="PushUpdate"):
+        Push("origin", update, lease="")
+    plan = Plan(remotes)
+    given = plan.add(Push("origin", Value(update), force=Value(True)))  # known as it runs
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is given
+    assert isinstance(raised.value.__cause__, ValueError)
+
+
+def test_a_push_update_is_described_as_its_refspec() -> None:
+    lease = PushUpdate("refs/heads/t", Ancestor("c", 1), lease="")
+    assert [
+        str(Push("origin", PushUpdate("refs/heads/t", "refs/heads/c", force=True))),
+        str(Push("origin", PushUpdate("refs/heads/c", None))),
+        str(Push("mirror", lease, atomic=True)),
+    ] == [
+        "Push refs/heads/c:refs/heads/t to origin --force",
+        "Push :refs/heads/c to origin",
+        "Push c~1:refs/heads/t to mirror --force-with-lease= --atomic",
     ]
 
 
