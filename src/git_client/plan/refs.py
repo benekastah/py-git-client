@@ -6,13 +6,20 @@ function allows; and `rev_reads`, what reading a revision reads."""
 import re
 from collections.abc import Hashable, Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Self, override
+from typing import TYPE_CHECKING, Literal, Self, overload, override
 
-from git_client.batch import Ref, SortKey, for_each_ref, rev_parse
+from git_client.batch import (
+    Ref,
+    SortKey,
+    check_git_path,
+    for_each_ref,
+    moved_by_config,
+    rev_parse,
+)
 from git_client.branches import check_ref_format, symbolic_ref
 from git_client.client import OBJECT_ID, Backend
 from git_client.plan import cost as plan_cost
-from git_client.plan.nodes import Node, lift, says_something, shown
+from git_client.plan.nodes import Node, described, lift, says_something, shown
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
@@ -198,12 +205,37 @@ type Location = Literal["git_dir", "git_common_dir", "show_toplevel"]
 class RepositoryPath(Node[Path | None]):
     """One of the client's directories, as `rev_parse` gives it with the mode `which`: its
     git directory (`git_dir`), the common one (`git_common_dir`), or the top of its worktree
-    (`show_toplevel`, None where there's none). Those of a round with one `which` are one
-    `rev_parse`: in-process under the client's Backend.SMART, one git under Backend.GIT. It
-    reads nothing a plan's nodes write: where the client is doesn't change."""
+    (`show_toplevel`, None where there's none); or with `which` "git_path", where git keeps
+    `name` (`rev_parse(git_path=...)`, `git rev-parse --git-path`, e.g. "hooks", "HEAD").
 
-    def __init__(self, which: Location) -> None:
-        self.which: Location = which
+    Those of a round with one `which` are one `rev_parse`: in-process under the client's
+    Backend.SMART, one git under Backend.GIT; but a round's git_paths, one `git rev-parse` of
+    all their names under every backend (libgit2 gives no path for a name in a git
+    directory). git answers each `--git-path` alone, in order (rev-parse prints each name's
+    path as it reads its argument, and fails none: builtin/rev-parse.c), so each gets what it
+    would alone; a name with a line ending, which rev_parse refuses (ValueError), fails alone.
+    rev_parse takes one mode a call, so each `which` is a call of its own.
+
+    A directory reads nothing a plan's nodes write: where the client is doesn't change. A
+    git_path reads the same, but under "hooks", which core.hooksPath moves (path.c's
+    adjust_git_path: the others move only by the environment, which a plan doesn't change),
+    and so reads config (and HEAD, for includeIf "onbranch:")."""
+
+    @overload
+    def __init__(self, which: Location) -> None: ...
+    @overload
+    def __init__(self, which: Literal["git_path"], name: str | Node[str]) -> None: ...
+    def __init__(
+        self, which: Location | Literal["git_path"], name: str | Node[str] | None = None
+    ) -> None:
+        if (which == "git_path") is (name is None):
+            raise ValueError("RepositoryPath takes a name with git_path, and none otherwise")
+        self.which: Location | Literal["git_path"] = which
+        self.name = lift(name)
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.name,)
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
@@ -211,7 +243,8 @@ class RepositoryPath(Node[Path | None]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
-        return ()
+        name = self.name.get()
+        return (CONFIG, LocalRef("HEAD")) if name is not None and moved_by_config(name) else ()
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -220,17 +253,40 @@ class RepositoryPath(Node[Path | None]):
     @override
     @classmethod
     def starts_process(cls, plan: Plan) -> bool:
+        # The estimate takes libgit2 to answer the directories; git_paths start a git under
+        # every backend (group_cost).
         return plan.git.backend is Backend.GIT
 
     @override
     @classmethod
     def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
-        return 0 if cls.starts_process(plan) else 1
+        return 0 if cls.starts_process(plan) or cls._git_paths(nodes) else 1
+
+    @staticmethod
+    def _git_paths(nodes: Sequence[Node[object]]) -> bool:
+        return any(isinstance(node, RepositoryPath) and node.which == "git_path" for node in nodes)
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        if cls.starts_process(plan) or not cls._git_paths(nodes):
+            return super().group_cost(nodes, plan)
+        return plan_cost.process_start() + plan_cost.node_base_cost * len(nodes)
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        if cls._git_paths(nodes):
+            return f"git {cls.git_command}"
+        return super().describe_group(nodes, plan)
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         match nodes[0].which:
+            case "git_path":
+                cls._execute_git_paths(nodes, plan)
+                return
             case "git_dir":
                 found: Path | None = rev_parse(plan.git, git_dir=True)
             case "git_common_dir":
@@ -240,14 +296,36 @@ class RepositoryPath(Node[Path | None]):
         for node in nodes:
             plan.set_result(node, found)
 
+    @classmethod
+    def _execute_git_paths(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        """A round's git_paths, in one rev_parse; a name rev_parse refuses before git starts
+        (`check_git_path`) fails alone, with rev_parse's error."""
+        asked: list[tuple[Self, str]] = []
+        for node in nodes:
+            name = node.name.get()
+            assert name is not None  # a git_path's
+            try:
+                check_git_path(name)
+            except ValueError as error:
+                plan.fail(node, error)
+            else:
+                asked.append((node, name))
+        if not asked:
+            return
+        paths = rev_parse(plan.git, git_path=[name for _, name in asked])
+        for (node, _), path in zip(asked, paths, strict=True):
+            plan.set_result(node, path)
+
     git_command = "rev-parse"
 
     @override
     def describe(self) -> str:
-        return f"RepositoryPath {self.which}"
+        return described(f"RepositoryPath {self.which}", self.name)
 
     @override
     def __repr__(self) -> str:
+        if self.which == "git_path":
+            return f"RepositoryPath({self.which!r}, {self.name!r})"
         return f"RepositoryPath({self.which!r})"
 
 

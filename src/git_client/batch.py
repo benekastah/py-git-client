@@ -842,18 +842,25 @@ def resolve_with_git(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -
     return found
 
 
+def check_git_path(name: str) -> None:
+    """Raise ValueError for a name rev_parse's git_path refuses, before any git starts: one
+    with a line ending, whose path couldn't be told from the next one's."""
+    if any(c in name for c in "\n\r"):
+        raise ValueError(f"rev_parse can't take a git_path with a line ending: {name!r}")
+
+
 def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[Path]:
     """rev_parse's git_path."""
     check_sequence(names, "rev_parse's git_path")
     if not names:
         return []
-    if any(c in name for name in names for c in "\n\r"):
-        raise ValueError(f"rev_parse can't take a git_path with a line ending: {names}")
+    for name in names:
+        check_git_path(name)
     where = location(git)
     found: dict[str, bytes] = {}
     for name in dict.fromkeys(names):
         question = git_path_question(name)
-        known = None if _moved_by_config(name) else recall_where(git, where, question)
+        known = None if moved_by_config(name) else recall_where(git, where, question)
         if known is not None:
             found[name] = known[question]
     new = [name for name in dict.fromkeys(names) if name not in found]
@@ -944,8 +951,9 @@ def _git_path_alone(git: ReadOnlyGit, name: str, timeout: Timeout) -> bytes:
     return output.removesuffix(b"\n")
 
 
-def _moved_by_config(name: str) -> bool:
-    """Whether config (core.hooksPath) can move where git keeps name."""
+def moved_by_config(name: str) -> bool:
+    """Whether config (core.hooksPath) can move where git keeps `name`: the hooks, as git's
+    path.c (adjust_git_path) moves them, and nothing else by config."""
     return name == "hooks" or name.startswith("hooks/")
 
 

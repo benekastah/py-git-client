@@ -17,6 +17,7 @@ from git_client import (
     branch,
 )
 from git_client.plan import (
+    ConfigColorbool,
     ConfigValue,
     ExecutionException,
     Map,
@@ -454,3 +455,117 @@ def test_a_read_that_must_run_isnt_logged_unused(
     assert repr(wasted) in message
     assert repr(performed) not in message
     assert repr(typed) not in message
+
+
+COLORBOOL = ["config", "--get-colorbool", "--end-of-options"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "stdout_is_tty", "enabled"),
+    [
+        ([], True, True),  # "auto" by default: on a terminal
+        ([], False, False),
+        ([ConfigSet("color.stack", "always")], False, True),
+        ([ConfigSet("color.ui", "never")], True, False),  # color.ui, where color.stack isn't set
+        ([ConfigSet("color.ui", "never"), ConfigSet("color.stack", "auto")], True, True),
+    ],
+)
+def test_config_colorbool_answers_as_config_get_colorbool(
+    client: Git,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: list[ConfigSet],
+    stdout_is_tty: bool,
+    enabled: bool,
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("GIT_PAGER_IN_USE", raising=False)
+    if settings:
+        client.write_configs(*settings)
+    plan = Plan(client)
+    colored = plan.add(ConfigColorbool("color.stack", stdout_is_tty=stdout_is_tty))
+
+    plan.execute()
+
+    expected = git_client.config_get_colorbool(client, "color.stack", stdout_is_tty=stdout_is_tty)
+    assert colored.get() is expected is enabled
+
+
+def test_config_colorbools_of_one_key_and_tty_share_a_git(
+    client: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    # git takes one key a --get-colorbool, so each key (and tty) is a git of its own, whatever
+    # the backend: libgit2 doesn't decide color as git does.
+    monkeypatch.setenv("TERM", "xterm")
+    client.write_configs(ConfigSet("color.stack", "auto"), ConfigSet("color.other", "never"))
+    git_calls.clear()
+    plan = Plan(client)
+    tty = [plan.add(ConfigColorbool("color.stack", stdout_is_tty=True)) for _ in range(2)]
+    piped = plan.add(ConfigColorbool("color.stack", stdout_is_tty=False))
+    other = plan.add(ConfigColorbool("color.other", stdout_is_tty=True))
+
+    plan.execute()
+
+    assert [node.get() for node in (*tty, piped, other)] == [True, True, False, False]
+    assert sorted(git_calls) == sorted(
+        [
+            [*COLORBOOL, "color.stack", "true"],
+            [*COLORBOOL, "color.stack", "false"],
+            [*COLORBOOL, "color.other", "true"],
+        ]
+    )
+
+
+@pytest.mark.parametrize("key", ["color.myStack", "COLOR.MYSTACK", "color.mystack"])
+def test_config_colorbool_finds_a_key_as_git_get_colorbool_finds_it(repo: Git, key: str) -> None:
+    repo.write_configs(ConfigSet("color.myStack", "always"))
+    # git matches --get-colorbool's key in lower case only, unlike ConfigValue's.
+    answer = git_result(repo.directory, "config", "--get-colorbool", key, "false")
+    plan = Plan(repo)
+    colored = plan.add(ConfigColorbool(key, stdout_is_tty=False))
+
+    plan.execute()
+
+    assert colored.get() is (answer.stdout.decode().strip() == "true") is (key == "color.mystack")
+
+
+def test_config_colorbool_reads_the_plans_own_config_write(
+    client: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+    plan = Plan(client)
+    before = plan.add(ConfigColorbool("color.stack", stdout_is_tty=True))
+    plan.add(WriteConfig(ConfigSet("color.stack", "never")))
+    after = plan.add(ConfigColorbool("color.stack", stdout_is_tty=True))
+
+    plan.execute()
+
+    assert (before.get(), after.get()) == (True, False)
+
+
+def test_a_colorbool_git_cant_read_fails_alone(repo: Git) -> None:
+    repo.write_configs(ConfigSet("color.bad", "maybe"), ConfigSet("color.good", "always"))
+    plan = Plan(repo)
+    bad = plan.add(ConfigColorbool("color.bad", stdout_is_tty=False))
+    good = plan.add(ConfigColorbool("color.good", stdout_is_tty=False))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    # Each key is a git of its own: the one git can't read fails, the other answers.
+    assert raised.value.node is bad
+    assert set(dict(raised.value.state.failed)) == {bad}
+    assert isinstance(raised.value.__cause__, GitError)
+    assert good.get() is True
+
+
+@pytest.mark.parametrize("backend", list(Backend))
+def test_a_config_colorbool_weighs_a_git_a_key_under_every_backend(
+    repo: Git, backend: Backend
+) -> None:
+    plan = Plan(Git(repo.directory, backend=backend))
+    node = ConfigColorbool("color.stack", stdout_is_tty=True)
+
+    assert ConfigColorbool.starts_process(plan)
+    assert node.weight(plan) == plan_cost.process_start() + plan_cost.node_base_cost
+    assert node.describe() == "ConfigColorbool color.stack --stdout-is-tty"
+    assert ConfigColorbool("a.b", stdout_is_tty=False).describe() == "ConfigColorbool a.b"

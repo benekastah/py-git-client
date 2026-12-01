@@ -261,6 +261,7 @@ def switch(
     detach: bool = False,
     force: bool = False,
     quiet: bool = False,
+    warn_ambiguous_refs: bool = True,
     inherit_output: bool = False,
     stdout: Stdout = None,
     timeout: Timeout = CLIENT_TIMEOUT,
@@ -272,8 +273,12 @@ def switch(
     switch to, its worktree and index emptied of tracked files (`--orphan`). `detach` takes
     only a `target`. `force` throws away changes and untracked files in the way
     (`--discard-changes`); without, git refuses to lose them, or to overwrite an untracked
-    file. `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`,
-    `stdout` and what's raised. The post-checkout hook runs. Returns HEAD's commit afterwards,
+    file. `quiet` has git print nothing (`--quiet`) but its warnings. `warn_ambiguous_refs`
+    False has git not warn that a `target` is ambiguous (`-c core.warnAmbiguousRefs=false`),
+    e.g. where a tag has the branch's name, which git switch can't mean, as it takes only a
+    branch (git passes the setting on to the gits its post-checkout hook runs, as for any
+    `-c`). See `merge` for `inherit_output`, `stdout` and what's
+    raised. The post-checkout hook runs. Returns HEAD's commit afterwards,
     or None on an `orphan` branch, which has none yet (see `merge` for how it's read).
 
     A `target` (a `Rev`) reaches git as it is, which decides what it means: one that names no
@@ -298,7 +303,8 @@ def switch(
     else:
         assert target is not None
         names = ("--end-of-options", revision_arg(target))
-    args = ("switch", *(switch for switch, on in switches.items() if on), *names)
+    config = () if warn_ambiguous_refs else ("-c", "core.warnAmbiguousRefs=false")
+    args = (*config, "switch", *(switch for switch, on in switches.items() if on), *names)
     _write(git, args, inherit_output=inherit_output, stdout=stdout, timeout=timeout)
     return _head(git, timeout)
 

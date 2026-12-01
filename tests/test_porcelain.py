@@ -120,6 +120,23 @@ def test_switch_moves_head_to_a_branch_returning_its_commit(repo: Git) -> None:
     assert text(repo, "a") == "b\n"
 
 
+@pytest.mark.parametrize("warn", [True, False])
+def test_switch_warns_of_a_tag_with_the_branchs_name_unless_told_not_to(
+    repo: Git, capfd: pytest.CaptureFixture[str], warn: bool
+) -> None:
+    # git switch takes only a branch, so a tag of the same name can't be meant; git warns
+    # all the same, unless core.warnAmbiguousRefs is off for the call.
+    tag(repo, "b", "main")
+
+    assert switch(repo, "b", quiet=True, inherit_output=True, warn_ambiguous_refs=warn) == rev(
+        repo, "refs/heads/b"
+    )
+
+    warned = "warning: refname 'b' is ambiguous." in capfd.readouterr().err
+    assert warned is warn
+    assert head(repo) == "refs/heads/b"
+
+
 def test_switch_to_an_orphan_branch_returns_no_commit(repo: Git) -> None:
     assert switch(repo, orphan="unborn") is None
 

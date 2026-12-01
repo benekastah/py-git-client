@@ -1,4 +1,5 @@
 import contextlib
+import os
 import random
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -24,6 +25,7 @@ from git_client import (
     for_each_ref,
     rev_parse,
     symbolic_ref,
+    worktree_add,
 )
 from git_client.plan import (
     CheckRefFormat,
@@ -51,6 +53,7 @@ from git_client.plan.resources import (
     overlap,
 )
 from git_client.testing import GitCall, RepoTemplates
+from tests.oracle import git_result
 from tests.plan_helpers import MoveRef, SwitchHead, git_branch, outcome
 
 FOR_EACH_REF = "for-each-ref"
@@ -423,6 +426,94 @@ def test_the_repositorys_paths_are_read_once_each(client: Git, git_calls: list[G
     assert [node.get() for node in dirs] == [rev_parse(client, git_dir=True)] * 2
     assert common.get() == rev_parse(client, git_common_dir=True)
     assert top.get() == rev_parse(client, show_toplevel=True)
+
+
+GIT_PATHS = ["HEAD", "index", "refs/heads", "objects", "hooks", "hooks/pre-commit", "config", ""]
+
+
+def git_path_alone(git: Git, name: str) -> Path:
+    """Where git says it keeps `name`, asked alone, of the real git (the oracle)."""
+    output = git_result(git.directory, "rev-parse", "--path-format=absolute", "--git-path", name)
+    assert output.returncode == 0, output.stderr
+    return Path(os.fsdecode(output.stdout.removesuffix(b"\n")))
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_rounds_git_paths_are_one_rev_parse_each_as_git_gives_it_alone(
+    client: Git, git_calls: list[GitCall], tmp_path: Path, linked: bool
+) -> None:
+    client.write_configs(ConfigSet("core.hooksPath", "my-hooks"))
+    if linked:  # a worktree's own paths (HEAD, index) apart from the common ones
+        worktree_add(client, tmp_path / "linked", detach=True, commit="HEAD")
+        client = Git(tmp_path / "linked", backend=client.backend)
+    git_calls.clear()
+    plan = Plan(client)
+    paths = [plan.add(RepositoryPath("git_path", name)) for name in GIT_PATHS]
+    again = plan.add(RepositoryPath("git_path", Value("HEAD")))
+
+    plan.execute()
+
+    # One rev-parse whatever the backend: libgit2 has no path API for arbitrary names.
+    assert [call[0] for call in git_calls] == ["rev-parse"]
+    assert [node.get() for node in paths] == [git_path_alone(client, name) for name in GIT_PATHS]
+    assert again.get() == paths[0].get()
+
+
+def test_a_hooks_git_path_reads_the_plans_own_core_hooks_path(client: Git) -> None:
+    hooks = git_path_alone(client, "hooks")
+    plan = Plan(client)
+    before = plan.add(RepositoryPath("git_path", "hooks"))
+    head_before = plan.add(RepositoryPath("git_path", "HEAD"))
+    plan.add(WriteConfig(ConfigSet("core.hooksPath", "moved")))
+    after = plan.add(RepositoryPath("git_path", "hooks/pre-push"))
+    head_after = plan.add(RepositoryPath("git_path", "HEAD"))
+
+    plan.execute()
+
+    assert before.get() == hooks
+    assert after.get() == git_path_alone(client, "hooks/pre-push")
+    assert (moved := after.get()) is not None
+    assert moved.parent.name == "moved"
+    assert head_before.get() == head_after.get() == git_path_alone(client, "HEAD")
+
+
+def test_only_a_hooks_git_path_reads_config(repo: Git) -> None:
+    # git moves only hooks by config (core.hooksPath: path.c's adjust_git_path); the others
+    # by the environment, which a plan doesn't change, and the worktree, which it doesn't.
+    plan = Plan(repo)
+    hooks = [RepositoryPath("git_path", name) for name in ("hooks", "hooks/pre-commit")]
+    others = [RepositoryPath("git_path", name) for name in ("HEAD", "hooksy", "objects")]
+
+    assert all(set(node.reads(plan)) == {CONFIG, LocalRef("HEAD")} for node in hooks)
+    assert all(set(node.reads(plan)) == set() for node in others)
+    assert all(set(node.writes(plan)) == set() for node in [*hooks, *others])
+
+
+def test_a_git_path_with_a_line_ending_fails_alone(repo: Git) -> None:
+    plan = Plan(repo)
+    bad = plan.add(RepositoryPath("git_path", "a\nb"))
+    good = plan.add(RepositoryPath("git_path", "HEAD"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is bad
+    assert set(dict(raised.value.state.failed)) == {bad}
+    assert isinstance(raised.value.__cause__, ValueError)
+    assert good.get() == git_path_alone(repo, "HEAD")
+
+
+@pytest.mark.parametrize("backend", list(Backend))
+def test_git_paths_weigh_a_git_under_every_backend(repo: Git, backend: Backend) -> None:
+    plan = Plan(Git(repo.directory, backend=backend))
+    paths = [RepositoryPath("git_path", "HEAD"), RepositoryPath("git_path", "hooks")]
+    one_git = git_client.plan.cost.process_start() + git_client.plan.cost.node_base_cost
+
+    assert paths[0].weight(plan) == one_git
+    assert RepositoryPath.group_cost(paths, plan) == one_git + git_client.plan.cost.node_base_cost
+    assert RepositoryPath.describe_group(paths, plan) == "git rev-parse"
+    assert paths[1].describe() == "RepositoryPath git_path hooks"
+    assert RepositoryPath("git_dir").describe() == "RepositoryPath git_dir"
 
 
 def random_ref_node(rng: random.Random, commits: list[str]) -> Node[object]:

@@ -32,7 +32,7 @@ A read is always git's (or libgit2's, where it answers as git does): the plan do
 in Python what git would answer.
 """
 
-from git_client.plan.config import ConfigValue, TypedConfig, WriteConfig
+from git_client.plan.config import ConfigColorbool, ConfigValue, TypedConfig, WriteConfig
 from git_client.plan.history import (
     ForkPoint,
     Independent,
@@ -109,6 +109,7 @@ __all__ = [
     "CherryPick",
     "CherryPickInProgress",
     "Commit",
+    "ConfigColorbool",
     "ConfigValue",
     "ConflictingPushes",
     "CostReport",

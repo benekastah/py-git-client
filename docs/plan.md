@@ -5,24 +5,23 @@ runs a tool's typed git operations in as few git processes as git's batch forms 
 result running them one at a time would give.
 
 A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigValue`,
-`TypedConfig`, `WriteConfig`; see Config); `Push` (see Pushes); the ref reads (`RevParse`,
-`RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see Refs); the
-history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`,
-`RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`; see History
-and trees); the porcelain and worktree writes and the reads of a worktree (`Switch`, `Reset`,
-`Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`;
-`Status`, `InProgress`, `RebaseInProgress` and the other `*InProgress`, `RepositoryState`,
-`WorktreeList`; see Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`,
-`BranchDelete`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see
-Ref writes); and the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed
-functions get nodes as tools need them (`roadmap.md`). Node classes outside the library aren't
-supported yet: what a node class implements, and the `Plan` methods it calls, are the
-library's own.
-Its fields are nodes too (`lift` wraps a plain value),
-read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs every node
-not done yet. A node's operation is the library's typed functions, called with the plan's client
-(`Plan.git`; a worktree node, with another worktree's, if given one: see Porcelain and
-worktrees): never a command line (the raw runners are private), and never `env=`.
+`TypedConfig`, `ConfigColorbool`, `WriteConfig`; see Config); `Push` (see Pushes); the ref
+reads (`RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see
+Refs); the history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`,
+`RevList`, `RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`;
+see History and trees); the porcelain and worktree writes and the reads of a worktree
+(`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`,
+`WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`, `RebaseInProgress` and the other
+`*InProgress`, `RepositoryState`, `WorktreeList`; see Porcelain and worktrees); the ref writes
+(`UpdateRef`, `BranchCreate`, `BranchDelete`, `BranchMove`, `BranchSetUpstream`,
+`SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); and the remotes' (`Fetch`, `LsRemote`,
+`Remote`; see Remotes). The other typed functions get nodes as tools need them (`roadmap.md`).
+Node classes outside the library aren't supported yet: what a node class implements, and the
+`Plan` methods it calls, are the library's own. Its fields are nodes too (`lift` wraps a plain
+value), read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs
+every node not done yet. A node's operation is the library's typed functions, called with the
+plan's client (`Plan.git`; a worktree node, with another worktree's, if given one: see
+Porcelain and worktrees): never a command line (the raw runners are private), and never `env=`.
 
 ## Semantics
 
@@ -163,6 +162,13 @@ inputs haven't run (its resources aren't known yet).
 - **`TypedConfig`** (from `as_bool`, `as_int`, `as_type`): read by git as a type, through
   `config_get(type=...)`, one git process for each type of a round, whatever the backend:
   libgit2 doesn't read values as git does. A value git can't type fails its group.
+- **`ConfigColorbool(key, stdout_is_tty=)`**: whether to color output, as
+  `config_get_colorbool` (`git config --get-colorbool`) decides from `key` (or color.ui) and
+  `stdout_is_tty`: a node of its own, not a mode of `ConfigValue`, as it's another typed
+  function and git command, with its own answer (git's decision, a bool) and key matching
+  (lower case only, as git matches it). git takes one key a process, so a round's of one key
+  and `stdout_is_tty` share one git, and each other pair is a git of its own, whatever the
+  backend (libgit2 doesn't decide color). It reads what the other config reads read.
 - **`WriteConfig(change, scope=None)`**: one `write_configs` change, writing `CONFIG`. A
   round's WriteConfigs of one scope are one `write_configs`, in program order
   (`batches_in_order`, though they conflict): under `Backend.SMART`, libgit2 makes each set
@@ -176,7 +182,7 @@ inputs haven't run (its resources aren't known yet).
   the repository's config may still be one git reads (an include), so a node that took one
   would declare `CONFIG` written too.
 - **`ConfigRead`** is their base, with `pure` (below). Groups are keyed by class, so a
-  ConfigValue and a TypedConfig never share a group.
+  ConfigValue, a TypedConfig and a ConfigColorbool never share a group.
 
 ## Pushes
 
@@ -312,7 +318,15 @@ inputs haven't run (its resources aren't known yet).
   index). For HEAD's branch (`branch --show-current`),
   `RevParse("HEAD", symbolic_full_name=True)`: None on an unborn branch, "HEAD" detached.
 - **`RepositoryPath(which)`**: `git_dir`, `git_common_dir` or `show_toplevel`, one `rev_parse`
-  for a round's of one kind; it reads nothing a node writes.
+  for a round's of one kind; it reads nothing a node writes. **`RepositoryPath("git_path",
+  name)`**: where git keeps `name` (`rev_parse(git_path=...)`, `git rev-parse --git-path`): a
+  round's are one `git rev-parse` of all their names, under every backend (libgit2 has no
+  path for a name in a git directory, and joining one in Python would port git's rule). git
+  answers each `--git-path` alone, in order, failing none (builtin/rev-parse.c), so each gets
+  what it would alone; a name rev_parse refuses (a line ending) fails alone. Only a name under
+  `hooks` reads `CONFIG` (and HEAD): `core.hooksPath` moves the hooks, and nothing else is
+  moved by config (path.c's `adjust_git_path`; the others by the environment, which a plan
+  doesn't change). rev_parse takes one mode a call, so each `which` is a call of its own.
 - **`ForEachRef(*patterns, ...)`**: `for_each_ref` with its filters and fields (all but
   `count`). A round's ForEachRefs with the same patterns, filters and fields are one
   `for_each_ref`, each given the whole answer: splitting one git's answer among different
@@ -331,8 +345,8 @@ inputs haven't run (its resources aren't known yet).
 
 ## Porcelain and worktrees
 
-- **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=)`,
-  `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+- **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
+  warn_ambiguous_refs=)`, `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,
@@ -665,9 +679,10 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `Map`, `Value` | in-process | in-process |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
+| `ConfigColorbool` | git: one `git config --get-colorbool` a round's of one key and `stdout_is_tty` (git takes one key) | the same |
 | `WriteConfig` | in-process for a set or unset of the repository's own config, a round's of one scope in one `write_configs`, in order († one `git config`; in a linked worktree, one `git rev-parse` for where the config is); any other change one `git config` each (again while the file is locked) | one `git config` each (again while the file is locked) |
 | `RevParse` | in-process, a round's of one `symbolic_full_name` together; † one `git cat-file --batch-check` for all their names (one more after each name git exits on), or with `symbolic_full_name`, one `git rev-parse` a name | one `git cat-file --batch-check` a round (as †); with `symbolic_full_name`, one `git rev-parse` a name (each name once, as the plan weighs it) |
-| `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`) | one `git rev-parse` a round's of one `which` |
+| `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`); `git_path`, git: one `git rev-parse --git-path` a round's | one `git rev-parse` a round's of one `which` |
 | `ForEachRef` | git: one `git for-each-ref` a round's of the same patterns and options (`merged=` and the other filters too) | the same |
 | `SymbolicRef` | git: one `git symbolic-ref` a round's of one ref and `short` | the same |
 | `CheckRefFormat` | git: one `git check-ref-format` a round's of one name | the same |

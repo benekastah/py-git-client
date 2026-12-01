@@ -3,7 +3,13 @@
 from collections.abc import Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Literal, Self, override
 
-from git_client.batch import ConfigType, config_get, config_key, config_list
+from git_client.batch import (
+    ConfigType,
+    config_get,
+    config_get_colorbool,
+    config_key,
+    config_list,
+)
 from git_client.batch import ConfigValue as TypedValue
 from git_client.client import Backend, write_config_changes
 from git_client.config_file import (
@@ -30,8 +36,8 @@ type Scope = Literal["local", "global", "system", "worktree"]
 
 class ConfigRead[T](Node[T]):
     """A read of one config key (`key`, in any case where git takes any: section and name,
-    not the subsection, which git matches as written; see `config_key`): ConfigValue's, or
-    TypedConfig's.
+    not the subsection, which git matches as written; see `config_key`; ConfigColorbool's in
+    lower case only, as git matches it): ConfigValue's, TypedConfig's or ConfigColorbool's.
 
     `pure` (the default) says the read is wanted only for its result. With `pure=False`, the
     read must be made whether or not anything reads its result, and the plan never drops it,
@@ -172,6 +178,45 @@ class TypedConfig[T](ConfigRead[T]):
     @override
     def __repr__(self) -> str:
         return f"TypedConfig({self.key!r}, {self.git_type!r})"
+
+
+class ConfigColorbool(ConfigRead[bool]):
+    """Whether to color output as git decides for the color setting `key` (e.g.
+    "color.stack"), as `config_get_colorbool` says (`git config --get-colorbool`): by its
+    value, or color.ui's where it isn't set, and for "auto" (the default) by `stdout_is_tty`
+    and the environment's TERM (and GIT_PAGER_IN_USE), which the plan doesn't change. git
+    matches the key in lower case only ("color.myStack" finds nothing, so the default), unlike
+    ConfigValue's. git takes one key a process (no batch form), so each pair of `key` and
+    `stdout_is_tty` is a git of its own, whatever the client's backend (libgit2 doesn't decide
+    color as git does); the ConfigColorbools of a round with the same pair share it, as they
+    ask git the same question, a read with no side effect: each gets what it would alone,
+    failure too. A value git can't read fails its group alone (a read; see Plan)."""
+
+    def __init__(self, key: str | Node[str], *, stdout_is_tty: bool, pure: bool = True) -> None:
+        super().__init__(key, pure=pure)
+        self.stdout_is_tty = stdout_is_tty
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return self.key.get(), self.stdout_is_tty
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        first = nodes[0]
+        colored = config_get_colorbool(plan.git, first.key.get(), stdout_is_tty=first.stdout_is_tty)
+        for node in nodes:
+            plan.set_result(node, colored)
+
+    git_command = "config --get-colorbool"
+
+    @override
+    def describe(self) -> str:
+        return f"{super().describe()}{' --stdout-is-tty' if self.stdout_is_tty else ''}"
+
+    @override
+    def __repr__(self) -> str:
+        return f"ConfigColorbool({self.key!r}, stdout_is_tty={self.stdout_is_tty!r})"
 
 
 class WriteConfig(Effect[ConfigResult]):
