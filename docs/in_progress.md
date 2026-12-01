@@ -51,11 +51,26 @@ introspection can't evaluate). Release 0.1.1 once git-stack's planned commands w
 ### One Plan per git-stack command
 
 Sync can handle expected errors with node callbacks and put fail-fast work inside an error boundary
-with cleanup after it. It still needs safe scheduling across linked worktrees
-and Git clients with temporary config or literal history. Track shared refs and objects
-separately from worktree-local HEAD, index and files, and keep reads with different
-effective configuration from batching together. GitHub calls can stay outside the Plan
-for the sync port.
+with cleanup after it. GitHub calls can stay outside the Plan for the sync port.
+
+**Git clients within a Plan.** Use `WithGit(git, nodes)` for a subtree and remove
+`git=` from individual node constructors. The Plan supplies the default client.
+Nodes added by a Map inherit its scope. A nested WithGit may select another client.
+A scope can consume values from nodes owned by the outer graph without changing
+those nodes' clients.
+
+WithGit instances using the same Git client object can schedule and batch their
+ready nodes together. The wrapper alone adds no ordering constraint. Resource
+conflicts, explicit dependencies and error boundaries still apply. Distinct Git
+objects stay in separate batches even when they point at the same directory. Start
+with conservative ordering across different clients while accounting for shared refs
+and objects and worktree-local HEAD, index and files. This covers the command worktree,
+detached integration builds, temporary config and literal-history clients.
+
+Exercise the same-client case with a batchable read in each of two scopes and a
+conflicting write between same-client scopes. Check that Map expansions inherit the
+client, distinct clients never batch, and a ref update in one worktree is visible to a
+read in another without mixing up their HEADs.
 
 ## Picking this up
 
