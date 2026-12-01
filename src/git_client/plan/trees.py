@@ -36,14 +36,14 @@ def _is_id(rev: object) -> bool:
 
 class MergeTree(HistoryRead[MergeTreeResult]):
     """Merge `pair` (ours, theirs: each a `Rev`), or a `Merge`, as `merge_tree` does: its
-    MergeTreeResult, which says why where git couldn't merge it (e.g. unrelated histories, or
-    a name that names nothing). A round's MergeTrees are one `merge_tree`: one CatFile for
-    the names that aren't full object ids (in-process under Backend.SMART, where libgit2
-    answers; one `git cat-file` under Backend.GIT; none for ids alone), and one `git
-    merge-tree --stdin` (and one more after each pair git can't merge). A pair merge_tree
-    refuses (not two, or a str that isn't only a name) fails alone; where git fails the call,
-    each runs again alone (see run_isolated). It needs git 2.38, as merge_tree does: on 2.38, whose merge-tree takes no
-    `--stdin`, each pair takes a process of its own.
+    MergeTreeResult, which says why where git couldn't merge it (e.g. unrelated histories, or a
+    name that names nothing). A round's MergeTrees are one `merge_tree`: one CatFile for the
+    names that aren't full object ids (in-process under Backend.SMART, where libgit2 answers;
+    one `git cat-file` under Backend.GIT; none for ids alone), and one `git merge-tree --stdin`
+    (and one more after each pair git can't merge). A pair merge_tree refuses (not two, or a
+    str that isn't only a name) fails alone; where git fails the call, each runs again alone
+    (see run_isolated). It needs git 2.38, as merge_tree does: on 2.38, whose merge-tree takes
+    no `--stdin`, each pair takes a process of its own.
 
     It reads what its revisions name (see `history_reads`: a full id reads the objects,
     OBJECTS, as it may name one a later node adds, a fetch's; a name, the refs it may be found

@@ -542,7 +542,8 @@ email and message, each ended by a NUL.
 ### Ancestry
 
 How commits are related, as `git merge-base` answers: `merge_base` gives a list of the merge
-bases of commits (a list of one id without `all`, [] for none), or, in one of git's modes, `is_ancestor`, `independent` or `fork_point`, its answer:
+bases of commits (a list of one id without `all`, [] for none), or, in one of git's modes,
+`is_ancestor`, `independent` or `fork_point`, its answer:
 
 ```python
 from git_client import (
@@ -2414,6 +2415,7 @@ takes any iterable.
   `PlanState` that says it failed, chained from its error as a plan's is.
 
   ```python
+  from git_client import GitError
   from git_client.plan import ExecutionException, PlanState, RevParse
 
 

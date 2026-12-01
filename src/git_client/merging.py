@@ -81,13 +81,14 @@ class Merge:
 class MergeTreeResult:
     """What `merge_tree` gives for one pair, as `git merge-tree --write-tree` gives it.
     `clean`: whether the merge had no conflicts (True or False), or None if git couldn't merge
-    the pair at all, in which case `error` says why. `tree`: the id of the merged tree (None
-    if git couldn't merge), with conflict markers in conflicted files, which name the commits
-    by their ids (a name is resolved to its id first): so a conflicted tree differs from one
-    `git merge-tree --write-tree` makes of branch names, though a clean one is the same. `conflicts`: the paths
-    with conflicts, each once, in git's order, relative to the client's directory (`../a`
-    from a subdirectory), as git gives them. A merge with conflicts can have none to list
-    (e.g. some conflicts of directory renames): `clean` is what says whether it had any."""
+    the pair at all, in which case `error` says why. `tree`: the id of the merged tree (None if
+    git couldn't merge), with conflict markers in conflicted files, which name the commits by
+    their ids (a name is resolved to its id first): so a conflicted tree differs from one `git
+    merge-tree --write-tree` makes of branch names, though a clean one is the same.
+    `conflicts`: the paths with conflicts, each once, in git's order, relative to the client's
+    directory (`../a` from a subdirectory), as git gives them. A merge with conflicts can have
+    none to list (e.g. some conflicts of directory renames): `clean` is what says whether it
+    had any."""
 
     clean: bool | None
     tree: str | None
@@ -101,21 +102,21 @@ def merge_tree(
     """Merge each pair of commits (ours, theirs), each a `Rev`, as `git merge-tree --write-tree
     <ours> <theirs>` does, or each Merge (which can give a merge base), and give a
     MergeTreeResult for each, in order, with one `git merge-tree --stdin` for them all, so many
-    pairs cost one process. Revisions that aren't full object ids are resolved to theirs
-    first, all of them by one CatFile (in-process where libgit2 answers, see the client's
-    `backend`; else one `git cat-file`), as merge-tree's stdin takes no name safely (a
-    `TreePath` may hold a space, which ends the name there); full ids go to git as they are,
-    with no read. It takes a Git, not a ReadOnlyGit, as merge-tree writes the
-    merged trees and blobs to the object database (no ref points to them, so `git gc` removes
-    them in time).
+    pairs cost one process. Revisions that aren't full object ids are resolved to theirs first,
+    all of them by one CatFile (in-process where libgit2 answers, see the client's `backend`;
+    else one `git cat-file`, within the client's timeout, not `timeout`, which the merges'
+    gits take), as merge-tree's stdin takes no name safely (a `TreePath` may hold
+    a space, which ends the name there); full ids go to git as they are, with no read. It takes
+    a Git, not a ReadOnlyGit, as merge-tree writes the merged trees and blobs to the object
+    database (no ref points to them, so `git gc` removes them in time).
 
-    A pair git can't merge gets a MergeTreeResult whose `clean` is None and whose `error` says why:
-    an UnknownRevisionError for a revision that names nothing (for a name, the CatFile's,
+    A pair git can't merge gets a MergeTreeResult whose `clean` is None and whose `error` says
+    why: an UnknownRevisionError for a revision that names nothing (for a name, the CatFile's,
     with git's reason; for a full id, merge-tree's), a WrongTypeError for one that names
-    another object (e.g. a tree) or that the CatFile can't peel as asked (`Peel`), and a GitError for
-    commits that share no history (which merge-tree refuses, as `git merge` does) or whose
-    objects it can't read (e.g. a damaged object store). git stops at such a pair, so the
-    pairs after it are merged by another process: each pair git can't merge costs one. Any
+    another object (e.g. a tree) or that the CatFile can't peel as asked (`Peel`), and a
+    GitError for commits that share no history (which merge-tree refuses, as `git merge` does)
+    or whose objects it can't read (e.g. a damaged object store). git stops at such a pair, so
+    the pairs after it are merged by another process: each pair git can't merge costs one. Any
     other failure, which isn't about one pair, is raised, wherever it comes: e.g.
     NotARepositoryError, no room to write objects, or MissingObjectError, for an object a
     partial clone couldn't fetch, as each pair after it would wait to fail the same way.
