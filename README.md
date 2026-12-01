@@ -194,19 +194,17 @@ merged, conflicts = merge_file(
 # Needs git 2.38.
 from git_client import (
     Git,
-    for_each_ref,
     merge_tree,
 )
 
-# Merges of commits, by their full ids (each pair as `git merge-tree --write-tree` merges it),
-# with one git for all of them: whether each is clean, its tree and its conflicted paths (from
-# git.directory), or, if git couldn't merge a pair (clean is None), why.
+# Merges of commits, each a revision (each pair as `git merge-tree --write-tree` merges it),
+# with one git for all of them, after one CatFile resolves the names that aren't full ids
+# (in-process where libgit2 answers): whether each is clean, its tree and its conflicted paths
+# (from git.directory), or, if git couldn't merge a pair (clean is None), why.
 git = Git("path/to/repo")
-heads = for_each_ref(git, "refs/heads/")
-a, b = heads["refs/heads/a"].object, heads["refs/heads/b"].object
-for merge in merge_tree(git, [(a, b), (b, a)]):
+for merge in merge_tree(git, [("a", "b"), ("b", "a")]):
     if merge.clean is None:
-        print(merge.error)  # e.g. UnknownRevisionError, or histories that share nothing
+        print(merge.error)  # e.g. UnknownRevisionError (a name that names nothing)
     else:
         print(merge.clean, merge.tree, merge.conflicts)  # e.g. True, "<a tree id>", ()
 ```
@@ -216,7 +214,6 @@ for merge in merge_tree(git, [(a, b), (b, a)]):
 from git_client import (
     Git,
     Merge,
-    for_each_ref,
     merge_tree,
 )
 
@@ -226,9 +223,7 @@ from git_client import (
 # trees. merge-ort's result can differ from `git apply --3way` of `git show`'s patch: it finds
 # renames, and for a merge commit brings in its second parent's changes.
 git = Git("path/to/repo")
-heads = for_each_ref(git, "refs/heads/")
-a, b, main = (heads[f"refs/heads/{name}"].object for name in ("a", "b", "main"))
-[picked] = merge_tree(git, [Merge(a, b, base=main)])
+[picked] = merge_tree(git, [Merge("a", "b", base="main")])
 print(picked.clean, picked.tree)  # e.g. True, "<a tree id>"
 ```
 

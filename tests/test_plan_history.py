@@ -22,6 +22,7 @@ from git_client import (
     Merge,
     MergeBase,
     MergeTreeResult,
+    Parent,
     Patch,
     Peel,
     RefUpdate,
@@ -313,17 +314,35 @@ def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[Gi
     assert merges[1].get().conflicts == ("a",)
 
 
+@pytest.mark.needs_git(2, 39, reason="for merge-tree --stdin")
+def test_a_rounds_merge_trees_of_names_resolve_them_in_one_read(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    main, topic = rev(client, "main"), rev(client, "topic")
+    plan = Plan(client)
+    named = [plan.add(MergeTree(("main", "topic"))), plan.add(MergeTree((main, Parent("topic"))))]
+    git_calls.clear()
+
+    plan.execute()
+
+    # A CatFile resolves the names: in-process under Backend.SMART, a git under Backend.GIT.
+    resolving = ["cat-file"] if client.backend is Backend.GIT else []
+    assert commands(git_calls) == [*resolving, "merge-tree"]
+    by_id = merge_tree(client, [(main, topic), (main, rev(client, "topic^"))])
+    assert [node.get() for node in named] == by_id
+
+
 @pytest.mark.needs_git(2, 38, reason="for merge-tree --write-tree")
-def test_a_merge_tree_of_names_fails_alone(history: Git) -> None:
+def test_a_merge_tree_of_what_isnt_a_name_fails_alone(history: Git) -> None:
     main, topic = rev(history, "main"), rev(history, "topic")
     plan = Plan(history)
-    named = plan.add(MergeTree(("main", topic)))
-    merged = plan.add(MergeTree((main, topic)))
+    refused = plan.add(MergeTree(("main~1", topic)))
+    merged = plan.add(MergeTree((main, "topic")))
 
     with pytest.raises(ExecutionException):
         plan.execute()
 
-    assert outcome(named) == "failed: ValueError"
+    assert outcome(refused) == "failed: ValueError"
     assert merged.get().clean
 
 

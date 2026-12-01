@@ -29,17 +29,25 @@ if TYPE_CHECKING:
     from git_client.plan.running import Plan
 
 
+def _is_id(rev: object) -> bool:
+    """Whether `rev` is a full object id, or None: what merge_tree resolves no name for."""
+    return rev is None or (isinstance(rev, str) and OBJECT_ID.fullmatch(rev) is not None)
+
+
 class MergeTree(HistoryRead[MergeTreeResult]):
-    """Merge `pair` (ours, theirs), by full object ids, or a `Merge`, as `merge_tree` does:
-    its MergeTreeResult, which says why where git couldn't merge it (e.g. unrelated
-    histories). A round's MergeTrees are one `merge_tree`, one `git merge-tree --stdin` (and
-    one more after each pair git can't merge). A pair that isn't full object ids, which
-    merge_tree refuses, fails alone; where git fails the call, each runs again alone (see
-    run_isolated). It needs git 2.38, as merge_tree does: on 2.38, whose merge-tree takes no
+    """Merge `pair` (ours, theirs: each a `Rev`), or a `Merge`, as `merge_tree` does: its
+    MergeTreeResult, which says why where git couldn't merge it (e.g. unrelated histories, or
+    a name that names nothing). A round's MergeTrees are one `merge_tree`: one CatFile for
+    the names that aren't full object ids (in-process under Backend.SMART, where libgit2
+    answers; one `git cat-file` under Backend.GIT; none for ids alone), and one `git
+    merge-tree --stdin` (and one more after each pair git can't merge). A pair merge_tree
+    refuses (not two, or a str that isn't only a name) fails alone; where git fails the call,
+    each runs again alone (see run_isolated). It needs git 2.38, as merge_tree does: on 2.38, whose merge-tree takes no
     `--stdin`, each pair takes a process of its own.
 
-    It reads the objects (OBJECTS), as its ids may name ones a later node adds (a fetch's).
-    It writes the merged trees and blobs to the object database, but declares no write of
+    It reads what its revisions name (see `history_reads`: a full id reads the objects,
+    OBJECTS, as it may name one a later node adds, a fetch's; a name, the refs it may be found
+    as). It writes the merged trees and blobs to the object database, but declares no write of
     them: their ids are known only from its result (they're a merge's), so only a node that
     takes its result can read them, which waits for it anyway; and declared, every MergeTree
     would wait for the one before it, reading what it writes, so no two would share a
@@ -48,7 +56,7 @@ class MergeTree(HistoryRead[MergeTreeResult]):
 
     reads_attributes = True
 
-    def __init__(self, pair: tuple[str, str] | Merge | Node[tuple[str, str] | Merge]) -> None:
+    def __init__(self, pair: tuple[Rev, Rev] | Merge | Node[tuple[Rev, Rev] | Merge]) -> None:
         self.pair = lift(pair)
 
     @override
@@ -66,15 +74,34 @@ class MergeTree(HistoryRead[MergeTreeResult]):
 
     @override
     @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        named = any(
+            isinstance(node, MergeTree)
+            and node.pair.done
+            and any(not _is_id(rev) for rev in node._revisions())
+            for node in nodes
+        )
+        by_git = plan.git.backend is Backend.GIT
+        # The merge-tree, after a CatFile for the names, in-process but under Backend.GIT.
+        starts = 1 + (1 if named and by_git else 0)
+        reads = IN_PROCESS_READS if named and not by_git else 0
+        return (
+            plan_cost.process_start() * starts
+            + plan_cost.disk_io() * reads
+            + plan_cost.node_base_cost * len(nodes)
+        )
+
+    @override
+    @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         def check(node: Self) -> None:
             pair = node.pair.get()
-            ids = (pair.ours, pair.theirs, pair.base) if isinstance(pair, Merge) else pair
+            revs = (pair.ours, pair.theirs, pair.base) if isinstance(pair, Merge) else pair
             if not isinstance(pair, Merge) and len(pair) != 2:
-                raise ValueError(f"a pair is two object ids, not {pair!r}")
-            for object_id in ids:
-                if object_id is not None and not OBJECT_ID.fullmatch(object_id):
-                    raise ValueError(f"merge_tree takes full object ids, not {object_id!r}")
+                raise ValueError(f"a pair is two revisions, not {pair!r}")
+            for rev in revs:
+                if rev is not None:
+                    revision_arg(rev)  # raises for a str that isn't a name
 
         def run(group: Sequence[Self]) -> list[MergeTreeResult]:
             return merge_tree(plan.git, [node.pair.get() for node in group])

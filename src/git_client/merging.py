@@ -1,11 +1,12 @@
 """Merges of commits without a worktree or an index: many `git merge-tree --write-tree` in one
-process."""
+process, after a CatFile resolves their names."""
 
 import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from git_client.cat_file import CatFile
 from git_client.client import (
     CLIENT_TIMEOUT,
     OBJECT_ID,
@@ -22,6 +23,7 @@ from git_client.errors import (
     UnknownRevisionError,
     WrongTypeError,
 )
+from git_client.revisions import Rev, revision_arg
 
 # The options that make merge-tree merge two commits and write the result (git 2.38), and
 # take many pairs on its stdin (git 2.39); and the merge base, as an option and on a line of
@@ -64,15 +66,15 @@ _SAYS_OF_THE_PAIR = re.compile(
 
 @dataclass(frozen=True)
 class Merge:
-    """A merge for `merge_tree`, by full object ids: theirs into ours, as `git merge-tree
+    """A merge for `merge_tree`, of revisions (`Rev`s): theirs into ours, as `git merge-tree
     --write-tree [--merge-base=<base>] <ours> <theirs>` merges them. With no `base`, git finds
     their merge base, as for a pair (ours, theirs). With one, git takes it as their only merge
     base: a cherry-pick of commit C onto ours is `Merge(ours, C, base=<C's parent>)`. From git
     2.45, with a base, all three can be trees."""
 
-    ours: str
-    theirs: str
-    base: str | None = None
+    ours: Rev
+    theirs: Rev
+    base: Rev | None = None
 
 
 @dataclass(frozen=True)
@@ -81,8 +83,8 @@ class MergeTreeResult:
     `clean`: whether the merge had no conflicts (True or False), or None if git couldn't merge
     the pair at all, in which case `error` says why. `tree`: the id of the merged tree (None
     if git couldn't merge), with conflict markers in conflicted files, which name the commits
-    by the ids given: so a conflicted tree differs from one `git merge-tree --write-tree` makes
-    of branch names, though a clean one is the same. `conflicts`: the paths
+    by their ids (a name is resolved to its id first): so a conflicted tree differs from one
+    `git merge-tree --write-tree` makes of branch names, though a clean one is the same. `conflicts`: the paths
     with conflicts, each once, in git's order, relative to the client's directory (`../a`
     from a subdirectory), as git gives them. A merge with conflicts can have none to list
     (e.g. some conflicts of directory renames): `clean` is what says whether it had any."""
@@ -94,18 +96,23 @@ class MergeTreeResult:
 
 
 def merge_tree(
-    git: Git, pairs: Sequence[tuple[str, str] | Merge], *, timeout: Timeout = CLIENT_TIMEOUT
+    git: Git, pairs: Sequence[tuple[Rev, Rev] | Merge], *, timeout: Timeout = CLIENT_TIMEOUT
 ) -> list[MergeTreeResult]:
-    """Merge each pair of commits (ours, theirs), given by their full object ids, as `git
-    merge-tree --write-tree <ours> <theirs>` does, or each Merge (which can give a merge base),
-    and give a MergeTreeResult for each, in order, with one `git merge-tree --stdin` for them all,
-    so many pairs cost one process. It takes a Git, not a ReadOnlyGit, as merge-tree writes the
+    """Merge each pair of commits (ours, theirs), each a `Rev`, as `git merge-tree --write-tree
+    <ours> <theirs>` does, or each Merge (which can give a merge base), and give a
+    MergeTreeResult for each, in order, with one `git merge-tree --stdin` for them all, so many
+    pairs cost one process. Revisions that aren't full object ids are resolved to theirs
+    first, all of them by one CatFile (in-process where libgit2 answers, see the client's
+    `backend`; else one `git cat-file`), as merge-tree's stdin takes no name safely (a
+    `TreePath` may hold a space, which ends the name there); full ids go to git as they are,
+    with no read. It takes a Git, not a ReadOnlyGit, as merge-tree writes the
     merged trees and blobs to the object database (no ref points to them, so `git gc` removes
     them in time).
 
     A pair git can't merge gets a MergeTreeResult whose `clean` is None and whose `error` says why:
-    an UnknownRevisionError for an id that names no commit the repository has, a
-    WrongTypeError for one that names another object (e.g. a tree), and a GitError for
+    an UnknownRevisionError for a revision that names nothing (for a name, the CatFile's,
+    with git's reason; for a full id, merge-tree's), a WrongTypeError for one that names
+    another object (e.g. a tree) or that the CatFile can't peel as asked (`Peel`), and a GitError for
     commits that share no history (which merge-tree refuses, as `git merge` does) or whose
     objects it can't read (e.g. a damaged object store). git stops at such a pair, so the
     pairs after it are merged by another process: each pair git can't merge costs one. Any
@@ -120,9 +127,9 @@ def merge_tree(
     names nothing stops git (`could not lookup commit`), which is raised, losing the other
     merges' results too.
 
-    Raises ValueError, starting no git, for a pair or Merge that isn't full object ids: names
-    (a branch, `HEAD`) aren't taken, so nothing given can be read as an option or as more than
-    one name. Needs git 2.38 (merge-tree's `--write-tree`), else raises GitError. On git 2.38,
+    Raises ValueError, starting no git, for a pair that isn't two, or a str that isn't only a
+    name (see `Rev`): so nothing given can be read as an option or as more than one name.
+    Needs git 2.38 (merge-tree's `--write-tree`), else raises GitError. On git 2.38,
     whose merge-tree takes no `--stdin` (2.39's), each pair takes a process of its own, with
     the same results, after the batch was tried once and refused. A Merge with a base needs git
     2.40 (merge-tree's merge base), else raises GitError."""
@@ -134,9 +141,60 @@ def merge_tree(
             ours, theirs = pair  # a tuple of another length raises ValueError
             merges.append(Merge(ours, theirs))
     for merge in merges:
-        for object_id in (merge.ours, merge.theirs, merge.base):
-            if object_id is not None and not OBJECT_ID.fullmatch(object_id):
-                raise ValueError(f"merge_tree takes full object ids, not {object_id!r}")
+        for rev in (merge.ours, merge.theirs, merge.base):
+            if rev is not None:
+                revision_arg(rev)  # raises for a str that isn't a name, before any git starts
+    resolved = _resolve(git, merges)
+    merged = iter(_merge_ids(git, [m for m in resolved if isinstance(m, _Ids)], timeout))
+    return [
+        MergeTreeResult(None, None, (), m) if isinstance(m, GitError) else next(merged)
+        for m in resolved
+    ]
+
+
+@dataclass(frozen=True)
+class _Ids:
+    """A Merge by full object ids, as merge-tree takes it."""
+
+    ours: str
+    theirs: str
+    base: str | None
+
+
+def _id(rev: Rev | None) -> str | None:
+    """`rev` if it's a full object id, which merge-tree takes as it is, else None."""
+    return rev if isinstance(rev, str) and OBJECT_ID.fullmatch(rev) else None
+
+
+def _resolve(git: Git, merges: Sequence[Merge]) -> list[_Ids | GitError]:
+    """Each of `merges` by full object ids, or the error of its first revision that names no
+    object it can merge (as `_ABOUT_THE_PAIR` says), from one CatFile for all the names that
+    aren't full ids, if any."""
+    revs = [rev for merge in merges for rev in (merge.ours, merge.theirs, merge.base)]
+    found: dict[Rev, str | GitError] = {
+        rev: object_id for rev in revs if rev is not None and (object_id := _id(rev))
+    }
+    if names := [rev for rev in revs if rev is not None and rev not in found]:
+        with CatFile(git) as cat:
+            for name in dict.fromkeys(names):
+                try:
+                    found[name] = cat.verify(name)
+                except _ABOUT_THE_PAIR as error:
+                    found[name] = error
+    results: list[_Ids | GitError] = []
+    for merge in merges:
+        ours, theirs = found[merge.ours], found[merge.theirs]
+        base = None if merge.base is None else found[merge.base]
+        match ours, theirs, base:
+            case str(), str(), str() | None:
+                results.append(_Ids(ours, theirs, base))
+            case _:
+                results.append(next(e for e in (ours, theirs, base) if isinstance(e, GitError)))
+    return results
+
+
+def _merge_ids(git: Git, merges: Sequence[_Ids], timeout: Timeout) -> list[MergeTreeResult]:
+    """merge_tree of `merges`."""
     results: list[MergeTreeResult] = []
     while len(results) < len(merges):
         rest = merges[len(results) :]
@@ -161,14 +219,14 @@ def merge_tree(
     return results
 
 
-def _line(merge: Merge) -> str:
+def _line(merge: _Ids) -> str:
     """merge's line of `merge-tree --stdin`'s input."""
     base = "" if merge.base is None else f"{merge.base} {_BASE_SEPARATOR} "
     return f"{base}{merge.ours} {merge.theirs}\n"
 
 
 def _one_at_a_time(
-    git: Git, merges: Sequence[Merge], timeout: Timeout = CLIENT_TIMEOUT
+    git: Git, merges: Sequence[_Ids], timeout: Timeout = CLIENT_TIMEOUT
 ) -> list[MergeTreeResult]:
     """merge_tree for a git whose merge-tree takes no --stdin: a process for each merge."""
     results: list[MergeTreeResult] = []

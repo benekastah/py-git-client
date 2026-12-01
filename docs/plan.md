@@ -116,9 +116,11 @@ inputs haven't run (its resources aren't known yet).
   `context` among them, after a CatFile, and the object format (`object_id_length()`): both
   in-process under `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each
   (the format's none where the client knows it).
-- **`MergeTree(pair)`:** a round's are one `merge_tree`, one `git merge-tree --stdin`; a pair
-  git can't merge (unrelated histories) is a result that says why, not a failure. It reads
-  `OBJECTS` (its ids may be a fetch's), and writes objects it doesn't declare (see
+- **`MergeTree(pair)`:** a round's are one `merge_tree`: a CatFile for the names that aren't
+  full ids (in-process under `Backend.SMART`), and one `git merge-tree --stdin`; a pair git
+  can't merge (unrelated histories, a name that names nothing) is a result that says why, not
+  a failure. It reads what its revisions read (`OBJECTS` for an id, which may be a fetch's;
+  a name's refs), and writes objects it doesn't declare (see
   Assumptions), so it runs among the reads.
 - **`DiffTree(diff, output=, ...)`:** a round's with the same options are one `diff_tree`: a
   CatFile (in-process under `Backend.SMART`), and one `git diff-tree --stdin` (and a `git
@@ -130,7 +132,7 @@ inputs haven't run (its resources aren't known yet).
   git. Each fails alone, with its request's error.
 - **Failures, one member at a time.** `Reflog`, `PatchId`, `MergeTree` and `DiffTree` check
   each member first, as their typed function would before any git starts (a full ref name, a
-  spec, full ids, revisions), and fail only one that doesn't pass; where git then fails the
+  spec, revisions), and fail only one that doesn't pass; where git then fails the
   group's call (a ref or name that names nothing), each member runs again alone
   (`run_isolated`), so only the culprit fails, at the cost of a git each, only on failure.
   `ReadObject` fails alone already; the others are groups of one.

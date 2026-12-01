@@ -254,7 +254,8 @@ The README describes each.
   `ref_transaction` (`RefTransaction`).
 - Diffs, trees and objects: `diff_tree` (of commits, pairs, `MergeBase`s or a walk's
   commits; `TreeChange`, `LineChange`, `FilePatch`), `ls_tree` (`TreeEntry`), `mktree`,
-  `commit_tree`, `hash_object`, `merge_tree`'s `Merge` (with a merge base), `replace`,
+  `commit_tree`, `hash_object`, `merge_tree` of any revisions (it took full ids only; names
+  are resolved by one CatFile first) and its `Merge` (with a merge base), `replace`,
   `replace_delete`, `apply`.
 - Index and worktrees: `add`, `mv`, `ls_files`, `read_tree`, `write_tree`, `update_index`
   (`IndexEntry`), `TemporaryIndex`, `snapshot_tree`; `status` (a `ReadOnlyGit`'s runs no
