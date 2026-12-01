@@ -126,6 +126,9 @@ class _UseGit(enum.Enum):
 GIT_NEEDED: Final = _UseGit.NEEDED
 """What libgit2_read gives where git is to answer."""
 
+type GitNeeded = Literal[_UseGit.NEEDED]
+"""GIT_NEEDED's type, for a read that may give it."""
+
 
 # What Windows runs in cmd.exe.
 _BATCH = {".bat", ".cmd"}

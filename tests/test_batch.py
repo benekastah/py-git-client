@@ -25,6 +25,7 @@ from git_client import (
     GitTimeoutError,
     IndexEntry,
     IndexPath,
+    NeedsGitError,
     NotARepositoryError,
     Peel,
     Push,
@@ -36,6 +37,7 @@ from git_client import (
     SetUpstream,
     Signature,
     Track,
+    TreeEntry,
     TreePath,
     UnknownRevisionError,
     Upstream,
@@ -44,6 +46,7 @@ from git_client import (
     cherry_pick,
     clone,
     commit,
+    commit_tree,
     config_get,
     config_get_colorbool,
     config_list,
@@ -54,12 +57,14 @@ from git_client import (
     init,
     merge,
     merge_file,
+    mktree,
     mv,
     patch_id,
     printable,
     reflog,
     remote_add,
     remote_set_head,
+    replace,
     rev_list,
     rev_parse,
     revert,
@@ -474,9 +479,11 @@ def command_name(call: list[str]) -> str:
     return call[0]
 
 
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
 def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
-    repo: Git, git_calls: list[list[str]]
+    repo: Git, git_calls: list[list[str]], backend: Backend
 ) -> None:
+    repo = Git(repo.directory, backend=backend)
     switch(repo, create="topic", quiet=True)
     for name in ("b", "c"):
         (Path(repo.directory) / name).write_bytes(f"{name}\n".encode())
@@ -512,15 +519,13 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     assert nothing == []
     assert a_commit == [on_topic[1]]
     assert an_empty_commit == []
-    # A log for each walk, but one diff-tree for the diffs (whose names libgit2 resolves), and
-    # one patch-id for all.
-    assert sorted(command_name(call) for call in git_calls if call[0] != "rev-parse") == [
-        "diff-tree",
-        "log",
-        "log",
-        "log",
-        "patch-id",
-    ]
+    # One diff-tree for the diffs, the walks' commits' too, which libgit2 walks, and whose
+    # names it resolves; and one patch-id for all. Under Backend.GIT, a log for each walk, and
+    # a CatFile for the diffs' names.
+    by_git = ["cat-file", "log", "log", "log"] if backend is Backend.GIT else []
+    assert sorted(command_name(call) for call in git_calls if call[0] != "rev-parse") == sorted(
+        ["diff-tree", "patch-id", *by_git]
+    )
 
 
 def test_patch_ids_takes_a_read_only_client(repo: Git) -> None:
@@ -1682,3 +1687,130 @@ def test_toplevel_is_kept_in_a_cache(repo: Git, git_calls: list[GitCall]) -> Non
         == rev_parse(Git(repo.directory, backend=Backend.GIT), show_toplevel=True)
     )
     assert len(git_calls) == 2  # the cached client's once, and the other's
+
+
+def make_patches(git: Git) -> str:
+    """On a root commit of text, a binary file and a script: a rename with an edit; the
+    script made executable and the binary changed; on a side line, a file added; a merge of
+    the two; then an edit, and the binary deleted. Each committed a second after the last.
+    Returns the last commit's id."""
+    text = b"".join(f"line {n}\n".encode() for n in range(20))
+    blobs = hash_object(
+        git,
+        [text, text.replace(b"line 3\n", b"line three\n"), b"\0bin\1", b"\0bin\2", b"echo\n"],
+        write=True,
+    )
+    old_text, new_text, binary, binary_2, script = blobs
+    edited = hash_object(git, [text.replace(b"line 9\n", b"nine\n")], write=True)[0]
+    other = hash_object(git, [b"other\n"], write=True)[0]
+
+    def tree(*entries: tuple[str, str, str]) -> str:
+        [found] = mktree(git, [[TreeEntry(mode, "blob", id, path) for mode, id, path in entries]])
+        return found
+
+    when = iter(range(1_700_000_000, 1_700_000_100))
+
+    def made(tree_id: str, *parents: str) -> str:
+        at = Signature("Test", "test@example.com", datetime.fromtimestamp(next(when), UTC))
+        return commit_tree(git, tree_id, parents, "change\n", author=at, committer=at)
+
+    root = made(
+        tree(("100644", old_text, "a.txt"), ("100644", binary, "bin"), ("100644", script, "s.sh"))
+    )
+    renamed = made(
+        tree(("100644", new_text, "b.txt"), ("100644", binary, "bin"), ("100644", script, "s.sh")),
+        root,
+    )
+    moded = made(
+        tree(
+            ("100644", new_text, "b.txt"), ("100644", binary_2, "bin"), ("100755", script, "s.sh")
+        ),
+        renamed,
+    )
+    side = made(
+        tree(
+            ("100644", old_text, "a.txt"),
+            ("100644", binary, "bin"),
+            ("100644", script, "s.sh"),
+            ("100644", other, "c"),
+        ),
+        root,
+    )
+    merged = made(
+        tree(
+            ("100644", new_text, "b.txt"),
+            ("100644", binary_2, "bin"),
+            ("100755", script, "s.sh"),
+            ("100644", other, "c"),
+        ),
+        moded,
+        side,
+    )
+    last = made(
+        tree(("100644", edited, "b.txt"), ("100755", script, "s.sh"), ("100644", other, "c")),
+        merged,
+    )
+    update_ref(git, [RefUpdate("refs/heads/patches", last), RefUpdate("refs/heads/side", side)])
+    return last
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        CommitPatches(Revisions("patches")),
+        CommitPatches(Revisions("patches", exclude="side"), reverse=True),
+        CommitPatches(Revisions("patches", first_parent=True), context=0),
+        CommitPatches(Revisions("patches", merges=False), full_diff=True),
+    ],
+)
+def test_patch_ids_of_the_commits_libgit2_walks_are_gits(
+    repo: Git, git_calls: list[list[str]], spec: CommitPatches
+) -> None:
+    make_patches(repo)
+    expected = patch_id(Git(repo.directory, backend=Backend.GIT), [spec])
+    git_calls.clear()
+
+    assert patch_id(Git(repo.directory, backend=Backend.LIBGIT2), [spec]) == expected
+    ran = [command_name(call) for call in git_calls if call[0] != "rev-parse"]
+    assert ran == ["diff-tree", "patch-id"]
+
+
+def test_patch_ids_are_those_of_gits_log_and_patch_id(repo: Git) -> None:
+    make_patches(repo)
+    # git's default config (the tests'), with whole ids for the binary file's change, which
+    # patch-id reads (see _PATCH_SETTINGS).
+    log = git_bytes(repo.directory, "log", "-p", "--full-index", "patches")
+    expected = [
+        tuple(line.decode().split())
+        for line in git_bytes(repo.directory, "patch-id", "--stable", input=log).splitlines()
+    ]
+    assert len(expected) == 5  # each commit's but the merge's
+
+    assert patch_id(repo, [CommitPatches(Revisions("patches"))]) == [expected]
+
+
+def test_patch_ids_of_many_walks_libgit2_walks_take_two_processes(
+    repo: Git, git_calls: list[list[str]]
+) -> None:
+    make_patches(repo)
+    specs = [
+        CommitPatches(Revisions("patches", exclude=Ancestor("patches", n))) for n in range(1, 4)
+    ]
+    git_calls.clear()
+    expected = patch_id(Git(repo.directory, backend=Backend.GIT), specs)
+    ran = [command_name(call) for call in git_calls if call[0] != "rev-parse"]
+    assert ran == ["log"] * 3 + ["patch-id"]
+    git_calls.clear()
+
+    assert patch_id(repo, specs) == expected
+    ran = [command_name(call) for call in git_calls if call[0] != "rev-parse"]
+    assert ran == ["diff-tree", "patch-id"]
+
+
+def test_patch_ids_of_a_walk_through_replaced_commits_need_git(repo: Git) -> None:
+    make_patches(repo)
+    replace(repo, "side", Ancestor("patches", 1))
+    spec = CommitPatches(Revisions("patches", exclude="side"))
+    with pytest.raises(NeedsGitError, match="replace refs"):
+        patch_id(Git(repo.directory, backend=Backend.LIBGIT2), [spec])
+    assert patch_id(repo, [spec]) == patch_id(Git(repo.directory, backend=Backend.GIT), [spec])

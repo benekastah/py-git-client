@@ -3,7 +3,7 @@ import random
 import shutil
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Literal, Self, cast, override
+from typing import Any, Literal, Self, cast, override
 
 import pytest
 from conftest import git_version_of_tests, rev
@@ -185,7 +185,61 @@ def test_rev_lists_answer_as_rev_list_one_git_each(client: Git, git_calls: list[
     assert listed.get() == rev_list(client, walk, reverse=True, messages=True)
     assert [c.subject for c in listed.get()] == ["t1", "t2"]
     assert (merges.get(), counted.get()) == (0, 2)
-    assert ran == ["rev-list"] * 3
+    # The counts libgit2's, in-process, but under Backend.GIT.
+    assert ran == ["rev-list"] * (1 + 2 * by_git(client))
+
+
+def test_a_rounds_rev_lists_libgit2_walks_are_one_git(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    walks: list[tuple[Revisions, dict[str, Any]]] = [
+        (Revisions("topic", exclude="main"), {"messages": True}),
+        (Revisions("main"), {"reverse": True, "max_count": 2}),
+        (Revisions("other", Ancestor("main", 1), first_parent=True), {"short_ids": True}),
+        (Revisions("topic", exclude="main"), {}),  # the same walk, without messages
+        (Revisions("main", exclude="main"), {}),  # none
+    ]
+    gits: list[tuple[Revisions, dict[str, Any]]] = [
+        (Revisions("topic"), {"topo_order": True})
+    ]  # git's whatever the backend
+    plan = Plan(client)
+    lists = [plan.add(RevList(walk, **options)) for walk, options in [*walks, *gits]]
+    missing = plan.add(RevList(Revisions("topic", exclude="nothing")))
+    git_calls.clear()
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+    ran = commands(git_calls)
+
+    expected = [
+        rev_list(
+            client,
+            node.revisions.get(),
+            max_count=node.max_count,
+            reverse=node.reverse,
+            topo_order=node.topo_order,
+            messages=node.messages,
+            short_ids=node.short_ids,
+        )
+        for node in lists
+    ]
+    assert [found.get() for found in lists] == expected
+    assert expected[0][0].message and expected[3][0].message is None
+    assert expected[2][0].short_id and expected[4] == []
+    assert outcome(missing) == "failed: UnknownRevisionError"
+    # Under Backend.GIT, one each; else one for all libgit2 walks, one for the topological
+    # order, one for the name libgit2 finds nothing for (where git fails alone).
+    assert ran == ["rev-list"] * (7 if by_git(client) else 3)
+
+
+def test_a_count_libgit2_walks_weighs_no_process(history: Git) -> None:
+    in_process = RevCount(Revisions("topic", exclude="main"))
+    by_author = RevCount(Revisions("topic", exclude="main", author="x"))  # git's alone
+    smart, by_git_alone = Plan(history), Plan(Git(history.directory, backend=Backend.GIT))
+
+    assert in_process.weight(smart) < by_author.weight(smart)
+    assert by_author.weight(smart) == by_author.weight(by_git_alone)
+    assert in_process.weight(by_git_alone) == by_author.weight(by_git_alone)
 
 
 def test_a_rounds_reflogs_are_one_git(client: Git, git_calls: list[GitCall]) -> None:
@@ -250,8 +304,10 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
 
     calls = ran
     assert calls.count("patch-id") == 1
-    assert calls.count("log") == 2  # one each walk
-    assert calls.count("diff-tree") == 2  # one each kind of diff: reversed or not
+    # Under Backend.GIT, a log each walk, and a diff-tree each kind of diff (reversed or not);
+    # else libgit2 walks them, and their commits are diffs too, of a third kind (context=1).
+    assert calls.count("log") == 2 * by_git(client)
+    assert calls.count("diff-tree") == 3 - by_git(client)
     assert [i.get() for i in ids] == patch_id(client, specs)
     assert ids[3].get()[0][1] == rev(client, "topic")
 
@@ -485,7 +541,7 @@ def test_reads_of_other_refs_and_ids_run_before_a_ref_write_one_of_its_name_wait
     history: Git, git_calls: list[GitCall]
 ) -> None:
     main, first = rev(history, "main"), rev(history, "main~1")
-    plan = Plan(history)
+    plan = Plan(Git(history.directory, backend=Backend.GIT))  # so its counts are gits too
     plan.add(Reflog("refs/heads/topic"))
     plan.add(MoveRef("refs/heads/topic", "main"))
     other = plan.add(Reflog("refs/heads/old"))  # another ref's: it runs before, with the first
@@ -529,7 +585,7 @@ def test_a_read_by_id_waits_for_a_write_of_objects(history: Git) -> None:
 
 def test_a_config_write_orders_every_history_read(history: Git, git_calls: list[GitCall]) -> None:
     main = rev(history, "main")
-    plan = Plan(history)
+    plan = Plan(Git(history.directory, backend=Backend.GIT))  # so its count is a git too
     # An add, git's whatever the backend (a set is libgit2's, in-process): its git shows the order.
     plan.add(WriteConfig(ConfigAdd("example.key", "v")))
     count = plan.add(RevCount(Revisions(main)))

@@ -3,6 +3,7 @@ lists (`rev_list`), reflogs (`reflog`, a round's in one git) and patch ids (`pat
 round's in one call); and what a read of history declares it reads (`history_reads`)."""
 
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar, Self, cast, override
 
 from git_client import revisions as revs
@@ -10,9 +11,17 @@ from git_client.ancestry import ForkPoint as ForkPointQuestion
 from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
-from git_client.client import Backend
-from git_client.errors import GitError
-from git_client.history import Commit, ReflogEntry, Revisions, check_reflog_ref, rev_list
+from git_client.client import GIT_NEEDED, Backend
+from git_client.errors import GitError, NeedsGitError
+from git_client.history import (
+    Commit,
+    ReflogEntry,
+    Revisions,
+    check_reflog_ref,
+    rev_list,
+    walk_in_process,
+    walks_in_process,
+)
 from git_client.history import reflog as read_reflogs
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
@@ -306,8 +315,11 @@ class ForkPoint(HistoryRead[str | None]):
 
 class RevList(HistoryRead[list[Commit]]):
     """The commits `revisions` describes, as `rev_list` lists them (`max_count`, `reverse`,
-    `topo_order`, `messages`, `short_ids` as its): one `git rev-list` each, whatever the
-    backend, as git takes one walk a process."""
+    `topo_order`, `messages`, `short_ids` as its). Under Backend.GIT, one `git rev-list`
+    each, as git takes one walk a process. Else a round's are one group: libgit2 walks those
+    it walks as git does (see `history.walk_in_process`), in-process, and one `rev_list` of
+    the commits they list (`Revisions(no_walk=True)`, each once) reads them all, as git
+    formats them; each other is one `git rev-list`, which fails alone."""
 
     def __init__(
         self,
@@ -331,28 +343,100 @@ class RevList(HistoryRead[list[Commit]]):
         return (self.revisions,)
 
     @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return id(self) if plan.git.backend is Backend.GIT else None
+
+    def _walks_in_process(self, plan: Plan) -> bool:
+        """Whether libgit2 is to walk it, as the estimate takes it (see walks_in_process)."""
+        return (
+            plan.git.backend is not Backend.GIT
+            and self.revisions.done
+            and walks_in_process(
+                self.revisions.get(), max_count=self.max_count, topo_order=self.topo_order
+            )
+        )
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        lists = [node for node in nodes if isinstance(node, RevList)]
+        walked = sum(node._walks_in_process(plan) for node in lists)
+        # A rev-list each walk git walks, and one for the commits of all libgit2 walks.
+        starts = len(lists) - walked + (1 if walked else 0)
+        return (
+            plan_cost.process_start() * starts
+            + plan_cost.disk_io() * IN_PROCESS_READS * walked
+            + plan_cost.node_base_cost * len(nodes)
+        )
+
+    @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        walked: dict[Self, list[str]] = {}
         for node in nodes:
-            found = rev_list(
-                plan.git,
-                node.revisions.get(),
-                max_count=node.max_count,
-                reverse=node.reverse,
-                topo_order=node.topo_order,
-                messages=node.messages,
-                short_ids=node.short_ids,
+            if plan.aborting:  # each may start git: give up once the plan says so
+                return
+            try:
+                ids = walk_in_process(
+                    plan.git,
+                    node.revisions.get(),
+                    max_count=node.max_count,
+                    reverse=node.reverse,
+                    topo_order=node.topo_order,
+                )
+                if ids is not GIT_NEEDED:
+                    walked[node] = ids
+                    continue
+                found = rev_list(
+                    plan.git,
+                    node.revisions.get(),
+                    max_count=node.max_count,
+                    reverse=node.reverse,
+                    topo_order=node.topo_order,
+                    messages=node.messages,
+                    short_ids=node.short_ids,
+                )
+            except (GitError, NeedsGitError) as error:
+                plan.fail(node, error)
+            else:
+                plan.set_result(node, found)
+        commits = list(dict.fromkeys(commit for ids in walked.values() for commit in ids))
+        if not commits:
+            for node in walked:
+                plan.set_result(node, [])
+            return
+        # Each commit as git formats it, by its full id, whatever order git gives them in.
+        read = rev_list(
+            plan.git,
+            Revisions(commits, no_walk=True),
+            messages=any(node.messages for node in walked),
+            short_ids=any(node.short_ids for node in walked),
+        )
+        by_id = {commit.id: commit for commit in read}
+        for node, ids in walked.items():
+            plan.set_result(
+                node,
+                [
+                    replace(
+                        by_id[commit],
+                        message=by_id[commit].message if node.messages else None,
+                        short_id=by_id[commit].short_id if node.short_ids else None,
+                    )
+                    for commit in ids
+                ],
             )
-            plan.set_result(node, found)
 
     @override
     def __repr__(self) -> str:
         return f"RevList({self.revisions!r})"
 
 
-class RevCount(HistoryRead[int]):
+class RevCount(InProcessRead[int]):
     """How many commits `revisions` describes, at most `max_count` (`rev_list(count=True)`;
-    `max_count=1` asks whether there are any): one `git rev-list --count` each."""
+    `max_count=1` asks whether there are any): in-process under Backend.SMART where libgit2
+    walks as git does (see `history.walks_in_process`), else one `git rev-list --count`. Each
+    is a group of its own (git takes one walk a process, and libgit2 opens the repository for
+    each)."""
 
     def __init__(
         self, revisions: Revisions | Node[Revisions], *, max_count: int | None = None
@@ -363,6 +447,26 @@ class RevCount(HistoryRead[int]):
     @override
     def inputs(self) -> Iterable[Node[object]]:
         return (self.revisions,)
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        counts = [node for node in nodes if isinstance(node, RevCount)]
+        by_git = [
+            node
+            for node in counts
+            if cls.starts_process(plan)
+            or (
+                node.revisions.done
+                and not walks_in_process(node.revisions.get(), max_count=node.max_count)
+            )
+        ]
+        in_process = len(counts) - len(by_git)
+        return (
+            plan_cost.process_start() * len(by_git)
+            + plan_cost.disk_io() * IN_PROCESS_READS * in_process
+            + plan_cost.node_base_cost * len(nodes)
+        )
 
     @override
     @classmethod
@@ -417,11 +521,12 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
 class PatchId(HistoryRead[list[tuple[str, str]]]):
     """The (patch id, commit) of each patch of `spec` (a `CommitPatches` or a `DiffPatch`), as
     `patch_id` gives them. A round's PatchIds are one `patch_id` call: one `git patch-id` for
-    all of them, with a `git log -p` for each CommitPatches, and for the DiffPatches a
-    `git diff-tree -p --stdin` for each `reverse` and `context` among them, after a CatFile
-    resolves their names; and the object format, as `object_id_length()` reads it. Both are
-    in-process under Backend.SMART, as they are for `patch_id`. Where git fails the call, each
-    runs again alone (see run_isolated).
+    all of them, with a `git log -p` for each CommitPatches libgit2 doesn't walk (all under
+    Backend.GIT), and for the DiffPatches, and the commits libgit2 walks, a `git diff-tree -p
+    --stdin` for each `reverse` and `context` among them, after a CatFile resolves their
+    names; and the object format, as `object_id_length()` reads it. Both are in-process under
+    Backend.SMART, as they are for `patch_id`. Where git fails the call, each runs again alone
+    (see run_isolated).
     It reads the repository's attributes too (the worktree's `.gitattributes`: WORKTREE)."""
 
     reads_attributes = True
@@ -441,12 +546,17 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
         specs = [node.spec.get() for node in nodes if isinstance(node, PatchId) and node.spec.done]
-        walks = sum(isinstance(spec, CommitPatches) for spec in specs)
-        diffs = {(s.reverse, s.context) for s in specs if isinstance(s, DiffPatch)}
         by_git = plan.git.backend is Backend.GIT
-        # The patch-id; a log each walk; a diff-tree each kind of diff, after a CatFile; and
-        # the object format: the last two in-process but under Backend.GIT.
-        starts = 1 + walks + len(diffs) + (1 if diffs and by_git else 0) + by_git
+        # A walk libgit2 walks is its commits' diffs.
+        logs = [
+            s
+            for s in specs
+            if isinstance(s, CommitPatches) and (by_git or not walks_in_process(s.revisions))
+        ]
+        diffs = {(s.reverse, s.context) for s in specs if s not in logs}
+        # The patch-id; a log each walk git walks; a diff-tree each kind of diff, after a
+        # CatFile; and the object format: the last two in-process but under Backend.GIT.
+        starts = 1 + len(logs) + len(diffs) + (1 if diffs and by_git else 0) + by_git
         reads = 0 if by_git else IN_PROCESS_READS * (1 + bool(diffs))
         return (
             plan_cost.process_start() * starts

@@ -34,7 +34,8 @@ the shape of the code or a rule here changes.
   syntax libgit2 reads as git does documented at `_REVISION`); `object_format`
   (`object_id_length()`'s); `read_object_info` (CatFile's
   names), `ls_tree` and `config_list`; `merge_base`, `is_ancestor` and `independent`
-  (`merge_base`'s); `branch_heads` (porcelain's `rebase`, as `for_each_ref` gives them);
+  (`merge_base`'s); `walk`, a revision walk's commits in git's order (the forms libgit2 walks
+  as git does documented there); `branch_heads` (porcelain's `rebase`, as `for_each_ref` gives them);
   `operation_state`; and `read_repository_state`
   (`repository_state`'s); and the one libgit2 write, `write_config` (`Git.write_configs`'
   sets and unsets of the repository's own config, the differences from git's documented
@@ -61,7 +62,9 @@ the shape of the code or a rule here changes.
 - `src/git_client/revision_syntax.py`: `parse_revision` and `parse_revisions`, which read
   git's revision syntax (e.g. a user's) into those objects, and a `Revisions`.
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
-  describes, parsed into `Commit`s (or counted, `count=True`); and `reflog`, one `git log
+  describes, parsed into `Commit`s (or counted, `count=True`, in-process where libgit2 walks
+  as git does: `walk_in_process`, which `diff_tree`'s and `patch_id`'s walks take too); and
+  `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
 - `src/git_client/ancestry.py`: `merge_base`, libgit2's where it answers as git does (see

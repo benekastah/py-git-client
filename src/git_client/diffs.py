@@ -23,7 +23,7 @@ from git_client.client import (
     stdout_of,
 )
 from git_client.errors import GitError, WrongTypeError
-from git_client.history import Revisions, walk_arguments, walk_order
+from git_client.history import Revisions, walk_arguments, walk_in_process, walk_order
 from git_client.performance import record_read
 from git_client.revisions import MergeBase, Peel, Rev, revision_arg
 
@@ -225,10 +225,11 @@ def diff_tree(
     `diffs` can be a walk, `Revisions`, instead: each commit it lists, against its parent, as
     a commit in `diffs` is (a merge not diffed, its list empty), by its full id, in the order
     `rev_list` gives them (newest first, or as its `reverse` and `topo_order`, which only a
-    walk takes: ValueError otherwise), as `git log --raw` does; one `git rev-list` (for
-    the walk, within `timeout`), then the `git diff-tree --stdin` below, given its ids, with
-    no CatFile (none for a walk that lists no commit). Its `paths` limit the walk; diff_tree's
-    `paths` and `pathspecs` limit the paths given of each commit.
+    walk takes: ValueError otherwise), as `git log --raw` does; the walk libgit2's, in-process,
+    where it walks as git does (see `history.walk_in_process`), else one `git rev-list`
+    (within `timeout`), then the `git diff-tree --stdin` below, given its ids, with no CatFile
+    (none for a walk that lists no commit). Its `paths` limit the walk; diff_tree's `paths`
+    and `pathspecs` limit the paths given of each commit.
     `output` is what's given of each path:
 
     - "raw" (`--raw`, git's default): a `TreeChange`, its status, modes and object ids.
@@ -291,11 +292,14 @@ def diff_tree(
         if "\0" in path:
             raise ValueError(f"a path can't hold a NUL: {path!r}")
     if isinstance(diffs, Revisions):
-        order = walk_order(reverse=reverse, topo_order=topo_order)
-        walk, input, env = walk_arguments(diffs)
-        args = ("rev-list", *order, *walk)
-        listed = read_output(git, *args, input=input, env=env, timeout=timeout)
-        lines = commits = listed.split()
+        ids = walk_in_process(git, diffs, reverse=reverse, topo_order=topo_order)
+        if ids is GIT_NEEDED:
+            order = walk_order(reverse=reverse, topo_order=topo_order)
+            walk, input, env = walk_arguments(diffs)
+            args = ("rev-list", *order, *walk)
+            lines = commits = read_output(git, *args, input=input, env=env, timeout=timeout).split()
+        else:
+            lines = commits = [encode(found) for found in ids]
     else:
         lines = commits = None
     found = _diff_tree(

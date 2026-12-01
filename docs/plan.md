@@ -106,16 +106,22 @@ inputs haven't run (its resources aren't known yet).
   `octopus` take git), opens the repository for each, so grouping would save nothing.
   `for_each_ref(merged=...)` would answer many refs against one commit in one git, but isn't
   the same question, so the plan doesn't rewrite into it.
-- **Walks:** `RevList(revisions, ...)` and `RevCount(revisions, max_count=)`, one `git
-  rev-list` each (git takes one walk a process).
+- **Walks:** `RevList(revisions, ...)` and `RevCount(revisions, max_count=)`. git takes one
+  walk a process, so under `Backend.GIT` each is one `git rev-list`. Under `Backend.SMART`,
+  libgit2 walks in-process those it walks as git does (`history.walks_in_process`: one
+  include, any excludes, git's default order): a RevCount is then in-process, and a round's
+  RevLists are one group, whose walks libgit2 makes, and whose commits one `rev_list` of them
+  all (`no_walk`, each once) reads as git formats them; each other is a `git rev-list` of its
+  own, failing alone.
 - **`Reflog(ref)`:** a round's Reflogs are one `reflog`, one `git log --walk-reflogs` ([] for
   a ref with no reflog). It reads what `rev_reads` says of its ref: for HEAD every ref too,
   as HEAD's reflog grows as its branch moves.
 - **`PatchId(spec)`:** a round's are one `patch_id`: one `git patch-id`, a `git log -p` each
-  `CommitPatches`, and for the `DiffPatch`es a `git diff-tree` for each `reverse` and
-  `context` among them, after a CatFile, and the object format (`object_id_length()`): both
-  in-process under `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each
-  (the format's none where the client knows it).
+  `CommitPatches` libgit2 doesn't walk (each under `Backend.GIT`), and for the `DiffPatch`es,
+  and the commits libgit2 walks, a `git diff-tree` for each `reverse` and `context` among
+  them, after a CatFile, and the object format (`object_id_length()`): both in-process under
+  `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each (the format's
+  none where the client knows it).
 - **`MergeTree(pair)`:** a round's are one `merge_tree`: a CatFile for the names that aren't
   full ids (in-process under `Backend.SMART`), and one `git merge-tree --stdin`; a pair git
   can't merge (unrelated histories, a name that names nothing) is a result that says why, not
@@ -643,9 +649,10 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `MergeBases` | in-process for two commits, each alone; † one `git merge-base` (also where their merge base is neither commit), as always for three or more, or `octopus` | one `git merge-base` each |
 | `Independent` | in-process, each alone; † one `git merge-base --independent` | one `git merge-base` each |
 | `ForkPoint` | git: one `git merge-base --fork-point` each | the same |
-| `RevList`, `RevCount` | git: one `git rev-list` each | the same |
+| `RevList` | git: a round's in one group: in-process walks where libgit2 walks as git does (one include, any excludes, git's default order), and one `git rev-list` for all their commits; one `git rev-list` each other (also where libgit2 can't answer exactly) | one `git rev-list` each |
+| `RevCount` | in-process where libgit2 walks as git does (one include, any excludes, git's default order), each alone; † one `git rev-list --count` (as always for other walks) | one `git rev-list --count` each |
 | `Reflog` | git: one `git log --walk-reflogs` a round | the same |
-| `PatchId` | git: one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), whose names a CatFile resolves in-process († one `git cat-file`); and the object format, in-process († one `git rev-parse`) | the same, one `git cat-file` for the `DiffPatch`es' names, and one `git rev-parse` for the object format (none where the client knows it) |
+| `PatchId` | git: one `git patch-id` a round, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), a `CommitPatches` libgit2 walks as git does a `DiffPatch` of each of its commits (walked in-process), and whose names a CatFile resolves in-process († one `git cat-file`); one `git log -p` each other `CommitPatches` (also where libgit2 can't answer exactly); and the object format, in-process († one `git rev-parse`) | one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch`, one `git cat-file` for the `DiffPatch`es' names, and one `git rev-parse` for the object format (none where the client knows it) |
 | `DiffTree` | git: one `git diff-tree --stdin` a round's of the same options, whose names a CatFile resolves in-process († one `git cat-file`), and their `MergeBase`s' merge bases († one `git rev-parse`) | one `git diff-tree`, one `git cat-file`, and one `git rev-parse` for `MergeBase`s |
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |

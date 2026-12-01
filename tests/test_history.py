@@ -10,17 +10,21 @@ from oracle import git_bytes, git_output
 from git_client import (
     AllParents,
     Ancestor,
+    Backend,
     Commit,
     ConfigSet,
     CreateBranch,
     Git,
     GitError,
     Message,
+    NeedsGitError,
     Parent,
     Peel,
     ReadOnlyGit,
+    Reflog,
     ReflogEntry,
     RefUpdate,
+    Rev,
     Revisions,
     Signature,
     SymmetricDifference,
@@ -29,15 +33,18 @@ from git_client import (
     cherry_pick,
     commit,
     commit_tree,
+    diff_tree,
     hash_object,
     merge,
     reflog,
+    replace,
     rev_list,
     switch,
     tag,
     update_ref,
 )
-from git_client.history import walk_arguments
+from git_client.history import walk_arguments, walk_in_process
+from git_client.revisions import walk_arg
 from git_client.testing import FakeGit, GitCall
 
 # The repo_from fixture's type (see conftest.py).
@@ -328,11 +335,17 @@ def test_an_unknown_revision_raises(history: Git) -> None:
         rev_list(history, Revisions("main", exclude="nothing"))
 
 
-def test_count_counts_without_listing(history: Git, git_calls: list[GitCall]) -> None:
-    assert rev_list(history.read_only(), Revisions("main", exclude="first"), count=True) == 4
-    assert rev_list(history, Revisions("side", exclude="main"), count=True) == 0
-    assert rev_list(history, Revisions("main", exclude="first"), count=True, max_count=2) == 2
-    assert [call[:2] for call in git_calls] == [["rev-list", "--count"]] * 3
+@pytest.mark.parametrize("backend", [Backend.GIT, Backend.SMART])
+def test_count_counts_without_listing(
+    history: Git, git_calls: list[GitCall], backend: Backend
+) -> None:
+    git = Git(history.directory, backend=backend)
+    assert rev_list(git.read_only(), Revisions("main", exclude="first"), count=True) == 4
+    assert rev_list(git, Revisions("side", exclude="main"), count=True) == 0
+    assert rev_list(git, Revisions("main", exclude="first"), count=True, max_count=2) == 2
+    # One rev-list each, or libgit2's walk, in-process.
+    by_git = backend is Backend.GIT
+    assert [call[:2] for call in git_calls] == [["rev-list", "--count"]] * 3 * by_git
 
 
 def test_count_of_at_most_one_says_whether_there_are_any(history: Git) -> None:
@@ -574,3 +587,200 @@ def test_cherry_pick_is_gits_right_only_side_of_a_symmetric_difference(history: 
         expected = git_output(history.directory, "rev-list", *args).split()
         found = rev_list(history, walk, reverse=True, topo_order=True)
         assert [commit.id for commit in found] == expected
+
+
+# A history of commits of main's tree, each by name: its parents, and when it's committed (so
+# many seconds after EPOCH). Many share a date, where only the order git inserts them in tells
+# git's order apart; two roots; merges of two and three parents; no date before a parent's.
+_TANGLE: dict[str, tuple[tuple[str, ...], int]] = {
+    "a0": ((), 10),
+    "e1": (("a0",), 15),
+    "a1": (("a0",), 20),
+    "b1": (("a0",), 20),
+    "c1": (("a1",), 25),
+    "a2": (("a1",), 30),
+    "b2": (("b1",), 30),
+    "m1": (("a2", "b2"), 40),
+    "m2": (("m1", "c1"), 40),
+    "d1": (("b2",), 40),
+    "x0": ((), 40),
+    "x1": (("x0", "m2"), 45),
+    "tip": (("x1", "d1", "c1"), 50),
+    "f1": (("e1",), 50),
+    "late": (("f1", "a2", "d1"), 50),
+}
+
+
+def make_tangle(git: Git) -> None:
+    """_TANGLE's commits, each a branch of its name."""
+    ids: dict[str, str] = {}
+    for name, (parents, when) in _TANGLE.items():
+        ids[name] = commit_tree(
+            git,
+            Peel("main", "tree"),
+            [ids[parent] for parent in parents],
+            f"{name}\n",
+            author=_at(when),
+            committer=_at(when),
+        )
+    update_ref(git, [RefUpdate(f"refs/heads/{name}", found) for name, found in ids.items()])
+
+
+@pytest.fixture
+def tangle(repo_from: RepoFrom) -> Git:
+    return repo_from("tangle", make_tangle)
+
+
+def _command(call: GitCall) -> str:
+    """The git command a call ran, after any `-c <setting>`."""
+    args = list(call)
+    while args[0] == "-c":
+        args = args[2:]
+    return args[0]
+
+
+def _oracle_walk(git: Git, walk: Revisions, *options: str) -> list[str]:
+    """The ids `git rev-list` lists for `walk`, with `options` (its filters given as switches)."""
+    switches = [
+        switch
+        for switch, on in (
+            ("--first-parent", walk.first_parent),
+            ("--merges", walk.merges is True),
+            ("--no-merges", walk.merges is False),
+        )
+        if on
+    ]
+    revisions = [walk_arg(walk.include[0]), *(f"^{walk_arg(rev)}" for rev in walk.exclude)]
+    return git_output(git.directory, "rev-list", *switches, *options, *revisions, "--").split()
+
+
+def test_libgit2_walks_as_git_does_in_its_order(tangle: Git, git_calls: list[GitCall]) -> None:
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)  # which would raise, not ask git
+    excludes: list[list[Rev | AllParents]] = [
+        [], ["b2"], ["c1"], ["a2", "d1"], ["x0"], [AllParents("m2")], ["e1"], ["tip"]
+    ]  # fmt: skip
+    for include in ("tip", "late", "m2"):
+        for exclude in excludes:
+            for first_parent in (False, True):
+                walk = Revisions(include, exclude, first_parent=first_parent)
+                assert walk_in_process(strict, walk) == _oracle_walk(tangle, walk), walk
+    for merges in (True, False):
+        walk = Revisions("tip", "e1", merges=merges)
+        assert walk_in_process(strict, walk) == _oracle_walk(tangle, walk), walk
+    walk = Revisions("late", ["b1", Ancestor("tip", 1)], first_parent=True, merges=False)
+    for max_count in (0, 1, 3):
+        for reverse in (False, True):
+            found = walk_in_process(strict, walk, max_count=max_count, reverse=reverse)
+            options = [f"--max-count={max_count}", *(["--reverse"] if reverse else [])]
+            assert found == _oracle_walk(tangle, walk, *options), (max_count, reverse)
+    assert not git_calls
+
+
+def test_a_count_libgit2_walks_is_in_process(tangle: Git, git_calls: list[GitCall]) -> None:
+    walks = [Revisions("tip", "b2"), Revisions("late", merges=True), Revisions("tip", "tip")]
+    by_git = Git(tangle.directory, backend=Backend.GIT)
+    expected = [rev_list(by_git, walk, count=True, max_count=4) for walk in walks]
+    assert expected == [4, 1, 0]
+    assert [call[0] for call in git_calls] == ["rev-list"] * len(walks)
+    git_calls.clear()
+
+    assert [rev_list(tangle, walk, count=True, max_count=4) for walk in walks] == expected
+    assert not git_calls
+
+
+def test_a_walk_diff_tree_lists_is_libgit2s(tangle: Git, git_calls: list[GitCall]) -> None:
+    walk = Revisions("tip", ["b2", "x0"])
+    expected = list(diff_tree(Git(tangle.directory, backend=Backend.GIT), walk, reverse=True))
+    git_calls.clear()
+
+    assert list(diff_tree(tangle, walk, reverse=True)) == expected
+    assert [_command(call) for call in git_calls] == ["diff-tree"]
+
+
+@pytest.mark.parametrize(
+    "walk",
+    [
+        Revisions(["tip", "late"], "b2"),  # git sorts the includes by date first
+        Revisions(AllParents("tip")),
+        Revisions(SymmetricDifference("tip", "late")),
+        Revisions("tip", "late", cherry_pick=True),
+        Revisions("tip", since=datetime.fromtimestamp(EPOCH + 30, UTC)),
+        Revisions("tip", author="Test"),
+        Revisions("tip", paths=[""]),
+        Revisions(["tip", "late"], no_walk=True),
+    ],
+)
+def test_a_walk_libgit2_has_no_path_for_is_gits_whatever_the_backend(
+    tangle: Git, git_calls: list[GitCall], walk: Revisions
+) -> None:
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    by_git = Git(tangle.directory, backend=Backend.GIT)
+    assert rev_list(strict, walk, count=True) == rev_list(by_git, walk, count=True)
+    assert [_command(call) for call in git_calls] == ["rev-list"] * 2
+
+
+def test_a_walk_of_one_commit_given_without_its_history_is_gits(
+    tangle: Git, git_calls: list[GitCall]
+) -> None:
+    # One include, which libgit2 would walk the history of: no_walk is git's alone.
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    walk = Revisions("tip", no_walk=True)
+    assert rev_list(strict, walk, count=True) == 1
+    assert list(diff_tree(strict, walk)) == [rev(tangle, "tip")]
+    assert [_command(call) for call in git_calls] == ["rev-list", "rev-list", "diff-tree"]
+
+
+def test_a_walk_in_topological_order_is_gits_whatever_the_backend(
+    tangle: Git, git_calls: list[GitCall]
+) -> None:
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    by_git = Git(tangle.directory, backend=Backend.GIT)
+    walk = Revisions("tip", "b2")
+    found = list(diff_tree(strict, walk, reverse=True, topo_order=True))
+    assert found == list(diff_tree(by_git, walk, reverse=True, topo_order=True))
+    assert [_command(call) for call in git_calls] == ["rev-list", "diff-tree"] * 2
+
+
+def test_a_walk_libgit2_reads_otherwise_is_gits(tangle: Git, git_calls: list[GitCall]) -> None:
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    by_git = Git(tangle.directory, backend=Backend.GIT)
+    # A reflog's newest entry (@{0}), which libgit2 reads as the ref, not its log.
+    walk = Revisions(Reflog("refs/heads/tip", 0), "b2")
+    with pytest.raises(NeedsGitError):
+        rev_list(strict, walk, count=True)
+    assert not git_calls
+    assert rev_list(tangle, walk, count=True) == rev_list(by_git, walk, count=True) == 9
+    assert [call[0] for call in git_calls] == ["rev-list"] * 2
+    git_calls.clear()
+    with pytest.raises(UnknownRevisionError):  # git says what it names nothing
+        rev_list(tangle, Revisions("tip", "nothing"), count=True)
+    with pytest.raises(NeedsGitError):
+        rev_list(strict, Revisions("tip", "nothing"), count=True)
+
+
+def test_a_walk_through_replaced_commits_is_gits(tangle: Git, git_calls: list[GitCall]) -> None:
+    replace(tangle, "c1", "b1")  # c1 now reads as b1, on a0 alone
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    by_git = Git(tangle.directory, backend=Backend.GIT)
+    with pytest.raises(NeedsGitError, match="replace refs"):
+        rev_list(strict, Revisions("c1", "a1"), count=True)
+    git_calls.clear()
+    assert rev_list(tangle, Revisions("c1", "a1"), count=True) == 1  # b1, not a1's child
+    assert rev_list(by_git, Revisions("c1", "a1"), count=True) == 1
+    assert [call[0] for call in git_calls] == ["rev-list"] * 2
+
+
+def test_a_walk_through_grafts_is_read_as_git_reads_it(
+    tangle: Git, git_calls: list[GitCall]
+) -> None:
+    # m1 with a2 alone for a parent: b1 and b2 are no longer in m2's history.
+    m1, a2 = rev(tangle, "m1"), rev(tangle, "a2")
+    # Bytes, not text, which on Windows would end the line with CRLF, which libgit2 refuses.
+    (Path(tangle.directory) / ".git" / "info" / "grafts").write_bytes(f"{m1} {a2}\n".encode())
+    walk = Revisions("m2", "a0")
+    expected = rev_list(Git(tangle.directory, backend=Backend.GIT), walk, count=True)
+    assert expected == 5  # m2, m1, a2, c1 and a1: not b2 or b1
+    git_calls.clear()
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    assert walk_in_process(strict, walk) == _oracle_walk(tangle, walk)
+    assert rev_list(strict, walk, count=True) == expected
