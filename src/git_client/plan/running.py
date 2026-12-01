@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from threading import Thread
 from typing import Self, cast
 
+from git_client.batch import for_each_ref, rev_parse
 from git_client.client import Git
+from git_client.current import head_branch
 from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import (
     Effect,
@@ -24,6 +26,7 @@ from git_client.plan.nodes import (
     set_outcome,
 )
 from git_client.plan.resources import CONFIG, Access
+from git_client.porcelain import switch
 
 _log = logging.getLogger(__name__)
 
@@ -159,10 +162,18 @@ class Plan:
     (node classes outside it aren't supported yet), and may change in any release.
     """
 
-    def __init__(self, git: Git, *, reorder: bool = True, safe_hooks: bool = True) -> None:
+    def __init__(
+        self,
+        git: Git,
+        *,
+        reorder: bool = True,
+        safe_hooks: bool = True,
+        restore_checkout: bool = False,
+    ) -> None:
         self.git = git
         self.reorder = reorder
         self.safe_hooks = safe_hooks
+        self.restore_checkout = restore_checkout
         self._cost = 0.0
         self._done_before: set[Node[object]] = set()
         self._interrupted: set[Node[object]] = set()  # by the last run's Ctrl-C
@@ -368,7 +379,46 @@ class Plan:
         didn't report done. That isn't program order: what's left runs after everything the
         earlier run did. It assumes nobody else writes meanwhile (the caller holds a lock).
         A node done in an earlier run is a barrier: nothing is judged across it (see
-        `ran_before`)."""
+        `ran_before`).
+
+        With `restore_checkout=True`, save this client's checkout at the start of each
+        real execution and switch back once it ends, including on failure. A saved branch
+        is checked out at its current tip. A saved detached HEAD is restored by commit ID.
+        If execution and restoration both fail, report both in a BaseExceptionGroup.
+        To resume a failed run whose pending nodes depend on the checkout it left before
+        restoration, the caller must reestablish that checkout before retrying."""
+        if dry_run or not self.restore_checkout:
+            self._execute(dry_run=dry_run)
+            return
+
+        branch = head_branch(self.git)
+        original = branch if branch is not None else rev_parse(self.git, "HEAD")[0]
+        if original is None:
+            raise PlanError("Cannot save checkout: HEAD resolves to no commit or branch")
+        try:
+            self._execute(dry_run=False)
+        except BaseException as failure:
+            try:
+                self._restore_checkout(original, detached=branch is None)
+            except BaseException as restoration:  # noqa: BLE001 - preserve both failures
+                raise BaseExceptionGroup(
+                    "Plan execution and checkout restoration both failed", [failure, restoration]
+                ) from None
+            raise
+        self._restore_checkout(original, detached=branch is None)
+
+    def _restore_checkout(self, original: str, *, detached: bool) -> None:
+        branch = head_branch(self.git)
+        if detached:
+            if branch is not None or rev_parse(self.git, "HEAD")[0] != original:
+                switch(self.git, original, detach=True, quiet=True)
+        elif branch != original:
+            # A missing branch must not trigger git switch's remote-branch guessing.
+            if original not in for_each_ref(self.git, original):
+                raise PlanError(f"Cannot restore checkout: {original} no longer exists")
+            switch(self.git, original.removeprefix("refs/heads/"), quiet=True)
+
+    def _execute(self, *, dry_run: bool) -> None:
         order = self.order()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order

@@ -32,10 +32,13 @@ from git_client import (
 )
 from git_client.plan import (
     BranchCreate,
+    BranchDelete,
+    Commit,
     ExecutionException,
     ForkPoint,
     MergeBases,
     Plan,
+    PlanError,
     Push,
     Rebase,
     Reset,
@@ -337,3 +340,58 @@ def test_each_branch_at_head_starts_where_head_is_then(branched: Git, reorder: b
         rev(branched, "feat"),
         rev(branched, "main"),
     ]
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_plan_restores_the_starting_checkout(branched: Git, detached: bool) -> None:
+    original = rev(branched, "HEAD")
+    if detached:
+        switch(branched, original, detach=True, quiet=True)
+    plan = Plan(branched, restore_checkout=True)
+    plan.add(Switch("feat"))
+    head = plan.add(RevParse(Head()))
+
+    plan.execute(dry_run=True)
+    assert rev(branched, "HEAD") == original
+    plan.execute()
+
+    assert head.get() == rev(branched, "feat")
+    assert rev(branched, "HEAD") == original
+    result = git_result(branched.directory, "symbolic-ref", "--quiet", "HEAD")
+    assert result.returncode == int(detached)
+    if not detached:
+        assert result.stdout.strip() == b"refs/heads/main"
+
+
+def test_restoration_uses_the_starting_branchs_new_tip(branched: Git) -> None:
+    plan = Plan(branched, restore_checkout=True)
+    advanced = plan.add(Commit("advance main", allow_empty=True))
+    plan.add(Switch("feat"))
+
+    plan.execute()
+
+    assert rev(branched, "HEAD") == advanced.get()
+    assert rev(branched, "main") == advanced.get()
+
+
+@pytest.mark.parametrize("delete_original", [False, True])
+def test_plan_restores_checkout_after_failure(branched: Git, delete_original: bool) -> None:
+    plan = Plan(branched, restore_checkout=True, reorder=False)
+    plan.add(Switch("feat"))
+    if delete_original:
+        plan.add(BranchDelete("main", force=True))
+    failed = plan.add(Switch("does-not-exist"))
+
+    if delete_original:
+        with pytest.raises(ExceptionGroup) as caught:
+            plan.execute()
+        failure, restoration = caught.value.exceptions
+        assert isinstance(failure, ExecutionException)
+        assert isinstance(restoration, PlanError)
+        assert "refs/heads/main" in str(restoration)
+        assert rev(branched, "HEAD") == rev(branched, "feat")
+    else:
+        with pytest.raises(ExecutionException):
+            plan.execute()
+        assert rev(branched, "HEAD") == rev(branched, "main")
+    assert failed.error is not None

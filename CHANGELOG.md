@@ -52,6 +52,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- `Plan(git, restore_checkout=True)` attempts to restore the starting checkout after
+  execution, including on failure.
 - `CurrentBranch()`, the branch HEAD points at, always a branch: given to any function (in any
   revision object), it's git's current-branch form (`@{upstream}`, `@{push}`, `@{n}`,
   `rebase`'s no branch, "HEAD" alone), after one read of HEAD, which raises
