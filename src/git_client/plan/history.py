@@ -202,8 +202,9 @@ class IsAncestor(InProcessRead[bool]):
 
 
 class MergeBases(InProcessRead[list[str]]):
-    """The best common ancestors of `commits` (`merge_base(*commits, all=, octopus=)`): one,
-    as git picks it, or with `all` every one; [] for none. In-process under Backend.SMART for
+    """A list of the ids of the best common ancestors of `commits` (`merge_base(*commits,
+    all=, octopus=)`), always a list: of one, as git picks it, or with `all` of every one; []
+    for none. In-process under Backend.SMART for
     two commits where libgit2 answers; else one `git merge-base`, as always for more than two
     commits or `octopus`. Each is a group of its own (git takes one question a process)."""
 

@@ -98,7 +98,8 @@ inputs haven't run (its resources aren't known yet).
   `HistoryRead.reads_attributes`) read `WORKTREE` too, for the repository's attributes (the
   worktree's `.gitattributes`).
 - **Ancestry** (`merge_base`'s modes): `IsAncestor(ancestor, descendant)`,
-  `MergeBases(*commits, all=, octopus=)`, `Independent(*commits)` and `ForkPoint(upstream,
+  `MergeBases(*commits, all=, octopus=)` (a list of ids, of one without `all`, [] for none),
+  `Independent(*commits)` and `ForkPoint(upstream,
   commit=None)` (git only: it reads the upstream's reflog). Each is a group of its own: git has
   no form for many questions, and libgit2, which answers in-process under `Backend.SMART`
   (where it answers as git does; a merge base that is neither commit, three commits or

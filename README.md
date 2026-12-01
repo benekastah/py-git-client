@@ -546,8 +546,8 @@ email and message, each ended by a NUL.
 
 ### Ancestry
 
-How commits are related, as `git merge-base` answers: `merge_base` gives the merge bases of
-commits, or, in one of git's modes, `is_ancestor`, `independent` or `fork_point`, its answer:
+How commits are related, as `git merge-base` answers: `merge_base` gives a list of the merge
+bases of commits (a list of one id without `all`, [] for none), or, in one of git's modes, `is_ancestor`, `independent` or `fork_point`, its answer:
 
 ```python
 from git_client import (
@@ -571,7 +571,8 @@ merge_base(git, "main", "a", "b", independent=True)  # the ids of those no other
 merge_base(git, fork_point=ForkPoint("refs/heads/main", "a"))
 ```
 
-Each runs one `git merge-base`, so `is_ancestor` takes one process a pair: git has no form for
+Each runs one `git merge-base` (or none, where libgit2 answers: see "Backends"), so
+`is_ancestor` takes one process a pair under `Backend.GIT`: git has no form for
 many pairs (to test many refs against one commit, `for_each_ref(git, merged=...)` asks once).
 `independent` takes as many commits as fit on a command line. A name that names nothing
 raises `UnknownRevisionError`, and one that names no commit (e.g. a tree) `WrongTypeError`.

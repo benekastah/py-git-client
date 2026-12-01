@@ -107,9 +107,9 @@ def merge_base(
     """One `git merge-base`, in the mode it's given, if any (ValueError for more than one, or
     for arguments the mode doesn't take):
 
-    - With none: the best common ancestors of the `commits`: one, as git picks it where there
-      are several (after criss-cross merges), or with `all`, every one (`--all`); [] if they
-      have no history in common. With more than two, it's one answer, not one per pair: as
+    - With none: a list of the best common ancestors' ids of the `commits`, always a list:
+      of one, as git picks it where there are several (after criss-cross merges), or with
+      `all`, of every one (`--all`); [] if they have no history in common. With more than two, it's one answer, not one per pair: as
       git takes them, the best common ancestors of the first and a merge of all the others
       (made up, not made), or with `octopus` (`--octopus`), those all of them have in common,
       as for a merge of them all. It takes two commits or more (one or more with `octopus`).
