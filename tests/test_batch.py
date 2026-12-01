@@ -941,9 +941,9 @@ def test_patch_ids_reads_the_object_format_once_per_client(
 
     assert [command_name(call) for call in git_calls] == [
         "rev-parse",
-        "diff-tree",  # of the commits libgit2 walks
+        "log",
         "patch-id",
-        "diff-tree",
+        "log",
         "patch-id",
     ]
 

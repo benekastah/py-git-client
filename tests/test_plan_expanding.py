@@ -86,7 +86,9 @@ def test_a_map_adds_a_node_where_a_read_says_so_and_a_round_batches_them(
     # Maps run, and the patch ids they add are one round's: one git patch-id.
     ran = [command(call) for call in git_calls]
     assert ran.count("patch-id") == 1
-    assert ran.count("log") == 2  # one each walk
+    # A log each walk, or libgit2 walks them, and one diff-tree diffs their commits.
+    by_git = backend is Backend.GIT
+    assert (ran.count("log"), ran.count("diff-tree")) == ((2, 0) if by_git else (0, 1))
     assert ran.count("merge-base") == (3 if backend is Backend.GIT else 0)
     expected = patch_id(repo, [CommitPatches(Revisions(b, exclude="main")) for b in "xy"])
     assert [node.get() for node in patches.values()] == [[], [expected[0]], [expected[1]]]
