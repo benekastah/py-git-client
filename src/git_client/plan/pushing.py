@@ -90,8 +90,8 @@ class Push(Effect[PushReport]):
     It reads the config but the branches' sections (which a push of refspecs to a remote it's
     given doesn't read), HEAD, and what its source names (as `rev_reads` says, but a full ref
     name, which is that ref: see docs/plan.md, Assumptions); and writes the remote's target and
-    its remote-tracking ref (which a delete deletes), or with remote "." the local ref, and with `set_upstream` the source's
-    branch's section of the config (`upstream_writes`). Pushes don't conflict with each other
+    its remote-tracking ref (which a delete deletes), or with remote "." the local ref, and
+    with `set_upstream` the source's branch's section of the config (`upstream_writes`). Pushes don't conflict with each other
     (see TrackingRef), but for two of one ref of any remotes. Two of one ref of one remote with
     nothing between them that may change what they push are one: the second is settled with the
     first's outcome if they're alike, and fails with ConflictingPushes if they differ (raised
