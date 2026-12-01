@@ -660,7 +660,7 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   of that node. Dependents still lack its result. Returning anything else preserves the
   usual failure policy. If the callback raises, both exceptions are reported. Plan errors
   and dry-run failures bypass callbacks.
-- **Error boundaries.** `plan.add(ErrorBoundary(body, on_failure=callback))` runs the
+- **Error boundaries.** `plan.add(ErrorBoundary(body).on_failure(callback))` runs the
   body in program order without batching. An unhandled error stops the body and the
   enclosing Plan proceeds. The optional callback receives the body's
   `ExecutionException` before the next outer node runs. If that callback raises,

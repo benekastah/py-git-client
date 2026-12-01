@@ -321,9 +321,11 @@ class Plan:
         except ExecutionException as failure:
             if _plan_misuse(failure):
                 raise
-            if boundary.failure_callback is not None:
+            handler = self._failure_handler(boundary)
+            if handler is not None:
+                self._notified_failures.add(boundary)
                 try:
-                    boundary.failure_callback(failure)
+                    handler(failure)
                 except Exception as callback_error:  # noqa: BLE001 - preserve both errors
                     raise ExceptionGroup(
                         "Error boundary body and callback failed", [failure, callback_error]
@@ -630,7 +632,7 @@ class Plan:
                     result = results
                 set_outcome(node, done=True, result=result)
 
-    def _failure_handler(self, node: Node[object]) -> Callable[[Exception], bool] | None:
+    def _failure_handler(self, node: Node[object]) -> Callable[[Exception], bool | None] | None:
         return node._failure_handler  # pyright: ignore[reportPrivateUsage]
 
     def _handle_failure(self, node: Node[object]) -> None:
@@ -1647,12 +1649,10 @@ class ErrorBoundary(Effect[PlanState]):
         self,
         body: Iterable[Node[object]],
         *,
-        on_failure: Callable[[ExecutionException], None] | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
         self.body = tuple(body)
-        self.failure_callback = on_failure
 
     @override
     def describe(self) -> str:

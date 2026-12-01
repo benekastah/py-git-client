@@ -4,7 +4,7 @@ import graphlib
 import subprocess
 import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
-from typing import Any, assert_type, override
+from typing import Any, assert_type, cast, override
 
 import pytest
 
@@ -955,11 +955,14 @@ def test_error_boundary_contains_failure_and_runs_the_next_outer_node(repo: Git)
     skipped = Put(cells, Value("skipped"), Value(1))
     seen: list[ExecutionException] = []
 
-    def on_failure(error: ExecutionException) -> None:
+    def on_failure(error: Exception) -> None:
+        assert isinstance(error, ExecutionException)
         assert "outside" not in cells
         seen.append(error)
 
-    boundary = plan.add(ErrorBoundary([first, failed, skipped], on_failure=on_failure))
+    boundary = ErrorBoundary([first, failed, skipped])
+    assert boundary.on_failure(on_failure) is boundary
+    plan.add(boundary)
     plan.add(Put(cells, Value("outside"), Value(1)))
 
     assert "Error boundary" in str(plan)
@@ -1012,3 +1015,22 @@ def test_outer_switch_runs_after_a_contained_failure(repo: Git) -> None:
 
     assert skipped in boundary.get().not_run
     assert head_branch(repo) == "refs/heads/main"
+
+
+def test_boundary_callback_failure_is_reported_once(repo: Git) -> None:
+    seen: list[Exception] = []
+    callback_error = ValueError("callback failed")
+
+    def notify(error: Exception) -> None:
+        seen.append(error)
+        raise callback_error
+
+    plan = Plan(repo)
+    boundary = plan.add(ErrorBoundary([FailingWrite()]).on_failure(notify))
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+    assert raised.value.node is boundary
+    assert len(seen) == 1
+    assert isinstance(boundary.error, ExceptionGroup)
+    group = cast(ExceptionGroup[Exception], boundary.error)
+    assert group.exceptions == (seen[0], callback_error)
