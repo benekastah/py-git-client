@@ -421,3 +421,37 @@ def test_a_map_that_may_add_only_reads_fails_adding_one_that_may_add_writes(repo
     assert isinstance(first.error, PlanError)
     assert "adds_writes=True" in str(first.error)
     assert cells == {"x": 1}
+
+
+def test_a_map_that_may_add_only_reads_fails_returning_a_read_after_a_later_write(
+    repo: Git,
+) -> None:
+    cells = {"x": 1}
+    plan = Plan(repo)
+    write = Put(cells, Value("x"), Value(10))
+    read = Take(cells, "x", after=[write])  # moved before the Map, it brings the write
+    first = plan.add(Map(lambda: read))
+    plan.add(write)
+    plan.add(read)
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is first
+    assert isinstance(first.error, PlanError)
+    assert cells == {"x": 1}
+
+
+def test_a_map_that_may_add_writes_moves_what_a_later_node_reads_with_it(repo: Git) -> None:
+    cells = {"x": 1}
+    plan = Plan(repo)
+    write = Put(cells, Value("x"), Value(10))
+    read = Take(cells, "x", after=[write])
+    mapped = plan.add(Map(lambda: read, adds_writes=True))
+    plan.add(write)
+    plan.add(read)
+
+    plan.execute()
+
+    assert [n for n in plan.order() if not isinstance(n, Value)] == [write, read, mapped]
+    assert (mapped.get(), cells["x"]) == (11, 11)

@@ -90,8 +90,9 @@ class Plan:
     with anything; one that may add nodes (a Map: Node.adds) and hasn't run, with each node
     after it that what it may add could conflict with. Each round runs every node that may
     run, but for those that write, while a read may run: so reads run as early as they can,
-    and then the writes that are left wait for nothing but each other, and share groups. Each group is one call of its class's
-    `execute_group`, which runs the library's typed functions. A round's groups don't
+    and then the writes that are left wait for nothing but each other, and share groups.
+    Each group is one call of its class's `execute_group`, which runs the library's typed
+    functions. A round's groups don't
     conflict, so where overlapping them saves more than threads cost (plan.cost), each group
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
     once, and the rest in the calling thread; else all run in the calling thread, one after
@@ -145,8 +146,8 @@ class Plan:
 
     A caller uses `add`, `sequence`, `execute`, `state`, `report`, `order`, `ops`,
     `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `expand`, `leave`,
-    `skip`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `dry_run` and `kept` are
-    for the library's node classes
+    `skip`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `dry_run` and
+    `kept` are for the library's node classes
     (node classes outside it aren't supported yet), and may change in any release.
     """
 
@@ -1487,13 +1488,20 @@ def _read_by(node: Node[object]) -> Iterator[Node[object]]:
 
 def _writes_message(adder: Node[object], node: Node[object]) -> str:
     """The error of a node `adder`, which may add only reads, placed though it may write."""
-    return f"{adder!r} added {node!r}, which may write: one that may add a write takes adds_writes=True"
+    return (
+        f"{adder!r} added {node!r}, which may write: one that may add a write takes"
+        " adds_writes=True"
+    )
 
 
 def _brought(node: Node[object], old: dict[Node[object], int]) -> list[Node[object]]:
     """The nodes not done that the nodes `node` added (`old`: program order before it added
     them) place before it: those, and what they read, that weren't before it, new to the plan
     or after it (moving before it)."""
+    # `old` is the order as the round began. So where two nodes expand in one round, and the
+    # later gives a node the earlier placed (new to the plan, or moved from after both), it
+    # counts as the later one's though the earlier placed it first: if the later may add only
+    # reads, a write there fails with a PlanError it needn't, but nothing runs out of order.
     limit = old[node]
     brought: list[Node[object]] = []
     seen: set[Node[object]] = set()
