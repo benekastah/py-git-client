@@ -601,9 +601,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
     paths; an empty cherry-pick not).
   - A dry run never inherits output: its writes don't run, and a `Fetch`'s dry run
     captures, so its round may start threads, and `str(plan)` shows no mark on it.
-  - It costs the same processes (each is one group anyway, or would be, batched, one of a
-    few): what it gives up is the overlap of its round's other groups, which `Plan.report`
-    doesn't weigh, as costs never count threads.
+  - It gives up batching: N such pushes to one remote are N `git push`es, where batched they
+    would be one (`Plan.report` counts them, a group each); and the overlap of its round's
+    other groups, which it doesn't weigh, as costs never count threads.
   - `str(plan)` marks it `(output shown)` after the node.
 - **Reads nothing used are logged.** A read has no global side effect, so a result nobody
   reads is pure waste: the process or disk read that got it, and the memory the plan holds it

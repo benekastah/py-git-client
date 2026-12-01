@@ -98,7 +98,8 @@ class Plan:
     once, and the rest in the calling thread; else all run in the calling thread, one after
     another. Groups that write the config take turns, and on Windows every group of a round
     with one (see _runs). A node whose git takes the tool's terminal (Node.inherit_output) is
-    a group of its own, and but in a dry run (whose gits capture), its round starts no thread:
+    a group of its own, and, except in a dry run (whose gits capture), its round starts no
+    thread:
     each of its groups runs in the calling thread, one after another, so that git alone has
     the terminal, and Ctrl-C reaches it and the calling thread as from a shell.
     Either way the round ends with its groups, leaving no process running. Without
