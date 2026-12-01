@@ -18,6 +18,7 @@ from git_client.client import (
     git_process,
     stdout_of,
 )
+from git_client.current import check_on_branch
 from git_client.diffs import TreeEntry
 from git_client.errors import GitError
 from git_client.history import Signature, raw_datetime
@@ -160,7 +161,9 @@ def commit_tree(
     message, to `["-c", "i18n.commitEncoding=UTF-8", "commit-tree"]`."""
     # None of which starts with "-", which commit-tree, with no --end-of-options, would read
     # as an option.
+    parents = list(parents)  # read once, here: checked, then given to git
     named_tree, named_parents = revision_arg(tree), [revision_arg(parent) for parent in parents]
+    check_on_branch(git, tree, parents, timeout=timeout)
     if sign == "":
         raise ValueError("sign takes a key, or True for the default one, not ''")
     env: dict[str, str] = {}
@@ -198,6 +201,7 @@ def replace(
     with one `git replace`; with `force`, even if `original` is replaced already (`-f`).
     Raises GitError if git refuses: e.g. one replaced already ("already exists"), or objects of
     different types."""
+    check_on_branch(git, original, replacement, timeout=timeout)
     args = [
         "replace",
         *(["-f"] if force else []),
@@ -212,8 +216,10 @@ def replace_delete(
 ) -> None:
     """Stop replacing each of `originals`, with one `git replace -d` for them all; none starts
     no process. Raises GitError if git refuses: e.g. one that isn't replaced."""
+    originals = list(originals)  # read once, here: checked, then given to git
     if not originals:
         return
+    check_on_branch(git, originals, timeout=timeout)
     args = ["replace", "-d", "--", *map(revision_arg, originals)]
     stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 

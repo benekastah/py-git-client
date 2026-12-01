@@ -20,6 +20,7 @@ from git_client.client import (
     stdout_of,
     writer,
 )
+from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
 from git_client.revisions import Rev, revision_arg
@@ -47,17 +48,29 @@ class DeletedBranches:
 @dataclass(frozen=True)
 class CreateBranch:
     """`branch(create=...)`, `switch(create=...)` and `worktree_add(create=...)`'s branch:
-    `name`, at `start_point` (a `Rev`; HEAD if None). With `force`, an existing branch of
-    that name is moved there (git refuses to move the branch checked out in a worktree);
-    without, git refuses. `track`: whether the new branch's upstream is `start_point` (True,
-    `--track`: a remote-tracking or local branch), none (False, `--no-track`),
-    `start_point`'s own upstream ("inherit"), or as git's config `branch.autoSetupMerge`
-    says (None)."""
+    `name`, at `start_point` (a `Rev`: `Head()` for HEAD's commit, where git starts one given
+    none; or `CurrentBranch()`, the same but never a detached HEAD). With `force`, an existing
+    branch of that name is moved there (git refuses to move the branch checked out in a
+    worktree); without, git refuses. `track`: whether the new branch's upstream is
+    `start_point` (True, `--track`: a remote-tracking or local branch; for `Head()` or
+    `CurrentBranch()`, the branch HEAD points at, as git reads "HEAD"), none (False,
+    `--no-track`), `start_point`'s own upstream ("inherit"), or as git's config
+    `branch.autoSetupMerge` says (None)."""
 
     name: str
-    start_point: Rev | None = None
+    start_point: Rev
     force: bool = False
     track: bool | Literal["inherit"] | None = None
+
+
+def new_branch(create: CreateBranch) -> CreateBranch:
+    """`create`, a `CreateBranch`: TypeError for a name alone, once HEAD's (see the class)."""
+    if isinstance(create, str):  # pyright: ignore[reportUnnecessaryIsInstance]: a caller's
+        raise TypeError(
+            f"a branch to create is a CreateBranch, which says where: CreateBranch({create!r},"
+            " Head()) for HEAD's commit"
+        )
+    return create
 
 
 def track_options(track: bool | Literal["inherit"] | None) -> list[str]:
@@ -104,7 +117,7 @@ class SetUpstream:
 
 
 @overload
-def branch(git: Git, *, create: str | CreateBranch, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
+def branch(git: Git, *, create: CreateBranch, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
 @overload
 def branch(
     git: Git, *, delete: str | Sequence[str] | DeleteBranches, timeout: Timeout = CLIENT_TIMEOUT
@@ -116,7 +129,7 @@ def branch(git: Git, *, set_upstream: SetUpstream, timeout: Timeout = CLIENT_TIM
 def branch(
     git: Git,
     *,
-    create: str | CreateBranch | None = None,
+    create: CreateBranch | None = None,
     delete: str | Sequence[str] | DeleteBranches | None = None,
     move: MoveBranch | None = None,
     set_upstream: SetUpstream | None = None,
@@ -124,8 +137,8 @@ def branch(
 ) -> DeletedBranches | None:
     """One `git branch`, in one of its modes, given exactly one (else ValueError):
 
-    - `create`: create the branch (a name, or a `CreateBranch`). Raises GitError if git
-      refuses, e.g. for a name git doesn't take as a branch's (see `check_ref_format`).
+    - `create`: create the branch (a `CreateBranch`, which says where). Raises GitError if
+      git refuses, e.g. for a name git doesn't take as a branch's (see `check_ref_format`).
     - `delete`: delete the branches (a name, names, or a `DeleteBranches`), with their config
       (`branch.<name>.*`) and reflogs, with `git branch --delete`, which deletes each it can
       and says why not of the others: a branch that doesn't exist, isn't merged, or is
@@ -148,7 +161,8 @@ def branch(
     if len(given) != 1:
         raise ValueError("branch takes exactly one of create, delete, move and set_upstream")
     if create is not None:
-        new = CreateBranch(create) if isinstance(create, str) else create
+        new = new_branch(create)
+        check_on_branch(git, new, timeout=timeout)
         args = [
             "branch",
             "--quiet",
@@ -156,7 +170,7 @@ def branch(
             *track_options(new.track),
             "--end-of-options",
             new.name,
-            *([] if new.start_point is None else [revision_arg(new.start_point)]),
+            revision_arg(new.start_point),
         ]
     elif delete is not None:
         return _delete(git, delete, timeout)

@@ -9,7 +9,9 @@ from git_client import (
     Ancestor,
     BlameRequest,
     CreateBranch,
+    CurrentBranch,
     Git,
+    Head,
     IndexPath,
     MergeBase,
     Parent,
@@ -65,13 +67,18 @@ SYNTAX: list[tuple[Rev, str]] = [
     (TreePath(Parent(Upstream("feat")), "src"), "feat@{upstream}^1:src"),
     (IndexPath("src/b"), ":0:src/b"),
     (IndexPath("a", 3), ":3:a"),
-    (Upstream(), "@{upstream}"),
+    (Upstream(CurrentBranch()), "@{upstream}"),
     (Upstream("feat"), "feat@{upstream}"),
     (Push("feat"), "feat@{push}"),
-    (Push(), "@{push}"),
+    (Push(CurrentBranch()), "@{push}"),
     (Reflog("main", 1), "main@{1}"),
-    (Reflog(None, 0), "@{0}"),
+    (Reflog(CurrentBranch(), 0), "@{0}"),
     (Ancestor(PreviousBranch(), 1), "@{-1}~1"),
+    (CurrentBranch(), "HEAD"),
+    (Head(), "HEAD"),
+    (Parent(Head()), "HEAD^1"),
+    (Ancestor(Upstream(CurrentBranch()), 2), "@{upstream}~2"),
+    (Reflog("HEAD", 1), "HEAD@{1}"),
 ]
 
 
@@ -128,7 +135,7 @@ def test_rev_list_reads_each_object_as_git_reads_its_syntax(
 def test_upstream_of_the_current_branch(revs: Git) -> None:
     switch(revs, "feat", quiet=True)
 
-    [found] = rev_list(revs, Revisions(Upstream(), no_walk=True))
+    [found] = rev_list(revs, Revisions(Upstream(CurrentBranch()), no_walk=True))
 
     assert found.id == rev(revs, "main")
 
@@ -220,6 +227,27 @@ def test_upstream_and_push_take_a_bare_branch_name(name: str) -> None:
 @pytest.mark.parametrize(
     "make",
     [
+        lambda: Upstream(None),  # pyright: ignore[reportArgumentType]
+        lambda: Push(None),  # pyright: ignore[reportArgumentType]
+        lambda: Reflog(None, 1),  # pyright: ignore[reportArgumentType]
+    ],
+)
+def test_the_current_branch_is_current_branch_not_none(make: Callable[[], object]) -> None:
+    # None once meant the current branch; that's CurrentBranch() now, always a branch.
+    with pytest.raises(TypeError, match=r"CurrentBranch\(\)"):
+        make()
+
+
+def test_current_branch_and_head_are_values() -> None:
+    # Hashable and equal by value, as every revision object is (a plan's keys, a set's).
+    assert {CurrentBranch(), CurrentBranch(), Head(), Head()} == {CurrentBranch(), Head()}
+    assert CurrentBranch() != Head()
+    assert Head() != "HEAD"  # the str is a name; Head() says HEAD's commit
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
         lambda: Parent("main", -1),
         lambda: Ancestor("main", -1),
         lambda: Reflog("main", -1),
@@ -281,8 +309,8 @@ WRITES: list[Callable[[Git], object]] = [
     lambda git: merge(git, SYNTAX_STR),
     lambda git: cherry_pick(git, "main", SYNTAX_STR),
     lambda git: revert(git, SYNTAX_STR),
-    lambda git: rebase(git, SYNTAX_STR),
-    lambda git: rebase(git, "main", onto=SYNTAX_STR),
+    lambda git: rebase(git, SYNTAX_STR, CurrentBranch()),
+    lambda git: rebase(git, "main", CurrentBranch(), onto=SYNTAX_STR),
     lambda git: bisect_start(git, "main", [SYNTAX_STR]),
     lambda git: restore(git, ["a"], source=SYNTAX_STR),
     lambda git: tag(git, "t", SYNTAX_STR),

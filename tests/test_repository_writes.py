@@ -11,8 +11,10 @@ from git_client import (
     CatFile,
     ConfigSet,
     ConflictError,
+    CreateBranch,
     Git,
     GitError,
+    Head,
     IndexEntry,
     Message,
     Peel,
@@ -121,7 +123,7 @@ def test_clone_of_nothing_raises(repo: Git, tmp_path: Path) -> None:
 def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
     head = rev_parse(repo, "HEAD")[0]
 
-    tag(repo, "light")
+    tag(repo, "light", Head())
     tag(repo, "annotated", "main", annotate="Release\n# a comment, which git strips")
 
     found = for_each_ref(repo, "refs/tags/")
@@ -136,8 +138,8 @@ def test_create_tag_lightweight_and_annotated(repo: Git) -> None:
 
 
 def test_tag_takes_a_message_with_its_cleanup(repo: Git) -> None:
-    tag(repo, "verbatim", annotate=Message("Release\n# kept", cleanup="verbatim"))
-    tag(repo, "bytes", annotate=Message(b"caf\xc3\xa9\n"))
+    tag(repo, "verbatim", Head(), annotate=Message("Release\n# kept", cleanup="verbatim"))
+    tag(repo, "bytes", Head(), annotate=Message(b"caf\xc3\xa9\n"))
 
     verbatim, as_bytes = rev_parse(repo, "refs/tags/verbatim", "refs/tags/bytes")
     assert verbatim is not None and as_bytes is not None
@@ -150,7 +152,7 @@ def test_create_tag_refuses_a_name_and_target_that_look_like_options(repo: Git) 
     # The name refused by git, not taken as an option ("unknown switch"); the target before
     # any git starts.
     with pytest.raises(GitError, match="not a valid tag name"):
-        tag(repo, "-x")
+        tag(repo, "-x", Head())
     with pytest.raises(ValueError, match="isn't a name"):
         tag(repo, "v1", "-x")
 
@@ -165,9 +167,9 @@ def test_create_tag_of_a_tree(repo: Git) -> None:
 
 
 def test_create_tag_that_exists_raises(repo: Git) -> None:
-    tag(repo, "v1")
+    tag(repo, "v1", Head())
     with pytest.raises(GitError, match="already exists"):
-        tag(repo, "v1")
+        tag(repo, "v1", Head())
 
 
 # remote_add and remote_set_head
@@ -365,7 +367,7 @@ def test_update_index_removes_an_entry_in_a_sha256_repository(tmp_path: Path) ->
 
 
 def test_write_tree_of_an_index_with_a_conflict_raises(repo: Git) -> None:
-    switch(repo, create="other", quiet=True)
+    switch(repo, create=CreateBranch("other", Head()), quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"other\n")
     commit(repo, "other", all=True, quiet=True)
     switch(repo, "main", quiet=True)

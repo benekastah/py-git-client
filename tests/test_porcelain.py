@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from conftest import read_blob, rev
+from oracle import git_result
 
 from git_client import (
     Amend,
@@ -19,9 +20,12 @@ from git_client import (
     ConfigSet,
     ConflictError,
     CreateBranch,
+    CurrentBranch,
+    DetachedHeadError,
     EmptyCherryPickError,
     Git,
     GitError,
+    Head,
     MergeKind,
     MergeResult,
     Message,
@@ -36,6 +40,7 @@ from git_client import (
     Unmerged,
     UnmergedPathsError,
     Untracked,
+    Upstream,
     abort,
     add,
     am,
@@ -81,7 +86,7 @@ def branches(git: Git) -> None:
     switch(git, "main", quiet=True)
     (root / "a").write_bytes(b"m\n")
     commit(git, "m", quiet=True, all=True)
-    switch(git, create="ahead", quiet=True)
+    switch(git, create=CreateBranch("ahead", Head()), quiet=True)
     (root / "e").write_bytes(b"e\n")
     add(git, ["e"])
     commit(git, "e", quiet=True)
@@ -147,7 +152,7 @@ def test_quiet_has_git_print_nothing(repo: Git, capfd: pytest.CaptureFixture[str
     assert "Switched to branch 'b'" in capfd.readouterr().err
 
     switch(repo, "main", quiet=True, inherit_output=True)
-    reset(repo, quiet=True, inherit_output=True)
+    reset(repo, Head(), quiet=True, inherit_output=True)
     merge(repo, "ahead", quiet=True, inherit_output=True)
     commit(repo, "quiet", allow_empty=True, quiet=True, inherit_output=True)
     assert capfd.readouterr() == ("", "")
@@ -181,7 +186,7 @@ def test_switch_track_sets_the_new_branchs_upstream(
 
 
 def test_switch_creates_a_branch_at_head(repo: Git) -> None:
-    switch(repo, create="new")
+    switch(repo, create=CreateBranch("new", Head()))
 
     assert head(repo) == "refs/heads/new"
     assert rev(repo, "new") == rev(repo, "main")
@@ -274,7 +279,7 @@ def test_reset_on_a_branch_with_no_commits_returns_none(repo: Git) -> None:
     (Path(repo.directory) / "new").write_bytes(b"new\n")
     add(repo, ["new"])
 
-    assert reset(repo) is None
+    assert reset(repo, Head()) is None
     assert status(repo).entries == (Untracked("new"),)
 
 
@@ -282,7 +287,7 @@ def test_reset_defaults_to_mixed_at_head(repo: Git) -> None:
     (Path(repo.directory) / "a").write_bytes(b"changed\n")
     add(repo, ["a"])
 
-    assert reset(repo, quiet=True) == rev(repo, "main")
+    assert reset(repo, Head(), quiet=True) == rev(repo, "main")
 
     assert decode(read_blob(repo, rev(repo, ":a"))) == "m\n"
     assert text(repo, "a") == "changed\n"
@@ -700,18 +705,70 @@ def test_an_operation_needs_what_it_works_on_or_an_action(
         write(repo)
 
 
-def test_rebase_takes_a_branch_only_with_an_upstream_or_root(
+def test_rebase_takes_an_upstream_and_a_branch(repo: Git, git_calls: list[GitCall]) -> None:
+    # git would take the current branch, or its upstream, for one left out.
+    with pytest.raises(ValueError, match=r"takes an upstream .*Upstream\(CurrentBranch\(\)\)"):
+        rebase(repo, None, "b")
+    with pytest.raises(ValueError, match=r"takes a branch: CurrentBranch\(\)"):
+        rebase(repo, "main", None)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match=r"takes a branch: CurrentBranch\(\)"):
+        rebase(repo, None, None, root=True)  # pyright: ignore[reportArgumentType]
+    assert git_calls == []
+
+
+def _rewritten_upstream(git: Git) -> None:
+    """main at "first", "B"; topic from it, tracking main (a CreateBranch at Head(), as git
+    takes HEAD's branch to track), with "T"; then main rewritten: "B" replaced by "B2"."""
+    root = Path(git.directory)
+    for name, subject in (("b", "B"), ("t", "T"), ("b2", "B2")):
+        if subject == "T":
+            switch(git, create=CreateBranch("topic", Head(), track=True), quiet=True)
+        elif subject == "B2":
+            switch(git, "main", quiet=True)
+            reset(git, Parent(Head()), mode="hard", quiet=True)
+        (root / name).write_bytes(f"{name}\n".encode())
+        add(git, [name])
+        commit(git, subject, quiet=True)
+    switch(git, "topic", quiet=True)
+
+
+def _history(git: Git) -> list[str]:
+    """HEAD's commits' subjects, newest first."""
+    return [found.subject for found in rev_list(git, Revisions("HEAD"))]
+
+
+def test_rebase_of_the_current_branch_onto_its_upstream_is_git_rebase_alone(
+    repo_from: RepoFrom, tmp_path: Path
+) -> None:
+    git = repo_from("rewritten-upstream", _rewritten_upstream)
+    assert config_get(git, "branch.topic.merge") == {"branch.topic.merge": "refs/heads/main"}
+    gits = shutil.copytree(git.directory, tmp_path / "gits")
+    explicit = Git(shutil.copytree(git.directory, tmp_path / "explicit"))
+
+    rebase(git, Upstream(CurrentBranch()), CurrentBranch())
+    assert git_result(gits, "rebase").returncode == 0
+    rebase(explicit, Upstream(CurrentBranch()), "topic")
+
+    # git's own form, given neither, finds the fork point in main's reflog: "B" was main's,
+    # so it's dropped, as main dropped it. Given @{upstream}, git looks for none.
+    assert _history(git) == _history(Git(gits)) == ["T", "B2", "first"]
+    assert _history(explicit) == ["T", "B", "B2", "first"]
+    assert head(git) == "refs/heads/topic"
+
+
+def test_rebase_of_the_current_branch_refuses_a_detached_head(
     repo: Git, git_calls: list[GitCall]
 ) -> None:
-    # git would take the branch as the upstream.
-    with pytest.raises(ValueError, match="only with an upstream or root"):
-        rebase(repo, branch="b")
+    switch(repo, "main", detach=True, quiet=True)
+    git_calls.clear()
+    with pytest.raises(DetachedHeadError):
+        rebase(repo, "main", CurrentBranch())
     assert git_calls == []
 
 
 def test_rebase_from_the_root_takes_no_upstream(repo: Git) -> None:
     with pytest.raises(ValueError, match="takes no upstream"):
-        rebase(repo, "main", root=True)
+        rebase(repo, "main", CurrentBranch(), root=True)
 
 
 def test_continue_with_the_editor_needs_the_terminal(repo: Git) -> None:
@@ -787,7 +844,7 @@ def test_each_result_is_the_same_whatever_the_backend(repo: Git, backend: Backen
     assert cherry_pick(git, "c") == [rev(git, "HEAD")]
     assert commit(git, "empty", allow_empty=True) == rev(git, "HEAD")
     assert switch(git, "c") == rev(git, "c")
-    assert rebase(git, "main") == RebaseResult(rev(git, "c"))
+    assert rebase(git, "main", CurrentBranch()) == RebaseResult(rev(git, "c"))
 
 
 def test_a_writes_reads_start_no_process_where_libgit2_answers(
@@ -1054,7 +1111,7 @@ def chain(git: Git) -> None:
     """branches(), then x on main and y on x, each adding a file of its name."""
     branches(git)
     for name in ("x", "y"):
-        switch(git, create=name, quiet=True)
+        switch(git, create=CreateBranch(name, Head()), quiet=True)
         (Path(git.directory) / name).write_bytes(f"{name}\n".encode())
         add(git, [name])
         commit(git, name, quiet=True)
@@ -1113,7 +1170,7 @@ def test_a_detached_rebase_returns_every_branch_it_moved(chained: Git) -> None:
     switch(chained, "y", detach=True, quiet=True)
     before = {name: rev(chained, name) for name in ("x", "y", "main")}
 
-    result = rebase(chained, "main", onto="ahead", update_refs=True)
+    result = rebase(chained, "main", Head(), onto="ahead", update_refs=True)
 
     moved = {
         f"refs/heads/{name}": rev(chained, name)
@@ -1129,7 +1186,7 @@ def test_rebase_update_refs_as_the_config_says_returns_what_it_moved(chained: Gi
     chained.write_configs(ConfigSet("rebase.updateRefs", "true"))
     switch(chained, "y", quiet=True)
 
-    result = rebase(chained, "main", onto="ahead")
+    result = rebase(chained, "main", CurrentBranch(), onto="ahead")
 
     assert result == RebaseResult(rev(chained, "y"), {"refs/heads/x": rev(chained, "x")})
 
@@ -1199,11 +1256,11 @@ def test_rebase_refused_by_its_hook_is_an_error(repo: Git) -> None:
 
 def test_rebase_refuses_names_like_options(repo: Git) -> None:
     with pytest.raises(ValueError, match="isn't a name"):
-        rebase(repo, "--root")
+        rebase(repo, "--root", CurrentBranch())
     with pytest.raises(ValueError, match="isn't a name"):
         rebase(repo, "main", "--root")
     with pytest.raises(ValueError, match="isn't a name"):
-        rebase(repo, "main", onto="--root")
+        rebase(repo, "main", CurrentBranch(), onto="--root")
     assert not rebasing(repo)
     assert head(repo) == "refs/heads/main"
 
@@ -1219,7 +1276,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
     commit(chained, "fixup! x", quiet=True, allow_empty=True)
     x = rev(chained, "x")
 
-    assert rebase(chained, "main", stop_at=[x, x]) == RebaseResult(x)
+    assert rebase(chained, "main", CurrentBranch(), stop_at=[x, x]) == RebaseResult(x)
 
     assert rebasing(chained)
     assert rev(chained, "HEAD") == x
@@ -1231,7 +1288,7 @@ def test_rebase_stops_at_a_commit_to_edit(chained: Git, abbreviate: str) -> None
 def test_rebase_root_stops_at_the_root(chained: Git) -> None:
     [root] = [found.id for found in rev_list(chained, Revisions("HEAD")) if not found.parents]
 
-    rebase(chained, root=True, stop_at=[root])
+    rebase(chained, None, CurrentBranch(), root=True, stop_at=[root])
 
     assert rev(chained, "HEAD") == root
     assert rebasing(chained)
@@ -1285,7 +1342,7 @@ def test_rebase_runs_its_editor_from_a_path_the_shell_must_quote(
 
 def test_rebase_stop_at_needs_full_ids(chained: Git) -> None:
     with pytest.raises(ValueError, match="full"):
-        rebase(chained, "main", stop_at=["x"])
+        rebase(chained, "main", CurrentBranch(), stop_at=["x"])
 
 
 def test_rebase_refuses_a_stop_at_that_isnt_a_sequence(
@@ -1298,7 +1355,7 @@ def test_rebase_refuses_a_stop_at_that_isnt_a_sequence(
     git_calls.clear()
 
     with pytest.raises(TypeError, match="sequence"):
-        rebase(chained, "main", stop_at=(commit for commit in [x]))  # pyright: ignore[reportArgumentType]
+        rebase(chained, "main", CurrentBranch(), stop_at=(commit for commit in [x]))  # pyright: ignore[reportArgumentType]
 
     assert git_calls == []
     assert not rebasing(chained)
@@ -1446,7 +1503,7 @@ def test_reset_refused_in_the_middle_of_a_merge_there_isnt_is_another_failure(
     popping_a_conflicting_stash(repo)
 
     with pytest.raises(GitError) as raised:
-        reset(repo, mode="soft")
+        reset(repo, Head(), mode="soft")
 
     assert type(raised.value) is GitError
 

@@ -35,10 +35,12 @@ from git_client import (
     ConfigSet,
     ConfigUnset,
     CorruptObjectError,
+    CreateBranch,
     Git,
     GitCache,
     GitError,
     GitTimeoutError,
+    Head,
     IndexEntry,
     IndexPath,
     NeedsGitError,
@@ -436,7 +438,7 @@ def test_no_answer_from_git_isnt_a_git_error(waiting: Git, cause: str) -> None:
 def test_once_stopping_says_so_no_git_starts(repo: Git) -> None:
     stop = threading.Event()
     git = Git(repo.directory, stopping=stop.is_set, backend=Backend.GIT)  # a process to keep
-    branch(git, create="before")
+    branch(git, create=CreateBranch("before", Head()))
     stop.set()
 
     with pytest.raises(NotStartedError) as raised:

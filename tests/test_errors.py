@@ -22,8 +22,10 @@ from git_client import (
     ConfigSet,
     ConflictError,
     CorruptObjectError,
+    CreateBranch,
     Git,
     GitError,
+    Head,
     MissingObjectError,
     NeedsGitError,
     NotARepositoryError,
@@ -106,7 +108,7 @@ def test_a_revision_that_names_nothing(repo: Git, args: tuple[str, ...]) -> None
 
 def test_a_name_that_is_a_revision_and_a_path_is_another_failure(repo: Git) -> None:
     # "ambiguous argument 'a': both revision and filename": it names something.
-    branch(repo, create="a")
+    branch(repo, create=CreateBranch("a", Head()))
 
     with pytest.raises(GitError) as raised:
         git_run(repo, "log", "a")
@@ -503,7 +505,7 @@ def test_a_push_the_remote_refuses(repo: Git, tmp_path: Path) -> None:
 
 def diverge(repo: Git) -> None:
     """Give repo a branch, topic, that changes `a` as main does too."""
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     (Path(repo.directory) / "a").write_bytes(b"topic\n")
     commit(repo, "topic", quiet=True, all=True)
     switch(repo, "main", quiet=True)

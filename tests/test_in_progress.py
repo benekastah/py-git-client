@@ -17,6 +17,7 @@ from git_client import (
     CreateBranch,
     Git,
     GitError,
+    Head,
     InProgress,
     NeedsGitError,
     NotARepositoryError,
@@ -72,7 +73,7 @@ def make_stopped(directory: Path) -> None:
     "m". Then a linked worktree beside it (detached) for each state in STATES, by its name."""
     make_repo(directory)
     git = Git(directory / "repo")
-    switch(git, create="b", quiet=True)
+    switch(git, create=CreateBranch("b", Head()), quiet=True)
     _commit(git, "a", "b\n", "b")
     switch(git, create=CreateBranch("c", "main"), quiet=True)
     _commit(git, "c", "c\n", "c")
@@ -117,9 +118,9 @@ def make_stopped(directory: Path) -> None:
     _fails(reverts_blocked, "revert", "--no-edit", "c", "c~1")
     _fails(worktree("rebasing", "b"), "rebase", "main")
     _fails(worktree("rebasing-apply", "b"), "rebase", "--apply", "main")
-    rebase(worktree("editing", "c"), "main", stop_at=[rev(git, "c~1")])
+    rebase(worktree("editing", "c"), "main", Head(), stop_at=[rev(git, "c~1")])
     splitting = worktree("splitting", "c")
-    rebase(splitting, "main", stop_at=[rev(git, "c~1")])
+    rebase(splitting, "main", Head(), stop_at=[rev(git, "c~1")])
     reset(splitting, Parent("HEAD"), quiet=True)
     _fails(worktree("executing", "c"), "rebase", "--exec", "exit 1", "main")
     _fails(worktree("merging-in-rebase", "t"), "rebase", "--rebase-merges", "n")
@@ -492,7 +493,7 @@ def test_an_object_holding_a_reader_cant_write(
     write: Callable[[], object] = getattr(held(ReadOnlyGit(tmp_path)), method)
 
     with pytest.raises(TypeError, match="needs a Git, not a ReadOnlyGit"):
-        write()
+        write(*([Head()] if method == "bad" else []))
     assert git_calls == []
 
 

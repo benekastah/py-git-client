@@ -104,7 +104,8 @@ git.cdup()  # "../" there: the way up to the top, as git prints it, asked with p
 # says (as git from 2.46.1; older git crashes on it). Keys and sections go after
 # --end-of-options: one starting with "-" is a key git refuses (GitError), not an option.
 git.write_configs(ConfigSet("branch.a.base", "main"), ConfigUnset("branch.a.old"))
-rebase(git, "main", inherit_output=True, timeout=None)  # a command's own timeout; past one,
+# Its own timeout (rebasing the current branch onto main); past one,
+rebase(git, "main", CurrentBranch(), inherit_output=True, timeout=None)
 # git is stopped (see below) and GitTimeoutError raised; with inherit_output, git's input and
 # output are the tool's, for the user; else its output is read, and its stdin is nothing
 
@@ -380,12 +381,18 @@ doesn't.
 A revision a function takes is a `Rev`: a `str` that is only a name (a ref's, in full or as
 git expands it, e.g. "main", "origin/main"; an object id, full or abbreviated; "HEAD"), or an
 object for each of git's operators (`gitrevisions(7)`), which nest where git's syntax does.
-The library writes each as the syntax git reads unambiguously:
+The library writes each as the syntax git reads unambiguously. What git takes implicitly, the
+current branch or HEAD's commit, is given explicitly: `CurrentBranch()`, the branch HEAD points
+at, and `Head()`, HEAD's commit. A function given a `CurrentBranch()` (in any object) raises
+`DetachedHeadError` before git runs where HEAD is detached, from one read of HEAD (in-process
+where libgit2 reads it); `Head()` is HEAD's commit, detached or not:
 
 ```python
 from git_client import (
     AllParents,
     Ancestor,
+    CurrentBranch,
+    Head,
     IndexPath,
     MergeBase,
     Parent,
@@ -404,12 +411,14 @@ Ancestor("main", 3)  # main~3: three generations back, by first parents
 Peel("v1", "commit")  # v1^{commit}: "tree", "blob", "tag", "object"; Peel("v1"), v1^{}
 TreePath("main", "src/a.py")  # main:src/a.py, from the top of the tree
 IndexPath("src/a.py")  # :0:src/a.py, the staged blob; IndexPath(path, 2), a conflict's ours
-Upstream("feat")  # feat@{upstream}, a bare branch name; Upstream(), the current branch's
-Push("feat")  # feat@{push}; Push(), the current branch's
-Reflog("main", 2)  # main@{2}
-Reflog(None, 2)  # @{2}: the current branch's, not HEAD's (HEAD's when detached)
+Upstream("feat")  # feat@{upstream}, a bare branch name
+Upstream(CurrentBranch())  # @{upstream}: the current branch's; CurrentBranch().upstream too
+Push("feat")  # feat@{push}; Push(CurrentBranch()), @{push}
+Reflog("main", 2)  # main@{2}; Reflog("HEAD", 2), HEAD's own reflog
+Reflog(CurrentBranch(), 2)  # @{2}: the current branch's, never HEAD's (detached: an error)
 PreviousBranch()  # @{-1}: the branch checked out before this one
-Ancestor(Upstream(), 2)  # @{upstream}~2
+Ancestor(Upstream(CurrentBranch()), 2)  # @{upstream}~2
+Parent(Head())  # HEAD^1: Head() is HEAD's commit, as the name "HEAD" is
 # In a walk only: git's main..a, a...b and a^@.
 Revisions("a", exclude="main")
 Revisions(SymmetricDifference("a", "b"))
@@ -429,7 +438,7 @@ head - 2  # Ancestor("HEAD", 2): HEAD~2
 head.parent(2)  # Parent("HEAD", 2): HEAD^2
 (head - 1).peel("tree")  # Peel(Ancestor("HEAD", 1), "tree"): HEAD~1^{tree}
 head / "src/a.py"  # TreePath("HEAD", "src/a.py"): HEAD:src/a.py
-Name("feat").upstream - 1  # Ancestor(Upstream("feat"), 1); .push, Push("feat")
+Name("feat").upstream - 1  # Ancestor(Upstream("feat"), 1); .push, Push("feat"); not of "HEAD"
 Name("a") ^ "b"  # SymmetricDifference("a", "b"), for a walk: a...b
 ```
 
@@ -445,7 +454,8 @@ message search (`:/text`, `rev^{/text}`, which has no object), a reflog date
 from git_client import Name, parse_revision, parse_revisions
 
 assert parse_revision("HEAD~2") == Name("HEAD") - 2  # and == Ancestor("HEAD", 2)
-assert parse_revision("@{u}:src") == Upstream() / "src"
+assert parse_revision("@{u}:src") == Upstream(CurrentBranch()) / "src"  # HEAD@{u} too
+assert parse_revision("@{1}") == Reflog(CurrentBranch(), 1)  # HEAD@{1}: Reflog("HEAD", 1)
 assert parse_revision(":2:a.py") == IndexPath("a.py", 2)
 walk = parse_revisions(["main..feat", "^old"])  # Revisions("feat", exclude=["main", "old"])
 assert parse_revisions("a...b") == Revisions(SymmetricDifference("a", "b"))
@@ -564,8 +574,8 @@ merge_base(git, "main", "a", "b", octopus=True)
 merge_base(git, is_ancestor=IsAncestor("main", "a"))  # whether main is in a's history (or is a)
 merge_base(git, "main", "a", "b", independent=True)  # the ids of those no other reaches
 # Where a forked from main, looking in main's reflog too, for a commit main was rewritten
-# from; None if git finds none. main must be a ref: a name that names none raises. Without
-# a commit, HEAD's.
+# from; None if git finds none. main must be a ref: a name that names none raises. The commit
+# is given: Head() for HEAD's, where git takes it given none.
 merge_base(git, fork_point=ForkPoint("refs/heads/main", "a"))
 ```
 
@@ -892,7 +902,7 @@ from git_client import (
 git = Git("path/to/repo")
 init(git, "../made", initial_branch="main")  # from the client's directory; bare=True, ...
 clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
-tag(git, "v1")  # lightweight, at HEAD; or tag(git, "v1.0", "main", annotate="Release 1.0")
+tag(git, "v1", Head())  # lightweight, at HEAD; or tag(git, "v1.0", "main", annotate="Release 1.0")
 remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing fetched
 # Its HEAD: a branch's tracking branch, None to delete it, or auto=True (with None): as the
 # remote's HEAD says, asking it (over the network for a URL).
@@ -1151,7 +1161,7 @@ names alone keeps it). A `FakeGit` test responds to `["remote"]` (for the names)
 
 `branch` runs one `git branch` on a `Git` (a `ReadOnlyGit` has none), in the mode it's given,
 exactly one of `create`, `delete`, `move` and `set_upstream`: a name for a mode's simple case,
-or an object with its options. `check_ref_format` says whether a name can be a branch's:
+or an object with its options (a `CreateBranch` always: it says where the branch starts). `check_ref_format` says whether a name can be a branch's:
 
 ```python
 from git_client import (
@@ -1164,7 +1174,7 @@ from git_client import (
 )
 
 git = Git("path/to/repo")
-branch(git, create="topic")  # at HEAD
+branch(git, create=CreateBranch("topic", Head()))  # at HEAD's commit, where git starts one
 # At a start point; force=True moves an existing one. track: True follows the start point,
 # False nothing, "inherit" the start point's upstream, None (the default) as
 # branch.autoSetupMerge says. switch and worktree_add take a CreateBranch too.
@@ -1291,7 +1301,7 @@ git = Git("path/to/repo")
 # A path from the client's directory; a commit, or a branch, checked out there unless detach.
 worktree_add(git, "../scratch", "main", detach=True)  # git runs the post-checkout hook
 worktree_remove(git, "../scratch", force=True)  # even with changes (not if it's locked)
-# A new branch checked out there: a name (at HEAD) or a CreateBranch (-b; -B with force).
+# A new branch checked out there: a CreateBranch (-b; -B with force), at its start point.
 worktree_add(git, "../feature", create=CreateBranch("feature", "main"))
 worktree_remove(git, "../feature")
 worktree_prune(git)  # forget those git would prune, e.g. whose directory is gone
@@ -1332,7 +1342,7 @@ read from the repository (see below), never from what git printed:
 
 ```python
 git = Git("path/to/repo")
-# Or create="topic" (at HEAD), orphan="topic" (a branch with no commits), a target with
+# Or create=CreateBranch("topic", Head()), orphan="topic" (a branch with no commits), a target with
 # detach=True, and force=True (throw away changes in the way). CreateBranch's force=True
 # moves an existing branch (--force-create).
 switch(git, create=CreateBranch("topic", "main", track=False))
@@ -1370,7 +1380,12 @@ assert rebase(git, "main", "topic", onto=Ancestor("main", 1), update_refs=False)
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's
 # sequence editor marking it "edit". root=True: from the root (--root).
 root_commit = rev_list(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
-rebase(git, root=True, stop_at=[root_commit])
+rebase(git, None, CurrentBranch(), root=True, stop_at=[root_commit])
+# What git takes implicitly is given: a rebase's upstream and branch (git rebase alone is
+# rebase(git, Upstream(CurrentBranch()), CurrentBranch()), with git's --fork-point), reset's
+# commit (Head()), pull's source (pull(git, Upstream(CurrentBranch())): the current branch's
+# upstream, git pull alone; or a remote and its branches, pull(git, "origin", ["main"])).
+# CurrentBranch() raises DetachedHeadError, before git runs, where HEAD is detached.
 try:
     switch(git, "topic")  # which git refuses: the rebase hasn't finished
 except OperationInProgressError as error:
@@ -1385,8 +1400,8 @@ except OperationInProgressError as error:
 # Going on returns what the operation returns (a RebaseResult here); aborting, None.
 if "rebase" in in_progress(git):
     StoppedRebase(git).abort()  # abort(git, "rebase"); continue_() and skip() too
-restore(git, ["README.md"], source="HEAD")  # git restore: from the index, or a source
-restore(git, ["README.md"], staged=True)  # the index alone, as git; worktree=True: both too
+restore(git, ["README.md"], source="HEAD")  # git restore: from a source, or None, the index
+restore(git, ["README.md"], source=Head(), staged=True)  # the index alone; worktree=True: both
 restore(git, ["README.md"], side="ours")  # an unmerged path's side, "ours" or "theirs"
 ```
 
@@ -1617,9 +1632,9 @@ repack(git, all=True, delete=True)
 # checked out to test; first_bad, once found; candidates, with only skipped commits left; or
 # bad_merge_base, a merge base marked bad (the bug was fixed, not introduced, after it).
 bisect = bisect_start(git)  # no bad or good commit yet: git waits (an empty first_step)
-bisect.bad("HEAD")  # its good(*commits), bad(commit), skip(*commits) each return the step
+bisect.bad(Head())  # its good(*commits), bad(commit), skip(*commits) each return the step
 step = bisect.good(Ancestor("HEAD", 1))  # first_bad: HEAD, unless HEAD is a merge (then a next)
-bisect.reset()  # back where it started; reset(commit) checks that out
+bisect.reset()  # back where it started (not HEAD); reset(commit) checks that out
 ```
 
 `replace(git, original, replacement, force=False)` and `replace_delete(git, originals)`
@@ -1636,7 +1651,8 @@ it says).
 to be told; given a bad one and good ones, it checks out a commit to test, the `Bisect`'s
 `first_step` (or names the first bad commit, if they're adjacent). `bisect_good`,
 `bisect_bad`, `bisect_skip` and `bisect_reset` are its steps, each one `git bisect` (`good`
-and `skip` take many commits in it), which the `Bisect`'s methods call. Making a `Bisect`
+and `skip` take many commits in it, and one at least: `Head()` for the one checked out, which
+git marks given none), which the `Bisect`'s methods call. Making a `Bisect`
 reads nothing: `Bisect(git)` is the one in progress (`in_progress` says whether
 one is), with an empty `first_step`. Without one in progress, `bisect_reset` does nothing, as
 git does. Each step is read from what git prints for people, in English (as git 2.36 to 2.56
@@ -1747,12 +1763,12 @@ from git_client import Backend, NeedsGitError, Push, Upstream
 
 git = Git("path/to/repo")  # Backend.SMART
 rev_parse(git, "HEAD", Upstream("main"))  # in-process
-rev_parse(git, Push())  # one git process: libgit2 doesn't read @{push} as git does
+rev_parse(git, Push("main"))  # one git process: libgit2 doesn't read @{push} as git does
 strict = Git("path/to/repo", backend=Backend.LIBGIT2)
 try:
-    rev_parse(strict, Push())
+    rev_parse(strict, Push("main"))
 except NeedsGitError as error:
-    print(error.reason)  # "libgit2 doesn't read '@{push}' as git does"
+    print(error.reason)  # "libgit2 doesn't read 'main@{push}' as git does"
 ```
 
 So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}` of HEAD, `^`, `~`,
@@ -1959,7 +1975,7 @@ retry (a tool holds a lock), and nothing tells it whether an interrupted write l
 `state.interrupted` before retrying one.
 
 ```python
-from git_client import CreateBranch, Git
+from git_client import CreateBranch, CurrentBranch, Git
 from git_client.plan import (
     Commit,
     ExecutionException,
@@ -1975,7 +1991,7 @@ with Plan(Git("path/to/repo")) as plan:
     # nothing the write changes. With git=Git("path/to/worktree"), a node runs there instead.
     plan.add(Switch(create=CreateBranch("planned", "main")))
     made = plan.add(Commit("An empty commit", allow_empty=True))
-    rebased = plan.add(Rebase("main"))
+    rebased = plan.add(Rebase("main", CurrentBranch()))  # planned, as switched to above
     status = plan.add(Status())
     plan.add(Switch("main"))
     try:
@@ -2016,17 +2032,17 @@ its captured stdout, so the terminal shows no ref lines), and so is its failure:
 `GitError` where git's message went to the terminal. A dry run captures its output.
 
 ```python
-from git_client import Git
+from git_client import CurrentBranch, Git
 from git_client.plan import Fetch, Plan, Rebase
 
 plan = Plan(Git("path/to/repo"))
 plan.add(Fetch("origin", inherit_output=True))  # git's progress, as it fetches
-rebased = plan.add(Rebase("origin/main", inherit_output=True))
+rebased = plan.add(Rebase("origin/main", CurrentBranch(), inherit_output=True))
 print(plan)
 # Prints:
 # Plan (predicted)
 #   Fetch origin (output shown)
-#   Rebase onto origin/main (output shown)
+#   Rebase HEAD onto origin/main (output shown)
 plan.execute()  # each in the calling thread, alone
 ``` `with Plan(git) as plan:` logs at debug level (the
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results

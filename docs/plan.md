@@ -14,10 +14,10 @@ writes and the reads of a worktree (`Switch`, `Reset`, `Merge`, `CherryPick`, `R
 `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`,
 `RebaseInProgress` and the other `*InProgress`, `RepositoryState`, `WorktreeList`; see
 Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`, `BranchDelete`,
-`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); and
-the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed functions get nodes
-as tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what
-a node class implements, and the `Plan` methods it calls, are the library's own. Its fields are
+`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); the
+remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed functions get nodes as
+tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what a
+node class implements, and the `Plan` methods it calls, are the library's own. Its fields are
 nodes too (`lift` wraps a plain value), read with `get()` once they've run. `plan.add()` adds
 an op, and `plan.execute()` runs every node not done yet. A node's operation is the library's
 typed functions, called with the plan's client (`Plan.git`; a worktree node, with another
@@ -405,7 +405,7 @@ its patches; it still runs only once every input has).
 ## Porcelain and worktrees
 
 - **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
-  warn_ambiguous_refs=)`, `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+  warn_ambiguous_refs=)`, `Reset(commit, mode=)` (`Head()` for HEAD's), `Merge(commit, ff=, message=, no_commit=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,

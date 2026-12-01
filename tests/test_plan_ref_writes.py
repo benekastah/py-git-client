@@ -16,6 +16,7 @@ from git_client import (
     CreateBranch,
     Git,
     GitError,
+    Head,
     MoveBranch,
     RefUpdate,
     SetUpstream,
@@ -407,7 +408,7 @@ def test_branch_creates_moves_and_upstreams_are_read_after_them(client: Git, reo
     gone = plan.add(RevParse("refs/heads/c"))
     plan.add(BranchMove(MoveBranch("main", "trunk")))
     head = plan.add(RevParse("HEAD", symbolic_full_name=True))
-    plan.add(BranchCreate("e"))
+    plan.add(BranchCreate(CreateBranch("e", Head())))
     created = plan.add(RevParse("e"))
 
     plan.execute()
@@ -463,7 +464,7 @@ def test_a_symbolic_ref_write_orders_the_reads_through_it(remotes: Git, reorder:
         SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/mirror/a"),
         # git would expand the name to the branch checked out before.
         BranchDelete("@{-1}", force=True),
-        BranchCreate("@{-1}"),
+        BranchCreate(CreateBranch("@{-1}", "main")),
         BranchMove(MoveBranch("a", "@{-1}")),
         BranchSetUpstream(SetUpstream("a", "@{-1}")),
     ],
@@ -669,7 +670,7 @@ def test_what_ref_writes_declare(remotes: Git) -> None:
     head = UpdateRef(RefUpdate("HEAD", "a"))
     remote_head = SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/a")
     delete = BranchDelete("a", force=True)
-    no_track = BranchCreate(CreateBranch("c", track=False))
+    no_track = BranchCreate(CreateBranch("c", "main", track=False))
 
     # A write through HEAD writes any ref; its new value reads what names it.
     assert set(head.writes(plan)) == {LocalRef("HEAD"), RefPattern("refs/")}
@@ -680,7 +681,9 @@ def test_what_ref_writes_declare(remotes: Git) -> None:
     assert set(no_track.writes(plan)) == {LocalRef("refs/heads/c")}
     # A rename moves HEAD where it was on the old name.
     assert LocalRef("HEAD") in set(BranchMove(MoveBranch("a", "c")).writes(plan))
-    assert CONFIG in set(BranchCreate("c").reads(plan) or ())  # branch.autoSetupMerge=inherit
+    assert CONFIG in set(
+        BranchCreate(CreateBranch("c", "main")).reads(plan) or ()
+    )  # branch.autoSetupMerge=inherit
     # Every one reads core.hooksPath, and HEAD, which config depends on (includeIf).
     writers: list[Node[object]] = [
         head,

@@ -30,6 +30,8 @@ from git_client.plan.resources import (
 )
 from git_client.revisions import (
     Ancestor,
+    CurrentBranch,
+    Head,
     IndexPath,
     Parent,
     Peel,
@@ -93,16 +95,20 @@ def rev_reads(rev: Rev) -> frozenset[Resource] | None:
     match rev:
         case str():
             return _name_reads(rev)
+        case CurrentBranch() | Head():
+            # HEAD, and its branch (any ref).
+            return _HEAD
         case Upstream(branch) | Push(branch):
             # The branch's config says the ref, which may be any (remote ".": a local one).
-            branch_reads = _HEAD if branch is None else ref_reads(f"refs/heads/{branch}")
+            current = isinstance(branch, CurrentBranch)
+            branch_reads = _HEAD if current else ref_reads(f"refs/heads/{branch}")
             return branch_reads | {CONFIG, _ANY_REF}
         case Parent(base) | Ancestor(base) | Peel(base) | TreePath(base):
             inner = rev_reads(base)
             return None if inner is None else inner | {REPLACE_REFS}
         case Reflog(ref):
             # A ref's reflog changes with it: what names the ref names its reflog.
-            return _HEAD if ref is None else _name_reads(ref)
+            return _HEAD if isinstance(ref, CurrentBranch) else _name_reads(ref)
         case PreviousBranch():
             # HEAD's reflog names a branch (any) or a commit.
             return _HEAD | {OBJECTS}

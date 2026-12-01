@@ -14,8 +14,10 @@ from git_client import (
     Backend,
     CatFile,
     CreateBranch,
+    CurrentBranch,
     Git,
     GitError,
+    Head,
     NeedsGitError,
     NotARepositoryError,
     Peel,
@@ -270,7 +272,7 @@ def test_a_timeout_bounds_git_alone(repo: Git, git_calls: list[GitCall]) -> None
 
 def test_hex_named_ref_is_left_to_git(repo: Git, git_calls: list[GitCall]) -> None:
     commit = rev(repo, "HEAD")
-    tag(repo, commit)
+    tag(repo, commit, Head())
     with CatFile(Git(repo.directory, backend=Backend.GIT)) as objects:
         expected = objects.info(commit)
     assert expected is not None
@@ -360,7 +362,7 @@ def test_in_process_reads_count_as_reads_and_fallback_also_counts_as_a_process(
     recorder = PerformanceRecorder()
     reader = ReadOnlyGit(repo.directory, performance=recorder)
     assert rev_parse(reader, commit)[0] == commit
-    assert rev_parse(reader, Push())[0] is None  # git's alone
+    assert rev_parse(reader, Push(CurrentBranch()))[0] is None  # git's alone
     assert [event.kind for event in recorder.events] == ["read", "read", "process"]
 
 
@@ -496,7 +498,7 @@ CASES: list[tuple[Make, Read, str, tuple[str, ...]]] = [
     ),
     (
         unresolvable_branch,
-        lambda git: rebase(git, "main"),
+        lambda git: rebase(git, "main", CurrentBranch()),
         "can't resolve refs/heads/alias",
         ("for-each-ref",),
     ),

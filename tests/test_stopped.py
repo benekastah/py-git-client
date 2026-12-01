@@ -21,6 +21,7 @@ from git_client import (
     EnvValue,
     Git,
     GitError,
+    Head,
     MergeKind,
     MergeResult,
     RebaseResult,
@@ -123,7 +124,7 @@ def test_a_stopped_rebase_names_the_branch_it_rebases(repo: Git, apply: bool) ->
 def test_a_stopped_rebase_of_a_detached_head_names_no_branch(repo: Git) -> None:
     switch(repo, "b", detach=True, quiet=True)
     with pytest.raises(ConflictError):
-        rebase(repo, "main")
+        rebase(repo, "main", Head())
 
     assert StoppedRebase(repo).branch() is None
 

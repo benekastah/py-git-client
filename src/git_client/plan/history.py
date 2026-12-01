@@ -280,14 +280,14 @@ class Independent(InProcessRead[list[str]]):
 
 
 class ForkPoint(HistoryRead[str | None]):
-    """Where the history of `commit` (HEAD if None) forked from the ref `upstream`
+    """Where the history of `commit` (`Head()` for HEAD's) forked from the ref `upstream`
     (`merge_base(fork_point=...)`, which reads upstream's reflog), or None: one `git
     merge-base --fork-point` each, whatever the backend."""
 
     def __init__(
         self,
         upstream: revs.Rev | Node[revs.Rev],
-        commit: revs.Rev | None | Node[revs.Rev | None] = None,
+        commit: revs.Rev | Node[revs.Rev],
     ) -> None:
         self.upstream = lift(upstream)
         self.commit = lift(commit)
@@ -298,8 +298,8 @@ class ForkPoint(HistoryRead[str | None]):
 
     @override
     def _revisions(self) -> Iterable[object]:
-        # upstream is a ref (its reflog is read), and no commit is HEAD.
-        return (self.upstream.get(), "HEAD" if self.commit.get() is None else self.commit.get())
+        # upstream is a ref (its reflog is read).
+        return (self.upstream.get(), self.commit.get())
 
     @override
     @classmethod

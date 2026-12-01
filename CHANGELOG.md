@@ -6,7 +6,54 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.1.1 (unreleased)
 
+### What a tool may need to change
+
+What git takes implicitly, the current branch or HEAD's commit, is now given explicitly: a
+call that left it out raises (TypeError, or ValueError naming what to give) rather than let
+git choose.
+
+- `Upstream()`, `Upstream(None)` → `Upstream(CurrentBranch())` (`@{upstream}`); `Push()` →
+  `Push(CurrentBranch())`; `Reflog(None, n)` → `Reflog(CurrentBranch(), n)` (`@{n}`), which
+  raises `DetachedHeadError` where HEAD is detached rather than read HEAD's reflog as git
+  does (`Reflog("HEAD", n)` is HEAD's). None raises TypeError.
+- `Name("HEAD").upstream` / `.push` raise ValueError → `CurrentBranch().upstream` / `.push`.
+- `parse_revision("@{u}")` (and `HEAD@{u}`, `@{push}`) gives `Upstream(CurrentBranch())`
+  (`Push(...)`), and `parse_revision("@{2}")` `Reflog(CurrentBranch(), 2)`, where they gave
+  `Upstream()` and `Reflog(None, 2)`.
+- `CreateBranch(name)` → `CreateBranch(name, Head())` (`start_point` is required), and
+  `branch(create="x")`, `switch(create="x")`, `worktree_add(..., create="x")` (and the plan's
+  `BranchCreate("x")`, `Switch(create="x")`, `WorktreeAdd(..., create="x")`) →
+  `create=CreateBranch("x", Head())`: a str raises TypeError.
+- `reset(git)` / `reset(git, mode=...)` → `reset(git, Head(), mode=...)`; the plan's
+  `Reset(mode=...)` → `Reset(Head(), mode=...)`.
+- `rebase(git, upstream)` → `rebase(git, upstream, CurrentBranch())` (the branch checked out;
+  `Head()` rebases HEAD's commit detached, as git does given "HEAD"); `rebase(git)` (git's
+  own, with `--fork-point`) → `rebase(git, Upstream(CurrentBranch()), CurrentBranch())`;
+  `rebase(git, root=True)` → `rebase(git, None, CurrentBranch(), root=True)`. A branch None,
+  or an upstream None without `root`, raises ValueError; going on (`action=`) takes neither,
+  as before. The plan's `Rebase` too.
+- `pull(git)` → `pull(git, Upstream(CurrentBranch()))` (`git pull` alone); `pull(git,
+  "origin")` (no branches) raises ValueError: give the branches, `pull(git, "origin",
+  ["main"])`, or the current branch's upstream.
+- `restore(git, paths, staged=True)` → `restore(git, paths, source=Head(), staged=True)`;
+  `restore` without `staged` keeps None for the index.
+- `tag(git, name)` → `tag(git, name, Head())` (`target` is required).
+- `ForkPoint(upstream)` → `ForkPoint(upstream, Head())`, the plan's too.
+- `bisect_bad(git)`, `Bisect.bad()` → `bisect_bad(git, Head())`, `.bad(Head())`;
+  `bisect_good(git)` / `bisect_skip(git)` with no commit (and the `Bisect` methods) raise
+  ValueError → `bisect_good(git, Head())`. `bisect_reset(git)` is unchanged (where the bisect
+  started, not HEAD).
+- Under `Backend.GIT`, a call given a `CurrentBranch()` runs one `git symbolic-ref --quiet
+  HEAD` before its own git (a `FakeGit` test responds to it): under `Backend.SMART` and
+  `LIBGIT2`, libgit2 reads HEAD in-process.
+
 ### Added
+
+- `CurrentBranch()`, the branch HEAD points at, always a branch: given to any function (in any
+  revision object), it's git's current-branch form (`@{upstream}`, `@{push}`, `@{n}`,
+  `rebase`'s no branch, "HEAD" alone), after one read of HEAD, which raises
+  `DetachedHeadError` (a `GitError`, exported) before git runs where HEAD is detached. `Head()`,
+  HEAD's commit (git's "HEAD"), detached or not.
 
 - Plan nodes for what git-stack needs to run every git operation through a plan:
   `ConfigColorbool` (`config_get_colorbool`'s; one git per key, as git takes one);

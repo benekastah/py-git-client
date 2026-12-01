@@ -22,6 +22,7 @@ from git_client import (
     EnvValue,
     Git,
     GitError,
+    Head,
     IndexEntry,
     NotARepositoryError,
     Patch,
@@ -167,7 +168,7 @@ def test_a_file_changed_in_the_index_files_last_tick_is_read_again(repo: Git) ->
 
 
 def test_an_unmerged_path_takes_the_worktrees_file(repo: Git) -> None:
-    switch(repo, create="other", quiet=True)
+    switch(repo, create=CreateBranch("other", Head()), quiet=True)
     _write(repo, "a", "other\n")
     commit(repo, "other", all=True, quiet=True)
     switch(repo, "main", quiet=True)

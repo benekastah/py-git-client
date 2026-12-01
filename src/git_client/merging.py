@@ -17,6 +17,7 @@ from git_client.client import (
     error_from,
     git_process,
 )
+from git_client.current import check_on_branch
 from git_client.errors import (
     CorruptObjectError,
     GitError,
@@ -145,6 +146,7 @@ def merge_tree(
         for rev in (merge.ours, merge.theirs, merge.base):
             if rev is not None:
                 revision_arg(rev)  # raises for a str that isn't a name, before any git starts
+    check_on_branch(git, merges, timeout=timeout)
     resolved = _resolve(git, merges)
     merged = iter(_merge_ids(git, [m for m in resolved if isinstance(m, _Ids)], timeout))
     return [

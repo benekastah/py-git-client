@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import KW_ONLY, dataclass
 
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, error_from, git_process
+from git_client.current import check_on_branch
 from git_client.errors import PushRejectedError
 from git_client.revisions import Rev, revision_arg
 
@@ -225,6 +226,7 @@ def push(
     updates = list(updates)
     if not updates:
         raise ValueError("push was given no updates")
+    check_on_branch(git, updates, timeout=timeout)
     sources = ["" if u.source is None else revision_arg(u.source) for u in updates]
     switches = {
         "--atomic": atomic,

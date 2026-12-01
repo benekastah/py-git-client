@@ -11,6 +11,7 @@ import git_client.diffs
 from git_client import (
     Backend,
     ConfigSet,
+    CurrentBranch,
     FilePatch,
     Git,
     GitError,
@@ -282,7 +283,7 @@ def test_diff_tree_raw_raises_for_a_name_that_names_nothing(diffs: Git) -> None:
         # Not the tree's error, which comes after.
         diff_tree(diffs, ["nope", Peel("p0", "tree")])
     with pytest.raises(UnknownRevisionError, match="no upstream"):
-        diff_tree(diffs, [Upstream()])  # which cat-file exits on
+        diff_tree(diffs, [Upstream(CurrentBranch())])  # which cat-file exits on
     with pytest.raises(WrongTypeError, match="p0:a"):
         diff_tree(diffs, [("p0", TreePath("p0", "a"))])  # a blob, where a tree is diffed
     with pytest.raises(WrongTypeError):

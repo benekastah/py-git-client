@@ -29,6 +29,7 @@ from git_client.client import (
     read_output,
     stdout_of,
 )
+from git_client.current import check_on_branch
 from git_client.errors import PatchFailedError
 from git_client.revisions import Rev, revision_arg
 
@@ -381,6 +382,7 @@ def read_tree(
     with one `git read-tree` (`--empty`); the worktree is left as it is. `index` is the index
     to fill in place of the repository's. Raises GitError if git fails (e.g.
     UnknownRevisionError)."""
+    check_on_branch(git, tree, timeout=timeout)
     args = (
         "read-tree",
         *(["--empty"] if tree is None else ["--end-of-options", revision_arg(tree)]),

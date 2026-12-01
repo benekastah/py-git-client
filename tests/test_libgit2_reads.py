@@ -15,8 +15,11 @@ from git_client import (
     CatFile,
     ConfigAdd,
     ConfigSet,
+    CreateBranch,
+    CurrentBranch,
     Git,
     GitError,
+    Head,
     IndexPath,
     NeedsGitError,
     Peel,
@@ -113,7 +116,7 @@ def test_cat_file_answers_names_in_process(repo: Git, git_calls: list[GitCall]) 
 
 
 @pytest.mark.parametrize(
-    "name", [Push(), Reflog("main", 1), IndexPath("a"), Upstream("heads/main")]
+    "name", [Push(CurrentBranch()), Reflog("main", 1), IndexPath("a"), Upstream("heads/main")]
 )
 def test_cat_file_leaves_syntax_libgit2_reads_unlike_git_to_git(
     repo: Git, git_calls: list[GitCall], name: Rev
@@ -284,7 +287,7 @@ def test_where_git_reads_the_system_config_is_read_from_git_config_without_git_v
 
 
 def test_ls_tree_of_an_upstream_is_answered_as_git_does(repo: Git) -> None:
-    branch(repo, create="feat")
+    branch(repo, create=CreateBranch("feat", Head()))
     branch(repo, set_upstream=SetUpstream("feat", "main"))
     by_git = Git(repo.directory, backend=Backend.GIT)
 

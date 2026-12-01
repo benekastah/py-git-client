@@ -16,6 +16,7 @@ from git_client import (
     CreateBranch,
     Git,
     GitError,
+    Head,
     Message,
     NeedsGitError,
     Parent,
@@ -79,8 +80,8 @@ def make_history(git: Git) -> None:
     first, with s1's change picked. Side's are authored in a zone west of UTC. Each committed so
     many thousand seconds after EPOCH as its subject names (the merge 4, the pick 5), so the two
     lines' dates interleave."""
-    tag(git, "first")
-    switch(git, create="side", quiet=True)
+    tag(git, "first", Head())
+    switch(git, create=CreateBranch("side", Head()), quiet=True)
     (Path(git.directory) / "src").mkdir()
     for when, name in ((1000, "c"), (3000, "d")):
         (Path(git.directory) / "src" / name).write_bytes(b"x\n")

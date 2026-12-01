@@ -14,7 +14,7 @@ from typing import IO, Literal, overload
 from git_client import native
 from git_client.ancestry import IsAncestor, merge_base
 from git_client.batch import for_each_ref, resolve_with_git, rev_parse
-from git_client.branches import CreateBranch, track_options
+from git_client.branches import CreateBranch, new_branch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
     GIT_NEEDED,
@@ -29,10 +29,20 @@ from git_client.client import (
     git_process,
     libgit2_read,
 )
+from git_client.current import check_on_branch
 from git_client.errors import ConflictError, GitError
 from git_client.history import Signature
 from git_client.objects import identity_variables
-from git_client.revisions import Ancestor, Parent, Peel, Rev, commit_arg, revision_arg
+from git_client.revisions import (
+    Ancestor,
+    CurrentBranch,
+    Parent,
+    Peel,
+    Rev,
+    Upstream,
+    commit_arg,
+    revision_arg,
+)
 
 type Stdout = int | IO[bytes] | IO[str] | None
 """Where git's stdout goes with `inherit_output` (None: the tool's), e.g. sys.stderr."""
@@ -256,7 +266,7 @@ def switch(
     git: Git,
     target: Rev | None = None,
     *,
-    create: str | CreateBranch | None = None,
+    create: CreateBranch | None = None,
     orphan: str | None = None,
     detach: bool = False,
     force: bool = False,
@@ -268,8 +278,8 @@ def switch(
 ) -> str | None:
     """Switch with one `git switch`, given exactly one of these (else ValueError): `target`,
     the branch to switch to, or with `detach`, the commit to check out, HEAD detached
-    (`--detach`); `create`, a new branch (a name, or a `CreateBranch`: `--create`, `--force-create`
-    with its `force`) to create and switch to; or `orphan`, a new branch with no commits yet to
+    (`--detach`); `create`, a new branch (a `CreateBranch`: `--create`, `--force-create` with
+    its `force`) to create and switch to; or `orphan`, a new branch with no commits yet to
     switch to, its worktree and index emptied of tracked files (`--orphan`). `detach` takes
     only a `target`. `force` throws away changes and untracked files in the way
     (`--discard-changes`); without, git refuses to lose them, or to overwrite an untracked
@@ -289,14 +299,15 @@ def switch(
     if detach and target is None:
         raise ValueError("switch detaches only at a target")
     switches = {"--quiet": quiet, "--detach": detach, "--discard-changes": force}
+    check_on_branch(git, target, create, timeout=timeout)
     if create is not None:
-        new = CreateBranch(create) if isinstance(create, str) else create
+        new = new_branch(create)
         option = "--force-create" if new.force else "--create"
         names = (
             *track_options(new.track),
             f"{option}={new.name}",
             "--end-of-options",
-            *(() if new.start_point is None else (revision_arg(new.start_point),)),
+            revision_arg(new.start_point),
         )
     elif orphan is not None:
         names = (f"--orphan={orphan}", "--end-of-options")
@@ -311,7 +322,7 @@ def switch(
 
 def reset(
     git: Git,
-    commit: Rev | None = None,
+    commit: Rev,
     *,
     mode: Literal["soft", "mixed", "hard", "keep", "merge"] = "mixed",
     quiet: bool = False,
@@ -319,20 +330,18 @@ def reset(
     stdout: Stdout = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> str | None:
-    """Point the current branch (or a detached HEAD) at `commit` (HEAD if None) with one `git
-    reset --<mode>`: `soft` leaves the index and worktree alone, `mixed` resets the index,
-    `hard` both, throwing away changes; `keep` resets both but refuses (raising GitError,
-    changing nothing) to lose a change, and `merge` keeps changes that aren't staged.
-    `quiet` has git print nothing (`--quiet`). See `merge` for `inherit_output`, `stdout` and
-    what's raised. Raises ValueError for a str commit that isn't only a name (see `Rev`), and
-    TypeError for a path. Returns HEAD's commit afterwards, or None on a branch with no
-    commits yet, whose index alone it resets (see `merge` for how it's read)."""
-    args = (
-        "reset",
-        f"--{mode}",
-        *(("--quiet",) if quiet else ()),
-        *(() if commit is None else (*_commits("reset", (commit,)), "--")),
-    )
+    """Point the current branch (or a detached HEAD) at `commit` (`Head()` for HEAD's, as git
+    does given none) with one `git reset --<mode>`: `soft` leaves the index and worktree
+    alone, `mixed` resets the index, `hard` both, throwing away changes; `keep` resets both but
+    refuses (raising GitError, changing nothing) to lose a change, and `merge` keeps changes
+    that aren't staged. `quiet` has git print nothing (`--quiet`). See `merge` for
+    `inherit_output`, `stdout` and what's raised. Raises ValueError for a str commit that isn't
+    only a name (see `Rev`), and TypeError for a path. Returns HEAD's commit afterwards, or
+    None on a branch with no commits yet, whose index alone it resets (see `merge` for how it's
+    read)."""
+    quieter = ("--quiet",) if quiet else ()
+    args = ("reset", f"--{mode}", *quieter, *_commits("reset", (commit,)), "--")
+    check_on_branch(git, commit, timeout=timeout)
     _write(git, args, inherit_output=inherit_output, stdout=stdout, timeout=timeout)
     return _head(git, timeout)
 
@@ -533,6 +542,7 @@ def merge(
         "--end-of-options",
         revision_arg(commit),
     )
+    check_on_branch(git, commit, timeout=timeout)
     # Its commit, peeled: an annotated tag's object is the tag, which HEAD never is.
     before, merged = rev_parse(git, "HEAD", Peel(commit, "commit"), timeout=timeout)
     _write(
@@ -617,6 +627,7 @@ def cherry_pick(
                             author=None, committer=committer)  # fmt: skip
     else:
         named = _commits("cherry_pick", commits)
+        check_on_branch(git, commits, timeout=timeout)
         switches = {"--ff": ff, "-x": record_origin, "--allow-empty": allow_empty}
         args = ("cherry-pick", *(switch for switch, on in switches.items() if on), *named)
         given = len(commits)
@@ -696,6 +707,7 @@ def revert(
     else:
         named = _commits("revert", commits)
         _refuse_edit(edit, inherit_output)
+        check_on_branch(git, commits, timeout=timeout)
         args = ("revert", "--edit" if edit else "--no-edit", *named)
         given = len(commits)
     return _pick(git, args, given, action, inherit_output, stdout, env, timeout)
@@ -713,10 +725,19 @@ def rebase(
 @overload
 def rebase(
     git: Git,
-    upstream: Rev | None = None,
-    branch: Rev | None = None,
     *,
-    action: GoingOn | None = None,
+    action: GoingOn,
+    inherit_output: bool = False,
+    stdout: Stdout = None,
+    committer: Signature | None = None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> RebaseResult: ...
+@overload
+def rebase(
+    git: Git,
+    upstream: Rev | None,
+    branch: Rev,
+    *,
     root: bool = False,
     onto: Rev | None = None,
     update_refs: bool | None = None,
@@ -743,11 +764,17 @@ def rebase(
     committer: Signature | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> RebaseResult | None:
-    """Replay the commits of `branch` (switched to first; HEAD if None) that `upstream` lacks
-    onto `onto` (`--onto`; `upstream` if None) with one `git rebase`; with `upstream` None,
-    the branch's upstream, as git takes it; with `root`, every commit, from the root
-    (`--root`, with no `upstream`). A `branch` needs an `upstream` or `root` (ValueError
-    otherwise: git would read it as the upstream). `update_refs` True also moves the branches that
+    """Replay the commits of `branch` that `upstream` lacks onto `onto` (`--onto`; `upstream`
+    if None) with one `git rebase`; with `root`, every commit, from the root (`--root`, with
+    `upstream` None). `branch` is switched to first: `CurrentBranch()` is the branch checked
+    out (git given no branch; DetachedHeadError if HEAD is detached), `Head()` HEAD's commit,
+    which git rebases detached (as for any revision but a branch's name). Both are required:
+    ValueError for `branch` None, and for `upstream` None without `root`, as git would
+    otherwise take the current branch, or its upstream. `upstream=Upstream(CurrentBranch())`
+    with `branch=CurrentBranch()` is git's own form, given neither (`git rebase`), which
+    rebases onto the branch's upstream and assumes `--fork-point` (see git-rebase(1)); given
+    with another branch, it's `@{upstream}`, which git reads before switching, with no fork
+    point. `update_refs` True also moves the branches that
     point into what's replayed (`--update-refs`, git 2.38: older git refuses it, raising
     GitError), False never does (`-c rebase.updateRefs=false`, which older git, which never
     does, ignores), and None does as `rebase.updateRefs` says.
@@ -801,9 +828,13 @@ def rebase(
     else:
         if root and upstream is not None:
             raise ValueError("a rebase from the root takes no upstream")
-        if branch is not None and upstream is None and not root:
-            # git would take the one revision it's given as the upstream.
-            raise ValueError("rebase takes a branch only with an upstream or root")
+        if branch is None:
+            raise ValueError("rebase takes a branch: CurrentBranch() for the one checked out")
+        if upstream is None and not root:
+            raise ValueError(
+                "rebase takes an upstream (or root): Upstream(CurrentBranch()) for the branch's"
+            )
+        check_on_branch(git, upstream, branch, onto, timeout=timeout)
         for commit in stop_at:
             if not _FULL_ID.fullmatch(commit):
                 raise ValueError(f"stop_at takes full commit ids, not {commit!r}")
@@ -822,8 +853,7 @@ def rebase(
             *(switch for switch, on in switches.items() if on),
             *(() if onto is None else (f"--onto={revision_arg(onto)}",)),
             "--end-of-options",
-            *(() if upstream is None else (revision_arg(upstream),)),
-            *(() if branch is None else (revision_arg(branch),)),
+            *_rebase_names(upstream, branch),
         )
         if stop_at:
             editor = [Path(sys.executable).as_posix(), "-I", _SEQUENCE_EDITOR, *stop_at]
@@ -840,6 +870,17 @@ def rebase(
         can_conflict=True,
     )
     return _rebased(git, before, timeout)
+
+
+def _rebase_names(upstream: Rev | None, branch: Rev) -> tuple[str, ...]:
+    """What `rebase` gives git after its options: the upstream, unless git's own (see
+    `rebase`), then the branch, unless the current one, which git rebases given none."""
+    current = isinstance(branch, CurrentBranch)
+    if upstream is None or (current and upstream == Upstream(CurrentBranch())):
+        names: tuple[str, ...] = ()
+    else:
+        names = (revision_arg(upstream),)
+    return names if current else (*names, revision_arg(branch))
 
 
 def commit(
@@ -1284,20 +1325,24 @@ def restore(
 ) -> None:
     """Restore files with one `git restore` for all `paths` (each from the top of the worktree,
     exactly, not a pattern; none starts no process): in the worktree (`worktree`) and/or the
-    index (`staged`), from `source` (a revision; else the index for the worktree, HEAD for the
-    index). `worktree` None, as git: the worktree unless `staged`, so `staged` alone leaves
-    the worktree as it is. For an unmerged path, `side` takes that side, "ours" or "theirs"
-    (`--ours`, `--theirs`). Raises ValueError for another side, or neither staged nor
-    worktree; GitError for what git refuses (e.g. a path it doesn't know). Moves no ref, so it
-    returns nothing."""
+    index (`staged`), from `source`: a revision (`Head()` for HEAD's commit, where git
+    restores the index from given none), or None, the index, which only the worktree is
+    restored from (ValueError with `staged`). `worktree` None, as git: the worktree unless
+    `staged`, so `staged` alone leaves the worktree as it is. For an unmerged path, `side`
+    takes that side, "ours" or "theirs" (`--ours`, `--theirs`). Raises ValueError for another
+    side, or neither staged nor worktree; GitError for what git refuses (e.g. a path it
+    doesn't know). Moves no ref, so it returns nothing."""
     if side not in (None, "ours", "theirs"):
         raise ValueError(f"restore's side is ours or theirs, not {side!r}")
     if worktree is None:
         worktree = not staged
     if not (staged or worktree):
         raise ValueError("restore restores the index (staged), the worktree, or both")
+    if staged and source is None:
+        raise ValueError("restore restores the index (staged) from a source: Head() for HEAD's")
     if not paths:
         return
+    check_on_branch(git, source, timeout=timeout)
     switches = {
         "--staged": staged,
         "--worktree": worktree and staged,  # git's default alone; both need saying
@@ -1317,7 +1362,7 @@ def restore(
 
 def pull(
     git: Git,
-    remote: str | None = None,
+    remote: str | Upstream,
     branches: Sequence[str] = (),
     *,
     rebase: bool | None = None,
@@ -1329,8 +1374,12 @@ def pull(
     committer: Signature | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> MergeResult:
-    """Fetch from `remote` (the branch's upstream remote if None) and integrate `branches` (its
-    upstream if none) into the current branch, with one `git pull`: by rebasing (`rebase`
+    """Fetch and integrate into the current branch, with one `git pull`: `remote` (a remote's
+    name or URL) and `branches`, the remote's branches to integrate (at least one), or
+    `Upstream(CurrentBranch())` and no branches, the current branch's upstream as its config
+    says (`git pull` given neither; DetachedHeadError, before git runs, if HEAD is detached).
+    ValueError otherwise: git would take the current branch's config for what isn't given,
+    and another branch's upstream has no form in git pull. It integrates by rebasing (`rebase`
     True, `--rebase`), merging (False, `--no-rebase`), or as pull.rebase says (None); `ff` as
     `merge`'s. A merge or rebase that stops raises ConflictError, as `merge` and `rebase` do;
     see `merge` for `inherit_output` and `stdout`. Raises GitError if git fails (e.g. a
@@ -1351,8 +1400,19 @@ def pull(
     git reads FETCH_HEAD, HEAD, FETCH_HEAD and HEAD's first parent after take one `git
     cat-file --batch-check` whatever the backend, as part of the pull (so Backend.LIBGIT2
     doesn't refuse them): one process more than the other writes."""
-    if branches and remote is None:
-        raise ValueError("pull takes branches only from a remote it's given")
+    branches = list(branches)  # read once, here: checked, then given to git
+    if isinstance(remote, Upstream):
+        if remote != Upstream(CurrentBranch()) or branches:
+            raise ValueError(
+                "pull takes the current branch's upstream (Upstream(CurrentBranch())) and no"
+                f" branches, or a remote and branches: not {remote!r}, {branches!r}"
+            )
+        check_on_branch(git, remote, timeout=timeout)
+    elif not branches:
+        raise ValueError(
+            f"pull from {remote!r} takes the branches to integrate (Upstream(CurrentBranch())"
+            " for the current branch's upstream)"
+        )
     if author is not None and rebase is True:
         raise ValueError("a rebase's commits keep their author: give no author")
     env = _identities(author, committer)
@@ -1367,7 +1427,7 @@ def pull(
     args = (
         "pull",
         *(switch for switch, on in switches.items() if on),
-        *(() if remote is None else ("--end-of-options", remote, *branches)),
+        *(() if isinstance(remote, Upstream) else ("--end-of-options", remote, *branches)),
     )
     before = _head(git, timeout)
     _write(

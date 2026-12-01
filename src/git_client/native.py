@@ -532,6 +532,19 @@ def show_toplevel(directory: str, env: Mapping[str, str | bytes]) -> Path | None
 
 
 @_answers
+def head_target(directory: str, env: Mapping[str, str | bytes]) -> str | None:
+    """The full name of the ref HEAD points at (whether or not it exists: an unborn branch's
+    too), as `git symbolic-ref HEAD` gives it, or None for a detached HEAD: libgit2 reads HEAD
+    as git does, a symbolic ref or an id, in the repositories open_repository opens. Raises
+    Unanswerable where open_repository does."""
+    pygit2 = _pygit2()
+    head = open_repository(directory, env).lookup_reference("HEAD")
+    if head.type != pygit2.enums.ReferenceType.SYMBOLIC:
+        return None
+    return cast(str, head.target)
+
+
+@_answers
 def operation_state(directory: str, env: Mapping[str, str | bytes]) -> str:
     """libgit2's `git_repository_state` of the client's worktree (pygit2's RepositoryState's
     name, e.g. "MERGE"). Raises Unanswerable where open_repository does, and where git knows

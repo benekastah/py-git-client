@@ -22,7 +22,9 @@ import git_client.plan.running
 from git_client import (
     ConfigSet,
     CreateBranch,
+    CurrentBranch,
     Git,
+    Head,
     PushStatus,
     RefUpdate,
     Signature,
@@ -296,18 +298,18 @@ def run_writes(git: Git, *, planned: bool) -> list[object]:
     plan, or the typed functions; what each gave."""
     if not planned:
         return [
-            switch(git, create="topic", inherit_output=True),
+            switch(git, create=CreateBranch("topic", Head()), inherit_output=True),
             commit(git, "one", allow_empty=True, author=WHO, committer=WHO, inherit_output=True),
             reset(git, "HEAD", mode="hard", inherit_output=True),
-            rebase(git, "a", committer=WHO, inherit_output=True),
+            rebase(git, "a", CurrentBranch(), committer=WHO, inherit_output=True),
             switch(git, "main", inherit_output=True),
         ]
     plan = Plan(git)
     nodes = [
-        plan.add(Switch(create="topic", inherit_output=True)),
+        plan.add(Switch(create=CreateBranch("topic", Head()), inherit_output=True)),
         plan.add(Commit("one", allow_empty=True, author=WHO, committer=WHO, inherit_output=True)),
         plan.add(Reset("HEAD", mode="hard", inherit_output=True)),
-        plan.add(Rebase("a", committer=WHO, inherit_output=True)),
+        plan.add(Rebase("a", CurrentBranch(), committer=WHO, inherit_output=True)),
         plan.add(Switch("main", inherit_output=True)),
     ]
     plan.execute()
@@ -320,7 +322,7 @@ def test_a_switch_that_shows_output_shows_the_ambiguity_warning_only_if_asked(
 ) -> None:
     # Both of Switch's options at once: its output reaches the terminal, and git's warning of a
     # tag with the branch's name is in it only where warn_ambiguous_refs doesn't turn it off.
-    branch(repo, create="b")
+    branch(repo, create=CreateBranch("b", Head()))
     tag(repo, "b", "main")
     capfd.readouterr()
     plan = Plan(repo)

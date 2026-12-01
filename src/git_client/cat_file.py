@@ -30,6 +30,7 @@ from git_client.client import (
     object_header,
     read_popen,
 )
+from git_client.current import check_on_branch
 from git_client.errors import (
     CORRUPT_OBJECT,
     MISSING_OBJECT,
@@ -172,6 +173,13 @@ class CatFile:
         with self._lock:
             self._stop()
 
+    def _check_on_branch(self, rev: Rev) -> None:
+        """DetachedHeadError for a `CurrentBranch()` in `rev` where HEAD is detached (see
+        `check_on_branch`), before git reads it, with the client's timeout: none once the
+        client is gone (a weak CatFile's), as the request then fails as any does."""
+        if (git := self._git()) is not None:
+            check_on_branch(git, rev)
+
     @record_read()
     def info(self, rev: Rev) -> ObjectInfo | None:
         """What `rev` (e.g. "HEAD", `Peel("main", "tree")`, an object id) names, as `git
@@ -182,6 +190,7 @@ class CatFile:
         that's a branch's and a tag's) is git's to answer, with its warning, where `rev_parse`
         gives its id in-process, as git picks it, without the warning."""
         name, line = _batch_line(rev)
+        self._check_on_branch(rev)
         with self._lock:
             # Keep using an open process so its view of replace refs stays consistent.
             if self._process is None and (found := self._local(name)) is not GIT_NEEDED:
@@ -207,6 +216,7 @@ class CatFile:
         (e.g. `<tree>^{commit}`), it raises WrongTypeError, saying so. It takes no process of
         its own to find the reason: cat-file's own messages give it."""
         name, line = _batch_line(rev)
+        self._check_on_branch(rev)
         with self._lock:
             if self._process is None and (found := self._local(name)) is not GIT_NEEDED:
                 if found is None:

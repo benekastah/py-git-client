@@ -9,6 +9,7 @@ from typing import IO, Self
 
 from git_client.cat_file import EXIT_WAIT, Output, PastDeadline
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, decode, encode, error_from, git_popen
+from git_client.current import check_on_branch
 from git_client.errors import GitError, GitTimeoutError
 from git_client.revisions import Rev, revision_arg
 
@@ -116,6 +117,7 @@ class RefTransaction:
         if not ref or "\0" in ref:
             raise ValueError(f"a ref transaction can't take {ref!r}")
         named = ["" if value is None else revision_arg(value) for value in values]
+        check_on_branch(self._git, values, timeout=self._timeout)
         fields = [encode(ref), *(encode(value) for value in named)]
         self._changes.append(command.encode() + b" " + b"\0".join(fields) + b"\0")
 

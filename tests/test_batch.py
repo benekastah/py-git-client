@@ -23,6 +23,7 @@ from git_client import (
     GitCache,
     GitError,
     GitTimeoutError,
+    Head,
     IndexEntry,
     IndexPath,
     NeedsGitError,
@@ -161,7 +162,7 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
     remote_add(repo, "origin", str(origin))
     fetch(repo, ["origin"])
     branch(repo, set_upstream=SetUpstream("main", "origin/main"))
-    branch(repo, create="topic")
+    branch(repo, create=CreateBranch("topic", Head()))
     remote_set_head(repo, "origin", "main")
 
     found = for_each_ref(repo, "refs/heads/", "refs/remotes/")
@@ -177,9 +178,9 @@ def test_refs_gives_each_refs_object_upstream_and_whether_head_is_on_it(
 
 def test_refs_names_a_branch_fully_even_when_a_tag_has_its_name(repo: Git) -> None:
     # %(refname:short) would give the branch as "heads/v1", which names no branch.
-    tag(repo, "v1")
+    tag(repo, "v1", Head())
     commit(repo, "second", quiet=True, allow_empty=True)
-    branch(repo, create="v1")
+    branch(repo, create=CreateBranch("v1", Head()))
     branch(repo, set_upstream=SetUpstream("v1", "main"))
 
     ref = for_each_ref(repo, "refs/heads/")["refs/heads/v1"]
@@ -204,13 +205,13 @@ def test_refs_keeps_bytes_that_arent_utf8_for_printable_to_replace(repo: Git) ->
 
 def test_refs_splits_its_listing_only_where_git_does(repo: Git) -> None:
     # Python's splitlines would split this name too.
-    branch(repo, create="a\u2028b")
+    branch(repo, create=CreateBranch("a\u2028b", Head()))
 
     assert set(for_each_ref(repo, "refs/heads/")) == {"refs/heads/main", "refs/heads/a\u2028b"}
 
 
 def test_refs_takes_a_pattern_that_looks_like_an_option_as_a_pattern(repo: Git) -> None:
-    branch(repo, create="topic")
+    branch(repo, create=CreateBranch("topic", Head()))
 
     assert for_each_ref(repo, "--points-at=topic") == {}
 
@@ -225,12 +226,12 @@ def _branches_that_track(git: Git) -> None:
         committer = Signature("Test", "test@example.com", datetime(2020, 1, day, tzinfo=UTC))
         commit(git, message, quiet=True, allow_empty=True, committer=committer)
 
-    branch(git, create="behind")
-    branch(git, create="topic")
+    branch(git, create=CreateBranch("behind", Head()))
+    branch(git, create=CreateBranch("topic", Head()))
     dated_commit("second", 2)
-    branch(git, create="synced")
-    branch(git, create="gone")
-    switch(git, create="ahead", quiet=True)
+    branch(git, create=CreateBranch("synced", Head()))
+    branch(git, create=CreateBranch("gone", Head()))
+    switch(git, create=CreateBranch("ahead", Head()), quiet=True)
     dated_commit("ahead", 4)
     switch(git, "topic", quiet=True)
     dated_commit("topic", 3)
@@ -245,7 +246,7 @@ def _branches_that_track(git: Git) -> None:
         ConfigSet("branch.topic.pushRemote", "origin"),
     )
     update_ref(git, [RefUpdate("refs/remotes/origin/topic", "behind")])
-    tag(git, "v1", annotate="v1")
+    tag(git, "v1", Head(), annotate="v1")
     tag(git, "tree", Peel("main", "tree"))
 
 
@@ -484,7 +485,7 @@ def test_patch_ids_reads_each_specs_patches_with_one_patch_id(
     repo: Git, git_calls: list[list[str]], backend: Backend
 ) -> None:
     repo = Git(repo.directory, backend=backend)
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     for name in ("b", "c"):
         (Path(repo.directory) / name).write_bytes(f"{name}\n".encode())
         add(repo, [name])
@@ -631,7 +632,7 @@ def topic_changing(repo_from: RepoFrom, path: str, after: bytes = b"after\n") ->
         file.write_bytes(b"before\n")
         add(repo, [path])
         commit(repo, f"add {path}", quiet=True)
-        switch(repo, create="topic", quiet=True)
+        switch(repo, create=CreateBranch("topic", Head()), quiet=True)
         file.write_bytes(after)
         commit(repo, f"change {path}", quiet=True, all=True)
 
@@ -657,7 +658,7 @@ def test_patch_ids_sees_a_submodule_the_config_ignores(repo: Git) -> None:
     add(repo, [".gitmodules"])
     update_index(repo, [IndexEntry("160000", f"{'1' * 40}", "mod")])
     commit(repo, "add mod", quiet=True)
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     update_index(repo, [IndexEntry("160000", f"{'2' * 40}", "mod")])
     commit(repo, "move mod", quiet=True)
     expected = patch_id(repo, TOPIC)
@@ -724,7 +725,7 @@ def renaming_topic(repo_from: RepoFrom) -> Git:
         (directory / "old").write_bytes(b"b\na\n{\na\n}\n}\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nq\n")
         add(repo, ["old"])
         commit(repo, "add old", quiet=True)
-        switch(repo, create="topic", quiet=True)
+        switch(repo, create=CreateBranch("topic", Head()), quiet=True)
         mv(repo, ["old"], "new")
         (directory / "new").write_bytes(b"}\nb\na\n{\n}\n}\na\n}\n}\nx\ny\nz\n1\n2\n3\n4\n5\nQ\n")
         commit(repo, "rename old", quiet=True, all=True)
@@ -803,7 +804,7 @@ def test_patch_ids_gives_a_file_the_same_id_whatever_the_config_says(
 
 def merging(repo: Git) -> None:
     """Changes for repo_from: on main, a commit, then a merge of topic, which adds a file."""
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     (Path(repo.directory) / "t").write_bytes(b"t\n")
     add(repo, ["t"])
     commit(repo, "t", quiet=True)
@@ -1259,7 +1260,7 @@ def test_nothing_to_do_starts_no_git(repo: Git, git_calls: list[list[str]]) -> N
 
 def test_update_refs_makes_every_change(repo: Git) -> None:
     head = rev(repo, "HEAD")
-    branch(repo, create="old")
+    branch(repo, create=CreateBranch("old", Head()))
 
     update_ref(
         repo,
@@ -1386,7 +1387,7 @@ def test_symbolic_full_name_of_a_detached_head_is_head(repo: Git) -> None:
 def test_symbolic_full_name_follows_head_as_it_moves(repo: Git) -> None:
     git = Git(repo.directory, cache=GitCache())
     assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/main"]
-    switch(repo, create="other", quiet=True)
+    switch(repo, create=CreateBranch("other", Head()), quiet=True)
 
     assert rev_parse(git, "HEAD", symbolic_full_name=True) == ["refs/heads/other"]
 
@@ -1407,7 +1408,6 @@ _PUSH_TO_O = {"remote.o.url": ".", "branch.main.pushremote": "o"}
     [
         (Upstream("main"), {}, "no upstream configured for branch 'main'"),
         (Upstream("nosuch"), {}, "no such branch: 'nosuch'"),
-        (Upstream(None), {}, "HEAD does not point to a branch"),
         (Upstream("main"), _NO_UPSTREAM, "not stored as a remote-tracking branch"),
         # No remote at all: git takes origin's name for its URL, so this is git's upstream's.
         (Push("main"), {}, "no upstream configured for branch 'main'"),
@@ -1433,7 +1433,6 @@ def test_symbolic_full_name_of_an_upstream_or_push_that_names_nothing_is_none(
     config: dict[str, str],
     says: str,
 ) -> None:
-    switch(repo, "HEAD", detach=True, quiet=True)  # for Upstream(None); the rest name main
     git = Git(repo.directory, backend=Backend.GIT, config=config)
     options = [arg for key, value in config.items() for arg in ("-c", f"{key}={value}")]
     asked = git_result(

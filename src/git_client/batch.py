@@ -44,6 +44,7 @@ from git_client.client import (
     where_command,
     where_questions,
 )
+from git_client.current import check_on_branch
 from git_client.diffs import (
     OWN_ATTRIBUTES_CONFIG,
     OWN_ATTRIBUTES_ENV,
@@ -499,6 +500,7 @@ def for_each_ref(
     (e.g. a tag named like a branch)."""
     # Read in reverse below, which an iterator can't be.
     check_sequence(sort, "for_each_ref's sort")
+    check_on_branch(git, contains, no_contains, merged, no_merged, points_at, ahead_behind)
     if count is not None and count < 1:
         raise ValueError(f"refs can't keep fewer than 1 ref: count={count}")
     if ahead_behind is not None:
@@ -742,7 +744,7 @@ def rev_parse(
       with a cache, kept for the client's location.
     """
     # Each as git's syntax, which raises for a str that isn't a name, before any git starts.
-    names = tuple(revision_arg(name) for name in names)
+    rev_names, names = names, tuple(revision_arg(name) for name in names)
     modes = [
         name
         for name, given in (
@@ -760,6 +762,7 @@ def rev_parse(
         raise ValueError(f"rev_parse takes no names with {modes[0]}")
     if git_path is not None:
         return _git_paths(git, git_path, timeout)
+    check_on_branch(git, *rev_names, timeout=timeout)
 
     def where() -> tuple[str, dict[str, EnvValue]]:
         return git.directory, added_environment(git)
@@ -1052,6 +1055,7 @@ def patch_id(
     check_sequence(specs, "patch_id's specs")
     if not specs:
         return []
+    check_on_branch(git, specs)
     length = git.object_id_length()
     # Each CommitPatches' commits, where libgit2 walks them, each a commit's DiffPatch.
     walked = {
@@ -1188,6 +1192,8 @@ def update_ref(git: Git, updates: Iterable[RefUpdate], message: str | None = Non
     Raises GitError if they weren't made, and ValueError, starting no git, for a field git
     would read otherwise: an empty ref, or one holding a NUL, which ends a field in git's -z
     input (as for `new` and `old`, which `revision_arg` checks)."""
+    updates = list(updates)  # read once, here: checked, then given to git
+    check_on_branch(git, updates)
     commands: list[bytes] = []
     for update in updates:
         if not update.ref or "\0" in update.ref:

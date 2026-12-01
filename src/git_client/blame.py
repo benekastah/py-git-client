@@ -15,6 +15,7 @@ from git_client.client import (
     decode,
     read_output,
 )
+from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
 from git_client.revisions import Rev, commit_arg
@@ -91,6 +92,7 @@ def blame(
             raise ValueError(f"reverse needs a start: {request!r}")
     if not requests:
         return []
+    check_on_branch(git, requests, timeout=timeout)
     # blame takes a path from the client's directory (not a pathspec).
     cdup = git.cdup(timeout=timeout)
     found: list[list[BlameLine]] = []
