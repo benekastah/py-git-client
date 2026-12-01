@@ -62,9 +62,9 @@ needs git's own answer, or a command with no typed function, runs git with `subp
 `passthrough(*args, stdout=)` becomes the typed function with `inherit_output=True,
 stdout=...` (`push` takes no `stdout`). A tool that ran `git stack ...` through a client runs
 git-stack's entry point or API instead, with a timeout of its own. A `-c` option given for one
-command has no typed form: a client's `config=` sets it, e.g. to turn off what `push` and
-`fetch` honor from the user's config (`push.followTags`, `push.pushOption`, ...) or
-`core.warnAmbiguousRefs` before a `switch`. The commands the tools ran become:
+command has no typed form: a client's `config=` sets it, e.g. to turn off what `push` honors
+from the user's config (`push.followTags`, `push.pushOption`, ...) or `fetch` (`fetch.prune`,
+...), or `core.warnAmbiguousRefs` before a `switch`. The commands the tools ran become:
 
 - `rev-parse` of names (`--verify` too) → `rev_parse(git, *names)`; `--abbrev-ref HEAD`,
   `--symbolic-full-name` and `branch --show-current` → `rev_parse(git, "HEAD",
