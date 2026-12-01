@@ -88,7 +88,9 @@ def configured(repo: Git) -> Git:
         ConfigAdd("existing.twice", "x"),
         ConfigSet("branch.Sub.key", "v"),
     )
-    with config_file(repo).open("a", encoding="utf-8") as config:
+    # newline="\n" so the file's line endings are git's \n on every system (text mode would
+    # write \r\n on Windows, which the CRLF test below would make \r\r\n, a line git refuses).
+    with config_file(repo).open("a", encoding="utf-8", newline="\n") as config:
         config.write("[existing]\n\tbare\n\tflag\n")  # keys with no value
     return repo
 
