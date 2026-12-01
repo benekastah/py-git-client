@@ -129,7 +129,8 @@ def test_a_branchs_read_that_fails_leaves_only_what_needs_it(
     assert independent.done
     assert rev_parse(repo, "refs/heads/kept", "refs/heads/left") == [rev(repo, "main"), None]
     assert "IsAncestor gone main: failed: UnknownRevisionError\n" in str(plan)
-    assert ": not run, needs IsAncestor gone main  (it may add reads)\n" in str(plan)
+    assert ": not run, needs IsAncestor gone main\n" in str(plan)
+    assert "(it may add reads)" not in str(plan)
 
 
 def command(call: GitCall) -> str:
@@ -424,8 +425,8 @@ def test_a_map_that_may_add_only_reads_fails_returning_a_later_write(repo: Git) 
     assert raised.value.node is first
     assert isinstance(first.error, PlanError)
     assert "adds_writes=True" in str(first.error)
-    # Nothing moved: the Map fails alone, and the write runs in its own place, after the read.
-    assert (first.added, read.get(), cells) == (None, 1, {"x": 11})
+    # A PlanError, the plan's bug, halts it: nothing moved, nothing written.
+    assert (first.added, read.done, cells) == (None, False, {"x": 1})
 
 
 def test_a_map_that_may_add_writes_moves_a_later_one_before_what_follows_it(repo: Git) -> None:
@@ -480,8 +481,8 @@ def test_a_map_that_may_add_only_reads_fails_returning_a_read_after_a_later_writ
 
     assert raised.value.node is first
     assert isinstance(first.error, PlanError)
-    # Nothing moved: the Map fails alone, and the write and the read run in their places.
-    assert (first.added, read.get(), cells) == (None, 11, {"x": 11})
+    # A PlanError, the plan's bug, halts it: nothing moved, nothing written.
+    assert (first.added, read.done, cells) == (None, False, {"x": 1})
 
 
 def test_a_map_that_may_add_writes_moves_what_a_later_node_reads_with_it(repo: Git) -> None:

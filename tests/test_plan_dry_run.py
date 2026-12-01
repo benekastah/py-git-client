@@ -222,9 +222,9 @@ def test_a_failed_read_fails_alone_in_a_dry_run(repo: Git) -> None:
         "  TypedConfig example.flag --type=bool: failed: GitError\n"
         "  WriteConfig example.other=x: would run\n"
         "  Map str(<TypedConfig example.flag --type=bool>): not run, needs TypedConfig"
-        " example.flag --type=bool  (it may add reads)\n"
+        " example.flag --type=bool\n"
         "  Map shout(<Map str(<TypedConfig example.flag --type=bool>)>): not run, needs Map"
-        " str(<TypedConfig example.flag --type=bool>)  (it may add reads)\n"
+        " str(<TypedConfig example.flag --type=bool>)\n"
         "  WriteConfig example.copy=y: not run, needs TypedConfig example.flag --type=bool"
     )
 

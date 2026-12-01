@@ -348,9 +348,11 @@ class Plan:
         program order would have reached only had the read not raised runs all the same:
         a read's failure is an answer (a ref that doesn't exist, say), not a reason to stop
         what doesn't depend on it. A write that fails (or a read that must run for its own
-        sake, `ConfigRead(pure=False)`) halts the plan: no later round starts, and of the
-        round's groups not started, only those with a node before the round's first such
-        failure in program order, as program order would run them (see _run). Either way,
+        sake, `ConfigRead(pure=False)`, or any node failing with a PlanError: a bug in the
+        caller's plan, such as a Map that may add only reads adding a write) halts the
+        plan: no later round starts, and of the round's groups not started, only those with
+        a node before the round's first such failure in program order, as program order
+        would run them (see _run). Either way,
         once the run ends, ExecutionException names the first failure in program order,
         whichever thread failed first, and says where the plan stands (`state`: what ran,
         failed and didn't run; see `state()`), so a caller that doesn't check still sees it.
@@ -419,7 +421,7 @@ class Plan:
                 if expanded:
                     left = self._grow(left)
                 self._complete(left)
-                if any(node.error is not None and not node.pure for node in left):
+                if any(_halts(node) for node in left):
                     break  # a write's failure halts the plan; a read's fails it alone
                 still = [
                     node
@@ -614,11 +616,12 @@ class Plan:
                         may_run.append(node)
                         running.add(node)
                 if failing(node):
-                    if node.pure or not before:  # a read, or all before it have finished
+                    alone = _fails_alone(node, self._failing[node])
+                    if alone or not before:  # a read, or all before it have finished
                         set_outcome(node, done=False, error=self._failing.pop(node))
                         if settled is not None:
                             settled.append(node)
-                    if node.pure:
+                    if alone:
                         continue  # it fails alone: it keeps nothing after it from running
                     break  # a write's failure halts the plan: nothing after it is chosen
             before.append(node)
@@ -1028,7 +1031,9 @@ class Plan:
             return "would run"
         if node in self._unknown:
             why, other = self._unknown[node]
-            return f"not run, {why} {other.describe()}{self._adds_note(node)}"
+            # A Map left as it needs a failed read adds nothing this run: no note of it.
+            note = "" if node in self._needs_failed else self._adds_note(node)
+            return f"not run, {why} {other.describe()}{note}"
         return "interrupted" if node in self._interrupted else "not run"
 
     def _batchable(self) -> bool:
@@ -1405,9 +1410,7 @@ class Plan:
                     error = PlanError(f"{node!r} was given no result")
                 set_outcome(node, done=False, error=error)
             run.finished = True
-            failed = [
-                self._position[node] for node in group if node.error is not None and not node.pure
-            ]
+            failed = [self._position[node] for node in group if _halts(node)]
             if self._halt is not None:
                 failed.append(self._halt)
             self._halt = min(failed, default=None)
@@ -1497,6 +1500,19 @@ def _probes(scheduled: _Round, plan: Plan) -> bool:
         and kind.group_cost(run.group, plan) > plan_cost.node_base_cost * len(run.group)
         for run in scheduled.runs
     )
+
+
+def _fails_alone(node: Node[object], error: Exception) -> bool:
+    """Whether the node, failing with `error`, fails alone (see Plan.execute): a read
+    (Node.pure), unless the error is a PlanError, the caller's plan's bug (a Map that may
+    add only reads adding a write, a cycle), which halts the plan as a write's failure
+    does."""
+    return node.pure and not isinstance(error, PlanError)
+
+
+def _halts(node: Node[object]) -> bool:
+    """Whether the node failed so that the plan halts (see _fails_alone)."""
+    return node.error is not None and not _fails_alone(node, node.error)
 
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:

@@ -1935,9 +1935,10 @@ with Plan(Git("path/to/repo")) as plan:
 result (as an argument, `after=` it, or through a `Map`) don't run, and every other node runs
 as it would without it, writes too, though in program order a raising read would have stopped
 the program before them. So a read of each of many branches, one of them gone, still answers
-for the others. A write that fails halts the plan: nothing more starts. Either way, as the run
-ends `execute()` raises `ExecutionException`, chained from the error of the first node that
-failed in order (`node`), with where the plan stands (`state`, a `PlanState`: what `ran`, `failed`,
+for the others. A write that fails halts the plan: nothing more starts; so does a `PlanError`,
+a bug in the plan itself. Either way, as the run ends `execute()` raises `ExecutionException`,
+chained from the error of the first node that failed in order (`node`), with where the plan
+stands (`state`, a `PlanState`: what `ran`, `failed`,
 didn't run, `not_run`, or was `interrupted`, and what ran that can't be undone,
 `irreversible`, e.g. a push); `plan.state()` says the same at any time, and `str(plan)` shows
 each node left as `not run, needs <the read>`. Nodes git ran as one

@@ -171,9 +171,8 @@ def test_a_failed_read_fails_alone_leaving_what_needs_it(repo: Git, reorder: boo
         needing.get()
     assert (cells, last.get()) == ({"y": 2}, 2)
     assert str(plan).endswith(
-        "  Map str(<Map fail()>): not run, needs Map fail()  (it may add reads)\n"
-        "  Map len(<Map str(<Map fail()>)>): not run, needs Map str(<Map fail()>)  (it may add"
-        " reads)\n"
+        "  Map str(<Map fail()>): not run, needs Map fail()\n"
+        "  Map len(<Map str(<Map fail()>)>): not run, needs Map str(<Map fail()>)\n"
         "  Put z <Map len(<Map str(<Map fail()>)>)>: not run, needs Map len(<Map str(<Map"
         " fail()>)>)\n"
         "  Put w 1: not run, needs Map fail()"
@@ -194,6 +193,27 @@ def test_a_failed_write_halts_the_plan_after_a_failed_read(repo: Git) -> None:
     assert raised.value.node is read
     state = raised.value.state
     assert (list(state.failed), state.ran, state.not_run) == ([read, write], (), (after,))
+
+
+def test_a_read_failing_with_a_plan_error_halts_the_plan(repo: Git) -> None:
+    # A PlanError is a bug in the caller's plan, not an answer: it halts, as a write's would.
+    cells: dict[str, int] = {}
+
+    def misuse() -> int:
+        raise PlanError("misused")
+
+    plan = Plan(repo)
+    plan.add(Put(cells, Value("x"), Value(1)))
+    plan.add(Barrier())
+    failing = plan.add(Map(misuse))
+    later = plan.add(Put(cells, Value("y"), Value(1), after=[plan.add(Barrier())]))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    assert later in raised.value.state.not_run
+    assert "y" not in cells
 
 
 def test_a_retry_runs_a_failed_read_again_and_what_needed_it(repo: Git) -> None:
@@ -599,7 +619,8 @@ def test_a_node_settled_without_an_outcome_fails(repo: Git) -> None:
 
     assert raised.value.node is node
     assert "settled without an outcome" in str(raised.value.__cause__)
-    assert later.done  # a read's failure: the rest runs
+    # A PlanError, its class's bug, halts the plan, though the node is a read.
+    assert raised.value.state.not_run == (later,)
 
 
 class FailsFirstThenRaises(Map[int]):

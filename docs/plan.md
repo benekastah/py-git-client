@@ -482,8 +482,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
 - **A failed read fails alone.** A pure node (`Node.pure`, the dry run's notion: the reads,
   `Map`s and probes) that fails leaves only the nodes that need its result: as an input,
   `after` it, or through a node left so (a `Map` of it, and so what that Map would add),
-  transitively (`Plan._leave`); each is `not run, needs <the node>` in `str(plan)`, and in
-  `not_run`. Every other node runs as it would without the failed read and the nodes it
+  transitively (`Plan._leave`); each is `not run, needs <the node>` in `str(plan)` (a Map
+  so left without `(it may add reads)`: it adds nothing this run), and in `not_run`. Every other node runs as it would without the failed read and the nodes it
   leaves, as if they were taken out of the program. That differs from running the nodes one
   at a time, on purpose: there a raising read stops the program, and the writes after it don't
   run; here they do, unless they need its result, as a read's failure is an answer (a branch
@@ -493,7 +493,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   so (no `keep_going=`), as a caller that wants a write to wait for a read to pass says so
   with `after=` (a guard; a failed `VerifyRefs`, an Effect, halts the plan).
 - **A failed write halts the plan.** A node that isn't pure (an Effect, a
-  `ConfigRead(pure=False)`) that fails halts it: no later round starts, and of the round's
+  `ConfigRead(pure=False)`) that fails halts it, as does any node that fails with a
+  `PlanError` (the maintainer's decision): a bug in the caller's plan (a Map that may add only
+  reads adding a write, a cycle, a node settled without an outcome), not an answer: no later round starts, and of the round's
   groups that haven't started, only those with a node before its first such failure in
   program order run, as program order would have run them, in program order of their first
   nodes; the rest don't. So which groups ran in threads, or took turns, doesn't change the
