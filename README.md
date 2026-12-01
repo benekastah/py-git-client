@@ -2217,6 +2217,22 @@ said and raises a subclass:
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
 | `UnmergedPathsError` | git refused to start because the index has unmerged paths, which a stopped operation leaves, or something that's no operation (e.g. `git stash pop`). |
 
+Each is a `GitError`, so an `except GitError` before an `except PushRejectedError` (or any
+other above) takes it first: catch the subclass first. `PushRejectedError` stays a
+`GitError`, as a rejected push is git failing; a tool that handles a rejection apart puts its
+clause first:
+
+```python
+from git_client import Git, GitError, PushRejectedError, PushUpdate, push
+
+try:
+    push(Git("path/to/repo"), "origin", [PushUpdate("refs/heads/a", "a")])
+except PushRejectedError as rejected:  # first: a GitError too
+    print(rejected.result.destinations)  # what git did and refused, at each URL
+except GitError as error:  # anything else git failed at
+    print(error)
+```
+
 Any other failure is a plain `GitError`. Where git's exit status answers a yes-or-no
 question (`merge_base(is_ancestor=...)`, `check_ref_format`), the function returns a bool,
 False for git's no (exit status 1), and raises for any other failure.
