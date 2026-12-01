@@ -2343,6 +2343,24 @@ takes any iterable.
   git.respond(["var", "GIT_AUTHOR_IDENT"], stdout="A U Thor <a@example.com> 1 +0000\n")
   assert git.author() == "A U Thor <a@example.com> 1 +0000"
   ```
+- **A plan's failure**, for your code that handles one, without making a plan fail: build the
+  `ExecutionException` a plan would raise, of any node (it needn't have run) and a
+  `PlanState` that says it failed, chained from its error as a plan's is.
+
+  ```python
+  from git_client.plan import ExecutionException, PlanState, RevParse
+
+
+  def what_to_tell(failed: ExecutionException) -> str:  # your tool's
+      return f"{failed.node} failed: {failed.__cause__}"
+
+
+  node = RevParse("main")
+  error = GitError(["rev-parse"], 128, "fatal: bad revision 'main'")
+  state = PlanState(ran=(), failed={node: error}, not_run=())
+  failed = ExecutionException(node, [node], state)
+  assert what_to_tell(failed) == "RevParse main failed: " + str(error)
+  ```
 
 ## Development
 

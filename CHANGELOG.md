@@ -295,7 +295,9 @@ The README describes each.
   `MissingObjectError`, `OperationInProgressError`, `UnmergedPathsError`,
   `EmptyCherryPickError`, `PatchFailedError`, `FetchRejectedError`, `NeedsGitError`;
   `UnknownRevisionError.reason`; `ObjectType` exported.
-- Testing: `FakeGit.respond(..., once=True)`.
+- Testing: `FakeGit.respond(..., once=True)`; a tool's tests can build the
+  `ExecutionException` a plan raises (`ExecutionException(node, [node], PlanState(...))`,
+  chained from the node's error as it's made).
 
 ### Changed
 
