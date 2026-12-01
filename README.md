@@ -2193,6 +2193,7 @@ fallback isn't foreseen.
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
 | `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
+| `CompareReplayedTrees` | git: one `git read-tree`, then diff, apply and tree comparison for each pair reached before a mismatch | the same, with revision and tree lookups through git |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
 | `RefTransaction` | git: one `git update-ref --no-deref --stdin` per node | the same |
