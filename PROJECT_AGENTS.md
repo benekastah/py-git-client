@@ -148,7 +148,8 @@ the shape of the code or a rule here changes.
   batch key into one `execute_group`, which calls the library's typed functions, or, as a
   dry run (`execute(dry_run=True)`), only its pure nodes (`Node.pure`) and the writes' own
   dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler; what every
-  node has, `Map`, `Value` and `Effect` (`nodes`); the resources nodes declare (`resources`);
+  node has, `Map` (whose function may add nodes: `Plan.expand`), `Value` and `Effect`
+  (`nodes`); the resources nodes declare (`resources`);
   what a node weighs, by system and by the client's backend (`cost`); and the git-backed
   nodes, each module a typed function's family: config reads and writes (`config`), pushes
   and their probe of the remotes' tracking refs (`pushing`), reads of refs and what names them

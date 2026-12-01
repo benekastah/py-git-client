@@ -6,7 +6,7 @@ import logging
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from threading import Thread
 from typing import Self, cast
@@ -16,6 +16,7 @@ from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import (
     Effect,
     ExecutionException,
+    Map,
     Node,
     PlanError,
     PlanState,
@@ -86,10 +87,12 @@ class Plan:
     can't change a result: once its inputs are done, if no node before it that hasn't run
     may conflict with it (writes what it reads or writes, or reads what it writes). A node
     whose resources aren't known (it declares none, or its inputs haven't run) may conflict
-    with anything. Each round runs every node that may run, but for those that write, while
-    a read may run: so reads run as early as they can, and then the writes that are left
-    wait for nothing but each other, and share groups. Each group is one call of its class's
-    `execute_group`, which runs the library's typed functions. A round's groups don't
+    with anything; one that may add nodes (a Map: Node.adds) and hasn't run, with each node
+    after it that what it may add could conflict with. Each round runs every node that may
+    run, but for those that write, while a read may run: so reads run as early as they can,
+    and then the writes that are left wait for nothing but each other, and share groups.
+    Each group is one call of its class's `execute_group`, which runs the library's typed
+    functions. A round's groups don't
     conflict, so where overlapping them saves more than threads cost (plan.cost), each group
     that starts a process (Node.starts_process) but the first runs in a thread of its own, at
     once, and the rest in the calling thread; else all run in the calling thread, one after
@@ -142,9 +145,9 @@ class Plan:
     `str(plan)` is its schedule: what it would run, or what it ran (see __str__).
 
     A caller uses `add`, `sequence`, `execute`, `state`, `report`, `order`, `ops`,
-    `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `leave`, `skip`,
-    `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `dry_run` and `kept` are
-    for the library's node classes
+    `initial_cost`, `optimized_cost` and `str()`. `set_result`, `fail`, `expand`, `leave`,
+    `skip`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `dry_run` and
+    `kept` are for the library's node classes
     (node classes outside it aren't supported yet), and may change in any release.
     """
 
@@ -179,6 +182,13 @@ class Plan:
         # last run's start.
         self._ran: list[_Round] = []
         self._last_run = 0
+        # Nodes added by the nodes that expanded in the round running (see expand), and each
+        # node added by one that may add only reads, with that node (see _declared).
+        self._expanded: list[Node[object]] = []
+        self._reads_only: dict[Node[object], Node[object]] = {}
+        # The nodes each node that expanded gave that were in the plan already (see
+        # _node_lines).
+        self._returned_placed: dict[Node[object], set[Node[object]]] = {}
         # Bumped as ops are added and as a run starts and ends: the prediction (_predict) is
         # kept for the plan as it was then.
         self._version = 0
@@ -217,7 +227,7 @@ class Plan:
         if kind is not None:
             return
         order = self.order()
-        consumed = {input for node in order for input in node.inputs()}
+        consumed = {input for node in order for input in _read_by(node)}
         unused = [
             node
             for node in order
@@ -280,7 +290,8 @@ class Plan:
 
     def order(self) -> list[Node[object]]:
         """Every node the ops reach, once each, in program order: the ops in the order they
-        were added, each after the nodes it reads (`inputs`, in their order), then its
+        were added, each after the nodes it reads (`inputs`, in their order), then the nodes
+        it added as it ran (`Node.added`: in its place, as its result is theirs), then its
         `probes`, that aren't before it already. Raises graphlib.CycleError if nodes read
         each other."""
         predicting: list[Node[object]] | None = getattr(self._threads, "order", None)
@@ -364,9 +375,11 @@ class Plan:
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
         self._last_run = len(self._ran)
+        self._expanded = []
         self._version += 1  # what ran before this run changed (ran_before)
         self._dry_running = dry_run
         try:
+            self._complete(left)  # a retry's, whose added nodes ran
             while left:
                 ran = _Round([], [])
                 self._ran.append(ran)  # first: a Ctrl-C as a node settles leaves it recorded
@@ -389,6 +402,10 @@ class Plan:
                         if not node.pure and node.done:  # its git's dry run (Node.dry_runs)
                             self._dry_made.add(node)
                             self._unmade[node] = self._access.get(node)
+                expanded, self._expanded = self._expanded, []
+                if expanded:
+                    left = self._grow(left)
+                self._complete(left)
                 if any(node.error is not None for node in left):
                     break  # the first failure halts the plan
                 still = [
@@ -399,10 +416,10 @@ class Plan:
                     and node not in self._would_run
                     and node not in self._unknown
                 ]
-                # Each round finishes at least one node: the first left (all before it have
-                # finished), or the reads that run before it. So this is a bug's, never a
-                # plan's.
-                if len(still) == len(left):
+                # Each round finishes at least one node, or expands one: the first left (all
+                # before it have finished), or the reads that run before it. So this is a
+                # bug's, never a plan's.
+                if len(still) == len(left) and not expanded:
                     raise PlanError(f"no node of {left!r} could run")
                 left = still
         except _INTERRUPTS:
@@ -430,6 +447,51 @@ class Plan:
                 set_outcome(node, done=False)
         self._dry_answered -= redo
         self._dry_made.clear()
+
+    def _grow(self, left: list[Node[object]]) -> list[Node[object]]:
+        """Place the nodes the round's nodes added (see expand), and those they read, in
+        program order, and give back `left` with those not done among them: each asked
+        whether the plan is wrong (Node.check), as nodes are before a run."""
+        old = self._position
+        self._order = self.order()
+        self._position = {node: index for index, node in enumerate(self._order)}
+        new = [node for node in self._order if node not in old]
+        for node in new:
+            if node.done and not isinstance(node, Value):
+                self._done_before.add(node)  # done in another plan: it isn't run again
+            elif not node.done:
+                set_outcome(node, done=False)
+        waiting = set(left).union(node for node in new if not node.done)
+        left = [node for node in self._order if node in waiting]
+        self._check([node for node in new if not node.done])
+        return left
+
+    def _complete(self, left: list[Node[object]]) -> None:
+        """Give each node of `left` that expanded (see expand) its outcome, once the nodes it
+        added have theirs: their results (a node's, or a list or tuple of theirs), or the
+        error of the first that failed. In a dry run, one whose added node won't run (it's a
+        write the run doesn't make, or a read it leaves unknown) is unknown: it needs that
+        node. In program order, so a node added by another that expanded is given its
+        outcome first."""
+        for node in left:
+            added = node.added
+            if added is None or node.done or node.error is not None or self._unran(node):
+                continue
+            failed = next((each for each in added if each.error is not None), None)
+            unran = next((each for each in added if self._unran(each)), None)
+            if failed is not None:
+                set_outcome(node, done=False, error=failed.error)
+            elif unran is not None:
+                self._unknown[node] = ("needs", unran)
+            elif all(each.done for each in added):
+                results = [each.get() for each in added]
+                if node._added_one:  # pyright: ignore[reportPrivateUsage]
+                    result: object = results[0]
+                elif node._added_tuple:  # pyright: ignore[reportPrivateUsage]
+                    result = tuple(results)
+                else:
+                    result = results
+                set_outcome(node, done=True, result=result)
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
         """Check the run's costs, and raise for its first failure (see execute)."""
@@ -501,6 +563,8 @@ class Plan:
             return sim is None and node in self._failing
 
         for node in left:
+            if node.added is not None:
+                continue  # expanded: it waits for what it added, reading and writing nothing
             skips = sim is None and self._skips(node)
             if sim is None and self._dry and not skips:
                 why = self._unknowable(node)
@@ -564,10 +628,14 @@ class Plan:
         (see _conflict), and none may join its group (_joins). Stopping there saves scanning
         the rest of the plan each round (a round would cost O(n) for one node, and a plan of
         chains, each node waiting on the one before it, O(n²)); a later node is asked once
-        it's scanned, as its questions don't depend on when they're asked."""
+        it's scanned, as its questions don't depend on when they're asked. A node that may add
+        nodes (Node.adds) doesn't: a node after it that what it adds can't conflict with may
+        still run (see _conflict)."""
         known = self._known(node, sim)
         if known is None:
             return True
+        if self._may_add(node):
+            return False
         joinable = type(node).batches_in_order and node in running
         return known[1] is None and not joinable
 
@@ -594,12 +662,12 @@ class Plan:
         they're done or `sim` takes them to have finished, asked but kept only in `sim`,
         failing nothing, as a prediction changes nothing (see _peek)."""
         if sim is None:
-            if all(input.done for input in node.inputs()):
+            if all(input.done for input in _asked_after(node)):
                 self._ask(node)
             elif self._skips(node) and all(i.done or self._unran(i) for i in node.inputs()):
                 self._ask_unmade(node)
             return (self._key[node], self._access[node]) if node in self._key else None
-        if not all(input.done or input in sim.finished for input in node.inputs()):
+        if not all(input.done or input in sim.finished for input in _asked_after(node)):
             return None
         if node not in sim.asked:
             sim.asked[node] = self._peek(node)
@@ -630,8 +698,10 @@ class Plan:
         needs the result of a node the run doesn't run ("needs" it), or a write before it in
         program order that the run doesn't make may change what it reads (it's "after" it,
         as `conflicts` judges them, a node whose resources aren't known conflicting with
-        every other). Its answer would be the repository's before that write: so it's left
-        unknown. None while its inputs haven't run, as what it reads isn't known yet."""
+        every other), or so may what a node before it that may add nodes adds, which the run
+        doesn't run, as its inputs aren't known (also "after" it: see _may_affect). Its
+        answer would be the repository's before that write: so it's left unknown. None while
+        its inputs haven't run, as what it reads isn't known yet."""
         for input in node.inputs():
             if self._unran(input):
                 return "needs", input
@@ -648,6 +718,10 @@ class Plan:
                 or declared.conflicts(access)
             ):
                 return "after", write
+        for adder in self._unknown:  # what it may add would be such a write
+            earlier = self._position[adder] < position
+            if earlier and self._may_add(adder) and self._may_affect(adder, node, None):
+                return "after", adder
         return None
 
     def _peek(self, node: Node[object]) -> tuple[Hashable, Access | None] | None:
@@ -655,18 +729,36 @@ class Plan:
         haven't run, or asking raised (which fails it only when the plan runs it). An
         Effect's `after` only orders it: its questions don't read them, so they needn't have
         run, as the plan asks it once they have."""
-        reads = node._reads() if isinstance(node, Effect) else node.inputs()  # pyright: ignore[reportPrivateUsage]
+        effect = isinstance(node, Effect)
+        reads = node._reads() if effect else _asked_after(node)  # pyright: ignore[reportPrivateUsage]
         if not all(input.done for input in reads):
             return None
         try:
-            key = (type(node), node.batch_key(self))
-            reads, writes = node.reads(self), node.writes(self)
+            return self._declared(node)
         # Whatever it raises, it raises again when the plan runs it.
         except Exception:  # noqa: BLE001
             return None
-        if reads is None or writes is None:
-            return key, None
-        return key, Access(frozenset(reads), frozenset(writes))
+
+    def _declared(self, node: Node[object]) -> tuple[Hashable, Access | None]:
+        """The node's group key and what it declared it accesses (None: nothing), asked now.
+        Raises what asking raises, and a PlanError for a node added by one that may add only
+        reads (Node.adds) that may write: it declared nothing, or writes, or may add nodes
+        that write, or, without safe_hooks, runs hooks."""
+        key = (type(node), node.batch_key(self))
+        reads, writes = node.reads(self), node.writes(self)
+        access = (
+            None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
+        )
+        adder = self._reads_only.get(node)
+        if adder is not None and not self._reads(node, access):
+            raise PlanError(_writes_message(adder, node))
+        return key, access
+
+    def _reads(self, node: Node[object], access: Access | None) -> bool:
+        """Whether the node, declaring `access`, only reads: what a node may add if it may
+        add only reads (see _declared)."""
+        hooked = not self.safe_hooks and type(node).runs_hooks
+        return access is not None and not access.writes and node.adds != "nodes" and not hooked
 
     def _predict(self) -> tuple[list[_Round], _Simulation]:
         """The rounds the plan would run now (see Plan), each of its groups and which run in
@@ -698,6 +790,7 @@ class Plan:
         rounds: list[_Round] = []
         self._threads.order, self._threads.kept = order, {}
         try:
+            left = _finish_expanded(left, sim)
             while left:
                 groups = self._round(left, sim)
                 if not groups:  # never: the first node left may run (see execute)
@@ -706,7 +799,7 @@ class Plan:
                 scheduled.probing = _probes(scheduled, self)
                 rounds.append(scheduled)
                 sim.finished.update(node for group in groups for node in group)
-                left = [node for node in left if node not in sim.finished]
+                left = _finish_expanded(left, sim)
         finally:
             self._threads.order = self._threads.kept = None
         self._prediction = (version, rounds, sim)
@@ -803,11 +896,14 @@ class Plan:
         for index, ran in enumerate(self._ran):
             lines += self._round_lines(ran, None, skipped=index >= self._last_run)
         recorded = {node for ran in self._ran[self._last_run :] for node in ran.nodes()}
-        lines += [
-            f"  {node.describe()}: {self._outcome(node)}"
-            for node in self.order()
-            if type(node).reported and not node.done and node.error is None and node not in recorded
-        ]
+        for node in self.order():
+            if (
+                type(node).reported
+                and not node.done
+                and node.error is None
+                and node not in recorded
+            ):
+                lines += self._node_lines(node, 1, f": {self._outcome(node)}")
         return "\n".join(lines)
 
     def _round_lines(
@@ -816,15 +912,20 @@ class Plan:
         """A round's lines in __str__: what it ran, with each node's outcome, and with
         `skipped`, what a dry run didn't make; or, with `sim`, what it would run."""
 
-        def line(node: Node[object], depth: int, note: str = "") -> str:
+        def line(node: Node[object], depth: int, note: str = "") -> list[str]:
             if scheduled.outcomes is not None:
                 note = f": {scheduled.outcomes[node]}{note}"
             elif sim is not None and sim.asked.get(node) is None:
                 note = "  (alone: its inputs haven't run)"
-            return f"{'  ' * depth}{node.describe()}{note}"
+            if sim is not None:
+                note += self._adds_note(node)
+            return self._node_lines(node, depth, note)
 
         found = [
-            line(node, 1, " (without running)") for node in scheduled.settled if type(node).reported
+            text
+            for node in scheduled.settled
+            if type(node).reported
+            for text in line(node, 1, " (without running)")
         ]
         runs = [
             run
@@ -842,12 +943,35 @@ class Plan:
             groups += [(group, 1) for group in scheduled.skipped if type(group[0]).reported]
         for group, depth in groups:
             if len(group) == 1:
-                found.append(line(group[0], depth))
+                found += line(group[0], depth)
                 continue
             command = type(group[0]).describe_group(group, self)
             found.append(f"{'  ' * depth}Batch: {command}")
-            found += [line(node, depth + 1) for node in group]
+            found += [text for node in group for text in line(node, depth + 1)]
         return found
+
+    def _node_lines(self, node: Node[object], depth: int, note: str) -> list[str]:
+        """A node's line in __str__, `note` after it, and if it expanded (see expand), how
+        many nodes it added, each beneath it (where it ran is in its own round). A dry run
+        that computes an expansion where its inputs are known would show it here."""
+        indent = "  " * depth
+        if node.added is None:
+            return [f"{indent}{node.describe()}{note}"]
+        count = len(node.added)
+        lines = [f"{indent}{node.describe()}: {count} node{'' if count == 1 else 's'}{note}"]
+        # One that was in the plan already is shown where it runs, here as a placeholder.
+        placed = self._returned_placed.get(node, set())
+        return lines + [
+            f"{indent}  {f'<{added.describe()}>' if added in placed else added.describe()}"
+            for added in node.added
+        ]
+
+    def _adds_note(self, node: Node[object]) -> str:
+        """What __str__ says after a node that may add nodes and hasn't run (see Node.adds):
+        that what follows it may change, as it shows nothing it adds."""
+        if not self._may_add(node):
+            return ""
+        return f"  (it may add {'reads' if node.adds == 'reads' else 'nodes'})"
 
     def _outcome(self, node: Node[object]) -> str:
         """What became of the node, as __str__ shows it."""
@@ -859,7 +983,7 @@ class Plan:
             return "would run"
         if node in self._unknown:
             why, other = self._unknown[node]
-            return f"not run, {why} {other.describe()}"
+            return f"not run, {why} {other.describe()}{self._adds_note(node)}"
         return "interrupted" if node in self._interrupted else "not run"
 
     def _batchable(self) -> bool:
@@ -879,22 +1003,19 @@ class Plan:
         if node in self._key or node in self._failing:
             return
         try:
-            key = (type(node), node.batch_key(self))
-            reads, writes = node.reads(self), node.writes(self)
+            key, access = self._declared(node)
         # Whatever it raises is its failure.
         except Exception as error:  # noqa: BLE001
             self._failing[node] = error
             return
         self._key[node] = key
-        self._access[node] = (
-            None if reads is None or writes is None else Access(frozenset(reads), frozenset(writes))
-        )
+        self._access[node] = access
 
     def access(self, node: Node[object]) -> Access | None:
         """What a node declared it reads and writes, as it declared it when its inputs were
         done (in this run or an earlier one); None if it declared nothing, its inputs haven't
         run, or asking it raised (which fails it only when the plan reaches it)."""
-        if all(input.done for input in node.inputs()):
+        if all(input.done for input in _asked_after(node)):
             self._ask(node)
         return self._access.get(node)
 
@@ -902,7 +1023,7 @@ class Plan:
         """Ask each node whose inputs are done whether the plan is wrong (Node.check),
         before anything runs."""
         for node in left:
-            if all(input.done for input in node.inputs()):
+            if all(input.done for input in _asked_after(node)):
                 self._ask(node)
         for node in left:
             if node in self._key:
@@ -917,10 +1038,29 @@ class Plan:
 
     def _conflict(self, first: Node[object], then: Node[object], sim: _Simulation | None) -> bool:
         """`conflicts`, or, with `sim`, as a prediction knows them (see _round)."""
+        if self._may_add(first):
+            return self._may_affect(first, then, sim)
         a, b = self._known(first, sim), self._known(then, sim)
         if a is None or b is None or a[1] is None or b[1] is None:
             return True
         return self._hooked(first, then) or a[1].conflicts(b[1])
+
+    def _may_add(self, node: Node[object]) -> bool:
+        """Whether the node may add nodes (Node.adds) and hasn't run: what it adds isn't
+        known yet."""
+        return node.adds is not None and node.added is None and not node.done
+
+    def _may_affect(self, first: Node[object], then: Node[object], sim: _Simulation | None) -> bool:
+        """Whether what `first`, which may add nodes and hasn't run, adds may conflict with
+        `then`, after it: unless `then` writes nothing (if `first` may add only reads) or
+        reads and writes nothing (if it may add any). Its own run is pure, so this is all
+        that orders them; and what it adds takes its place, before `then`, which is judged
+        against it once it's there."""
+        known = self._known(then, sim)
+        if known is None or known[1] is None or self._hooked(first, then):
+            return True
+        access = known[1]
+        return bool(access.writes) or (first.adds == "nodes" and bool(access.reads))
 
     def _hooked(self, first: Node[object], then: Node[object]) -> bool:
         """Whether, without safe_hooks, either runs hooks and they don't commute."""
@@ -928,6 +1068,43 @@ class Plan:
         hooked = not self.safe_hooks and any(kind.runs_hooks for kind in kinds)
         commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
         return hooked and not commute
+
+    def expand(self, node: Node[object], added: Node[object] | Sequence[Node[object]]) -> None:
+        """Give the node (one that may add nodes: Node.adds), from its class's execute_group,
+        the nodes `added` (a node, or a list or tuple of them) in place of a result: they're
+        placed in its place in program order, before it (with the nodes they read that aren't
+        before it already), and run as any others; once they're done, its result is theirs
+        (that node's, or a list or tuple of theirs, in order), and once one fails, it fails
+        with its error (see execute). A node in the plan already is used, not added again: one
+        after the node moves before it. Raises PlanError, or does nothing, as set_result does;
+        and, adding nothing, if the nodes read the node, or if it may add only reads (Node.adds)
+        and one it places that the plan has asked already may write (one it hasn't is asked
+        as it's placed: see _declared)."""
+        if node.adds is None:
+            raise PlanError(f"{node!r} adds no nodes")
+        one = isinstance(added, Node)
+        nodes = (added,) if isinstance(added, Node) else tuple(added)
+        with self._lock:
+            if self._abandoned():
+                return
+            self._check_giving(node)
+            object.__setattr__(node, "_added", nodes)
+            object.__setattr__(node, "_added_one", one)
+            object.__setattr__(node, "_added_tuple", isinstance(added, tuple))
+            try:
+                self.order()
+            except graphlib.CycleError as cycle:
+                object.__setattr__(node, "_added", None)
+                raise PlanError(f"{node!r} added a node that reads it") from cycle
+            brought = _brought(node, self._position)
+            if node.adds == "reads":  # what it places must only read (see _declared)
+                for each in brought:
+                    if each in self._key and not self._reads(each, self._access[each]):
+                        object.__setattr__(node, "_added", None)
+                        raise PlanError(_writes_message(node, each))
+                self._reads_only.update((each, node) for each in brought)
+            self._expanded.append(node)
+            self._returned_placed[node] = {each for each in nodes if each in self._position}
 
     def set_result(self, node: Node[object], result: object) -> None:
         """Give the node its result (from its class's execute_group, or settle). Raises
@@ -1174,6 +1351,8 @@ class Plan:
             for node in _without_outcome(group):
                 if node in self._left or node in self._would_run:
                     continue  # left, as a halt would leave it, whatever failed (see leave)
+                if node.added is not None:
+                    continue  # it added nodes (expand): its result is theirs
                 if failure is not None:
                     error = failure
                 else:
@@ -1252,6 +1431,16 @@ class _Simulation:
     )
 
 
+def _finish_expanded(left: list[Node[object]], sim: _Simulation) -> list[Node[object]]:
+    """The nodes of `left` that `sim` hasn't finished, once it has finished each that
+    expanded (Plan.expand) whose added nodes are done or finished: it runs no group of its
+    own (see Plan._complete). In program order, so one added by another is finished first."""
+    for node in left:
+        if node.added is not None and all(each.done or each in sim.finished for each in node.added):
+            sim.finished.add(node)
+    return [node for node in left if node not in sim.finished]
+
+
 def _probes(scheduled: _Round, plan: Plan) -> bool:
     """Whether the round runs probes (Node.probes: a class that isn't `reported`) that read
     something (weigh more than their nodes' base)."""
@@ -1278,5 +1467,50 @@ def _join(threads: list[Thread], timeout: float | None = None) -> None:
 
 
 def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
-    """The nodes program order places before `node`: its inputs, then its probes."""
-    return itertools.chain(node.inputs(), node.probes())
+    """The nodes program order places before `node`: its inputs, the nodes it added, then its
+    probes."""
+    return itertools.chain(_read_by(node), node.probes())
+
+
+def _asked_after(node: Node[object]) -> Iterable[Node[object]]:
+    """The nodes that must be done before the plan asks `node` what it accesses: its inputs;
+    none for a Map that may add nodes, whose questions don't read them, so that it's known at
+    once to read and write nothing, and its inputs' readers judged against what it may add
+    (see Plan._may_affect), not barred."""
+    return () if isinstance(node, Map) and node.adds is not None else node.inputs()
+
+
+def _read_by(node: Node[object]) -> Iterator[Node[object]]:
+    """The nodes whose results `node` reads: its inputs, then the nodes it added, if it
+    expanded (see Plan.expand)."""
+    return itertools.chain(node.inputs(), node.added or ())
+
+
+def _writes_message(adder: Node[object], node: Node[object]) -> str:
+    """The error of a node `adder`, which may add only reads, placed though it may write."""
+    return (
+        f"{adder!r} added {node!r}, which may write: one that may add a write takes"
+        " adds_writes=True"
+    )
+
+
+def _brought(node: Node[object], old: dict[Node[object], int]) -> list[Node[object]]:
+    """The nodes not done that the nodes `node` added (`old`: program order before it added
+    them) place before it: those, and what they read, that weren't before it, new to the plan
+    or after it (moving before it)."""
+    # `old` is the order as the round began. So where two nodes expand in one round, and the
+    # later gives a node the earlier placed (new to the plan, or moved from after both), it
+    # counts as the later one's though the earlier placed it first: if the later may add only
+    # reads, a write there fails with a PlanError it needn't, but nothing runs out of order.
+    limit = old[node]
+    brought: list[Node[object]] = []
+    seen: set[Node[object]] = set()
+    stack = list(node.added or ())
+    while stack:
+        each = stack.pop()
+        if each in seen or each.done or old.get(each, limit) < limit:
+            continue
+        seen.add(each)
+        brought.append(each)
+        stack.extend(_placed_before(each))
+    return brought

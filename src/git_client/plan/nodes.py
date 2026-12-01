@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, get_args, override
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, get_args, overload, override
 
 from git_client.plan import cost as plan_cost
 from git_client.plan.resources import Resource
@@ -84,7 +84,7 @@ class Node[T]:
     Not for subclassing outside the library yet: a caller makes the library's nodes, and
     reads `get()`, `done`, `error` and `irreversible`. The rest (the hooks above, `check`,
     `settle`, `probes`, `describe`, `describe_group`, the cost and hook class attributes,
-    `logged_if_unused`) is the library's own, and may change in any release.
+    `adds`, `added`, `logged_if_unused`) is the library's own, and may change in any release.
     """
 
     reported: ClassVar[bool] = True
@@ -130,10 +130,28 @@ class Node[T]:
     """The git command a group of the class runs, as `describe_group` names it (e.g.
     "rev-parse"), where it starts one: None for none to name."""
 
+    adds: Literal["reads", "nodes"] | None = None
+    """Whether running the node may add nodes to the plan (`Plan.expand`: a Map's), and which:
+    None, none; "reads", only nodes that write nothing (else they fail); "nodes", any. Until
+    it has run, what it adds isn't known, so it conflicts with every node after it in program
+    order that the nodes it may add could conflict with: with "reads", every node that writes
+    (or declares nothing); with "nodes", every node that reads or writes anything."""
+
     _done: bool = False
     _error: Exception | None = None
     _result: object = None
     _read: bool = False  # whether get() has given the result (see Plan.__exit__)
+    # What the node added as it ran (Plan.expand), its result theirs (a node's, or a sequence
+    # of theirs: `_added_one` says which), or None if it added none.
+    _added: tuple[Node[object], ...] | None = None
+    _added_one: bool = False
+    _added_tuple: bool = False
+
+    @property
+    def added(self) -> tuple[Node[object], ...] | None:
+        """The nodes the node added to its plan as it ran (see `adds`), in order, or None if
+        it hasn't (yet)."""
+        return self._added
 
     @property
     def logged_if_unused(self) -> bool:
@@ -392,14 +410,69 @@ def lift[T](value: T | Node[T]) -> Node[T]:
 class Map[T](Node[T]):
     """`fn` of the values of `inputs`, computed in-process once they're done: a derived value
     (e.g. a branch name built from others), never one of git's decisions (config syntax,
-    ref names, ...), which git makes. It can't add ops to the plan. It's never batched, and
-    an exception it raises fails it like any other failure. `fn`'s parameters aren't typed
-    against `inputs`: Python can't map each input's type to `Node[...]`. `fn` must be pure:
-    it reads and writes nothing but its arguments and result, as Map declares."""
+    ref names, ...), which git makes. It's never batched, and an exception `fn` raises fails
+    it like any other failure. `fn`'s parameters aren't typed against `inputs`: Python can't
+    map each input's type to `Node[...]`. `fn` must be pure: it reads and writes nothing but
+    its arguments and result, as Map declares.
 
-    def __init__(self, fn: Callable[..., T], *inputs: Node[object]) -> None:
+    **It may add nodes**: what `fn` returns is the Map's result, but for a node, or a list or
+    tuple of nodes, which the plan adds in the Map's place in program order (`Plan.expand`):
+    the Map's result is then that node's result, or a list (or tuple) of theirs, in order, once
+    they're done. So a Map is a condition (a node, or none: `[]`), or a loop (a Map that
+    returns a Map, till it returns something else). The nodes run as any others (batched with
+    their round's nodes of their class, reordered, in threads); one already in the plan isn't
+    added twice; one failing fails the Map, with its error. Typed by overloads: `fn` returning
+    `Node[T]` makes a `Map[T]`, `Node[T] | None` a `Map[T | None]`, a tuple of `Node[T]` a
+    `Map[tuple[T, ...]]` and another sequence of them a `Map[list[T]]`; a function that returns
+    a node at times and another value at others (but None) is typed as if it returned the
+    value. An empty list or tuple is the Map's result as it is, as is a list or tuple of
+    nodes and other values.
+
+    Until it has run, what it will add isn't known, so no node after it in program order
+    that may conflict with what it adds runs before it (see `Node.adds`): by default it may
+    add only nodes that write nothing (reads), so reads still run before it, and a node it
+    adds that writes (or declares nothing, or is a Map with `adds_writes`) fails, before it
+    runs, with a PlanError. With `adds_writes=True`, it may add any node, and only nodes
+    that read and write nothing (other Maps, Values) run before it."""
+
+    @overload
+    def __init__[U](
+        self: Map[tuple[U, ...]],
+        fn: Callable[..., tuple[Node[U], ...]],
+        *inputs: Node[object],
+        adds_writes: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__[U](
+        self: Map[list[U]],
+        fn: Callable[..., Sequence[Node[U]]],
+        *inputs: Node[object],
+        adds_writes: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__[U](
+        self: Map[U],
+        fn: Callable[..., Node[U]],
+        *inputs: Node[object],
+        adds_writes: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__[U](
+        self: Map[U | None],
+        fn: Callable[..., Node[U] | None],
+        *inputs: Node[object],
+        adds_writes: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, fn: Callable[..., T], *inputs: Node[object], adds_writes: bool = False
+    ) -> None: ...
+    def __init__(
+        self, fn: Callable[..., object], *inputs: Node[object], adds_writes: bool = False
+    ) -> None:
         self.fn = fn
         self._inputs = inputs
+        self.adds = "nodes" if adds_writes else "reads"
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
@@ -422,7 +495,11 @@ class Map[T](Node[T]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            plan.set_result(node, node.fn(*(input.get() for input in node._inputs)))
+            result = node.fn(*(input.get() for input in node._inputs))
+            if isinstance(result, Node) or _all_nodes(result):
+                plan.expand(node, cast(Node[object] | Sequence[Node[object]], result))
+            else:
+                plan.set_result(node, result)
 
     @override
     def describe(self) -> str:
@@ -432,6 +509,14 @@ class Map[T](Node[T]):
     @override
     def __repr__(self) -> str:
         return f"Map({self.fn!r})"
+
+
+def _all_nodes(result: object) -> bool:
+    """Whether a Map's `fn` gave nodes for the plan to add: a list or tuple of nodes alone
+    (not an empty one, which is the same value either way)."""
+    if not isinstance(result, list | tuple) or not result:
+        return False
+    return all(isinstance(item, Node) for item in cast(Sequence[object], result))
 
 
 class Effect[T](Node[T]):

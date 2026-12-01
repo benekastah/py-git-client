@@ -169,6 +169,8 @@ class Push(Effect[tuple[PushRef, ...]]):
         mine, theirs = plan.access(self), plan.access(earlier)
         if mine is None or theirs is None:
             return True
+        if earlier.adds is not None and earlier.added is None and not earlier.done:
+            return True  # a Map that hasn't run: what it adds may (see Node.adds)
         if not plan.safe_hooks and type(earlier).commute_class != Push.commute_class:
             return True  # its hooks, or this push's, may change anything
         mine = _as_unknown_tracking(mine, drop=False)

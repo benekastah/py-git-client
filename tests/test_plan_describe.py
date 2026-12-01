@@ -167,7 +167,7 @@ def test_a_value_from_a_result_is_a_placeholder_and_runs_alone_in_the_prediction
     assert before == (
         "Plan (predicted)\n"
         "  RevParse HEAD\n"
-        "  Map name_copy(<RevParse HEAD>)  (alone: its inputs haven't run)\n"
+        "  Map name_copy(<RevParse HEAD>)  (it may add reads)\n"
         "  UpdateRef <Map name_copy(<RevParse HEAD>)>  (alone: its inputs haven't run)\n"
         "  Batch: in-process\n"
         "    ConfigValue user.name\n"

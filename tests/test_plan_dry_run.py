@@ -130,7 +130,7 @@ def test_a_read_after_a_write_it_may_read_stays_unknown(remotes: Git) -> None:
         "    RevParse b: ok\n"
         "  UpdateRef refs/heads/a main~1: would run\n"
         "  RevParse a: not run, after UpdateRef refs/heads/a main~1\n"
-        "  Map shout(<RevParse a>): not run, needs RevParse a"
+        "  Map shout(<RevParse a>): not run, needs RevParse a  (it may add reads)"
     )
     state = plan.state()
     assert (state.ran, state.would_run, state.not_run) == (
@@ -187,7 +187,7 @@ def test_a_read_that_must_run_doesnt_in_a_dry_run(repo: Git) -> None:
         "  ConfigValue user.name: ok\n"
         "  ConfigValue core.bare: would run\n"
         f"  Map shout({name.get()}): ok\n"
-        "  Map shout(<ConfigValue core.bare>): not run, needs ConfigValue core.bare"
+        "  Map shout(<ConfigValue core.bare>): not run, needs ConfigValue core.bare  (it may add reads)"
     )
     assert plan.state().would_run == (bare,)
     assert named.get() == str(name.get()).upper()
@@ -362,7 +362,7 @@ def test_a_fetch_git_cant_report_would_run(
         "Plan (dry run)\n"
         "  Fetch mirror: would run\n"
         "  RevParse refs/remotes/mirror/a: not run, after Fetch mirror\n"
-        "  Map updated(<Fetch mirror>): not run, needs Fetch mirror"
+        "  Map updated(<Fetch mirror>): not run, needs Fetch mirror  (it may add reads)"
     )
     assert plan.state().would_run == (fetched,)
     assert rev(remotes, "refs/remotes/mirror/a") == old
