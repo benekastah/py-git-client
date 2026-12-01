@@ -608,7 +608,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `Map`, `Value` | in-process | in-process |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
-| `WriteConfig` | git: one `git config` each (again while the file is locked) | the same |
+| `WriteConfig` | in-process for a set or unset of the repository's own config, a round's of one scope in one `write_configs`, in order († one `git config`; in a linked worktree, one `git rev-parse` for where the config is); any other change one `git config` each (again while the file is locked) | one `git config` each (again while the file is locked) |
 | `RevParse` | in-process, a round's of one `symbolic_full_name` together; † one `git cat-file --batch-check` for all their names (one more after each name git exits on), or with `symbolic_full_name`, one `git rev-parse` a name | one `git cat-file --batch-check` a round (as †); with `symbolic_full_name`, one `git rev-parse` a name (each name once, as the plan weighs it) |
 | `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`) | one `git rev-parse` a round's of one `which` |
 | `ForEachRef` | git: one `git for-each-ref` a round's of the same patterns and options (`merged=` and the other filters too) | the same |
@@ -621,7 +621,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `ForkPoint` | git: one `git merge-base --fork-point` each | the same |
 | `RevList`, `RevCount` | git: one `git rev-list` each | the same |
 | `Reflog` | git: one `git log --walk-reflogs` a round | the same |
-| `PatchId` | git: one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), whose names a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` for the `DiffPatch`es' names |
+| `PatchId` | git: one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), whose names a CatFile resolves in-process († one `git cat-file`); and the object format, in-process († one `git rev-parse`) | the same, one `git cat-file` for the `DiffPatch`es' names, and one `git rev-parse` for the object format (none where the client knows it) |
 | `DiffTree` | git: one `git diff-tree --stdin` a round's of the same options, whose names a CatFile resolves in-process († one `git cat-file`), and their `MergeBase`s' merge bases († one `git rev-parse`) | one `git diff-tree`, one `git cat-file`, and one `git rev-parse` for `MergeBase`s |
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
