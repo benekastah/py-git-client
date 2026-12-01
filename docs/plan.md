@@ -161,10 +161,13 @@ its patches; it still runs only once every input has).
   `FilePatch`es, joined) `apply(patch, cached=True, three_way=, index=)` and
   `write_tree(index=)`; its result, `AppliedPatches`, the tree after each patch that applied,
   and `failed`, the `PatchFailedError` (or with `three_way` the `ConflictError`) of the first
-  that didn't, after which none is applied. For git-stack's `is_rebased_copy`: per branch, a
-  `RevList` of each side, then a `Map` adding the replay of one side's commits' patches onto the
-  other's base and the other side's trees (`RevParse(Peel(id, "tree"))`), then a `Map`
-  comparing them.
+  that didn't, after which none is applied.
+- **`CompareReplayedTrees(tree, pairs)`**: for git-stack's `is_rebased_copy`. A `Map` of
+  the two walks can check commit identities and pass ordered source and expected commit pairs
+  to this node. The node reads a full binary diff, applies it three-way to its temporary index,
+  and checks the expected commit's tree before reading the next diff. It returns False for a
+  mismatch or `PatchFailedError`. A `ConflictError` or other Git error fails the node. Each
+  replay runs in its own group so a later diff's error cannot mask an earlier mismatch.
 - **One node for the `with` block, not a node a typed function** (the maintainer's rule is one
   node a typed function; this is the justified exception). With a node each (a TemporaryIndex
   handle, `ReadTree`, `Apply`, `WriteTree`, the index a resource), the index would outlive the
@@ -176,10 +179,9 @@ its patches; it still runs only once every input has).
   As one node, the index lives in its `execute_group`'s `with` block, removed however the
   block ends (a Ctrl-C in a thread too, as the plan stops its git and the block unwinds), and
   no other node can name it, so it declares no resource of it.
-- **Failures are results.** A patch that doesn't apply is an answer git-stack branches on
-  (not a copy), so it's in the result, not a failure: a caller writes the comparison as a
-  `Map`, with no `try` around `execute()`. Any other failure of git's (a tree that names
-  nothing, a patch git can't read) fails the node alone, as a read's.
+- **Patch failures.** `ApplyPatches` returns the error for a patch that fails to apply or
+  conflicts. `CompareReplayedTrees` returns False for a patch that fails to apply and raises
+  on a conflict. A missing initial tree or unreadable patch fails either node.
 - **A read.** It changes no ref, index or worktree of the repository: it writes objects,
   declared no more than `MergeTree`'s (their ids are known only from its result), and its own
   index. So it's pure: a dry run runs it (as a dry run of the replay git-stack would make),
@@ -196,7 +198,7 @@ its patches; it still runs only once every input has).
   directory of its own, locked as `<index>.lock` beside it: git's lockfile.c) and objects,
   each written to a temporary file then linked or renamed into place, an existing object no
   error (object-file.c's `finalize_object_file`); `tests/test_plan_index.py` checks threads
-  give what `reorder=False` gives. What it declares doesn't depend on its patches
+  give what `reorder=False` gives. What `ApplyPatches` declares doesn't depend on its patches
   (`asked_after` is its tree), so while they're read it keeps nothing after it from a round:
   every branch's `DiffTree`s of a round are one `git diff-tree --stdin`.
 - **Costs:** a `git read-tree`, for each patch a `git apply` and a `git write-tree`, and one
@@ -204,7 +206,9 @@ its patches; it still runs only once every input has).
   (`index.apply_from_top`; none where the client's cache knows it, which the estimate takes it
   not to): every patch counted as one that applies and isn't empty (an empty one after a tree
   writes none, but whether a patch is empty isn't known until its DiffTree has run, and a
-  node's weight doesn't change as the plan runs).
+  node's weight doesn't change as the plan runs). `CompareReplayedTrees` counts the diff,
+  tree lookup and worktree location for each pair, with name resolution and tree lookups
+  in-process where the backend permits.
 
 ## Config
 

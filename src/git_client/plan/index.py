@@ -1,19 +1,21 @@
-"""A node that replays patches in a temporary index (`read_tree`, `apply` and `write_tree`
-with a `TemporaryIndex` of its own): what a tool asks to tell whether commits are a rebased
-copy of others, without a worktree."""
+"""Nodes that replay patches in their own temporary index (`read_tree`, `apply` and
+`write_tree`): what a tool asks to tell whether commits are a rebased copy of others,
+without a worktree."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, cast, override
 
-from git_client.diffs import FilePatch
+from git_client.batch import rev_parse
+from git_client.client import Backend
+from git_client.diffs import FilePatch, Patch, diff_tree
 from git_client.errors import ConflictError, PatchFailedError
 from git_client.index import TemporaryIndex, apply_from_top, read_tree, write_tree
 from git_client.plan import cost as plan_cost
-from git_client.plan.history import HistoryRead
+from git_client.plan.history import IN_PROCESS_READS, HistoryRead
 from git_client.plan.nodes import Node, lift, shown
 from git_client.plan.resources import OBJECTS, Resource
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Peel, Rev, revision_arg
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -196,3 +198,91 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
     @override
     def __repr__(self) -> str:
         return f"ApplyPatches({self.tree!r}, {len(self.patches)} patches)"
+
+
+class CompareReplayedTrees(HistoryRead[bool]):
+    """Replay each `(source, expected)` pair in order onto `tree` (None for an empty tree).
+    Read the source commit's full binary patch, apply it three-way to the temporary index,
+    and compare the resulting tree with the expected commit's tree before reading the next
+    pair. The pairs' revisions are resolved as each step needs them.
+
+    Return False on the first different tree (including a missing expected tree) or
+    PatchFailedError from applying a patch. A ConflictError or other Git error fails the
+    node. Like ApplyPatches, this is a read with its own temporary index and runs during
+    a dry run."""
+
+    reads_attributes = True
+    git_command = "apply --cached --3way"
+
+    def __init__(
+        self, tree: Rev | None | Node[Rev | None], pairs: Iterable[tuple[Rev, Rev]]
+    ) -> None:
+        self.tree = lift(tree)
+        self.pairs = tuple(pairs)
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.tree,)
+
+    @override
+    def _revisions(self) -> Iterable[object]:
+        return (self.tree.get(), *self.pairs)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        found = super().reads(plan)
+        return None if found is None else {*found, OBJECTS}
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        pairs = sum(len(node.pairs) for node in nodes if isinstance(node, CompareReplayedTrees))
+        # A read-tree each, then cat-file, diff-tree, cdup, apply, write-tree and a tree lookup.
+        by_git = plan.git.backend is Backend.GIT
+        starts = len(nodes) + (6 if by_git else 4) * pairs
+        reads = 0 if by_git else 2 * IN_PROCESS_READS * pairs
+        return (
+            plan_cost.process_start() * starts
+            + plan_cost.disk_io() * reads
+            + plan_cost.node_base_cost * len(nodes)
+        )
+
+    def _compare(self, plan: Plan) -> bool | None:
+        if plan.aborting:
+            return None
+        with TemporaryIndex(plan.git) as index:
+            index.read_tree(self.tree.get())
+            for source, expected in self.pairs:
+                if plan.aborting:
+                    return None
+                [files] = diff_tree(plan.git, [source], output=Patch(binary=True))
+                if plan.aborting:
+                    return None
+                try:
+                    index.apply(_patch(files), three_way=True)
+                except PatchFailedError:
+                    return False
+                if plan.aborting:
+                    return None
+                actual = index.write_tree()
+                if plan.aborting:
+                    return None
+                [expected_tree] = rev_parse(plan.git, Peel(expected, "tree"))
+                if actual != expected_tree:
+                    return False
+        return True
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            if (matches := node._compare(plan)) is not None:
+                plan.set_result(node, matches)
+
+    @override
+    def describe(self) -> str:
+        return f"CompareReplayedTrees {len(self.pairs)} commit pairs onto {shown(self.tree)}"
+
+    @override
+    def __repr__(self) -> str:
+        return f"CompareReplayedTrees({self.tree!r}, {len(self.pairs)} pairs)"

@@ -24,6 +24,7 @@ from git_client import (
     Rev,
     Revisions,
     TemporaryIndex,
+    UnknownRevisionError,
     commit_tree,
     hash_object,
     parse_revision,
@@ -36,6 +37,7 @@ from git_client import (
 from git_client.plan import (
     AppliedPatches,
     ApplyPatches,
+    CompareReplayedTrees,
     DiffTree,
     ExecutionException,
     Map,
@@ -154,6 +156,57 @@ def test_it_gives_the_tree_after_each_patch(client: Git) -> None:
     copy = [tree(client, r("copy~1")), tree(client, r("copy"))]
     assert applied.get() == AppliedPatches(tuple(copy))
     assert applied.get().applied
+
+
+def test_comparison_stops_at_the_first_mismatch(client: Git, git_calls: list[GitCall]) -> None:
+    plan = Plan(client)
+    comparison = plan.add(
+        CompareReplayedTrees(
+            r("onto"), [(r("topic~1"), r("changed~1")), ("missing-source", r("copy"))]
+        )
+    )
+
+    plan.execute()
+
+    assert comparison.get() is False
+    assert commands(git_calls).count("diff-tree") == 1
+
+
+def test_comparison_reports_an_invalid_source_after_a_match(client: Git) -> None:
+    plan = Plan(client)
+    comparison = plan.add(
+        CompareReplayedTrees(
+            r("onto"), [(r("topic~1"), r("copy~1")), ("missing-source", r("copy"))]
+        )
+    )
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert isinstance(raised.value.state.failed[comparison], UnknownRevisionError)
+
+
+def test_comparison_reports_matches_and_replays_that_cannot_apply(client: Git) -> None:
+    plan = Plan(client)
+    matching = plan.add(
+        CompareReplayedTrees(r("onto"), [(r("topic~1"), r("copy~1")), (r("topic"), r("copy"))])
+    )
+    unapplicable = plan.add(CompareReplayedTrees("main", [(r("topic"), r("copy"))]))
+
+    plan.execute()
+
+    assert matching.get() is True
+    assert unapplicable.get() is False
+
+
+def test_comparison_propagates_a_three_way_conflict(client: Git) -> None:
+    plan = Plan(client)
+    conflict = plan.add(CompareReplayedTrees(r("theirs"), [(r("mine"), r("mine"))]))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert isinstance(raised.value.state.failed[conflict], ConflictError)
 
 
 def test_git_stacks_rebased_copies_of_three_branches(

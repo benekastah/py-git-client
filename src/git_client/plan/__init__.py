@@ -43,7 +43,7 @@ from git_client.plan.history import (
     RevCount,
     RevList,
 )
-from git_client.plan.index import AppliedPatches, ApplyPatches
+from git_client.plan.index import AppliedPatches, ApplyPatches, CompareReplayedTrees
 from git_client.plan.nodes import (
     ExecutionException,
     Map,
@@ -113,6 +113,7 @@ __all__ = [
     "CherryPick",
     "CherryPickInProgress",
     "Commit",
+    "CompareReplayedTrees",
     "ConfigColorbool",
     "ConfigValue",
     "ConflictingPushes",

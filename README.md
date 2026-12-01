@@ -2151,7 +2151,7 @@ a round with others of their kind in one git where git batches it:
 | Config | `ConfigValue` (`.as_bool()`, `.as_int()`, `.as_type()`: a `TypedConfig`), `ConfigColorbool`, `WriteConfig` | `config_list`, `config_get`, `config_get_colorbool`, `Git.write_configs` |
 | Refs | `RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var` | `rev_parse`, `for_each_ref`, `symbolic_ref`, `check_ref_format`, `Git.var` |
 | History | `IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`, `RevCount`, `Reflog`, `PatchId` | `merge_base`, `rev_list`, `reflog`, `patch_id` |
-| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject`, `ApplyPatches` (a temporary index's `with` block) | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile`; `read_tree`, `apply`, `write_tree` |
+| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject`, `ApplyPatches`, `CompareReplayedTrees` | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile`; `read_tree`, `apply`, `write_tree` |
 | Ref writes | `UpdateRef`, `VerifyRefs`, `RefTransaction`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
 | Remotes | `Fetch`, `LsRemote`, `Remote`, `Push` | `fetch`, `ls_remote`, `remote`, `push` |
 | Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
@@ -2238,6 +2238,11 @@ applied. It changes no ref, index or worktree of the repository (it writes only 
 with `core.splitIndex=true` git's `sharedindex.*` files in the git directory), so a dry run
 runs it, and a `Map` may add it. Each runs its own gits; those of several run at
 once, in threads, and their patches, `DiffTree`s, as one git.
+
+`CompareReplayedTrees(tree, pairs)` takes ordered `(source, expected)` commit pairs.
+It applies each source's full binary patch three-way in a temporary index and compares the
+result with the expected commit's tree before reading the next patch. A different tree or a
+`PatchFailedError` yields False. A `ConflictError` or another Git error fails the node.
 
 ```python
 from git_client import Git, Patch, Peel
