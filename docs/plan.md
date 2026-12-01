@@ -225,7 +225,17 @@ inputs haven't run (its resources aren't known yet).
   before it. **FETCH_HEAD is off by default**, unlike the typed `fetch`: a `--multiple`
   leaves every remote's entries in it, where fetches one after another leave the last's. It
   runs the reference-transaction hook, and commutes with other fetches (`commute_class`), as
-  a batched fetch runs it for each remote's transaction as fetches one at a time would. A
+  a batched fetch runs it for each remote's transaction as fetches one at a time would. In a
+  dry run (see Dry runs) it runs `fetch(dry_run=True)` (`fetch --dry-run --porcelain`,
+  git 2.41+), in the same groups: no ref written, no FETCH_HEAD, no maintenance
+  (`--no-auto-maintenance`: git would start `git maintenance run --auto`, which may gc), no
+  hook (git runs the
+  reference-transaction hook even then, for a transaction with nothing in it, so `fetch` gives
+  that git `core.hooksPath` naming an empty directory), and no remote's HEAD (git 2.48+ would
+  create `refs/remotes/<remote>/HEAD` even then, so `fetch` sets every remote's
+  `followRemoteHEAD` to never, from a `git remote` first, as a name may be a group), but the
+  objects it would bring, so reads of their ids work. Its result is git's report, its
+  `--multiple`'s for every remote of the run; a run that isn't dry fetches again. A
   remote that is this repository by name (`.`) reads every local ref besides. Where the
   remotes' refspecs would tell what a fetch writes (as `RemoteRefspecs` does for pushes),
   fetches would still conflict through their tags, and the reads they'd let hoist past a
@@ -579,8 +589,8 @@ optional read pays for itself.
 runs>` (`Node.describe_group`: e.g. `git push origin --atomic`, or `in-process`), a group of
 one its node alone, and the groups of a round run in threads are under `Parallel`; rounds
 aren't shown otherwise. Each node is `str(node)` (`Node.describe`: its class and main
-arguments in git's terms; an argument from another node's result is a placeholder naming that
-node, never its result). The plan's probes aren't shown.
+arguments in git's terms; an argument from another node's result is that result once the node
+has run, and a placeholder naming that node till then). The plan's probes aren't shown.
 
 There's one scheduler. Before `execute()`, the schedule is `_predict`'s: the rounds `_round`
 chooses and the threads `_runs` gives them, as when the plan runs, from a simulation of what
@@ -604,6 +614,61 @@ the whole plan (the push probe's `_pays`) is asked once (`Plan.kept`); and the p
 kept while the plan stays as it was (its client, `reorder` and `safe_hooks`, its ops, a
 run, its nodes' inputs and outcomes), as `report()`, `optimized_cost` and `str(plan)` each
 ask for it. 600 such nodes take about 0.03 s.
+
+## Dry runs
+
+`plan.execute(dry_run=True)` runs what changes nothing, to refine the plan: a tool reads what
+the plan's reads answered (e.g. config naming which branches to push), adds the writes they
+decide, dry-runs again, and prints the plan, the writes with the branches, refs and ids they'd
+act on. Built on the maintainer's request (2026-11-30): "it executes any pure operations ...
+any operation that would mutate is not run, but instead skipped".
+
+- **One scheduler.** A dry run is a run: the same rounds, groups, batches, threads and halts
+  (`_round`, `_runs`, `_run`), given which nodes it doesn't make (`Plan._skips`). It runs the
+  pure nodes (`Node.pure`: every node but an `Effect` and a `ConfigRead(pure=False)`), so the
+  reads, `Map`s and the pushes' probes. A node it doesn't make is chosen as one that runs, in
+  the round a real run would run it (once its inputs are done, or won't be: it settles
+  nothing), and recorded as what `would run` (`PlanState.would_run`, apart from `not_run`),
+  with its group: so a batch shows as one (`Batch: git push origin`). A read that must be made
+  for its own sake (`pure=False`) is left out of its group, as it's wanted for more than its
+  result.
+- **No wrong answers.** A pure node that needs the result of a node the run doesn't run, or
+  that comes after a write the run doesn't make that may change what it reads (they conflict,
+  as `Plan.conflicts` judges them: a write whose resources aren't known, its inputs unrun,
+  conflicts with every node after it), would answer for the repository before the write: it's
+  left unknown (`Plan._unknowable`), not run, `not run, after <the write>` or `not run, needs
+  <the node>` in `str(plan)`, in `not_run`. So every answer a dry run gives is the one the real
+  run would give: such a read waits for no write in a real run either, and could have run
+  first.
+- **Reads nothing consumes still run.** The plan can't know which results the caller will
+  `get()` to decide what to add (see "Reads nothing used are logged"), and the maintainer asked
+  to skip a read only where it's sure it won't be used, which it never is.
+- **No hooks**, by the maintainer's decision (2026-11-30): "if we pass in dry_run, it implies
+  no_verify where applicable". The nodes a dry run runs run none.
+- **A write's own dry run** (`Node.dry_runs`, the maintainer's request, 2026-11-30): a class
+  whose git has one runs it in a dry run, in the groups a real run would, its result what it
+  would do (`Plan.dry_run` tells its `execute_group`), shown after it
+  (`Node.describe_dry_run`). It's a write all the same: a read after it that may read what it
+  writes stays unknown (its report isn't made into ref values), and one before it that it
+  conflicts with waits for it no more than for any write the dry run doesn't make. A node
+  needing its result runs; the next run that isn't dry takes both back and runs them for
+  real (`_redo_dry_made`). Where its git can't report (an old git), its execute_group gives
+  it no outcome (`Plan.skip`), and it would run. Today `Fetch`'s (see Remotes); the others are
+  in `roadmap.md`.
+- **Describing.** After a dry run `str(plan)` is `Plan (dry run)`: the rounds that ran, each
+  node `ok` or `failed`, the writes that `would run` where the run chose them, then the
+  unknown nodes. A node's description shows an argument that's another node's result as that
+  result once it has run (`Node.describe`, `shown`): so a write whose inputs ran shows the
+  branch, the remote and the id it would write. The writes an earlier dry run didn't make
+  aren't shown again.
+- **Then for real.** A dry run halts at its first failure, as a run does. The caller may add
+  nodes and dry-run again, or run for real: neither runs again what a dry run answered. That
+  takes the repository to be as the dry run read it, the plan's assumption of no other writer
+  (see Assumptions) stretched across the runs, so what a dry run since the last real run
+  answered isn't a barrier (`ran_before`) to the next; a caller that waits in between, or
+  lets its user change things, makes a fresh plan. A dry run's costs are what it ran, with
+  `optimized` estimating the rest; the next run's add up (a plan that dry-ran gives no
+  `PlanCostWarning`, as a retried one gives none).
 
 ## Complexity
 
@@ -757,7 +822,8 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
 - **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer, 2026-11-29).
   Built as the flag (`ConfigValue(key, pure=False)`, and the TypedConfigs made from it;
   `ConfigRead.pure`); the rule below has nothing to act on until the plan drops reads, and the
-  debug log of reads nothing used (see the rules) skips such a read. A caller that needs a read
+  debug log of reads nothing used (see the rules) skips such a read. A dry run doesn't make it
+  (see Dry runs), as it's wanted for more than its result. A caller that needs a read
   performed, whether or not anything reads its result, says so with `pure=False`; `pure=True` is
   the default. It's a flag on one class, not a class of its own, because a group is keyed by
   `(type(node), batch_key)` and nodes of different classes never share one: two classes could

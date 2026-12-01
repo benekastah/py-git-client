@@ -4,6 +4,22 @@ What's left to build in py-git-client. Only what's still to do lives here: when 
 is done, remove it in the same change. What's wrong with what's built is in
 [issues.md](issues.md).
 
+- **The writes' own dry runs, in a plan's dry run** (the maintainer, 2026-11-30): after the
+  dry run (`Plan.execute(dry_run=True)`, where a `Fetch` runs `fetch --dry-run` already: see
+  `docs/plan.md`, Dry runs), each a branch of its own, each node class's `dry_runs` with its
+  report as its dry run's result, and each, as every dry run, implying no_verify (no hook):
+  - `Push` through `push --dry-run --porcelain` (the typed `push(dry_run=True)`): checked, it
+    reports each ref's outcome against the remote's real state and changes nothing, but runs
+    the pre-push hook unless `--no-verify`, so it passes that.
+  - `Merge`, `CherryPick` and `Revert` predicting their conflicts through `merge-tree`.
+  - `Rebase` through `git replay` (2.44+): a prediction, as it runs no hooks, autosquash or
+    exec.
+  - `UpdateRef` and the branch writes (and `VerifyRefs`, a dry run skips today) through a ref
+    transaction prepared, then aborted (`ref_transaction`, as `VerifyRefs` checks): the
+    reference-transaction hook runs in it unless hooks are off, so that process runs with
+    `core.hooksPath` naming an empty directory, as the dry run's fetch does (`fetch`'s
+    `--config-env=core.hooksPath=...`).
+
 - **`quiet` becomes the client's, and never reaches git** (the maintainer, 2026-11-30).
   `Git(..., quiet=True)`, the default, with each typed function's `quiet` defaulting to its
   client's, and **the `--quiet` flag never passed to git at all**. It says one thing only:

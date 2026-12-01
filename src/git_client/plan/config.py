@@ -38,8 +38,9 @@ class ConfigRead[T](Node[T]):
     any member is `pure=False` or wanted (see docs/plan.md, ConfigRead(pure=False)). It
     changes nothing else: the read still runs as early as it may, and in a group with the
     others, and is never named in the debug log of reads nothing used (logged_if_unused).
-    Today the plan drops no read, so every config read runs. It doesn't order the read
-    after a hook's change of config: that's `Plan(safe_hooks=False)`'s."""
+    The plan drops no read, but a dry run (Plan.execute) doesn't make a `pure=False` one, as
+    it's wanted for more than its result. It doesn't order the read after a hook's change of
+    config: that's `Plan(safe_hooks=False)`'s."""
 
     def __init__(self, key: str | Node[str], *, pure: bool = True) -> None:
         self.key = lift(key)

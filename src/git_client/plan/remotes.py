@@ -16,7 +16,16 @@ from git_client.plan.resources import (
     RemoteRepository,
     Resource,
 )
-from git_client.remotes import FetchRefspec, RemoteRefs, RemoteUrls, fetch, ls_remote, remote
+from git_client.remotes import (
+    FetchRef,
+    FetchRefspec,
+    FetchStatus,
+    RemoteRefs,
+    RemoteUrls,
+    fetch,
+    ls_remote,
+    remote,
+)
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -43,7 +52,11 @@ def _destination(ref: str) -> Resource:
     return LocalRef(ref)
 
 
-class Fetch(Effect[None]):
+class _UnreportedError(Exception):
+    """A dry run's fetch on a git that can't report what it would do (before 2.41)."""
+
+
+class Fetch(Effect[tuple[FetchRef, ...] | None]):
     """Fetch from `remote` (a remote's name, a URL, a path, or a group), as `fetch` does: its
     configured refspecs, or each of `refspecs`; `prune`, `tags` and `write_fetch_head` as
     `fetch` takes them, but `write_fetch_head` False by default (below): a node that reads
@@ -71,6 +84,15 @@ class Fetch(Effect[None]):
     from (see docs/issues.md); a tool reads what a fetch left with the reads (RevParse,
     ForEachRef).
 
+    A dry run (Plan.execute) runs it as `fetch(dry_run=True)` (`Node.dry_runs`), in the same
+    groups, which writes no ref, runs no hook, and brings the objects: its result then is
+    git's report of what it would do, each ref of its git's (`--multiple`'s: every remote of
+    the group's run, as git names the local refs, not the remote each came from), and the
+    plan shows it (`would update <ref> <old> -> <new>`, ...). The next run that isn't dry
+    fetches for real (its result None), and runs again what needed the report. A read after
+    it that may read what it writes stays unknown. On git before 2.41, which can't report it
+    for a program, it would run, as a write with no dry run does.
+
     It reads the config (and HEAD), what the remote has (RemoteRepository, which a push to
     any remote writes), the refs it writes (git reads them, to tell a fast-forward), and, as
     it follows tags (`tags` not False), which objects the repository has. It writes any ref
@@ -83,6 +105,7 @@ class Fetch(Effect[None]):
     runs_hooks = True
     commute_class = "fetch"
     batches_in_order = True
+    dry_runs = True
 
     def __init__(
         self,
@@ -135,23 +158,33 @@ class Fetch(Effect[None]):
             if not node.remote.get():
                 raise ValueError("an empty remote: git would fetch the default remote")
 
-        def run(group: Sequence[Self]) -> list[None]:
+        dry_run = plan.dry_run
+
+        def run(group: Sequence[Self]) -> list[tuple[FetchRef, ...] | None]:
             first = group[0]
-            fetch(
+            result = fetch(
                 plan.git,
                 list(dict.fromkeys(node.remote.get() for node in group)),
                 first.refspecs,
                 prune=first.prune,
                 tags=first.tags,
                 write_fetch_head=first.write_fetch_head,
+                dry_run=dry_run,
             )
-            return [None] * len(group)
+            if dry_run and result.refs is None:
+                raise _UnreportedError
+            return [result.refs if dry_run else None] * len(group)
 
         runs = _runs(nodes)
         for i, run_of in enumerate(runs):
             if i and plan.aborting:  # each starts git: give up once the plan says so
                 return
-            run_isolated(run_of, plan, check, run)
+            try:
+                run_isolated(run_of, plan, check, run)
+            except _UnreportedError:
+                for node in run_of:
+                    if not node.done and node.error is None:
+                        plan.skip(node)
             if any(node.error is not None for node in run_of):
                 # The plan halts at the failure: the runs after it are left, as one at a
                 # time, in program order, they wouldn't have run.
@@ -169,6 +202,7 @@ class Fetch(Effect[None]):
             gits = sum(any(node.remote.get() for node in run) for run in _runs(fetches))
         else:
             gits = 1
+        gits *= 2 if plan.dry_run else 1  # a dry run's `git remote` before each (see fetch)
         return gits * plan_cost.process_start() + plan_cost.node_base_cost * len(nodes)
 
     @override
@@ -188,8 +222,28 @@ class Fetch(Effect[None]):
         return " ".join(["git fetch --multiple", *remotes])
 
     @override
+    def describe_dry_run(self) -> str:
+        refs = cast(tuple[FetchRef, ...], self._result)
+        return "would fetch nothing" if not refs else f"would {', '.join(map(_change, refs))}"
+
+    @override
     def __repr__(self) -> str:
         return f"Fetch({self.remote!r})"
+
+
+def _change(ref: FetchRef) -> str:
+    """What a dry run's fetch said it would do to a ref, its ids short (7 digits, for people:
+    the plan reads none of them)."""
+    old, new = (oid[:7] if oid else "none" for oid in (ref.old_oid, ref.new_oid))
+    match ref.status:
+        case FetchStatus.NEW:
+            return f"create {ref.ref} {new}"
+        case FetchStatus.PRUNED:
+            return f"prune {ref.ref} {old}"
+        case FetchStatus.FORCED:
+            return f"force {ref.ref} {old} -> {new}"
+        case _:
+            return f"update {ref.ref} {old} -> {new}"
 
 
 def _runs[F: Fetch](fetches: Sequence[F]) -> list[list[F]]:

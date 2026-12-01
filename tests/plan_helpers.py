@@ -225,7 +225,10 @@ class Put(Effect[int]):
 
 
 class Take(Effect[int]):
-    """A cell's value; takes run as one group (a process, as far as costs go)."""
+    """A cell's value; takes run as one group (a process, as far as costs go). A read (an
+    Effect only to take `after`): a dry run runs it."""
+
+    pure = True
 
     def __init__(
         self, cells: dict[str, int], name: str, after: Iterable[Node[object]] = ()
@@ -425,28 +428,56 @@ def random_node(
     numbers.append(node)
 
 
-def run_random_plan(
-    seed: int, git: Git, reorder: bool
-) -> tuple[list[str], dict[str, int], list[str], dict[str, int]]:
+type RandomRuns = tuple[list[str], dict[str, int], list[str], dict[str, int]]
+
+
+def run_random_plan(seed: int, git: Git, reorder: bool) -> RandomRuns:
     """A plan of random nodes, added in a random order, run, then given more and run again
     (which runs again what failed): each node's outcome and the cells after each run."""
+    return _random_plan_runs(seed, git, reorder=reorder, dry_first=False)[0]
+
+
+def dry_run_random_plan(seed: int, git: Git) -> RandomRuns | None:
+    """run_random_plan's (reordered), each run a dry run first, which must change no cell:
+    None if a node that fails once failed as the dry run ran or asked it (it then succeeds
+    in the real run, where a run without the dry run fails it)."""
+    runs, failed = _random_plan_runs(seed, git, reorder=True, dry_first=True)
+    return None if failed else runs
+
+
+def _random_plan_runs(
+    seed: int, git: Git, *, reorder: bool, dry_first: bool
+) -> tuple[RandomRuns, bool]:
     rng = random.Random(seed)
     cells: dict[str, int] = {}
     nodes: list[Node[object]] = []
     numbers: list[Node[int]] = []
     plan = Plan(git, reorder=reorder)
     runs: list[tuple[list[str], dict[str, int]]] = []
+    dry_failed = False
     for count in (12, 4):
         added = len(nodes)
         for _ in range(count):
             random_node(rng, cells, nodes, numbers)
         for node in rng.sample(nodes[added:], len(nodes) - added):
             plan.add(node)
+        if dry_first:
+            before = dict(cells)
+            broken = [node for node in nodes if isinstance(node, Broken) and not node.failed]
+            try:
+                plan.execute(dry_run=True)
+            except ExecutionException:
+                dry_failed = True
+            # A question that raised once as the dry run asked it, which a run without it
+            # would ask.
+            dry_failed = dry_failed or any(node.failed for node in broken)
+            assert cells == before, seed
         with contextlib.suppress(ExecutionException):
             plan.execute()
-        assert plan.optimized_cost <= plan.initial_cost, seed
+        # A dry run's reads and the real run's add up.
+        assert dry_first or plan.optimized_cost <= plan.initial_cost, seed
         runs.append(([outcome(node) for node in nodes], dict(cells)))
-    return runs[0][0], runs[0][1], runs[1][0], runs[1][1]
+    return (runs[0][0], runs[0][1], runs[1][0], runs[1][1]), dry_failed
 
 
 def outcome(node: Node[object]) -> str:

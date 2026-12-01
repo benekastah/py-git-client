@@ -1304,6 +1304,12 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   README's Plans. Nothing to change for existing tools.
 - `str(plan)`: a plan's schedule (batches, threads), predicted before `execute()` by the code
   that schedules it, as `report()`'s estimate now is, and after it, what ran and each outcome.
+- `plan.execute(dry_run=True)`: runs the plan's pure reads (and `Map`s) that no skipped write
+  precedes, skips every write ("would run", `PlanState.would_run`), and `str(plan)` then shows
+  each write with its arguments resolved; a `Fetch` runs git's `fetch --dry-run` (git 2.41+),
+  reporting what it would update. A dry run runs none of the user's hooks.
+- `fetch(dry_run=True)`: `git fetch --dry-run`, reporting each ref's old and new id; it moves
+  no ref, writes no FETCH_HEAD, runs no hook and starts no maintenance (objects arrive).
 - `apply` (`git apply`, `--cached`, `--3way`), `TemporaryIndex.apply` and `PatchFailedError`.
 - `diff_tree(git, Revisions(...))`: each commit of a walk's changes, by id (`git log --raw`).
 - `StoppedRebase.branch()`: the branch a stopped rebase rebases.

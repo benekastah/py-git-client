@@ -1047,11 +1047,15 @@ result = fetch(
     ],  # none: the remote's configured refspecs
     prune=True,  # delete remote-tracking refs origin no longer has
     tags=False,  # no tags (True: every tag; None, the default: as the config says)
-)  # also write_fetch_head=False
+)  # also write_fetch_head=False, and dry_run=True (below)
 for ref in result.refs or ():  # None before git 2.41
     ref.ref, ref.status  # e.g. "refs/heads/a", FetchStatus.FORCED; "FETCH_HEAD", NEW
     ref.old_oid, ref.new_oid  # full object ids, or None for none (new, or pruned)
 ```
+
+With `dry_run=True`, `refs` is what git would do (`--dry-run`): it writes no ref, nor
+FETCH_HEAD, nor a remote's HEAD, and runs no hook nor maintenance (gc), but brings the
+objects (unreferenced, till `gc`), so their ids can be read; it takes a `git remote` more.
 
 Given several remotes, or a group (`remotes.<group>`), `fetch` fetches each one's configured
 refspecs with one `git fetch --multiple` (git fetches them one after another), and takes no
@@ -1943,7 +1947,8 @@ nothing used: work to drop from the tool.
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose
 arguments come from another's result shows that node as a placeholder (`<RevParse HEAD>`),
-and runs alone in the prediction, as what it touches isn't known yet. After, it shows what
+till it has run, then its result, and runs alone in the prediction, as what it touches isn't
+known yet. After, it shows what
 ran, each node with its outcome (`ok`, `failed: <error>`, `not run` or `interrupted`).
 Describing a plan runs nothing.
 
@@ -1970,6 +1975,38 @@ print(plan)
 #     Push a to origin: ok
 #     Push b to origin: ok
 #   Push main to upstream --atomic: ok
+```
+
+**Dry runs.** `plan.execute(dry_run=True)` runs, in the same rounds and batches, what changes
+nothing (the reads, `Map`s), and none of the writes, nor any hook: each would run
+(`PlanState.would_run`), but a `Fetch`, which runs `fetch(dry_run=True)`: its result is
+then what it would do (git 2.41 or newer; before, it would run). A read after a write it may
+read, or needing what a write gives, isn't run (it would answer for the repository before
+the write): it's left unknown. So a tool
+can read what the plan's reads answered, add the writes they decide, dry-run again, and show
+its user the plan, each write with the values it would be given. Running it for real, or dry
+again, doesn't make the reads again: so nothing else should write the repository in between
+(a tool that waits for its user makes a fresh plan).
+
+```python
+from git_client import Git
+from git_client.plan import ConfigValue, Plan, Push
+
+plan = Plan(Git("path/to/repo"))
+remote_of = {name: plan.add(ConfigValue(f"branch.{name}.remote")) for name in ("main", "a")}
+plan.execute(dry_run=True)
+for name, node in remote_of.items():
+    if (remote := node.get()) is not None:  # a read decides what the plan writes
+        plan.add(Push(remote, name))
+plan.execute(dry_run=True)
+print(plan)
+# Prints:
+# Plan (dry run)
+#   Batch: in-process
+#     ConfigValue branch.main.remote: ok
+#     ConfigValue branch.a.remote: ok
+#   Push main to origin: would run
+plan.execute()  # the push alone
 ```
 
 Its nodes, each a typed function of the same name (or the one it names) as an object, run in

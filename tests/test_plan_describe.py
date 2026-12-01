@@ -173,15 +173,15 @@ def test_a_value_from_a_result_is_a_placeholder_and_runs_alone_in_the_prediction
         "    ConfigValue user.name\n"
         "    ConfigValue user.email"
     )
-    # Once it is, the reads go first.
+    # Once it is, the reads go first, and each value is shown as it was.
     assert str(plan) == (
         "Plan\n"
         "  RevParse HEAD: ok\n"
-        "  Map name_copy(<RevParse HEAD>): ok\n"
+        f"  Map name_copy({head.get()}): ok\n"
         "  Batch: in-process\n"
         "    ConfigValue user.name: ok\n"
         "    ConfigValue user.email: ok\n"
-        "  UpdateRef <Map name_copy(<RevParse HEAD>)>: ok"
+        f"  UpdateRef refs/heads/copy {head.get()}: ok"
     )
 
 
@@ -267,7 +267,11 @@ HEAD = RevParse("HEAD")
             "RevParse main@{upstream} --symbolic-full-name",
         ),
         (ConfigValue("commit.gpgsign").as_bool(), "TypedConfig commit.gpgsign --type=bool"),
-        (UpdateRef(RefUpdate("refs/heads/a", "main")), "UpdateRef refs/heads/a"),
+        (UpdateRef(RefUpdate("refs/heads/a", "main")), "UpdateRef refs/heads/a main"),
+        (
+            UpdateRef(RefUpdate("refs/heads/a", None, "main"), Map(name_copy, HEAD)),
+            "UpdateRef -d refs/heads/a main <Map name_copy(<RevParse HEAD>)>",
+        ),
         (Push("origin", "a", force=True, atomic=True), "Push a to origin --force --atomic"),
         (
             Push("origin", Map(str.lower, HEAD), lease=HEAD),
