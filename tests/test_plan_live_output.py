@@ -32,6 +32,7 @@ from git_client import (
     reset,
     rev_parse,
     switch,
+    tag,
     update_ref,
 )
 from git_client.plan import (
@@ -311,6 +312,26 @@ def run_writes(git: Git, *, planned: bool) -> list[object]:
     ]
     plan.execute()
     return [node.get() for node in nodes]
+
+
+@pytest.mark.parametrize("warn", [True, False])
+def test_a_switch_that_shows_output_shows_the_ambiguity_warning_only_if_asked(
+    repo: Git, capfd: pytest.CaptureFixture[str], warn: bool
+) -> None:
+    # Both of Switch's options at once: its output reaches the terminal, and git's warning of a
+    # tag with the branch's name is in it only where warn_ambiguous_refs doesn't turn it off.
+    branch(repo, create="b")
+    tag(repo, "b", "main")
+    capfd.readouterr()
+    plan = Plan(repo)
+    switched = plan.add(Switch("b", warn_ambiguous_refs=warn, inherit_output=True))
+
+    plan.execute()
+
+    assert switched.get() == rev_parse(repo, "refs/heads/b")[0]
+    shown = capfd.readouterr().err
+    assert "Switched to branch 'b'" in shown
+    assert ("warning: refname 'b' is ambiguous." in shown) is warn
 
 
 def test_porcelain_writes_that_show_output_give_what_their_typed_functions_do(

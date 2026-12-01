@@ -13,6 +13,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `RepositoryPath("git_path", name)` (`rev-parse --git-path`, a round's in one git); and
   `switch(warn_ambiguous_refs=False)` and the `Switch` node's, for a branch a tag shares a name
   with.
+- Plan nodes can show git's output live: `inherit_output=True` on `Switch`, `Reset`, `Merge`,
+  `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `Fetch` and `Push` gives git's
+  progress and hook output (and stdin, for a hook's prompt) to the terminal as it runs. Such a
+  node is a git of its own, and its round runs in the calling thread, one group at a time.
 
 ## 0.1.0 (2026-11-30)
 
