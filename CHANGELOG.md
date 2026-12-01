@@ -4,6 +4,16 @@ What each version of py-git-client changes for a tool that uses it. Versions are
 as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the README's
 "Releasing". The version `main` carries, not yet released, says "(unreleased)".
 
+## 0.1.1 (unreleased)
+
+### Added
+
+- Plan nodes for what git-stack needs to run every git operation through a plan:
+  `ConfigColorbool` (`config_get_colorbool`'s; one git per key, as git takes one);
+  `RepositoryPath("git_path", name)` (`rev-parse --git-path`, a round's in one git); and
+  `switch(warn_ambiguous_refs=False)` and the `Switch` node's, for a branch a tag shares a name
+  with.
+
 ## 0.1.0 (2026-11-30)
 
 Every git operation is now a typed function named after its git command, taking typed
