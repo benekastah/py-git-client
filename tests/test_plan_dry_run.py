@@ -31,6 +31,7 @@ from git_client.plan import (
     Map,
     Plan,
     Push,
+    RefTransaction,
     RevParse,
     Switch,
     UpdateRef,
@@ -287,6 +288,7 @@ def test_a_dry_run_changes_nothing_and_runs_no_hook(
     plan.add(BranchCreate(CreateBranch("made", "main")))
     plan.add(BranchDelete("b", force=True))
     plan.add(VerifyRefs({"refs/heads/a": None}))
+    plan.add(RefTransaction({"refs/heads/a": None}))
     plan.add(Push("origin", "a", force=True))
     plan.add(Commit("planned", allow_empty=True))
     plan.add(Switch(create=CreateBranch("other", "main")))

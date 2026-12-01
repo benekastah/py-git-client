@@ -2152,7 +2152,7 @@ a round with others of their kind in one git where git batches it:
 | Refs | `RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var` | `rev_parse`, `for_each_ref`, `symbolic_ref`, `check_ref_format`, `Git.var` |
 | History | `IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`, `RevCount`, `Reflog`, `PatchId` | `merge_base`, `rev_list`, `reflog`, `patch_id` |
 | Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject`, `ApplyPatches` (a temporary index's `with` block) | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile`; `read_tree`, `apply`, `write_tree` |
-| Ref writes | `UpdateRef`, `VerifyRefs`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
+| Ref writes | `UpdateRef`, `VerifyRefs`, `RefTransaction`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
 | Remotes | `Fetch`, `LsRemote`, `Remote`, `Push` | `fetch`, `ls_remote`, `remote`, `push` |
 | Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
 | Worktrees | `Status`, `InProgress`, `RebaseInProgress` (and the other `*InProgress`), `RepositoryState`, `WorktreeList`, `WorktreeAdd`, `WorktreeRemove` | `status`, `in_progress`, `rebase_in_progress`, ..., `repository_state`, `worktree_list`, `worktree_add`, `worktree_remove` |
@@ -2195,6 +2195,7 @@ fallback isn't foreseen.
 | `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
+| `RefTransaction` | git: one `git update-ref --no-deref --stdin` per node | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
 | `BranchDelete` | git: one `git branch -d` (or `-D`) a round's of one `force` (where git deletes not all, one more each, after a read of their branches, in-process) | the same, the read a `git cat-file` |
 | `Fetch` | git: one `git fetch --multiple` a round's run of fetches with the same options (one each with refspecs, `write_fetch_head` or a URL); a dry run one `git remote` more each | the same |
@@ -2290,6 +2291,12 @@ with Plan(Git("path/to/repo")) as plan:
     plan.execute()
     print([node.get() == tip.get() for node in deleted])  # [True, True]
 ```
+
+Use `RefTransaction(refs, update=RefUpdate(target, new, old))` from `git_client.plan`
+when the verified refs must stay locked through the update. `refs` maps full refnames
+to their expected revisions, or None for absence. Give the target's expectation in
+`old` alone (an all-zero object ID for absence). Without an update, the transaction
+prepares and aborts.
 
 ```python
 from git_client import Git

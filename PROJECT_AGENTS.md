@@ -174,7 +174,7 @@ the shape of the code or a rule here changes.
   reads of a worktree (`porcelain`: a node given `git=` runs in that client's worktree,
   declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
-  `symbolic_ref`'s write, a `ref_transaction` prepared then aborted), and remotes
+  `symbolic_ref`'s write, `VerifyRefs` and `RefTransaction` over `ref_transaction`), and remotes
   (`remotes`: fetches, `ls_remote`, `remote`). One scheduler chooses a run's rounds, groups
   and threads (`Plan._round` and `_runs`), for `execute` and, given a simulation, for what
   the plan predicts (`_predict`: `optimized_cost`'s estimate, and `str(plan)`'s schedule

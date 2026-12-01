@@ -1,7 +1,8 @@
 """Nodes that write refs: `update_ref` (UpdateRef, a round's in one transaction), `branch`'s
 modes (BranchCreate, BranchDelete, a round's in one `git branch`, BranchMove and
 BranchSetUpstream), `symbolic_ref`'s write (SymbolicRefWrite); and VerifyRefs, a check that
-refs are where a caller expects them (a `ref_transaction` prepared, then aborted)."""
+refs are where a caller expects them (a `ref_transaction` prepared, then aborted).
+`RefTransaction` verifies refs and may make a leased update under those same locks."""
 
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Self, override
@@ -542,8 +543,9 @@ class VerifyRefs(Effect[None]):
     points at too: git verifies through it), what its revisions read, config besides the
     branches' sections and HEAD; it writes nothing (a lock it takes it lets go of). Under the
     plan's assumption of no concurrent writers, a check followed by an UpdateRef `after=` it
-    is what one transaction of both would be. It can't run with a `FakeGit`, which can't start
-    a ref transaction."""
+    is what one transaction of both would be. Use `RefTransaction` to verify and update
+    atomically with other writers. It can't run with a `FakeGit`, which can't start a ref
+    transaction."""
 
     runs_hooks = True
 
@@ -610,3 +612,81 @@ class VerifyRefs(Effect[None]):
     @override
     def __repr__(self) -> str:
         return f"VerifyRefs({self.refs!r})"
+
+
+class RefTransaction(RefWrite[None]):
+    """Verify `refs` (each a full refname and its expected revision, or None to require
+    absence) and optionally make one leased `update` while those refs are locked.
+
+    The update's ref must be omitted from `refs`: its expected value is `update.old`
+    (required, all zeros for an absent ref). The transaction prepares and commits the update,
+    or prepares and aborts if there is no update. Git locks the named refs (`--no-deref`).
+    For a symbolic ref it compares the resolved object ID but only locks the named ref,
+    which an update replaces or deletes. Each node is a separate transaction and declares
+    its locks so it cannot run alongside another node that locks an overlapping ref.
+    A `FakeGit` can't start the transaction."""
+
+    git_command = "update-ref --no-deref --stdin"
+
+    def __init__(
+        self,
+        refs: Mapping[str, Rev | None] | Node[Mapping[str, Rev | None]],
+        *,
+        update: RefUpdate | None | Node[RefUpdate | None] = None,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(after)
+        self.refs = lift(refs)
+        self.update = lift(update)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.refs, self.update)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        refs = self.refs.get()
+        names, revisions = list(refs), list(refs.values())
+        if (update := self.update.get()) is not None:
+            names.append(update.ref)
+            revisions.extend((update.new, update.old))
+        revs = _revs_reads(revisions)
+        if revs is None:
+            return None
+        return _WRITER_READS | revs | {found for ref in names for found in ref_reads(ref)}
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        # A verification holds an exclusive lock too, even though it leaves the ref intact.
+        yield from (LocalRef(ref) for ref in self.refs.get())
+        if (update := self.update.get()) is not None:
+            yield LocalRef(update.ref)
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        (node,) = nodes
+        refs, update = node.refs.get(), node.update.get()
+        if update is not None:
+            if update.old is None:
+                raise ValueError("a RefTransaction update requires an old value")
+            if update.ref in refs:
+                raise ValueError(f"the update already verifies {update.ref!r}")
+        with ref_transaction(plan.git, deref=False) as transaction:
+            for ref, old in refs.items():
+                transaction.verify(ref, old)
+            if update is not None:
+                if update.new is None:
+                    transaction.delete(update.ref, update.old)
+                else:
+                    transaction.update(update.ref, update.new, update.old)
+            transaction.prepare()
+            if update is None:
+                transaction.abort()
+            else:
+                transaction.commit()
+        plan.set_result(node, None)
+
+    @override
+    def __repr__(self) -> str:
+        return f"RefTransaction({self.refs!r}, update={self.update!r})"

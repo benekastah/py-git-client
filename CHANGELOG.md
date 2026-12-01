@@ -52,6 +52,9 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- Plan `RefTransaction` verifies ref values under lock and can make a leased ref update
+  in that same transaction.
+
 - Plan `Fetch` can redirect inherited stdout with `stdout=`, for tools that reserve stdout
   for structured output.
 

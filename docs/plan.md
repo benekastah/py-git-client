@@ -14,7 +14,8 @@ writes and the reads of a worktree (`Switch`, `Reset`, `Merge`, `CherryPick`, `R
 `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`,
 `RebaseInProgress` and the other `*InProgress`, `RepositoryState`, `WorktreeList`; see
 Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`, `BranchDelete`,
-`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); the
+`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`, `RefTransaction`) and `VerifyRefs`
+(see Ref writes); the
 remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes); and `ReadHead`, what `CurrentBranch()`
 and `Head()` are in a plan (see HEAD as it is then). The other typed functions get nodes as
 tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what a
@@ -517,7 +518,7 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
 Each but `BranchSetUpstream` (which writes config alone) runs the reference-transaction hook
 (`RefWrite.runs_hooks`, and `VerifyRefs`'), and each reads
 `CONFIG_BESIDES_BRANCHES` (`core.hooksPath`, `core.logAllRefUpdates`) and HEAD (includeIf
-"onbranch:"). A ref write of a ref named HEAD writes where it may point too (`ref_reads`: any
+"onbranch:"). A ref write through a ref named HEAD writes where it may point too (`ref_reads`: any
 ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes through it.
 
 - **`UpdateRef(*updates, message=None)`**: `RefUpdate`s, made as `update_ref` makes them, all or
@@ -570,9 +571,17 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `ref_transaction` that verifies them, prepares, then aborts: a round's in one transaction,
   isolated as UpdateRef's. It reads the refs and writes nothing, so it runs among the reads,
   and it's never logged as a read nothing used. A guard: a node that must run only once it
-  passed takes it as an input or `after=`. Under the no-concurrent-writers assumption, a check
-  and an UpdateRef `after=` it are what git-stack's single transaction of both is. A `FakeGit`
-  can't run it (it can't start a ref transaction).
+  passed takes it as an input or `after=`. Use `RefTransaction` to keep the locks through an
+  update. A `FakeGit` can't run it (it can't start a ref transaction).
+- **`RefTransaction(refs, update=...)`**: verify expectations and make one leased
+  `RefUpdate` in a single no-deref transaction. `refs` maps each full refname to its
+  expected revision (None requires absence). The update has its own lease in `old` (all
+  zeros for an absent ref) and its ref must be omitted from `refs`. Git prepares and
+  commits the update. Without an update it prepares and aborts. Each node uses a separate
+  transaction and declares the refs locked as writes for scheduling, so their locks cannot
+  contend within the plan. It declares the resolution of each compared value as a read,
+  including the target of a symbolic ref where the plan expects one. Git locks only the
+  named refs and makes an update to a symbolic ref itself.
 - **Names git would expand** (`@{-1}`) fail a branch node before git runs (`revision_arg`
   refuses them), as the plan couldn't name the ref it writes.
 - **`ref_transaction` held open** (prepare, then do something else, then commit or abort)
@@ -837,6 +846,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
+| `RefTransaction` | git: one `git update-ref --no-deref --stdin` per node | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
 | `BranchDelete` | git: one `git branch -d` (or `-D`) a round's of one `force` (where git deletes not all, one more each, after a read of their branches, in-process) | the same, the read a `git cat-file` |
 | `Fetch` | git: one `git fetch --multiple` a round's run of fetches with the same options (one each with refspecs, `write_fetch_head` or a URL); a dry run one `git remote` more each | the same |
