@@ -371,6 +371,23 @@ def test_a_dry_run_captures_its_fetches_output(
     assert f"  {push.describe()} (output shown): would run" in lines
 
 
+def test_fetch_can_redirect_inherited_stdout(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = git_client.client.start_process
+    destinations: list[object] = []
+
+    def recording(git: Any, args: Sequence[Any], *rest: Any, **kwargs: Any) -> Any:
+        if command([os.fsdecode(arg) for arg in args]) == "fetch":
+            destinations.append(kwargs.get("stdout"))
+        return original(git, args, *rest, **kwargs)
+
+    monkeypatch.setattr(git_client.client, "start_process", recording)
+    plan = Plan(remotes)
+    plan.add(Fetch("origin", inherit_output=True, stdout=subprocess.DEVNULL))
+    plan.execute()
+
+    assert destinations == [subprocess.DEVNULL]
+
+
 def test_a_failure_as_it_shows_output_is_gits(remotes: Git) -> None:
     plan = Plan(remotes)
     fetch = plan.add(Fetch("no-such-remote", inherit_output=True))

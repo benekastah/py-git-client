@@ -29,6 +29,7 @@ from git_client.remotes import (
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
+    from git_client.porcelain import Stdout
 
 _ANY_REF = RefPattern("refs/")
 
@@ -81,7 +82,8 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
     report), at the cost of a git each, only on failure.
 
     With `inherit_output`, git's output, and its input for prompts (a password), are the
-    tool's as it fetches, as `fetch` gives them, and it runs as Node.inherit_output says: a
+    tool's as it fetches, with stdout routed to `stdout` if given. It runs as
+    Node.inherit_output says: a
     git of its own, so what the terminal shows, and the hooks git runs, are its alone; a
     failure is a plain GitError, git's message having gone to the terminal. A dry run's
     captures its output.
@@ -122,10 +124,14 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
         tags: bool | None = None,
         write_fetch_head: bool = False,
         inherit_output: bool = False,
+        stdout: Stdout = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
+        if stdout is not None and not inherit_output:
+            raise ValueError("stdout is where an inherited output goes: give inherit_output")
         self.inherit_output = inherit_output
+        self.stdout = stdout
         self.remote = lift(remote)
         self.refspecs = tuple(refspecs)
         self.prune = prune
@@ -179,6 +185,7 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
                 write_fetch_head=first.write_fetch_head,
                 dry_run=dry_run,
                 inherit_output=first.inherit_output and not dry_run,
+                stdout=None if dry_run else first.stdout,
             )
             if dry_run and result.refs is None:
                 raise _UnreportedError
