@@ -2069,6 +2069,56 @@ a round with others of their kind in one git where git batches it:
 | Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
 | Worktrees | `Status`, `InProgress`, `RebaseInProgress` (and the other `*InProgress`), `RepositoryState`, `WorktreeList`, `WorktreeAdd`, `WorktreeRemove` | `status`, `in_progress`, `rebase_in_progress`, ..., `repository_state`, `worktree_list`, `worktree_add`, `worktree_remove` |
 
+What each node costs, by the client's backend (see "Backends"), from each node's class and the
+typed function it calls: "in-process" starts no git; "git" starts the processes it names,
+"a round's" being the nodes of one round the plan runs as one group (see "How it saves
+processes"). Where a node marked † meets a case libgit2 would read unlike git (replace refs, a
+shallow or partial clone, SHA-256, reftable, an environment libgit2 can't be given, or syntax
+it reads otherwise, e.g. `@{push}`), git answers instead, as the † says. `Backend.LIBGIT2`
+answers as `Backend.SMART` does, but raises `NeedsGitError` where † would run git. A plan's
+description (`Batch: in-process`) and `plan.report()` take libgit2 to answer where it may: a
+fallback isn't foreseen.
+
+| Node | `Backend.SMART` (the default) | `Backend.GIT` |
+| --- | --- | --- |
+| `Map`, `Value` | in-process | in-process |
+| `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
+| `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
+| `WriteConfig` | git: one `git config` each (again while the file is locked) | the same |
+| `RevParse` | in-process, a round's of one `symbolic_full_name` together; † one `git cat-file --batch-check` for all their names (one more after each name git exits on), or with `symbolic_full_name`, one `git rev-parse` a name | one `git cat-file --batch-check` a round (as †); with `symbolic_full_name`, one `git rev-parse` a name |
+| `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`) | one `git rev-parse` a round's of one `which` |
+| `ForEachRef` | git: one `git for-each-ref` a round's of the same patterns and options (`merged=` and the other filters too) | the same |
+| `SymbolicRef` | git: one `git symbolic-ref` a round's of one ref and `short` | the same |
+| `CheckRefFormat` | git: one `git check-ref-format` a round's of one name | the same |
+| `Var` | git: one `git var` a round's of one name | the same |
+| `IsAncestor` | in-process, each alone; † one `git merge-base --is-ancestor` | one `git merge-base` each |
+| `MergeBases` | in-process for two commits, each alone; † one `git merge-base` (also where their merge base is neither commit), as always for three or more, or `octopus` | one `git merge-base` each |
+| `Independent` | in-process, each alone; † one `git merge-base --independent` | one `git merge-base` each |
+| `ForkPoint` | git: one `git merge-base --fork-point` each | the same |
+| `RevList`, `RevCount` | git: one `git rev-list` each | the same |
+| `Reflog` | git: one `git log --walk-reflogs` a round | the same |
+| `PatchId` | git: one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), whose names a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` for the `DiffPatch`es' names |
+| `DiffTree` | git: one `git diff-tree --stdin` a round's of the same options, whose names a CatFile resolves in-process († one `git cat-file`), and their `MergeBase`s' merge bases († one `git rev-parse`) | one `git diff-tree`, one `git cat-file`, and one `git rev-parse` for `MergeBase`s |
+| `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
+| `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
+| `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
+| `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
+| `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
+| `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
+| `BranchDelete` | git: one `git branch -d` (or `-D`) a round's of one `force` (where git deletes not all, one more each, after a read of their branches, in-process) | the same, the read a `git cat-file` |
+| `Fetch` | git: one `git fetch --multiple` a round's run of fetches with the same options (one each with refspecs, `write_fetch_head` or a URL); a dry run one `git remote` more each | the same |
+| `LsRemote` | git: one `git ls-remote` a round's of one remote and arguments | the same |
+| `Remote` | git: one `git remote` for each name and kind of URL, or one to list them | the same |
+| `Push` | git: one `git push` a round's to one remote with one `atomic`; and, where it may let pushes to two remotes run together, a read of the remotes' refspecs, in-process († one `git config --list`) | the same, the read a `git config --list` where it pays |
+| `Switch`, `Reset`, `Commit` | git: one each, and its function's read of what it did, in-process (†) | one each, and one `git` for that read |
+| `Merge`, `CherryPick`, `Revert`, `Rebase`, `Sequence` | git: one each, and its function's reads of what it did, before and after, in-process (†) | one each, and about two `git`s for those reads (the function's docstring says which) |
+| `WorktreeAdd`, `WorktreeRemove` | git: one `git worktree` each | the same |
+| `Status` | git: one `git status` a round's of the same options | the same |
+| `InProgress` | git: one `git status` a round | the same |
+| `RebaseInProgress`, `MergeInProgress`, `CherryPickInProgress`, `RevertInProgress`, `AmInProgress`, `BisectInProgress` | in-process, a round's of one class together; † one `git status` (also where libgit2's one state can't tell, e.g. a merge during a rebase) | one `git status` a round's of one class |
+| `RepositoryState` | in-process (libgit2's own answer) | in-process |
+| `WorktreeList` | git: one `git worktree list` a round | the same |
+
 ```python
 from git_client import CommitPatches, Git, Revisions, TreePath
 from git_client.plan import IsAncestor, PatchId, Plan, ReadObject, Reflog, RevCount

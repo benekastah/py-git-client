@@ -118,7 +118,9 @@ class RevParse(Node[str | None]):
     on main; "HEAD" for a detached HEAD); None where it names nothing (see rev_parse). The
     RevParses of a round with one `symbolic_full_name` are one `rev_parse` of all their names:
     in-process under the client's Backend.SMART (where libgit2 reads the names as git does,
-    else one git for them all), one git under Backend.GIT. It reads what `rev_reads` says."""
+    else one git for them all), one git under Backend.GIT; but with `symbolic_full_name`,
+    where git answers, one `git rev-parse` a name, as it takes one. It reads what `rev_reads`
+    says."""
 
     def __init__(self, name: Rev | Node[Rev], *, symbolic_full_name: bool = False) -> None:
         self.name = lift(name)
