@@ -295,6 +295,10 @@ HEAD = RevParse("HEAD")
         (SymbolicRefWrite("HEAD", "refs/heads/main"), "SymbolicRefWrite HEAD refs/heads/main"),
         (LsRemote("origin", ["refs/heads/*"]), "LsRemote origin refs/heads/*"),
         (Switch("main", detach=True), "Switch main --detach"),
+        (
+            Switch("main", warn_ambiguous_refs=False),
+            "Switch main -c core.warnAmbiguousRefs=false",
+        ),
     ],
 )
 def test_a_node_says_what_it_does_in_gits_terms(node: Node[object], text: str) -> None:

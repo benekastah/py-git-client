@@ -34,6 +34,7 @@ from git_client import (
     revert,
     status,
     switch,
+    tag,
     worktree_list,
 )
 from git_client import (
@@ -172,6 +173,24 @@ def run_writes(git: Git, typed: bool) -> list[object]:
         plan.add(node)
     plan.execute()
     return [node.get() for node in nodes]
+
+
+@pytest.mark.parametrize("warn", [True, False])
+def test_a_switch_takes_switchs_warn_ambiguous_refs(
+    repo: Git, git_calls: list[GitCall], warn: bool
+) -> None:
+    # Its output is captured, so what's seen is that it gives git the typed function's setting
+    # (test_switch_warns_of_a_tag_with_the_branchs_name_unless_told_not_to shows git's warning).
+    tag(repo, "b", "main")
+    git_calls.clear()
+    plan = Plan(repo)
+    switched = plan.add(Switch("b", warn_ambiguous_refs=warn))
+
+    plan.execute()
+
+    assert switched.get() == rev(repo, "refs/heads/b")
+    [call] = [call for call in git_calls if "switch" in call]
+    assert (list(call[:2]) == ["-c", "core.warnAmbiguousRefs=false"]) is not warn
 
 
 @pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])

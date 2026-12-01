@@ -243,7 +243,8 @@ class Switch(WorktreeWrite[str | None]):
     worktrees (git refuses a branch checked out in one); it writes HEAD and the worktree, and
     a branch it creates (`create`, or the one git makes of a remote's for a `target` name)
     and the config (that branch's upstream). With `force`, it can't be undone
-    (`irreversible`): the changes it throws away are gone."""
+    (`irreversible`): the changes it throws away are gone. `warn_ambiguous_refs` is switch's
+    (its output is captured, as quiet, so a warning shows only in a failure's message)."""
 
     def __init__(
         self,
@@ -253,6 +254,7 @@ class Switch(WorktreeWrite[str | None]):
         orphan: str | None = None,
         detach: bool = False,
         force: bool = False,
+        warn_ambiguous_refs: bool = True,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
@@ -262,6 +264,7 @@ class Switch(WorktreeWrite[str | None]):
         self.orphan = orphan
         self.detach = detach
         self.force = force
+        self.warn_ambiguous_refs = warn_ambiguous_refs
         # It throws away changes in the way, which nothing brings back.
         self.irreversible = force
 
@@ -298,6 +301,7 @@ class Switch(WorktreeWrite[str | None]):
             detach=self.detach,
             force=self.force,
             quiet=True,
+            warn_ambiguous_refs=self.warn_ambiguous_refs,
         )
 
     @override
@@ -308,6 +312,7 @@ class Switch(WorktreeWrite[str | None]):
             *([f"--orphan {self.orphan}"] if self.orphan is not None else []),
             *(["--detach"] if self.detach else []),
             *(["--force"] if self.force else []),
+            *([] if self.warn_ambiguous_refs else ["-c core.warnAmbiguousRefs=false"]),
         ]
         return " ".join([super().describe(), *flags])
 

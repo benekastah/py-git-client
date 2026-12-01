@@ -1428,7 +1428,10 @@ raises reads nothing after git.
 `switch` passes its arguments to git as they are, and git decides what they mean: a target
 that names no branch but a remote's (`origin/feat` for `"feat"`) makes git create that branch
 tracking it (`checkout.guess`), `track` without `create` creates a branch from the remote
-branch named, and `start_point` without `create`, or `detach` with it, are usage errors.
+branch named, and `start_point` without `create`, or `detach` with it, are usage errors. A
+target that's also a tag's name has git warn that it's ambiguous, though switch takes only a
+branch: `warn_ambiguous_refs=False` turns that warning off for the call
+(`-c core.warnAmbiguousRefs=false`).
 
 A stopped operation's object (`StoppedRebase(git)`, ...) is a handle, not a check: making one
 reads nothing, and its methods raise as their functions do, a plain `GitError` if no such

@@ -346,8 +346,8 @@ inputs haven't run (its resources aren't known yet).
 
 ## Porcelain and worktrees
 
-- **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=)`,
-  `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+- **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
+  warn_ambiguous_refs=)`, `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,
