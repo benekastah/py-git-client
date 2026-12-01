@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal, Self, override
 
 from git_client.batch import ConfigType, config_get, config_key, config_list
 from git_client.batch import ConfigValue as TypedValue
-from git_client.client import Backend
+from git_client.client import Backend, write_config_changes
 from git_client.config_file import (
     ConfigAdd,
     ConfigChange,
@@ -14,6 +14,7 @@ from git_client.config_file import (
     ConfigSet,
     ConfigUnset,
 )
+from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import Effect, Map, Node, lift
 from git_client.plan.resources import CONFIG, LocalRef, Resource
 
@@ -175,10 +176,16 @@ class TypedConfig[T](ConfigRead[T]):
 
 class WriteConfig(Effect[ConfigResult]):
     """Make `change` (a ConfigSet, ConfigUnset, ConfigAdd or ConfigRenameSection) to the
-    repository's config, or `scope`'s, with `Git.write_configs` (one `git config`, tried again
-    while the file is locked), giving what it did (a ConfigResult: an unset that removes
-    nothing isn't a failure). Anything else git refuses fails it. Each is a group of its own:
-    git config makes one change a process, so grouping them would save nothing."""
+    repository's config, or `scope`'s, with `Git.write_configs`, giving what it did (a
+    ConfigResult: an unset that removes nothing isn't a failure). Anything else git refuses
+    fails it. The WriteConfigs of a scope that run at once are one `write_configs`, in program
+    order (`batches_in_order`): under the client's Backend.SMART, a set or unset of the
+    repository's own config is libgit2's, in-process (or one `git config` where libgit2
+    would write it unlike git: see `write_configs`); any other change is one `git config`
+    each, tried again while the file is locked. The first that fails leaves the ones after
+    it in the group unmade (`Plan.leave`), as a halt would."""
+
+    batches_in_order = True
 
     def __init__(
         self,
@@ -192,6 +199,10 @@ class WriteConfig(Effect[ConfigResult]):
         self.scope: Scope | None = scope
 
     @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return self.scope
+
+    @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
         return ()
 
@@ -200,11 +211,59 @@ class WriteConfig(Effect[ConfigResult]):
         # Any scope's file may be read with the repository's (git reads them all).
         return (CONFIG,)
 
+    def _in_process(self, plan: Plan) -> bool:
+        """Whether libgit2 makes the change, as the plan's costs estimate it: a fallback to
+        git isn't foreseen."""
+        return (
+            plan.git.backend is not Backend.GIT
+            and self.scope in (None, "local")
+            and isinstance(self.change, (ConfigSet, ConfigUnset))
+        )
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        # The estimate takes libgit2 to write where it may: a group of another scope, or of
+        # adds or renames, starts gits all the same (see group_cost).
+        return plan.git.backend is Backend.GIT
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        writes = [node for node in nodes if isinstance(node, WriteConfig)]
+        in_process = sum(node._in_process(plan) for node in writes)
+        # In-process, each change reads the config files and the file it writes, and writes
+        # that; a git each, otherwise.
+        return (
+            plan_cost.process_start() * (len(writes) - in_process)
+            + plan_cost.disk_io() * (CONFIG_FILES + 2) * in_process
+            + plan_cost.node_base_cost * len(nodes)
+        )
+
+    git_command = "config"
+
+    @override
+    @classmethod
+    def describe_group(cls, nodes: Sequence[Self], plan: Plan) -> str:
+        if all(node._in_process(plan) for node in nodes):
+            return "in-process"
+        return f"git {cls.git_command}"
+
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        for node in nodes:
-            [result] = plan.git.write_configs(node.change, scope=node.scope)
+        changes = [node.change for node in nodes]
+        results = write_config_changes(plan.git, changes, scope=nodes[0].scope)
+        for position, node in enumerate(nodes):
+            if position and plan.aborting:
+                return  # give up once the plan says so, as before each git
+            try:
+                result = next(results)
+            except Exception as error:  # noqa: BLE001  # the node's failure
+                plan.fail(node, error)
+                for later in nodes[position + 1 :]:
+                    plan.leave(later)
+                return
             plan.set_result(node, result)
 
     @override

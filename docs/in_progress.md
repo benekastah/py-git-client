@@ -175,9 +175,8 @@ CHANGELOG one entry for it.
     create/move/delete/set-upstream, `symbolic_ref`'s write), and porcelain and worktrees
     (`rebase` with `update_refs`, `cherry_pick`, `revert`, `switch`, `reset`, `merge`,
     `status`, `worktree_*`, the in-progress reads).
-  Note: git sets one config key per process, so config writes can be ordered but not merged;
-  the batching gains are in the per-branch reads across a stack, and fetching several remotes
-  at once.
+  Note: git sets one config key per process, so config writes can be ordered but not merged
+  into one git; libgit2 makes a round's sets and unsets in-process instead (below).
 - Done: the export (branch `plan-export`).
 - In review: a dry run (`execute(dry_run=True)`, branch `plan-dry-run`), and a fetch's own
   (`fetch --dry-run`) in it; the other writes' git dry runs are in `roadmap.md`.
@@ -194,6 +193,10 @@ CHANGELOG one entry for it.
 - Done: CI on `main` again (#121: old git's config lock and Windows' config reads in the
   Plan's threads, and test fixes for git 2.36 and Windows); a plan prints its schedule; the
   gap git-stack's migration found (`show_toplevel` with a worktree's own `core.worktree`).
+- Done (the maintainer's decision, 2026-11-30): config sets and unsets of the repository's
+  own config through libgit2, where it writes as git does, and the Plan's WriteConfigs of a
+  round in one `write_configs`: git-stack's `sync` of a 10-branch stack ran 43 of its 152 git
+  processes as `git config` writes.
 - Release once git-stack's migration (in its own session, pinned to a `main` commit) has
   found nothing more the library must change.
 - Date CHANGELOG's "## 0.1.0 (unreleased)" in a commit first: `dev.py release` refuses an

@@ -11,7 +11,8 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import IO, Final, Literal, Self
 
 from git_client.config_file import (
@@ -38,6 +39,7 @@ from git_client.native import (
     read_local_objects,
     read_object_info,
     refuse_sha256,
+    write_config,
 )
 from git_client.performance import (
     PerformanceRecorder,
@@ -96,7 +98,8 @@ type Timeout = float | None | Literal[ClientTimeout.CLIENT]
 class Backend(enum.Enum):
     """What answers a client's reads (see ReadOnlyGit): git alone, libgit2 alone, or libgit2
     with git where libgit2 would answer differently. Writes are git processes whatever it
-    says."""
+    says, but `Git.write_configs`' sets and unsets of the repository's own config, which it
+    says of as of a read."""
 
     GIT = "git"
     """Every read is a git process, as without libgit2."""
@@ -958,7 +961,7 @@ def libgit2_read[T](
 ) -> T | Literal[_UseGit.NEEDED]:
     """`read()`'s answer, from libgit2, or GIT_NEEDED where git is to answer instead: always
     for a client whose backend is Backend.GIT, and for Backend.SMART where `read` raises
-    Unanswerable. Backend.LIBGIT2 raises NeedsGitError then, with Unanswerable's reason.
+    Unanswerable. A config write through libgit2 (native.write_config) comes here too. Backend.LIBGIT2 raises NeedsGitError then, with Unanswerable's reason.
     `args` are the command git would run, for NotStartedError: an in-process read starts
     nothing once the client's `stopping` says so either. A timeout bounds git processes only:
     an in-process read takes none. A PerformanceRecorder sees the read as libgit2's only once
@@ -1412,8 +1415,9 @@ class Git(ReadOnlyGit):
     `CatFile`, ...) and its writes', starts through its private `_process` or `_popen` (the
     private runners in this module, `git_process` and the rest, call them), which FakeGit
     overrides; but not those of the ReadOnlyGit its `read_only()`
-    gives, a client of its own. Reads libgit2 answers in-process (see `backend`) start no
-    process. A tool times them with a PerformanceRecorder."""
+    gives, a client of its own. Reads libgit2 answers in-process (see `backend`), and config
+    writes it makes (see `write_configs`), start no process. A tool times them with a
+    PerformanceRecorder."""
 
     def read_only(self) -> ReadOnlyGit:
         """A new ReadOnlyGit with this client's current settings (its backend too), cache and
@@ -1500,8 +1504,8 @@ class Git(ReadOnlyGit):
         wait: float = 5.0,
     ) -> list[ConfigResult]:
         """Make each change (a ConfigSet, ConfigUnset, ConfigAdd or ConfigRenameSection) to the
-        config file `git config` writes, in order, with one `git config` each, and say what
-        each did: the repository's, or `file` (`--file`; a relative one is from the client's
+        config file `git config` writes, in order, as `git config` makes it, and say what each
+        did: the repository's, or `file` (`--file`; a relative one is from the client's
         directory, as git reads it), or the one of a `scope` (`--global`, `--system`,
         `--local`, `--worktree`; give one or the other). An unset that
         removes nothing doesn't fail: it's NOT_FOUND, or SEVERAL_VALUES for a key with several
@@ -1512,6 +1516,16 @@ class Git(ReadOnlyGit):
         an argument isn't one of those changes, and ValueError for both a file and a scope,
         or a scope that isn't one of those.
 
+        In-process (see the client's `backend`), a set or an unset of the repository's own
+        config (no `file`, no scope but `local`): libgit2 writes it as git would, but where
+        it would write otherwise (native.write_config says where: e.g. a key with several
+        values, an include in the file, a value with a carriage return, the file's permissions
+        not libgit2's, or its lock held), then one `git config` makes it (Backend.LIBGIT2
+        raises NeedsGitError). Finding the file takes one `git rev-parse` per call from a
+        linked worktree (see rev_parse's `git_common_dir`). Every other change, an add, a
+        section's rename, or a write to a file or another scope, is one `git config` each,
+        whatever the backend.
+
         While another process has the config file locked, each change is tried again,
         starting no try after `wait` seconds, then raises ConfigLockedError (a write is made
         whole or not at all, so trying again is safe). Each try can take as long as git's own
@@ -1519,26 +1533,7 @@ class Git(ReadOnlyGit):
         core.configLockTimeout (a second by default; -1: for as long as it's locked) on each
         try, so a change can run that much past `wait`. Older git fails at once, so without
         this, any write racing another process's (e.g. an editor's git) would fail."""
-        if file is not None and scope is not None:
-            raise ValueError("write_configs takes a file or a scope, not both")
-        if scope not in (None, "local", "global", "system", "worktree"):
-            raise ValueError(f"write_configs takes no scope {scope!r}")
-        kinds = (ConfigSet, ConfigUnset, ConfigAdd, ConfigRenameSection)
-        for change in changes:
-            # Before any is made: git config's own arguments come here too.
-            wrong = not isinstance(change, kinds)  # pyright: ignore[reportUnnecessaryIsInstance]
-            if wrong:
-                raise TypeError(
-                    "write_configs takes a ConfigSet, ConfigUnset, ConfigAdd or"
-                    f" ConfigRenameSection for each change, not {change!r}:"
-                    ' write_configs(ConfigSet("k", "v")) sets a key'
-                )
-        where: list[str] = []
-        if file is not None:
-            where = ["--file", os.fspath(file)]
-        elif scope is not None:
-            where = [f"--{scope}"]
-        return [self._write_config_change(change, where, wait) for change in changes]
+        return list(write_config_changes(self, changes, file=file, scope=scope, wait=wait))
 
     def _config_write(self, *args: Arg, wait: float) -> None:
         """Run `git config <args>`, a write, trying it again while the file is locked (see
@@ -1559,32 +1554,93 @@ class Git(ReadOnlyGit):
     def _write_config_change(
         self, change: ConfigChange, where: list[str], wait: float
     ) -> ConfigResult:
-        # --end-of-options before the keys and names, so one starting with "-" is a key git
-        # refuses, not an option (ConfigSet("--unset", "a.b") would remove a.b).
-        end = "--end-of-options"
-        if isinstance(change, ConfigSet):
-            self._config_write(*where, end, change.key, change.value, wait=wait)
-            return ConfigResult.CHANGED
-        if isinstance(change, ConfigAdd):
-            self._config_write(*where, "--add", end, change.key, change.value, wait=wait)
-            return ConfigResult.CHANGED
-        if isinstance(change, ConfigRenameSection):
-            args = ["--rename-section", end, change.old, change.new]
-            self._config_write(*where, *args, wait=wait)
-            return ConfigResult.CHANGED
-        if change.value is None:
-            args = ["--unset", end, change.key]
-        else:
-            args = ["--unset", "--fixed-value", end, change.key, change.value]
+        """Make `change` with one `git config` (see write_configs)."""
+        args = config_args(change)
         try:
             self._config_write(*where, *args, wait=wait)
         except GitError as error:
-            if error.returncode != _NOTHING_SET:
+            if not isinstance(change, ConfigUnset) or error.returncode != _NOTHING_SET:
                 raise
             if _SEVERAL_VALUES.search(error.stderr):
                 return ConfigResult.SEVERAL_VALUES
             return ConfigResult.NOT_FOUND
         return ConfigResult.CHANGED
+
+
+def config_args(change: ConfigChange) -> list[str]:
+    """The arguments of the `git config` that makes `change` (but where it writes)."""
+    # --end-of-options before the keys and names, so one starting with "-" is a key git
+    # refuses, not an option (ConfigSet("--unset", "a.b") would remove a.b).
+    end = "--end-of-options"
+    match change:
+        case ConfigSet(key, value):
+            return [end, key, value]
+        case ConfigAdd(key, value):
+            return ["--add", end, key, value]
+        case ConfigRenameSection(old, new):
+            return ["--rename-section", end, old, new]
+        case ConfigUnset(key, None):
+            return ["--unset", end, key]
+        case ConfigUnset(key, value):
+            return ["--unset", "--fixed-value", end, key, str(value)]
+
+
+def write_config_changes(
+    git: Git,
+    changes: Sequence[ConfigChange],
+    *,
+    file: str | os.PathLike[str] | None = None,
+    scope: Literal["local", "global", "system", "worktree"] | None = None,
+    wait: float = 5.0,
+) -> Iterator[ConfigResult]:
+    """Git.write_configs' work, giving what each change did as it's made, for a caller that
+    must know which change a failure stopped at (the Plan's WriteConfig). It checks the
+    arguments, all the changes too, as the first result is asked for, before making any."""
+    if file is not None and scope is not None:
+        raise ValueError("write_configs takes a file or a scope, not both")
+    if scope not in (None, "local", "global", "system", "worktree"):
+        raise ValueError(f"write_configs takes no scope {scope!r}")
+    kinds = (ConfigSet, ConfigUnset, ConfigAdd, ConfigRenameSection)
+    for change in changes:
+        # Before any is made: git config's own arguments come here too.
+        wrong = not isinstance(change, kinds)  # pyright: ignore[reportUnnecessaryIsInstance]
+        if wrong:
+            raise TypeError(
+                "write_configs takes a ConfigSet, ConfigUnset, ConfigAdd or"
+                f" ConfigRenameSection for each change, not {change!r}:"
+                ' write_configs(ConfigSet("k", "v")) sets a key'
+            )
+    where: list[str] = []
+    if file is not None:
+        where = ["--file", os.fspath(file)]
+    elif scope is not None:
+        where = [f"--{scope}"]
+    own_config = file is None and scope in (None, "local")
+    config_file = functools.cache(functools.partial(_own_config_file, git))
+    for change in changes:
+        if own_config and isinstance(change, (ConfigSet, ConfigUnset)):
+            env = added_environment(git)
+            made = libgit2_read(
+                git,
+                ("config", *config_args(change)),
+                functools.partial(write_config, git.directory, env, config_file, change),
+            )
+            if made is not GIT_NEEDED:
+                yield made
+                continue
+        yield git._write_config_change(change, where, wait)  # pyright: ignore[reportPrivateUsage]
+
+
+def _own_config_file(git: Git) -> Path | None:
+    """The repository's own config file, `config` in its common directory (rev_parse's
+    `git_common_dir`: in-process but for a linked worktree, see native.git_common_dir), or
+    None where git can't tell (it says why as it writes, if it can't write either)."""
+    from git_client.batch import rev_parse  # which imports this module
+
+    try:
+        return rev_parse(git, git_common_dir=True) / "config"
+    except GitError:
+        return None
 
 
 def writer(git: ReadOnlyGit) -> Git:

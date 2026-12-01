@@ -94,10 +94,12 @@ head, upstream = rev_parse(git, "HEAD", Upstream("main"))
 git.var("GIT_AUTHOR_IDENT")  # git's value, or None if no identity is set
 git.prefix()  # "src/" in path/to/repo/src: from the top of the worktree; "" at the top;
 git.cdup()  # "../" there: the way up to the top, as git prints it, asked with prefix()
-# git config, tried again while locked, for each change; what each did: an unset that removes
-# nothing is NOT_FOUND, or SEVERAL_VALUES (for a key with several values: give the one to
-# remove), not an error. ConfigAdd(key, value) adds a value (--add), ConfigRenameSection(old,
-# new) renames a section; file=path writes that file (--file), scope="global" that scope's.
+# Each change as git config makes it (a set or unset of the repository's own config by
+# libgit2, in-process: see "Backends"; else a git config each, tried again while locked);
+# what each did: an unset that removes nothing is NOT_FOUND, or SEVERAL_VALUES (for a key
+# with several values: give the one to remove), not an error. ConfigAdd(key, value) adds a
+# value (--add), ConfigRenameSection(old, new) renames a section; file=path writes that file
+# (--file), scope="global" that scope's.
 # ConfigUnset(key, value) removes only that value, or a key with no value whatever value
 # says (as git from 2.46.1; older git crashes on it). Keys and sections go after
 # --end-of-options: one starting with "-" is a key git refuses (GitError), not an option.
@@ -1727,7 +1729,14 @@ instead, one process for the call. Each read's docstring says what it costs. `Ba
 for every read, as a `FakeGit` does; `Backend.LIBGIT2` never falls back, raising `NeedsGitError`
 (saying why) where libgit2 can't answer as git would, so a tool sees every such place. A read, or
 a mode of one, with no libgit2 path yet (e.g. `merge_base`'s `fork_point`) runs git whatever the
-backend. Writes are git processes whatever it says.
+backend. Writes are git processes whatever it says, but one: libgit2 sets and unsets keys of the
+repository's own config (`Git.write_configs`, no `file` or scope but `local`) where it writes
+them as git does; where it wouldn't (a key with several values, an include in the file, a key
+or value the two take or write differently, the file's permissions not libgit2's, a symbolic
+link, its lock held, an environment libgit2 can't be given), `git config` makes the change
+(`Backend.LIBGIT2` raises `NeedsGitError`). Adds, section renames and writes to another file or
+scope are `git config`'s whatever the backend. From a linked worktree, finding the file takes
+one `git rev-parse` per call (pygit2 gives no common directory).
 
 ```python
 from git_client import Backend, NeedsGitError, Push, Upstream

@@ -7,7 +7,7 @@ from conftest import rev
 from git_client import (
     Backend,
     CatFile,
-    ConfigSet,
+    ConfigAdd,
     Git,
     GitCache,
     GitError,
@@ -27,7 +27,7 @@ def test_records_writes_and_backend_reads_but_omits_a_cache_hit(repo: Git) -> No
     recorder = PerformanceRecorder()
     git = Git(repo.directory, performance=recorder, cache=GitCache())
     reader = git.read_only()
-    git.write_configs(ConfigSet("test.value", "value"))
+    git.write_configs(ConfigAdd("test.value", "value"))  # git's whatever the backend
     assert reader.prefix() == ""
     assert reader.cdup() == ""
     assert config_list(git=reader)["test.value"] == ["value"]
