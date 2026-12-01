@@ -41,6 +41,7 @@ from git_client import (
     GitTimeoutError,
     IndexEntry,
     IndexPath,
+    NeedsGitError,
     NoAnswerError,
     NotARepositoryError,
     NotStartedError,
@@ -1418,9 +1419,30 @@ def test_a_subclass_of_git_error_survives_pickling_with_its_notes() -> None:
 
 
 def test_object_id_length_is_read_from_git_once(repo: Git, git_calls: list[GitCall]) -> None:
-    git = Git(repo.directory, cache=GitCache())
+    git = Git(repo.directory, cache=GitCache(), backend=Backend.GIT)
     assert [git.object_id_length(), git.object_id_length()] == [40, 40]
     assert git_calls == [["rev-parse", "--show-object-format"]]
+
+
+@pytest.mark.parametrize("cache", [None, GitCache()], ids=["uncached", "cached"])
+def test_object_id_length_is_libgit2s_under_smart(
+    repo: Git, git_calls: list[GitCall], cache: GitCache | None
+) -> None:
+    git = Git(repo.directory, cache=cache)
+    assert [git.object_id_length(), git.object_id_length()] == [40, 40]
+    assert git_calls == []
+
+
+def test_object_id_length_of_sha256_is_gits_where_libgit2_cant_read_it(
+    tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    init(Git(tmp_path), "sha256", object_format="sha256")
+    git_calls.clear()
+
+    assert Git(tmp_path / "sha256").object_id_length() == 64
+    assert git_calls == [["rev-parse", "--show-object-format"]]
+    with pytest.raises(NeedsGitError, match="sha256"):
+        Git(tmp_path / "sha256", backend=Backend.LIBGIT2).object_id_length()
 
 
 def test_object_id_length_asks_git_once_for_threads_asking_at_once(
@@ -1439,7 +1461,7 @@ def test_object_id_length_asks_git_once_for_threads_asking_at_once(
                 raise GitError(args, 1, "failed")
             return super()._process(*args, **kwargs)
 
-    git = SlowGit(repo.directory, cache=GitCache())
+    git = SlowGit(repo.directory, cache=GitCache(), backend=Backend.GIT)
 
     def length(_: int) -> int | None:
         try:

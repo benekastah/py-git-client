@@ -1758,12 +1758,13 @@ not `git_path`), `CatFile` (names in that syntax that git warns nothing of), `me
 (`is_ancestor`, `independent`, and two commits where one is the other's ancestor or they share no
 history; not `fork_point`, `octopus` or more commits), `ls_tree`
 without paths, `config_list`, and `config_get` without a type (a config that includes others, or
-sets `extensions.worktreeConfig`, is git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
+sets `extensions.worktreeConfig`, is git's), and `object_id_length()` (a SHA-256 repository's is
+git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
 `reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file `.git/foo`
 exists, which git would read first: a difference accepted as insignificant. With `Backend.LIBGIT2`,
 `NeedsGitError` also comes where libgit2 finds nothing and git may (`@{u}` of a branch with no
 upstream, `@{<n>}` past the reflog's start), and outside a repository. In-process answers aren't
-kept in a `GitCache`, but what one holds is used first. Once a `CatFile` starts its process, that
+kept in a `GitCache`, but for `object_id_length()`'s, and what one holds is used first. Once a `CatFile` starts its process, that
 answers every request after it, until it closes or exits. A `CatFile` looks for replace refs once,
 as its process reads them once: a replace ref made after its first in-process answer is seen once
 it's closed. Each in-process read opens the repository afresh (once for all of a call's names), so

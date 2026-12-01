@@ -418,7 +418,8 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
     `patch_id` gives them. A round's PatchIds are one `patch_id` call: one `git patch-id` for
     all of them, with a `git log -p` for each CommitPatches, and for the DiffPatches a
     `git diff-tree -p --stdin` for each `reverse` and `context` among them, after a CatFile
-    (in-process under Backend.SMART) resolves their names. Where git fails the call, each
+    resolves their names; and the object format, as `object_id_length()` reads it. Both are
+    in-process under Backend.SMART, as they are for `patch_id`. Where git fails the call, each
     runs again alone (see run_isolated).
     It reads the repository's attributes too (the worktree's `.gitattributes`: WORKTREE)."""
 
@@ -442,10 +443,10 @@ class PatchId(HistoryRead[list[tuple[str, str]]]):
         walks = sum(isinstance(spec, CommitPatches) for spec in specs)
         diffs = {(s.reverse, s.context) for s in specs if isinstance(s, DiffPatch)}
         by_git = plan.git.backend is Backend.GIT
-        # The patch-id; a log each walk; a diff-tree each kind of diff, after a CatFile,
-        # in-process but under Backend.GIT.
-        starts = 1 + walks + len(diffs) + (1 if diffs and by_git else 0)
-        reads = 0 if by_git or not diffs else IN_PROCESS_READS
+        # The patch-id; a log each walk; a diff-tree each kind of diff, after a CatFile; and
+        # the object format: the last two in-process but under Backend.GIT.
+        starts = 1 + walks + len(diffs) + (1 if diffs and by_git else 0) + by_git
+        reads = 0 if by_git else IN_PROCESS_READS * (1 + bool(diffs))
         return (
             plan_cost.process_start() * starts
             + plan_cost.disk_io() * reads

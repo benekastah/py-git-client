@@ -480,6 +480,16 @@ def git_dir(directory: str, env: Mapping[str, str | bytes]) -> Path:
 
 
 @_answers
+def object_format(directory: str, env: Mapping[str, str | bytes]) -> bytes:
+    """The repository's object format, as `git rev-parse --show-object-format` gives it:
+    "sha1", git's where `extensions.objectFormat` is unset, as it is in every repository
+    open_repository opens: it raises Unanswerable where the config sets it, whatever to
+    (libgit2 reads no SHA-256 repository), and git answers instead."""
+    open_repository(directory, env)
+    return b"sha1"
+
+
+@_answers
 def git_common_dir(directory: str, env: Mapping[str, str | bytes]) -> Path:
     """The repository's common directory, as `git rev-parse --path-format=absolute
     --git-common-dir` gives it: the git directory, where the repository has no linked

@@ -36,6 +36,7 @@ from git_client.native import (
     Unanswerable,
     is_full_sha1_name,
     is_full_sha256_name,
+    object_format,
     read_local_objects,
     read_object_info,
     refuse_sha256,
@@ -1310,15 +1311,22 @@ class ReadOnlyGit:
     def object_id_length(self) -> int:
         """Return the repository's object ID length, 40 for SHA-1 or 64 for SHA-256.
 
-        An explicit `object_id_length` takes precedence. Otherwise ask Git or use the
-        caller's cache, sharing a concurrent query for the same location when cached.
-        The format can differ from an ID printed with `extensions.compatObjectFormat`.
+        An explicit `object_id_length` takes precedence. Otherwise the caller's cache answers,
+        or else libgit2, in-process (see `libgit2_read`; `native.object_format`), or one `git
+        rev-parse --show-object-format` where libgit2 can't read the repository (e.g. a
+        SHA-256 one) or the backend is Backend.GIT; the cache keeps the answer, sharing a
+        concurrent query for the same location. The format can differ from an ID printed
+        with `extensions.compatObjectFormat`.
         """
         if self._object_id_length is not None:
             return self._object_id_length
 
         def ask() -> bytes:
-            return read_output(self, "rev-parse", _FORMAT_QUESTION).strip()
+            args = ("rev-parse", _FORMAT_QUESTION)
+            found = libgit2_read(
+                self, args, lambda: object_format(self.directory, added_environment(self))
+            )
+            return read_output(self, *args).strip() if found is GIT_NEEDED else found
 
         cache = self.cache
         if cache is None:

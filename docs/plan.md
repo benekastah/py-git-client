@@ -111,7 +111,9 @@ inputs haven't run (its resources aren't known yet).
   as HEAD's reflog grows as its branch moves.
 - **`PatchId(spec)`:** a round's are one `patch_id`: one `git patch-id`, a `git log -p` each
   `CommitPatches`, and for the `DiffPatch`es a `git diff-tree` for each `reverse` and
-  `context` among them, after a CatFile (in-process under `Backend.SMART`).
+  `context` among them, after a CatFile, and the object format (`object_id_length()`): both
+  in-process under `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each
+  (the format's none where the client knows it).
 - **`MergeTree(pair)`:** a round's are one `merge_tree`, one `git merge-tree --stdin`; a pair
   git can't merge (unrelated histories) is a result that says why, not a failure. It reads
   `OBJECTS` (its ids may be a fetch's), and writes objects it doesn't declare (see
