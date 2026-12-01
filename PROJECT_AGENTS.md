@@ -310,6 +310,16 @@ the shape of the code or a rule here changes.
   unguarded whichever way it's classified.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
+- **A node is batchable or retryable only when it really is** (the maintainer, 2026-12-01, as tools
+  start asking for nodes). Batchable: nodes share a git process (a batch key, a join) only where
+  git's batch form gives each exactly what it would get alone (its answer, its failure, its side
+  effects and hooks, and any order it depends on), shown from git's docs or source and a test; where
+  that's unknown or only mostly so, it runs alone: one git of its own, and, where what it reads or
+  writes isn't known for sure either, declaring none (unknown resources make it a barrier: nothing
+  moves past it, no group runs beside it). A missed batch costs processes, a wrong one costs
+  correctness. Retryable (see roadmap.md, "Which nodes are safe to run again"): no by default; only
+  positive knowledge makes a node safe to run again (a pure read, or a write whose failure is known
+  to leave nothing changed), and uncertainty is no.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of
