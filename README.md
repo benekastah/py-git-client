@@ -2002,13 +2002,40 @@ starts no process), and their `ratio` and `saved`. A plan that optimizes to more
 `initial` warns with `PlanCostWarning` (a bug of the library's: a test suite can make it an
 error with `filterwarnings`). A round's groups that start a git and don't
 conflict run in threads where overlapping them saves more than the threads cost; each round
-ends with its gits. `with Plan(git) as plan:` logs at debug level (the
+ends with its gits. A round with a node that shows its output (below) runs in the calling
+thread.
+
+**Live output.** The writes whose functions take `inherit_output` take it too (`Switch`,
+`Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `Fetch`, `Push`):
+git's output, and its input for prompts, are then the tool's terminal as it runs, so the user
+sees its progress and its hooks' output live, and a hook can ask a question (on /dev/tty).
+Such a node runs as a git of its own, never batched with another, in the calling thread, and
+its round runs no group in a thread, so nothing else has the terminal and Ctrl-C reaches git
+as from a shell. Its result is its function's, read from the repository (a push's report from
+its captured stdout, so the terminal shows no ref lines), and so is its failure: a plain
+`GitError` where git's message went to the terminal. A dry run captures its output.
+
+```python
+from git_client import Git
+from git_client.plan import Fetch, Plan, Rebase
+
+plan = Plan(Git("path/to/repo"))
+plan.add(Fetch("origin", inherit_output=True))  # git's progress, as it fetches
+rebased = plan.add(Rebase("origin/main", inherit_output=True))
+print(plan)
+# Prints:
+# Plan (predicted)
+#   Fetch origin (output shown)
+#   Rebase onto origin/main (output shown)
+plan.execute()  # each in the calling thread, alone
+``` `with Plan(git) as plan:` logs at debug level (the
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results
 nothing used: work to drop from the tool.
 
 **Seeing the schedule.** `str(plan)` (`print(plan)`) shows, before `execute()`, what the plan
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose
+git takes the terminal says `(output shown)`; a node whose
 arguments come from another's result shows that node as a placeholder (`<RevParse HEAD>`),
 till it has run, then its result, and runs alone in the prediction, as what it touches isn't
 known yet. After, it shows what

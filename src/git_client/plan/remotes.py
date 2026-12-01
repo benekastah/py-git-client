@@ -80,6 +80,12 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
     only the remote that fails fails, with its own error (a FetchRejectedError, with its own
     report), at the cost of a git each, only on failure.
 
+    With `inherit_output`, git's output, and its input for prompts (a password), are the
+    tool's as it fetches, as `fetch` gives them, and it runs as Node.inherit_output says: a
+    git of its own, so what the terminal shows, and the hooks git runs, are its alone; a
+    failure is a plain GitError, git's message having gone to the terminal. A dry run's
+    captures its output.
+
     Its result is None: git's report names the local refs it wrote, not the remote each came
     from (see docs/issues.md); a tool reads what a fetch left with the reads (RevParse,
     ForEachRef).
@@ -115,9 +121,11 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
         prune: bool = False,
         tags: bool | None = None,
         write_fetch_head: bool = False,
+        inherit_output: bool = False,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
+        self.inherit_output = inherit_output
         self.remote = lift(remote)
         self.refspecs = tuple(refspecs)
         self.prune = prune
@@ -170,6 +178,7 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
                 tags=first.tags,
                 write_fetch_head=first.write_fetch_head,
                 dry_run=dry_run,
+                inherit_output=first.inherit_output and not dry_run,
             )
             if dry_run and result.refs is None:
                 raise _UnreportedError

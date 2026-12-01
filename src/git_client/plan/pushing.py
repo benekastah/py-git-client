@@ -74,9 +74,13 @@ class Push(Effect[PushReport]):
     at each of the remote's push URLs, and the whole push's report.
 
     `set_upstream` sets the upstream of the local branch it pushes (to a branch: see `push`),
-    and `no_verify` skips the pre-push hook. Output is captured, as the plan's other writes have
-    it: a plan has no `inherit_output`, as its gits may run at once, in threads, where two
-    couldn't share the terminal (their progress mixed, and two prompts at once).
+    and `no_verify` skips the pre-push hook. Its output is captured, but with `inherit_output`:
+    git's stderr and input are then the tool's as it pushes, as `push` gives them (its
+    progress, the remote's messages, the pre-push hook's stderr, and a prompt, a hook's on the
+    terminal too), its stdout still captured for the report (so the terminal shows no ref
+    lines: see `push`); and it runs as Node.inherit_output says: a git push of its own, never
+    one with other pushes, so what the terminal shows, and the pre-push hook's run (with its
+    ref alone on its stdin), are its alone, as pushing it alone would give them.
 
     The pushes to one remote that run at once, with the same `atomic`, `set_upstream` and
     `no_verify` (which git applies to every ref of a push), are one `push` with an update each,
@@ -118,9 +122,11 @@ class Push(Effect[PushReport]):
         atomic: bool = False,
         set_upstream: bool = False,
         no_verify: bool = False,
+        inherit_output: bool = False,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
+        self.inherit_output = inherit_output
         if isinstance(update, PushUpdate):
             _check_update(update, force, lease)
         self.remote = lift(remote)
@@ -258,6 +264,7 @@ class Push(Effect[PushReport]):
                 atomic=atomic,
                 set_upstream=set_upstream,
                 no_verify=no_verify,
+                inherit_output=nodes[0].inherit_output,
             )
         except PushRejectedError as rejected:
             result = rejected.result
@@ -452,7 +459,8 @@ class RemoteRefspecs(Node[Refspecs]):
     def _pays_now(cls, plan: Plan) -> bool:
         """_pays, asked now (it reads every node of the plan)."""
         keys = [
-            node.process_key()
+            # One whose git takes the terminal is a group of its own (Node.inherit_output).
+            id(node) if node.inherit_output else node.process_key()
             for node in plan.order()
             if isinstance(node, Push)
             and not node.refspecs.done
