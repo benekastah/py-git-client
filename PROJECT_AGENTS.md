@@ -173,8 +173,8 @@ the shape of the code or a rule here changes.
   declares a read, with the comparison stopping at the first unequal tree; see docs/plan.md,
   Replaying patches), and the
   porcelain and worktree writes and the
-  reads of a worktree (`porcelain`: a node given `git=` runs in that client's worktree,
-  declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
+  reads of a worktree (`porcelain`: nodes use their scoped client; an operation git stops
+  fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
   `symbolic_ref`'s write, `VerifyRefs` and `RefTransaction` over `ref_transaction`), and remotes
   (`remotes`: fetches, `ls_remote`, `remote`). One scheduler chooses a run's rounds, groups

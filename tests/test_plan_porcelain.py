@@ -3,6 +3,7 @@ import random
 import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime
+from inspect import signature
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,7 @@ from git_client.plan import (
     Sequence,
     Status,
     Switch,
+    WithGit,
     WorktreeAdd,
     WorktreeList,
     WorktreeRemove,
@@ -440,20 +442,18 @@ RESOURCES: list[Resource] = [
 ]
 
 
-def test_a_node_given_another_worktrees_client_runs_alone_in_program_order(
-    repo: Git, tmp_path: Path
-) -> None:
+def test_with_git_runs_worktree_nodes_in_program_order(repo: Git, tmp_path: Path) -> None:
     build = Git(tmp_path / "build")
     plan = Plan(repo)
     plan.add(WorktreeAdd(tmp_path / "build", create=CreateBranch("build", "c")))
-    made = plan.add(Commit("in build", allow_empty=True, git=build))
-    there = plan.add(Status(branch=True, git=build))
+    made = Commit("in build", allow_empty=True)
+    there = Status(branch=True)
+    plan.add(WithGit(build, [made, there]))
     tip = plan.add(RevParse("build"))
     here = plan.add(Status(branch=True))
     plan.add(WorktreeRemove(tmp_path / "build"))
     listed = plan.add(WorktreeList())
 
-    assert plan.access(made) is None  # declares nothing: may conflict with anything
     plan.execute()
 
     assert tip.get() == made.get()
@@ -693,3 +693,8 @@ def test_a_stop_that_cant_be_read_fails_with_gits_error(
     error = raised.value.failures[pick]
     assert isinstance(error, ConflictError)
     assert isinstance(error.__cause__, ZeroDivisionError)
+
+
+def test_plan_worktree_nodes_use_scopes_to_select_their_client() -> None:
+    assert "git" not in signature(Commit).parameters
+    assert "git" not in signature(Status).parameters

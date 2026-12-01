@@ -53,9 +53,8 @@ introspection can't evaluate). Release 0.1.1 once git-stack's planned commands w
 Sync can handle expected errors with node callbacks and put fail-fast work inside an error boundary
 with cleanup after it. GitHub calls can stay outside the Plan for the sync port.
 
-**Git clients within a Plan.** The first implementation supports the scope alongside
-existing node constructors. Once the callers migrate, remove the per-node options. Use `WithGit(git, nodes)` for a subtree and remove
-`git=` from individual node constructors. The Plan supplies the default client.
+**Git clients within a Plan.** Use `WithGit(git, nodes)` to select a client for a subtree.
+The Plan supplies the default client.
 Nodes added by a Map inherit its scope. A nested WithGit may select another client.
 A scope can consume values from nodes owned by the outer graph without changing
 those nodes' clients.

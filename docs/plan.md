@@ -445,9 +445,9 @@ give it: a write of HEAD after it changes nothing it resolved.
   in one round only if no write of HEAD is between them (it would conflict with both). A node
   whose inputs haven't run conflicts with everything, so the ReadHeads of nodes one after
   another run each in turn; those of one node share a round.
-- A node run in another worktree (`git=`) reads that worktree's HEAD, declaring nothing, as
-  that node does. A dry run makes a ReadHead as any read: it runs unless a write of HEAD it
-  skipped comes first, and is then unknown ("not run, after Switch ...").
+- ReadHead inherits its node's Git client, so a node in a WithGit scope reads that client's
+  HEAD. In a dry run, a ReadHead after a skipped write that could affect it is unknown
+  ("not run, after Switch ...").
 
 Outside a plan, the typed functions take them as revisions, written as git's syntax after one
 check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
@@ -509,13 +509,10 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
   declared as the writes that move HEAD's branch (and reading `WORKTREES`, as a rebase does).
   Going on can stop again, at the next commit: `OperationStopped` again.
 - **Not built**, as git-stack uses none of them: nodes for `am`, `bisect_*` and `pull`.
-- **Another worktree.** A node given `git=`, a client other than the plan's (a linked
-  worktree's, say), runs its typed function with it, and declares nothing: the plan's
-  resources are of its own client's worktree (`WORKTREE`, and `LocalRef("HEAD")` is its HEAD),
-  so such a node runs alone, in program order, a barrier (and in the calling thread, where
-  Ctrl-C stops its git, as the plan's `stop_running()` stops only its own client's). Reads of
-  refs and history in that worktree go in a plan of its client: the refs, config and objects
-  are the repository's, shared, but its HEAD is its own.
+- **Another worktree.** Use `WithGit` to run porcelain and other nodes with the client for
+  that worktree. Nodes using the same client declare that worktree's resources, including
+  its HEAD and index. Operations on different clients stay in program order, so a linked
+  worktree sees preceding writes to shared refs and objects.
 
 ## Ref writes
 

@@ -1998,7 +1998,7 @@ from git_client.plan import (
 
 with Plan(Git("path/to/repo")) as plan:
     # One git each, in order, with their hooks; a read runs before one only where it reads
-    # nothing the write changes. With git=Git("path/to/worktree"), a node runs there instead.
+    # nothing the write changes. Use WithGit to select another worktree for a group of nodes.
     plan.add(Switch(create=CreateBranch("planned", "main")))
     made = plan.add(Commit("An empty commit", allow_empty=True))
     rebased = plan.add(Rebase("main", CurrentBranch()))  # planned, as switched to above

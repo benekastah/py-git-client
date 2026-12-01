@@ -13,6 +13,8 @@ and a call that left it out raises (TypeError, or ValueError naming what to give
 let git choose; HEAD's commit is `Head()`, the default where git takes it (`reset(git)`,
 `tag(git, name)`, `create="x"`, `ForkPoint(upstream)` and `bisect_bad(git)` work as before).
 
+- Plan worktree nodes select their client through `WithGit(git, nodes)`. Replace a node's
+  `git=client` argument with `plan.add(WithGit(client, [node]))`.
 - `Upstream()`, `Upstream(None)` → `Upstream(CurrentBranch())` (`@{upstream}`); `Push()` →
   `Push(CurrentBranch())`; `Reflog(None, n)` → `Reflog(CurrentBranch(), n)` (`@{n}`), which
   raises `DetachedHeadError` where HEAD is detached rather than read HEAD's reflog as git

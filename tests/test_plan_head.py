@@ -44,6 +44,7 @@ from git_client.plan import (
     Reset,
     RevParse,
     Switch,
+    WithGit,
     WorktreeAdd,
 )
 from git_client.plan.head import ReadHead
@@ -316,12 +317,13 @@ def test_none_for_head_is_refused_as_its_made() -> None:
 
 
 def test_a_read_of_another_worktrees_head_weighs_by_its_backend(branched: Git) -> None:
-    plan = Plan(branched)  # Backend.SMART: in-process
+    scoped = Plan(branched)
     by_git = Git(branched.directory, backend=Backend.GIT)
+    scoped.add(WithGit(by_git, [ReadHead(CurrentBranch())]))
 
-    assert ReadHead(CurrentBranch(), git=by_git).weight(plan) > ReadHead(CurrentBranch()).weight(
-        plan
-    )
+    smart = Plan(branched)
+    smart.add(ReadHead(CurrentBranch()))
+    assert scoped.initial_cost > smart.initial_cost
 
 
 @pytest.mark.parametrize("reorder", [True, False])

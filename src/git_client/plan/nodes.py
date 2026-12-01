@@ -11,7 +11,6 @@ from git_client.plan.resources import Resource
 from git_client.revisions import AllParents, Rev, SymmetricDifference, revision_arg, walk_arg
 
 if TYPE_CHECKING:
-    from git_client.client import Git
     from git_client.plan.running import Plan
 
 
@@ -445,16 +444,16 @@ def says_something(argument: object) -> bool:
     return argument not in ("", b"") and not (isinstance(argument, tuple | list) and not argument)
 
 
-def lift[T](value: T | Node[T], *, short_branch: bool = False, git: Git | None = None) -> Node[T]:
+def lift[T](value: T | Node[T], *, short_branch: bool = False) -> Node[T]:
     """`value` if it's a node already; a ReadHead of it if it holds a `CurrentBranch()` or a
-    `Head()` (at any depth), which reads HEAD where it's given (see plan.head: `short_branch`
-    and `git` are its); else a Value of it."""
+    `Head()` (at any depth), which reads HEAD where it's given (see plan.head for
+    `short_branch`); else a Value of it."""
     if isinstance(value, Node):
         return cast(Node[T], value)
     from git_client.plan.head import ReadHead, reads_head  # it imports this module
 
     if reads_head(value):
-        return ReadHead(cast(T, value), short_branch=short_branch, git=git)
+        return ReadHead(cast(T, value), short_branch=short_branch)
     return Value(value)
 
 
