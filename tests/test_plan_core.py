@@ -875,3 +875,48 @@ def test_importing_git_client_leaves_the_plan_till_it_is_used() -> None:
         "assert 'git_client.plan' in sys.modules\n"
     )
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+class Doubled(Node[int]):
+    """Twice its input's value, reading cell "d" whatever the input is: its questions read
+    no input (asked_after)."""
+
+    def __init__(self, source: Node[int]) -> None:
+        self.source = source
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.source,)
+
+    @override
+    def asked_after(self) -> Iterable[Node[object]]:
+        return ()
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return (Cell("d"),)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        for node in nodes:
+            plan.set_result(node, node.source.get() * 2)
+
+
+def test_a_node_whose_questions_dont_read_its_inputs_keeps_nothing_after_it_waiting(
+    repo: Git,
+) -> None:
+    cells = {"a": 1, "b": 2}
+    plan = Plan(repo)
+    doubled = plan.add(Doubled(Take(cells, "a")))
+    after = plan.add(Take(cells, "b"))
+
+    plan.execute()
+
+    assert (doubled.get(), after.get()) == (2, 2)
+    # Both Takes in one group: the one after Doubled didn't wait for Doubled's input.
+    assert str(plan).splitlines()[1:4] == ["  Batch: git", "    Take: ok", "    Take: ok"]

@@ -44,7 +44,9 @@ Porcelain and worktrees): never a command line (the raw runners are private), an
 Each node declares what it reads and writes (`Node.reads`, `Node.writes`, asked once its inputs
 are done), as typed resources. Two nodes conflict when one writes what the other reads or
 writes. A node that declares nothing (`None`) conflicts with everything, and so does one whose
-inputs haven't run (its resources aren't known yet).
+inputs haven't run (its resources aren't known yet): those its questions read
+(`Node.asked_after`, every input but where a class says otherwise; it still runs only once
+every input has).
 
 - `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`. It overlaps the same
   ref and the refs its name is a directory of or under (`refs/heads/a` and `refs/heads/a/b`,
@@ -1047,8 +1049,8 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
   doesn't load the plan's modules. `PlanCostWarning`, the warning a plan that optimized to
   more than its initial cost gives, is `git_client.plan`'s alone.
 - **Node classes outside the library aren't supported yet.** The hooks a node class
-  implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`, `execute_group`,
-  `group_cost`, ...), the `Plan` methods they call (`set_result`, `fail`, `expand`, `leave`,
+  implements (`batch_key`, `reads`, `writes`, `asked_after`, `check`, `settle`, `probes`,
+  `execute_group`, `group_cost`, ...), the `Plan` methods they call (`set_result`, `fail`, `expand`, `leave`,
   `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `kept`), the base classes
   (`Effect`, `HistoryRead`, `WorktreeWrite`, ...) and the resources stay the library's own,
   documented as such in `Node`'s and `Plan`'s docstrings rather than renamed private.
