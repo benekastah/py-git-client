@@ -117,7 +117,7 @@ jobs:
   tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 4 || 2 }}  # this project's: see PROJECT_AGENTS.md
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 2 || 4 }}  # this project's: see PROJECT_AGENTS.md
     strategy:
       fail-fast: false
       matrix:
