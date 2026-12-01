@@ -2004,6 +2004,19 @@ with Plan(Git("path/to/repo")) as plan:
     print(rebased.get().head == made.get(), status.get().entries)  # True (what changed)
 ```
 
+**HEAD as it is then.** `CurrentBranch()` and `Head()` name HEAD as it is when the node given
+one runs, so in a plan each is a node of its own: given to a node (in any argument, e.g.
+`Upstream(CurrentBranch())` or a `CreateBranch` at `Head()`), it's a `ReadHead`, a read of HEAD
+placed just before that node, so after every write of HEAD before it (a `Switch`, `Reset`,
+`Rebase`, `Commit`, ...) and before every one after it, as running the plan line by line
+would read it. It resolves `CurrentBranch()` to the branch's full ref (`refs/heads/feat`; its
+bare name in an `Upstream` or `Push`, and as `Push`'s update or `Rebase`'s branch), failing
+with `DetachedHeadError` where HEAD is detached (a read, so alone), and `Head()` to HEAD's
+commit id. So `plan.add(Switch("feat")); plan.add(Push("origin", CurrentBranch()))` pushes
+feat, whatever switches later. A round's reads of HEAD share one read (in-process under
+`Backend.SMART`). `Rebase(Upstream(CurrentBranch()), CurrentBranch())` is git's own form, as for
+`rebase`, once its reads are done.
+
 **Hooks.** A plan takes hooks to be well behaved (`safe_hooks=True`, the default): a hook may
 change the worktree or index, or refuse its operation, but makes no commit of its own and
 touches no unrelated ref or config, and a batched command runs each hook as the commands one
@@ -2042,7 +2055,8 @@ print(plan)
 # Prints:
 # Plan (predicted)
 #   Fetch origin (output shown)
-#   Rebase HEAD onto origin/main (output shown)
+#   ReadHead CurrentBranch()
+#   Rebase <ReadHead CurrentBranch()> onto origin/main (output shown)  (alone: its inputs haven't run)
 plan.execute()  # each in the calling thread, alone
 ``` `with Plan(git) as plan:` logs at debug level (the
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results

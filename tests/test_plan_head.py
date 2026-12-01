@@ -1,0 +1,238 @@
+"""CurrentBranch() and Head() in a plan: each a read of HEAD where it's given (plan.head's
+ReadHead), ordered after the writes of HEAD before it and before those after it."""
+
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from conftest import rev
+from oracle import git_result
+
+from git_client import (
+    Backend,
+    CreateBranch,
+    CurrentBranch,
+    DetachedHeadError,
+    Git,
+    Head,
+    Reflog,
+    Revisions,
+    UnknownRevisionError,
+    Upstream,
+    clone,
+    commit,
+    ls_remote,
+    remote_add,
+    rev_list,
+    switch,
+)
+from git_client.plan import (
+    BranchCreate,
+    ExecutionException,
+    MergeBases,
+    Plan,
+    Push,
+    Rebase,
+    Reset,
+    RevParse,
+    Switch,
+)
+from git_client.plan.head import ReadHead
+from git_client.testing import GitCall
+
+
+def _branched(git: Git) -> None:
+    """main, and feat one commit on from it, its upstream main; on main."""
+    switch(git, create=CreateBranch("feat", Head(), track=True), quiet=True)
+    commit(git, "on feat", allow_empty=True, quiet=True)
+    switch(git, "main", quiet=True)
+
+
+@pytest.fixture
+def branched(repo_from: Callable[[str, Callable[[Git], None]], Git]) -> Git:
+    return repo_from("plan-head", _branched)
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_switch_before_is_seen_and_one_after_isnt(branched: Git, reorder: bool) -> None:
+    plan = Plan(branched, reorder=reorder)
+    plan.add(Switch("feat"))
+    branch = plan.add(RevParse(CurrentBranch(), symbolic_full_name=True))
+    head = plan.add(RevParse(Head()))
+    upstream = plan.add(RevParse(Upstream(CurrentBranch())))
+    plan.add(Switch("main"))
+    after = plan.add(RevParse(CurrentBranch(), symbolic_full_name=True))
+
+    plan.execute()
+
+    # As running them line by line gives them: each read where it's given.
+    assert branch.get() == "refs/heads/feat"
+    assert head.get() == rev(branched, "feat")
+    assert upstream.get() == rev(branched, "main")
+    assert after.get() == "refs/heads/main"
+
+
+def test_each_is_resolved_as_git_reads_it(branched: Git) -> None:
+    switch(branched, "feat", quiet=True)
+    plan = Plan(branched)
+    nodes = [
+        plan.add(ReadHead(given))
+        for given in (
+            CurrentBranch(),
+            Head(),
+            Upstream(CurrentBranch()),
+            Reflog(CurrentBranch(), 1),
+            CreateBranch("x", Head()),
+        )
+    ]
+    short = plan.add(ReadHead(CurrentBranch(), short_branch=True))
+
+    plan.execute()
+
+    feat = rev(branched, "feat")
+    assert [node.get() for node in nodes] == [
+        "refs/heads/feat",  # a full ref, which no tag of that name can shadow
+        feat,
+        Upstream("feat"),
+        Reflog("refs/heads/feat", 1),
+        CreateBranch("x", feat),
+    ]
+    assert short.get() == "feat"
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_detached_head_fails_the_current_branchs_read_alone(repo: Git, reorder: bool) -> None:
+    plan = Plan(repo, reorder=reorder)
+    plan.add(Switch("main", detach=True))
+    branch = plan.add(RevParse(CurrentBranch()))
+    head = plan.add(RevParse(Head()))
+    main = plan.add(RevParse("main"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    [read] = branch.inputs()
+    assert raised.value.node is read
+    assert isinstance(read.error, DetachedHeadError)
+    assert not branch.done
+    assert head.get() == main.get() == rev(repo, "main")
+
+
+def test_head_on_a_branch_with_no_commits_fails_its_read(repo: Git) -> None:
+    plan = Plan(repo)
+    plan.add(Switch(orphan="unborn"))
+    head = plan.add(RevParse(Head()))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert isinstance(raised.value.__cause__, UnknownRevisionError)
+    assert not head.done
+
+
+def test_a_rounds_reads_of_head_are_one_read(branched: Git, git_calls: list[GitCall]) -> None:
+    switch(branched, "feat", quiet=True)
+    git = Git(branched.directory, backend=Backend.GIT)
+    plan = Plan(git)
+    based = plan.add(MergeBases(CurrentBranch(), Upstream(CurrentBranch()), Head()))
+    git_calls.clear()
+
+    plan.execute()
+
+    # No write of HEAD between them: they read what each would alone, so HEAD once, as git
+    # reads it: its branch (symbolic-ref), and its commit (rev-parse's cat-file).
+    assert [call[0] for call in git_calls].count("symbolic-ref") == 1
+    assert str(plan).splitlines()[1:5] == [
+        "  Batch: git",
+        "    ReadHead CurrentBranch(): ok",
+        "    ReadHead @{upstream}: ok",
+        "    ReadHead Head(): ok",
+    ]
+    assert based.get() == [rev(branched, "feat")]  # as git: feat, and main with feat merged
+
+
+def test_the_plan_shows_each_read(branched: Git) -> None:
+    plan = Plan(branched)
+    plan.add(Switch("feat"))
+    plan.add(RevParse(Upstream(CurrentBranch())))
+
+    assert str(plan) == (
+        "Plan (predicted)\n"
+        "  Switch feat\n"
+        "  ReadHead @{upstream}\n"
+        "  RevParse <ReadHead @{upstream}>  (alone: its inputs haven't run)"
+    )
+
+
+def test_a_dry_run_reads_head_unless_a_write_of_it_comes_first(branched: Git) -> None:
+    plan = Plan(branched)
+    before = plan.add(RevParse(CurrentBranch(), symbolic_full_name=True))
+    plan.add(Switch("feat"))
+    after = plan.add(RevParse(CurrentBranch(), symbolic_full_name=True))
+
+    plan.execute(dry_run=True)
+
+    assert before.get() == "refs/heads/main"
+    assert not after.done
+    assert str(plan).splitlines()[-2:] == [
+        "  ReadHead CurrentBranch(): not run, after Switch feat",
+        (
+            "  RevParse <ReadHead CurrentBranch()> --symbolic-full-name: not run, needs ReadHead"
+            " CurrentBranch()"
+        ),
+    ]
+
+
+def test_a_push_of_the_current_branch_pushes_the_one_switched_to(
+    branched: Git, tmp_path: Path
+) -> None:
+    clone(branched, branched.directory, tmp_path / "remote.git", bare=True)
+    remote_add(branched, "mirror", str(tmp_path / "remote.git"))
+    plan = Plan(branched)
+    plan.add(Switch("feat"))
+    plan.add(Push("mirror", CurrentBranch()))
+    plan.add(Switch("main"))
+
+    plan.execute()
+
+    assert ls_remote(branched, "mirror", ["refs/heads/feat"]).refs == {
+        "refs/heads/feat": rev(branched, "feat")
+    }
+
+
+def test_a_reset_and_a_branch_at_head_take_heads_commit_where_given(branched: Git) -> None:
+    plan = Plan(branched)
+    plan.add(Switch("feat"))
+    plan.add(BranchCreate(CreateBranch("here", Head())))
+    plan.add(Reset("main", mode="hard"))
+    plan.add(BranchCreate(CreateBranch("there", Head())))
+    plan.add(Reset(Head()))
+
+    plan.execute()
+
+    assert rev(branched, "here") == rev(branched, "feat@{1}")
+    assert rev(branched, "there") == rev(branched, "main") == rev(branched, "HEAD")
+
+
+def _subjects(git: Git) -> list[str]:
+    return [found.subject for found in rev_list(git, Revisions("HEAD"))]
+
+
+def test_a_rebase_of_the_current_branch_onto_its_upstream_is_git_rebase_alone(
+    branched: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    commit(branched, "on main", allow_empty=True, quiet=True)
+    switch(branched, "feat", quiet=True)
+    gits = shutil.copytree(branched.directory, tmp_path / "gits")
+    assert git_result(gits, "rebase", "--keep-empty").returncode == 0
+    git_calls.clear()
+
+    plan = Plan(branched)
+    plan.add(Rebase(Upstream(CurrentBranch()), CurrentBranch()))
+    plan.execute()
+
+    [rebased] = [call for call in git_calls if "rebase" in call]
+    assert rebased[rebased.index("rebase") :] == ["rebase", "--end-of-options"]
+    assert _subjects(branched)[:2] == ["on feat", "on main"]
+    assert _subjects(Git(gits))[:2] == ["on feat", "on main"]

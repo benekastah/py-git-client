@@ -215,7 +215,7 @@ def _names(annotation: str, types: set[str]) -> bool:
 
 
 def revision_parameters() -> set[str]:
-    """Every parameter of the public API (git_client's, not the plan's)
+    """Every parameter of the public API (git_client's, not the plan's: see test_plan_head)
     whose annotation can hold a revision, as `<function>.<parameter>` or
     `<class>.<method>.<parameter>`; not the revision objects' own."""
     types = _holding_revisions()

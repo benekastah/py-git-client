@@ -96,7 +96,7 @@ def rev_reads(rev: Rev) -> frozenset[Resource] | None:
         case str():
             return _name_reads(rev)
         case CurrentBranch() | Head():
-            # HEAD, and its branch (any ref).
+            # A plan reads them as it resolves them (see plan.head): this is for one left in.
             return _HEAD
         case Upstream(branch) | Push(branch):
             # The branch's config says the ref, which may be any (remote ".": a local one).

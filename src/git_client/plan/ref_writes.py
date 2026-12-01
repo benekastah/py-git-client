@@ -171,11 +171,12 @@ def _branch_ref(name: str) -> LocalRef:
 class BranchCreate(RefWrite[None]):
     """Create a branch (a CreateBranch), as `branch(create=...)` does (a git each: git creates
     one branch a process). It writes the branch, and its config section (its upstream) unless
-    `track` is False. It reads its start point, and config: all of it, where its upstream may
-    be the start point's own (`track` "inherit", or None, as branch.autoSetupMerge may say
-    "inherit"), else all but the branches' sections; with `force`, the worktrees (WORKTREES:
-    git refuses to move a branch checked out in another). A name git would expand (`@{-1}`)
-    fails it (see `_branch_ref`)."""
+    `track` is False. It reads its start point (a `Head()` or `CurrentBranch()` read where
+    it's given: see plan.head), and config: all of it, where its upstream may be the start
+    point's own (`track` "inherit", or None, as branch.autoSetupMerge may say "inherit"),
+    else all but the branches' sections; with `force`, the worktrees (WORKTREES: git refuses to
+    move a branch checked out in another). A name git would expand (`@{-1}`) fails it (see
+    `_branch_ref`)."""
 
     def __init__(
         self,

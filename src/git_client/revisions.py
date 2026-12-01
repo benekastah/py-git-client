@@ -92,7 +92,8 @@ class CurrentBranch(_Operators):
     `Upstream(CurrentBranch())` is `@{upstream}`, `Push(CurrentBranch())` `@{push}`,
     `Reflog(CurrentBranch(), n)` `@{n}` (the branch's reflog, never HEAD's), and `rebase`'s
     branch is no branch given; alone, as a revision, it's "HEAD" (its commit), after that
-    check. `upstream` and `push` are `Upstream(self)` and `Push(self)`."""
+    check. `upstream` and `push` are `Upstream(self)` and `Push(self)`. In a `Plan`, it's a
+    read of HEAD where it's given (see plan.head)."""
 
     @property
     def upstream(self) -> Upstream:
@@ -110,7 +111,7 @@ class Head(_Operators):
     """HEAD's commit, whether HEAD is on a branch or detached: git's "HEAD", as a function
     that defaults to nothing takes it where git would (e.g. `reset(git, Head())`). The str
     "HEAD" is that name too, where a `Rev` is taken; `Head()` says the commit HEAD names
-    now."""
+    now, which in a `Plan` is a read of HEAD where it's given (see plan.head)."""
 
 
 @dataclass(frozen=True)

@@ -160,7 +160,9 @@ the shape of the code or a rule here changes.
   dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler; what every
   node has, `Map` (whose function may add nodes: `Plan.expand`), `Value` and `Effect`
   (`nodes`); the resources nodes declare (`resources`);
-  what a node weighs, by system and by the client's backend (`cost`); and the git-backed
+  what a node weighs, by system and by the client's backend (`cost`); `ReadHead`, what
+  `CurrentBranch()` and `Head()` are in a plan, a read of HEAD that `lift` makes where one is
+  given (`head`); and the git-backed
   nodes, each module a typed function's family: config reads and writes (`config`), pushes
   and their probe of the remotes' tracking refs (`pushing`), reads of refs and what names them
   (`refs`: `rev_parse`, `for_each_ref`, `check_ref_format`, `git var`), history reads
@@ -306,7 +308,7 @@ the shape of the code or a rule here changes.
   commit, `bisect_good`'s and `bisect_skip`'s (one at least), `restore`'s source with `staged`,
   `rebase`'s upstream and branch, and `pull`'s source are given; where None means something
   else (`restore`'s source alone: the index; `bisect_reset`'s: where the bisect started), it
-  stays, documented.
+  stays, documented. In a plan, each is a read of HEAD where it's given (`plan.head`).
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
   than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for

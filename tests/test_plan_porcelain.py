@@ -207,8 +207,8 @@ def test_writes_give_what_their_typed_functions_do(
 
     assert found == expected
     assert [type(r) for r in found[5:7]] == [type(expected[5]), type(expected[6])]
-    # And under Backend.GIT, rebase's read of HEAD's branch (CurrentBranch()) before git
-    # rebases.
+    # And under Backend.GIT, rebase's read of HEAD's branch (CurrentBranch()), the plan's as
+    # its ReadHead, the typed function's before git rebases.
     reads = ("cat-file", "for-each-ref", "rev-parse", "symbolic-ref")
     ran = [c for c in commands(git_calls) if c not in reads]
     # One git each, and the reads of what each did, in-process under Backend.SMART.

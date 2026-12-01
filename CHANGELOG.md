@@ -54,6 +54,10 @@ git choose.
   `rebase`'s no branch, "HEAD" alone), after one read of HEAD, which raises
   `DetachedHeadError` (a `GitError`, exported) before git runs where HEAD is detached. `Head()`,
   HEAD's commit (git's "HEAD"), detached or not.
+- In a `Plan`, each is a read of HEAD where it's given (`ReadHead`, `plan.head`): ordered after
+  the writes of HEAD before it (a `Switch`, ...), so `plan.add(Switch("feat"));
+  plan.add(Push("origin", CurrentBranch()))` pushes feat. `Push` takes `CurrentBranch()` as its
+  update.
 
 - Plan nodes for what git-stack needs to run every git operation through a plan:
   `ConfigColorbool` (`config_get_colorbool`'s; one git per key, as git takes one);
