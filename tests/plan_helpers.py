@@ -17,7 +17,6 @@ from git_client import (
     ConfigSet,
     ConfigUnset,
     Git,
-    PushRef,
     RefUpdate,
     Revisions,
     for_each_ref,
@@ -44,6 +43,7 @@ from git_client.plan import (
     PatchId,
     Plan,
     Push,
+    PushReport,
     Reflog,
     RevParse,
     Status,
@@ -534,7 +534,8 @@ def outcome(node: Node[object]) -> str:
     except NotExecuted as failed:
         return f"failed: {type(failed.__cause__).__name__}" if failed.__cause__ else "not run"
     if isinstance(node, Push):
-        return repr([ref.status for ref in cast(tuple[PushRef, ...], result)])
+        report = cast(PushReport, result)
+        return repr([ref.status for place in report.destinations for ref in place.refs])
     return repr(result)
 
 

@@ -171,8 +171,10 @@ inputs haven't run (its resources aren't known yet).
 ## Pushes
 
 - **`Push(remote, branch, force=, lease=, atomic=False)`**: the pushes to one remote with one
-  `atomic` that run in a round are one typed `push`, an update each. Each node's result is
-  what git reported of its branch at each destination. Where git rejects some
+  `atomic` that run in a round are one typed `push`, an update each. Each node's result is a
+  `PushReport`: what git reported of its branch at each destination (each push URL, so a tool
+  sees which took it), and the whole push's `PushResult`, every node of its group at every
+  URL (also on a node that succeeded where git rejected another). Where git rejects some
   (`PushRejectedError`), each node is done or not from its `result`: done where every
   destination finished its report and pushed the branch, else failed with that error, so a
   retry pushes only the rest. Any other failure of git's (a remote it can't reach, the

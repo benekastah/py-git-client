@@ -20,6 +20,7 @@ from git_client import (
     PushRejectedError,
     PushResult,
     PushStatus,
+    PushUpdate,
     RemoteError,
     commit,
 )
@@ -65,7 +66,8 @@ CONFIG_LIST = ["config", "--list", "-z"]
 
 
 def statuses(*nodes: Push) -> list[PushStatus]:
-    return [ref.status for node in nodes for ref in node.get()]
+    """What git reported of each node's update, at each destination."""
+    return [ref.status for node in nodes for d in node.get().destinations for ref in d.refs]
 
 
 def test_pushes_to_a_remote_are_one_push_each_branch_alone_and_forced_as_asked(
@@ -297,6 +299,65 @@ def test_a_destination_that_failed_outright_fails_its_branches(
     assert raised.value.node is branch
     assert isinstance(raised.value.__cause__, PushRejectedError)
     assert remote_tip(remotes, "origin", "c") == rev(remotes, "c")
+
+
+@pytest.mark.parametrize("atomic", [False, True])
+def test_a_push_reports_its_ref_at_each_url_and_the_whole_push(remotes: Git, atomic: bool) -> None:
+    # origin pushes to both bare remotes, and mirror has d ahead of ours: d is rejected there
+    # alone, or with c too where atomic, and origin takes both either way.
+    git_branch(remotes, "d")
+    git_client.push(remotes, "mirror", [PushUpdate("refs/heads/d", "d")])
+    git_branch(remotes, "d", "HEAD~1")
+    git_branch(remotes, "c")
+    remotes.write_configs(
+        ConfigAdd("remote.origin.pushurl", "../origin.git"),
+        ConfigAdd("remote.origin.pushurl", "../mirror.git"),
+    )
+    plan = Plan(remotes)
+    c, d = (plan.add(Push("origin", branch, atomic=atomic)) for branch in "cd")
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    rejected = raised.value.failures[d]
+    assert isinstance(rejected, PushRejectedError)
+    assert rejected.result is not None
+    reported = [
+        (place.url, {ref.target: ref.status for ref in place.refs})
+        for place in rejected.result.destinations
+    ]
+    mirror = PushStatus.REJECTED if atomic else PushStatus.CREATED
+    assert reported == [
+        ("../origin.git", {"refs/heads/c": PushStatus.CREATED, "refs/heads/d": PushStatus.CREATED}),
+        ("../mirror.git", {"refs/heads/c": mirror, "refs/heads/d": PushStatus.REJECTED}),
+    ]
+    assert remote_tip(remotes, "origin", "d") == rev(remotes, "d")
+    if atomic:
+        assert set(raised.value.failures) == {c, d}
+        return
+    assert set(raised.value.failures) == {d}
+    assert c.get().result is rejected.result  # the whole push's report
+    assert [(place.url, place.refs, place.done) for place in c.get().destinations] == [
+        (place.url, tuple(ref for ref in place.refs if ref.target == "refs/heads/c"), True)
+        for place in rejected.result.destinations
+    ]
+
+
+def test_a_push_that_succeeded_reports_the_whole_push(remotes: Git) -> None:
+    git_branch(remotes, "c")
+    plan = Plan(remotes)
+    c, a = plan.add(Push("origin", "c")), plan.add(Push("origin", "a"))
+
+    plan.execute()
+
+    assert c.get().result is a.get().result
+    assert c.get().result.returncode == 0
+    ((url, (ref,)),) = [(place.url, place.refs) for place in c.get().destinations]
+    assert (url, ref.target, ref.status) == ("../origin.git", "refs/heads/c", PushStatus.CREATED)
+    assert sorted(ref.target for place in c.get().result.destinations for ref in place.refs) == [
+        "refs/heads/a",
+        "refs/heads/c",
+    ]
 
 
 def report(*destinations: PushDestination) -> PushResult:

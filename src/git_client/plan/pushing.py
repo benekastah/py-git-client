@@ -2,7 +2,7 @@
 remotes' tracking refs."""
 
 from collections.abc import Hashable, Iterable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Self, override
 
 from git_client.batch import config_list
@@ -20,7 +20,7 @@ from git_client.plan.resources import (
     Resource,
     TrackingRef,
 )
-from git_client.pushing import PushRef, PushResult, PushStatus, PushUpdate, push
+from git_client.pushing import PushDestination, PushResult, PushStatus, PushUpdate, push
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -46,10 +46,23 @@ class ConflictingPushes(PlanError):
         self.second = second
 
 
-class Push(Effect[tuple[PushRef, ...]]):
+@dataclass(frozen=True)
+class PushReport:
+    """What git reported of a Push: `destinations`, each push URL git began a report for, as
+    `PushResult.destinations` has it but with this push's ref alone (none where git didn't
+    report it), so which URLs took it, and which didn't; and `result`, the whole report of
+    the git push it ran in, every push of its group at every URL (a repeat's, the push it
+    repeats: see Push), also where git rejected another of them (`returncode` not 0)."""
+
+    destinations: tuple[PushDestination, ...]
+    result: PushResult
+
+
+class Push(Effect[PushReport]):
     """Push the branch `branch` to the same branch of `remote` (a name or URL), forced if
     `force` says so, or only if the remote's branch is at `lease` (see PushUpdate). Its
-    result is what git reported for the branch: a PushRef for each of the remote's push URLs.
+    result is a PushReport: what git reported of the branch at each of the remote's push
+    URLs, and the whole push's report.
 
     The pushes to one remote that run at once, with the same `atomic`, are one `push` with
     an update each: atomic, all or nothing (which pushes run at once is the plan's choice, so
@@ -197,12 +210,12 @@ class Push(Effect[tuple[PushRef, ...]]):
             result = rejected.result
             for node in nodes:
                 if pushed(result, node._ref()):
-                    plan.set_result(node, _refs(result, node._ref()))
+                    plan.set_result(node, _report(result, node._ref()))
                 else:
                     plan.fail(node, rejected)
             return
         for node in nodes:
-            plan.set_result(node, _refs(result, node._ref()))
+            plan.set_result(node, _report(result, node._ref()))
 
     @override
     def describe(self) -> str:
@@ -225,9 +238,15 @@ class Push(Effect[tuple[PushRef, ...]]):
         return f"Push({self.remote!r}, {self.branch!r})"
 
 
-def _refs(result: PushResult, target: str) -> tuple[PushRef, ...]:
-    """What git reported of `target`, at each destination."""
-    return tuple(ref for d in result.destinations for ref in d.refs if ref.target == target)
+def _report(result: PushResult, target: str) -> PushReport:
+    """What git reported of `target` at each destination, and the whole report."""
+    return PushReport(
+        tuple(
+            replace(d, refs=tuple(ref for ref in d.refs if ref.target == target))
+            for d in result.destinations
+        ),
+        result,
+    )
 
 
 def pushed(result: PushResult, target: str) -> bool:

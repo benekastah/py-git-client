@@ -367,7 +367,7 @@ def test_a_push_isnt_a_repeat_of_one_before_a_map_that_may_add_writes(remotes: G
 
     plan.execute()  # no ConflictingPushes: the Map moved the branch between them
 
-    assert [ref.status for ref in again.get()] == [PushStatus.FORCED]
+    assert [ref.status for d in again.get().destinations for ref in d.refs] == [PushStatus.FORCED]
 
 
 def test_a_map_that_may_add_only_reads_fails_returning_a_later_write(repo: Git) -> None:

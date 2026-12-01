@@ -287,6 +287,7 @@ The README describes each.
   its schedule and outcomes, and `execute(dry_run=True)` runs only its pure reads, showing
   each write with its arguments resolved. A `Map`'s function may return nodes, which the plan
   adds in its place (conditions and loops): only reads, unless `adds_writes=True`.
+  A `Push` gives a `PushReport`: its ref at each push URL, and the whole push's `PushResult`.
 - Clients: the settings above; `Git.read_only()`, `FakeGit().read_only()`,
   `ReadOnlyGit.cdup()`, `object_id_length=`, `process_groups=`, `performance=`
   (`PerformanceRecorder`); a client is a context manager that stops its gits in flight when

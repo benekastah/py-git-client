@@ -1914,11 +1914,13 @@ with Plan(Git("path/to/repo")) as plan:
     # As git symbolic-ref reads it: None if not symbolic.
     default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
     # A round's pushes to one remote are one git push, each branch done or failed alone
-    # (atomic=True: all or nothing). Its result: what git reported of its branch at each URL.
+    # (atomic=True: all or nothing). Its result: what git reported of its branch at each URL
+    # (destinations), and the whole push's report (result).
     pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
     plan.execute()
     print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
-    print([ref.status for push in pushes for ref in push.get()])  # [CREATED, CREATED]
+    statuses = [ref.status for p in pushes for d in p.get().destinations for ref in d.refs]
+    print(statuses)  # [CREATED, CREATED]
 ```
 
 **Failures.** The first node to fail halts the plan: nothing more starts, and `execute()`
