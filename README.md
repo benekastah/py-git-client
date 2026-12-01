@@ -2104,7 +2104,7 @@ fallback isn't foreseen.
 | `ConfigColorbool` | git: one `git config --get-colorbool` a round's of one key and `stdout_is_tty` (git takes one key) | the same |
 | `WriteConfig` | in-process for a set or unset of the repository's own config, a round's of one scope in one `write_configs`, in order († one `git config`; in a linked worktree, one `git rev-parse` for where the config is); any other change one `git config` each (again while the file is locked) | one `git config` each (again while the file is locked) |
 | `RevParse` | in-process, a round's of one `symbolic_full_name` together; † one `git cat-file --batch-check` for all their names (one more after each name git exits on), or with `symbolic_full_name`, one `git rev-parse` a name | one `git cat-file --batch-check` a round (as †); with `symbolic_full_name`, one `git rev-parse` a name (each name once, as the plan weighs it) |
-| `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`) | one `git rev-parse` a round's of one `which` |
+| `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`); `git_path`, git: one `git rev-parse --git-path` a round's | one `git rev-parse` a round's of one `which` |
 | `ForEachRef` | git: one `git for-each-ref` a round's of the same patterns and options (`merged=` and the other filters too) | the same |
 | `SymbolicRef` | git: one `git symbolic-ref` a round's of one ref and `short` | the same |
 | `CheckRefFormat` | git: one `git check-ref-format` a round's of one name | the same |

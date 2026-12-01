@@ -842,13 +842,20 @@ def resolve_with_git(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -
     return found
 
 
+def check_git_path(name: str) -> None:
+    """Raise ValueError for a name rev_parse's git_path refuses, before any git starts: one
+    with a line ending, whose path couldn't be told from the next one's."""
+    if any(c in name for c in "\n\r"):
+        raise ValueError(f"rev_parse can't take a git_path with a line ending: {name!r}")
+
+
 def _git_paths(git: ReadOnlyGit, names: Sequence[str], timeout: Timeout) -> list[Path]:
     """rev_parse's git_path."""
     check_sequence(names, "rev_parse's git_path")
     if not names:
         return []
-    if any(c in name for name in names for c in "\n\r"):
-        raise ValueError(f"rev_parse can't take a git_path with a line ending: {names}")
+    for name in names:
+        check_git_path(name)
     where = location(git)
     found: dict[str, bytes] = {}
     for name in dict.fromkeys(names):

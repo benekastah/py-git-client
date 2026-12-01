@@ -231,6 +231,5 @@ is done, remove it in the same change. What's wrong with what's built is in
   for replaying commits' patches in a `TemporaryIndex` (read-tree, `apply --cached --3way`,
   write-tree; sequential per branch, branches in parallel), for its `is_rebased_copy`; a
   per-node live output, git's progress and hook output shown as they run (see the `quiet`
-  entry above); `Switch`'s per-call config (its
-  `core.warnAmbiguousRefs=false`), or a per-node `config=`; and `RepositoryPath("git_path")`
-  (`rev-parse --git-path`).
+  entry above); and `Switch`'s per-call config (its `core.warnAmbiguousRefs=false`), or a
+  per-node `config=`.
