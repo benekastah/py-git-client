@@ -6,7 +6,63 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.1.1 (unreleased)
 
+### What a tool may need to change
+
+What git takes implicitly is now explicit: the current branch is given (`CurrentBranch()`),
+and a call that left it out raises (TypeError, or ValueError naming what to give) rather than
+let git choose; HEAD's commit is `Head()`, the default where git takes it (`reset(git)`,
+`tag(git, name)`, `create="x"`, `ForkPoint(upstream)` and `bisect_bad(git)` work as before).
+
+- `Upstream()`, `Upstream(None)` → `Upstream(CurrentBranch())` (`@{upstream}`); `Push()` →
+  `Push(CurrentBranch())`; `Reflog(None, n)` → `Reflog(CurrentBranch(), n)` (`@{n}`), which
+  raises `DetachedHeadError` where HEAD is detached rather than read HEAD's reflog as git
+  does (`Reflog("HEAD", n)` is HEAD's). None raises TypeError.
+- `Name("HEAD").upstream` / `.push` raise ValueError → `CurrentBranch().upstream` / `.push`.
+- `parse_revision("@{u}")` (and `HEAD@{u}`, `@{push}`) gives `Upstream(CurrentBranch())`
+  (`Push(...)`), and `parse_revision("@{2}")` `Reflog(CurrentBranch(), 2)`, where they gave
+  `Upstream()` and `Reflog(None, 2)`.
+- `CreateBranch(name, track=True)` (or `"inherit"`), at its default start point, now `Head()`,
+  raises ValueError (and `create="x"` keeps meaning `CreateBranch("x")`): Head() names a
+  commit, not a branch to track → `CreateBranch(name, CurrentBranch(), track=True)`, which git
+  reads as it did "HEAD", tracking the current branch. With `track` None, a branch at `Head()`
+  still goes to git as "HEAD", a plan's too, so `branch.autoSetupMerge=always` tracks HEAD's
+  branch as before.
+- An explicit None where it meant HEAD's commit (`reset(git, None)`, `tag(git, name, None)`,
+  `CreateBranch(name, None)`, `ForkPoint(upstream, None)`, `bisect_bad(git, None)`, the plan's
+  `Reset(None)` and `ForkPoint(upstream, None)`) raises TypeError → leave it out, or `Head()`.
+  None anywhere a revision is taken raises TypeError naming `Head()`, before git runs.
+- `switch(git, CurrentBranch())` raises ValueError before git runs (git refuses "HEAD").
+- `rebase(git, upstream)` → `rebase(git, upstream, CurrentBranch())` (the branch checked out;
+  `Head()` rebases HEAD's commit detached, as git does given "HEAD"); `rebase(git)` (git's
+  own, with `--fork-point`) → `rebase(git, Upstream(CurrentBranch()), CurrentBranch())`;
+  `rebase(git, root=True)` → `rebase(git, None, CurrentBranch(), root=True)`. A branch None,
+  or an upstream None without `root`, raises ValueError; going on (`action=`) takes neither,
+  as before. The plan's `Rebase` too.
+- `pull(git)` → `pull(git, Upstream(CurrentBranch()))` (`git pull` alone); `pull(git,
+  "origin")` (no branches) raises ValueError: give the branches, `pull(git, "origin",
+  ["main"])`, or the current branch's upstream.
+- `restore(git, paths, staged=True)` → `restore(git, paths, source=Head(), staged=True)`;
+  `restore` without `staged` keeps None for the index.
+- `bisect_good(git)` / `bisect_skip(git)` with no commit (and the `Bisect` methods) raise
+  ValueError → `bisect_good(git, Head())`. `bisect_reset(git)` is unchanged (where the bisect
+  started, not HEAD).
+- Under `Backend.GIT`, a call given a `CurrentBranch()` runs one `git symbolic-ref --quiet
+  HEAD` before its own git (a `FakeGit` test responds to it): under `Backend.SMART` and
+  `LIBGIT2`, libgit2 reads HEAD in-process.
+
 ### Added
+
+- `CurrentBranch()`, the branch HEAD points at, always a branch: given to any function (in any
+  revision object), it's git's current-branch form (`@{upstream}`, `@{push}`, `@{n}`,
+  `rebase`'s no branch, "HEAD" alone), after one read of HEAD, which raises
+  `DetachedHeadError` (a `GitError`, exported) before git runs where HEAD is detached. `Head()`,
+  HEAD's commit (git's "HEAD"), detached or not, and the default where git takes HEAD's commit
+  given none: `reset`'s commit, `CreateBranch`'s start point (so `create="x"`), `tag`'s
+  target, `ForkPoint`'s commit and `bisect_bad`'s (a plan reads HEAD for each, as given).
+- In a `Plan`, each is a read of HEAD where it's given (`ReadHead`, `plan.head`): ordered after
+  the writes of HEAD before it (a `Switch`, ...), so `plan.add(Switch("feat"));
+  plan.add(Push("origin", CurrentBranch()))` pushes feat. `Push` takes `CurrentBranch()` as its
+  update.
 
 - Plan nodes for what git-stack needs to run every git operation through a plan:
   `ConfigColorbool` (`config_get_colorbool`'s; one git per key, as git takes one);

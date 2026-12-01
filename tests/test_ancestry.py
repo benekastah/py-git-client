@@ -12,6 +12,7 @@ from git_client import (
     ForkPoint,
     Git,
     GitError,
+    Head,
     IsAncestor,
     NeedsGitError,
     Parent,
@@ -287,13 +288,13 @@ def test_a_mode_takes_only_its_arguments(git_calls: list[GitCall]) -> None:
     with pytest.raises(ValueError, match="merge_base takes no commits"):
         merge_base(git, "a", is_ancestor=IsAncestor("a", "b"))  # pyright: ignore[reportCallIssue]
     with pytest.raises(ValueError, match="merge_base takes no commits"):
-        merge_base(git, "a", fork_point=ForkPoint("a"))  # pyright: ignore[reportCallIssue]
+        merge_base(git, "a", fork_point=ForkPoint("a", Head()))  # pyright: ignore[reportCallIssue]
     with pytest.raises(ValueError, match="merge_base takes one mode"):
         merge_base(git, is_ancestor=IsAncestor("a", "b"), all=True)  # pyright: ignore[reportCallIssue]
     with pytest.raises(ValueError, match="merge_base takes one mode"):
         merge_base(git, "a", "b", independent=True, octopus=True)  # pyright: ignore[reportCallIssue]
     with pytest.raises(ValueError, match="merge_base takes one mode"):
-        merge_base(git, fork_point=ForkPoint("a"), independent=True)  # pyright: ignore[reportCallIssue]
+        merge_base(git, fork_point=ForkPoint("a", Head()), independent=True)  # pyright: ignore[reportCallIssue]
     assert git_calls == []
 
 

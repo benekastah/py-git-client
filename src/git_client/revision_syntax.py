@@ -12,6 +12,7 @@ from git_client.history import Revisions, WalkRev
 from git_client.revisions import (
     AllParents,
     Ancestor,
+    CurrentBranch,
     IndexPath,
     Name,
     Parent,
@@ -35,8 +36,10 @@ _PEEL_TYPES: tuple[PeelType, ...] = ("blob", "commit", "object", "tag", "tree")
 def parse_revision(text: str) -> Rev:
     """The object for `text`, one revision in git's syntax: a name (a `Name`; "@" is "HEAD"),
     and after it `~<n>`, `^<n>` (`~` and `^` alone are 1), `^{<type>}` and `^{}`,
-    `:<path>` (`:` alone, the tree: `Peel(rev, "tree")`); `<name>@{<n>}` and `@{<n>}`,
-    `@{-<n>}`, `[<branch>]@{upstream}` (`@{u}`, in any case) and `[<branch>]@{push}`; or
+    `:<path>` (`:` alone, the tree: `Peel(rev, "tree")`); `<name>@{<n>}` and `@{<n>}` (the
+    current branch's: `Reflog(CurrentBranch(), n)`), `@{-<n>}`, `[<branch>]@{upstream}`
+    (`@{u}`, in any case; with no branch, or HEAD, `Upstream(CurrentBranch())`) and
+    `[<branch>]@{push}`; or
     `:<path>` and `:<stage>:<path>`, the index's. Raises ValueError naming the form for what it
     doesn't read: a range or an exclude (`a..b`, `a...b`, `^a`, `a^@`, `a^!`, `a^-`: see
     `parse_revisions`), a message search (`:/<text>`, `<rev>^{/<text>}`), a reflog date
@@ -168,15 +171,17 @@ def _braced(rest: str, start: int, text: str) -> tuple[str, str]:
 
 
 def _at(name: str, inner: str, text: str) -> Rev:
-    """The object for `<name>@{<inner>}`."""
-    ref = None if name in ("", "@") else name
+    """The object for `<name>@{<inner>}`: with no name, the current branch's (`@{1}` its
+    reflog, not HEAD's, which is `HEAD@{1}`, or `@@{1}`); `HEAD@{upstream}` and `@@{push}`
+    the current branch's too, as git reads them."""
     if _DIGITS.fullmatch(inner):
-        return Reflog("HEAD" if name == "@" else ref, int(inner))
+        ref = "HEAD" if name == "@" else name or CurrentBranch()
+        return Reflog(ref, int(inner))
     if inner.startswith("-") and _DIGITS.fullmatch(inner, 1):
         if name:
             raise ValueError(f"{text!r}: @{{-<n>}} takes no name before it")
         return PreviousBranch(int(inner[1:]))
-    branch = None if ref == "HEAD" else ref
+    branch = CurrentBranch() if name in ("", "@", "HEAD") else name
     if inner.lower() in ("u", "upstream"):
         return Upstream(branch)
     if inner.lower() == "push":

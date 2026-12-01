@@ -59,6 +59,11 @@ extend-select = [
     # The project's own below:
 ]
 
+[tool.ruff.lint.flake8-bugbear]
+# A frozen revision object: a default of it is a value, shared safely (Head() as a default
+# start point or commit, which a plan reads HEAD for: see plan.head).
+extend-immutable-calls = ["git_client.revisions.Head"]
+
 [tool.basedpyright]
 include = [
     "src",

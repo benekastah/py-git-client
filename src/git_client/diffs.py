@@ -22,6 +22,7 @@ from git_client.client import (
     read_process,
     stdout_of,
 )
+from git_client.current import check_on_branch
 from git_client.errors import GitError, WrongTypeError
 from git_client.history import Revisions, walk_arguments, walk_in_process, walk_order
 from git_client.performance import record_read
@@ -291,6 +292,7 @@ def diff_tree(
     for path in (*paths, *pathspecs):
         if "\0" in path:
             raise ValueError(f"a path can't hold a NUL: {path!r}")
+    check_on_branch(git, diffs, timeout=timeout)
     if isinstance(diffs, Revisions):
         ids = walk_in_process(git, diffs, reverse=reverse, topo_order=topo_order)
         if ids is GIT_NEEDED:
@@ -669,6 +671,7 @@ def ls_tree(
     UnknownRevisionError if `tree` names nothing, WrongTypeError if it names a blob, and
     ValueError, starting no git, for a str that isn't only a name (see `Rev`)."""
     name = revision_arg(tree)
+    check_on_branch(git, tree, timeout=timeout)
 
     def libgit2() -> list[TreeEntry]:
         if paths:

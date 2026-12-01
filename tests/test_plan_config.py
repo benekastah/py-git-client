@@ -12,8 +12,10 @@ from git_client import (
     ConfigResult,
     ConfigSet,
     ConfigUnset,
+    CreateBranch,
     Git,
     GitError,
+    Head,
     branch,
 )
 from git_client.plan import (
@@ -333,7 +335,7 @@ def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
     client.write_configs(
         ConfigSet("x.y", "main"), ConfigSet("includeIf.onbranch:other.path", included.as_posix())
     )
-    branch(client, create="other")
+    branch(client, create=CreateBranch("other", Head()))
     plan = Plan(client, reorder=reorder)
     plan.add(SwitchHead("other"))
     read = plan.add(ConfigValue("x.y"))

@@ -3,7 +3,7 @@ remote in one push, and its probe of the remotes' tracking refs."""
 
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Self, override
+from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client.batch import config_list
 from git_client.client import OBJECT_ID, Backend
@@ -24,7 +24,7 @@ from git_client.plan.resources import (
     TrackingRef,
 )
 from git_client.pushing import PushDestination, PushResult, PushStatus, PushUpdate, push
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import CurrentBranch, Rev, revision_arg
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
@@ -67,11 +67,12 @@ class Push(Effect[PushReport]):
     """Make `update` at `remote` (a name or URL), as `push` makes a PushUpdate: point its `target`
     at its `source` (any revision, an id too), or delete it (`source` None), forced or leased as
     it says. A str is a branch, pushed to the same branch of the remote (`refs/heads/<branch>`
-    both), forced if `force` says so, or only if the remote's branch is at `lease`; a PushUpdate
-    carries its own, and `force` True or a `lease` given with one, or a target that isn't a full
-    ref name (`refs/...`, which git would guess from the source), raises ValueError (once known,
-    where a node gives it). Its result is a PushReport: what git reported of the update's target
-    at each of the remote's push URLs, and the whole push's report.
+    both), and `CurrentBranch()` the branch checked out where it's given (see plan.head),
+    forced if `force` says so, or only if the remote's branch is at `lease`; a PushUpdate
+    carries its own, and `force` True or a `lease` given with one, or a target that isn't a
+    full ref name (`refs/...`, which git would guess from the source), raises ValueError (once
+    known, where a node gives it). Its result is a PushReport: what git reported of the
+    update's target at each of the remote's push URLs, and the whole push's report.
 
     `set_upstream` sets the upstream of the local branch it pushes (to a branch: see `push`),
     and `no_verify` skips the pre-push hook. Its output is captured, but with `inherit_output`:
@@ -115,7 +116,7 @@ class Push(Effect[PushReport]):
     def __init__(
         self,
         remote: str | Node[str],
-        update: str | PushUpdate | Node[str] | Node[PushUpdate],
+        update: str | CurrentBranch | PushUpdate | Node[str] | Node[PushUpdate],
         *,
         force: bool | Node[bool] = False,
         lease: str | None | Node[str | None] = None,
@@ -130,7 +131,8 @@ class Push(Effect[PushReport]):
         if isinstance(update, PushUpdate):
             _check_update(update, force, lease)
         self.remote = lift(remote)
-        self.update: Node[str | PushUpdate] = lift(update)
+        # CurrentBranch() is read where it's given (see plan.head), as the branch's bare name.
+        self.update = cast("Node[str | PushUpdate]", lift(update, short_branch=True))
         self.force = lift(force)
         self.lease = lift(lease)
         self.atomic = atomic

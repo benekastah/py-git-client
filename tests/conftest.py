@@ -14,6 +14,7 @@ from git_client import (
     CatFile,
     CreateBranch,
     Git,
+    Head,
     PushUpdate,
     ReadOnlyGit,
     SetUpstream,
@@ -156,7 +157,7 @@ def with_remotes(git: Git) -> None:
         remote_add(git, remote, f"../{remote}.git")
         push(git, remote, [PushUpdate(f"refs/heads/{name}", "main") for name in "ab"])
     for name in "ab":
-        branch(git, create=name)
+        branch(git, create=CreateBranch(name, Head()))
 
 
 @pytest.fixture
@@ -170,16 +171,16 @@ def make_revisions(git: Git) -> None:
     (its one commit, s1, from first); an annotated tag, `v1`, of the merge; `feat`, at
     second, whose upstream is main and which pushes to origin/feat; HEAD switched from feat
     back to main."""
-    switch(git, create="side", quiet=True)
+    switch(git, create=CreateBranch("side", Head()), quiet=True)
     commit(git, "s1", allow_empty=True, quiet=True)
     switch(git, "main", quiet=True)
     (Path(git.directory) / "src").mkdir()
     (Path(git.directory) / "src" / "b").write_bytes(b"b\n")
     add(git, ["src"])
     commit(git, "second", quiet=True)
-    branch(git, create=CreateBranch("feat"))
+    branch(git, create=CreateBranch("feat", Head()))
     merge(git, "side", quiet=True)
-    tag(git, "v1", annotate="v1")
+    tag(git, "v1", Head(), annotate="v1")
     git_run(git, "remote", "add", "origin", "https://example.com/never-reached.git")
     git_run(git, "update-ref", "refs/remotes/origin/feat", "main~1")
     git_run(git, "config", "push.default", "current")

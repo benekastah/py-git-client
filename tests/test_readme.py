@@ -16,7 +16,9 @@ import pytest
 import git_client
 import git_client.testing
 from git_client import (
+    CreateBranch,
     Git,
+    Head,
     PushUpdate,
     add,
     branch,
@@ -79,7 +81,7 @@ def make_readme_repository(directory: Path) -> None:
     push(repo, "origin", [PushUpdate("refs/heads/main", "main")], set_upstream=True)
     remote_add(repo, "upstream", "../../../origin.git")
     for name in ("a", "b", "old"):
-        branch(repo, create=name)
+        branch(repo, create=CreateBranch(name, Head()))
 
 
 def publish(git: Git) -> None:

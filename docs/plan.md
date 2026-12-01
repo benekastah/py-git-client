@@ -14,10 +14,11 @@ writes and the reads of a worktree (`Switch`, `Reset`, `Merge`, `CherryPick`, `R
 `Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`,
 `RebaseInProgress` and the other `*InProgress`, `RepositoryState`, `WorktreeList`; see
 Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`, `BranchDelete`,
-`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); and
-the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed functions get nodes
-as tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what
-a node class implements, and the `Plan` methods it calls, are the library's own. Its fields are
+`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); the
+remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes); and `ReadHead`, what `CurrentBranch()`
+and `Head()` are in a plan (see HEAD as it is then). The other typed functions get nodes as
+tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what a
+node class implements, and the `Plan` methods it calls, are the library's own. Its fields are
 nodes too (`lift` wraps a plain value), read with `get()` once they've run. `plan.add()` adds
 an op, and `plan.execute()` runs every node not done yet. A node's operation is the library's
 typed functions, called with the plan's client (`Plan.git`; a worktree node, with another
@@ -402,10 +403,54 @@ its patches; it still runs only once every input has).
   client's `var`, reading `CONFIG` and HEAD): a git each name, as git takes one; a round's of
   one name share it.
 
+## HEAD as it is then
+
+`CurrentBranch()` (the branch HEAD points at) and `Head()` (HEAD's commit) name HEAD as it is
+when the node given one runs: a dependency on the plan's state, so on its writes of HEAD
+(`Switch` above all). So each is a node, `ReadHead` (`plan/head.py`), which `lift` makes of a
+node's argument holding one at any depth (`Upstream(CurrentBranch())`, `Reset`'s default
+`Head()`, a `PushUpdate` from `CurrentBranch()`): an input of the node given it, so placed just
+before it in program order. It's a pure read of HEAD (`rev_reads("HEAD")`: `LocalRef("HEAD")`
+and every ref it may point at), so ordered after every earlier write of HEAD (`Switch`, `Reset`,
+`Rebase`, `Commit`, an `UpdateRef` of HEAD's branch, ...) and never hoisted past one, and its
+result is the argument resolved, which the node takes, as running the plan line by line would
+give it: a write of HEAD after it changes nothing it resolved.
+
+- `CurrentBranch()` resolves to the branch's full ref (`refs/heads/feat`, which no tag of that
+  name shadows), its bare name in an `Upstream` or `Push` (`feat@{upstream}`, git's form) and
+  where the node takes a bare name (`short_branch`: `Push`'s str update, `Rebase`'s branch,
+  which git would detach at given a full ref). Where HEAD is detached (or on no branch), it
+  fails with `DetachedHeadError`, a read failing alone, what needs it left.
+- `Head()` resolves to HEAD's commit id (`UnknownRevisionError` on an unborn branch) where git
+  takes what it's given as a commit, so the id means the same: `Reset`'s commit, `ForkPoint`'s,
+  a `PushUpdate`'s source, a revision a read is given, ...
+- But not where git reads "HEAD" symbolically: a `CreateBranch`'s start point (`BranchCreate`,
+  `Switch(create=)`, `WorktreeAdd(create=)`), from which git sets the new branch's upstream to
+  HEAD's branch where `branch.autoSetupMerge` says (`always`), as for no start point, and from
+  an id it would set none. There `Head()` stays, git is given "HEAD", and no ReadHead is made:
+  those nodes read HEAD themselves (`rev_reads` of their start point, HEAD's refs), so they're
+  ordered after the writes of HEAD before them as a ReadHead is, and git reads HEAD as they
+  run, which nothing between could have changed. (`track=True` or `"inherit"` with `Head()`
+  raises ValueError anyway: `CurrentBranch()` says a branch to track.)
+- `Rebase(Upstream(CurrentBranch()), CurrentBranch())` is git's own form (`git rebase`, with its
+  `--fork-point`): its ReadHeads still order and check it, and it runs as `rebase` does given
+  that form, the typed function checking HEAD again in-process.
+- A round's ReadHeads of one client are one group, one read of HEAD (in-process under
+  `Backend.SMART`; `git symbolic-ref` and a `rev-parse` under `Backend.GIT`): exact, as two run
+  in one round only if no write of HEAD is between them (it would conflict with both). A node
+  whose inputs haven't run conflicts with everything, so the ReadHeads of nodes one after
+  another run each in turn; those of one node share a round.
+- A node run in another worktree (`git=`) reads that worktree's HEAD, declaring nothing, as
+  that node does. A dry run makes a ReadHead as any read: it runs unless a write of HEAD it
+  skipped comes first, and is then unknown ("not run, after Switch ...").
+
+Outside a plan, the typed functions take them as revisions, written as git's syntax after one
+check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
+
 ## Porcelain and worktrees
 
 - **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
-  warn_ambiguous_refs=)`, `Reset(commit, mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
+  warn_ambiguous_refs=)`, `Reset(commit=Head(), mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,

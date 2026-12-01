@@ -23,6 +23,7 @@ from git_client.client import (
     libgit2_read,
     read_output,
 )
+from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
 from git_client.revisions import (
@@ -237,6 +238,7 @@ def rev_list(
     instead where libgit2 would answer otherwise, as for replace refs; a walk with no libgit2
     path is git's whatever the backend). Raises UnknownRevisionError for a revision git can't
     resolve."""
+    check_on_branch(git, revisions, timeout=timeout)
     options = [f"--max-count={max_count}"] if max_count is not None else []
     options += walk_order(reverse=reverse, topo_order=topo_order)
     if count:
@@ -522,6 +524,7 @@ def format_patch(
     signature, extra headers or base, whatever it says. The patches themselves follow the
     user's diff config (`diff.context`, `diff.srcPrefix`, `core.abbrev`, ...), as `git
     format-patch` does: they still apply with `am`. Raises GitError if git fails."""
+    check_on_branch(git, revisions, timeout=timeout)
     walk, input, env = walk_arguments(revisions)
     args = (*FORMAT_PATCH_DEFAULTS, "format-patch", *FORMAT_PATCH_OPTIONS, "--stdout", "--root")
     args = (*args, *walk)

@@ -19,9 +19,10 @@ from git_client.client import (
     libgit2_read,
     read_process,
 )
+from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Head, Rev, refuse_none_for_head, revision_arg
 
 # merge-base's exit status for a no: not an ancestor, or no merge base or fork point found.
 _NO = 1
@@ -66,11 +67,14 @@ class IsAncestor:
 
 @dataclass(frozen=True)
 class ForkPoint:
-    """`merge_base(fork_point=...)`: where the history of `commit` (HEAD if None) forked from
-    the ref `upstream` (`--fork-point`)."""
+    """`merge_base(fork_point=...)`: where the history of `commit` (by default `Head()`,
+    HEAD's, as git takes it given none) forked from the ref `upstream` (`--fork-point`)."""
 
     upstream: Rev
-    commit: Rev | None = None
+    commit: Rev = Head()
+
+    def __post_init__(self) -> None:
+        refuse_none_for_head(self.commit, self)
 
 
 @overload
@@ -125,13 +129,13 @@ def merge_base(
       forked from the ref `upstream`, or None if git finds no such point: not only their
       merge base, as git looks in upstream's reflog too, for a commit upstream once pointed
       at, before it was rewritten, that the history of `commit` was built on. `upstream` is a
-      ref ("refs/heads/main", a name git expands to one, or `Upstream()`): one that names no
-      ref (an object id too) raises UnknownRevisionError, and one that names no commit (an
-      annotated tag with no reflog) GitError. For a full id the repository lacks as `commit`, git says
-      nothing, as when it finds no fork point: None. An error git reports as it reads
-      upstream's reflog (e.g. an entry whose commit is missing, or is a tree) raises when git
-      finds no fork point, as git then says it failed, though not when it finds one, as git
-      then answers.
+      ref ("refs/heads/main", a name git expands to one, or `Upstream(CurrentBranch())`):
+      one that names no ref (an object id too) raises UnknownRevisionError, and one that names
+      no commit (an annotated tag with no reflog) GitError. For a full id the repository lacks
+      as `commit`, git says nothing, as when it finds no fork point: None. An error git reports
+      as it reads upstream's reflog (e.g. an entry whose commit is missing, or is a tree)
+      raises when git finds no fork point, as git then says it failed, though not when it finds
+      one, as git then answers.
 
     In-process (see the client's `backend`), for names in the syntax `rev_parse` answers
     in-process: `is_ancestor`, `independent`, and with no mode, of two commits, where one is
@@ -150,7 +154,8 @@ def merge_base(
     pair = () if is_ancestor is None else (is_ancestor.ancestor, is_ancestor.descendant)
     pair = tuple(revision_arg(rev) for rev in pair)
     fork = () if fork_point is None else (fork_point.upstream, fork_point.commit)
-    fork = tuple(revision_arg(rev) for rev in fork if rev is not None)
+    fork = tuple(revision_arg(rev) for rev in fork)
+    check_on_branch(git, commits, is_ancestor, fork_point, timeout=timeout)
 
     def where() -> tuple[str, dict[str, EnvValue]]:
         return git.directory, added_environment(git)

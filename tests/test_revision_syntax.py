@@ -8,6 +8,7 @@ from oracle import git_result
 from git_client import (
     AllParents,
     Ancestor,
+    CurrentBranch,
     Git,
     IndexPath,
     Name,
@@ -102,11 +103,17 @@ def test_the_current_branchs_upstream_and_push(revs: Git, text: str) -> None:
         ("main:a:b", TreePath("main", "a:b")),  # the path runs to the end
         ("main:", Peel("main", "tree")),
         ("feat@{u}", Upstream("feat")),
-        ("@{upstream}", Upstream()),
-        ("HEAD@{u}", Upstream()),
+        ("@{upstream}", Upstream(CurrentBranch())),
+        ("HEAD@{u}", Upstream(CurrentBranch())),
+        ("@@{UPSTREAM}", Upstream(CurrentBranch())),
+        ("@{push}", Push(CurrentBranch())),
+        ("HEAD@{push}", Push(CurrentBranch())),
+        ("HEAD", "HEAD"),  # a name, as the str "HEAD" is: not Head()
+        ("HEAD@{2}", Reflog("HEAD", 2)),  # HEAD's own reflog
+        ("@@{2}", Reflog("HEAD", 2)),
         ("feat@{push}", Push("feat")),
         ("main@{1}", Reflog("main", 1)),
-        ("@{2}", Reflog(None, 2)),
+        ("@{2}", Reflog(CurrentBranch(), 2)),
         ("@{-2}", PreviousBranch(2)),
         (":a", IndexPath("a")),
         (":2:a", IndexPath("a", 2)),
@@ -240,7 +247,12 @@ def test_names_operators_make_the_objects() -> None:
     assert head / "src/b" == TreePath("HEAD", "src/b")
     assert Name("feat").upstream == Upstream("feat")
     assert Name("feat").push == Push("feat")
-    assert head.upstream == Upstream()
+    with pytest.raises(ValueError, match=r"CurrentBranch\(\) for the current one"):
+        _ = head.upstream
+    with pytest.raises(ValueError, match=r"CurrentBranch\(\) for the current one"):
+        _ = head.push
+    assert CurrentBranch().upstream == Upstream(CurrentBranch())
+    assert CurrentBranch().push == Push(CurrentBranch())
     assert head ^ "b" == SymmetricDifference("HEAD", "b")
     assert "a" ^ head == SymmetricDifference("a", "HEAD")
 

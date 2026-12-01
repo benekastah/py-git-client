@@ -11,8 +11,10 @@ from git_client import (
     Ancestor,
     Bisect,
     BisectStep,
+    CreateBranch,
     Git,
     GitError,
+    Head,
     bisect_bad,
     bisect_good,
     bisect_reset,
@@ -68,7 +70,7 @@ def test_bisecting_through_to_the_first_bad_commit(repo: Git) -> None:
 
     while step.next is not None:
         tested.append(step.next)
-        step = bisect.bad() if ids.index(step.next) >= 5 else bisect.good()
+        step = bisect.bad() if ids.index(step.next) >= 5 else bisect.good(Head())
 
     assert step == BisectStep(first_bad=first_bad)
     assert len(tested) <= 3  # halving 6 candidates
@@ -132,7 +134,7 @@ def test_bad_with_only_skipped_commits_left_gives_the_candidates(repo: Git) -> N
 
 def _fork(git: Git) -> None:
     """A branch, "side", off main's current head with a commit "s1", and main one on, "c2"."""
-    switch(git, create="side", quiet=True)
+    switch(git, create=CreateBranch("side", Head()), quiet=True)
     commit(git, "s1", allow_empty=True, quiet=True)
     switch(git, "main", quiet=True)
     commit(git, "c2", allow_empty=True, quiet=True)
@@ -144,7 +146,7 @@ def test_a_bad_merge_base_says_the_bug_was_fixed_after_it(repo_from: RepoFrom) -
     merge_base = rev(fork, "main~1")
     assert bisect.first_step == BisectStep(next=merge_base)  # git tests the merge base first
 
-    step = bisect.bad()
+    step = bisect.bad(Head())
 
     assert step == BisectStep(bad_merge_base=merge_base)
     assert in_progress(fork) == {"bisect"}
@@ -186,7 +188,19 @@ def test_a_bisect_made_for_one_in_progress_goes_on(repo: Git) -> None:
 
 def test_a_step_without_a_bisect_raises(repo: Git) -> None:
     with pytest.raises(GitError, match="git bisect start"):
-        bisect_good(repo)
+        bisect_good(repo, Head())
+
+
+@pytest.mark.parametrize("function", [bisect_good, bisect_skip])
+def test_good_and_skip_take_a_commit_at_least(
+    repo: Git, git_calls: list[GitCall], function: Callable[..., BisectStep]
+) -> None:
+    # git would mark HEAD's: given as Head().
+    bisect_start(repo, "main")
+    git_calls.clear()
+    with pytest.raises(ValueError, match=r"at least one commit: Head\(\)"):
+        function(repo)
+    assert git_calls == []
 
 
 def test_a_commit_both_good_and_bad_raises(repo: Git) -> None:
@@ -252,8 +266,8 @@ def test_each_way_git_reports_a_step(stdout: str, returncode: int, step: BisectS
     git = FakeGit()
     git.respond(["bisect", "bad"], stdout=stdout, returncode=returncode)
 
-    assert bisect_bad(git) == step
-    assert git.commands == [["bisect", "bad"]]
+    assert bisect_bad(git) == step  # Head(), by default
+    assert git.commands == [["bisect", "bad", "HEAD"]]
 
 
 def test_another_failure_with_exit_status_2_raises() -> None:
@@ -261,4 +275,4 @@ def test_another_failure_with_exit_status_2_raises() -> None:
     git.respond(["bisect", "skip"], stderr="fatal: something else\n", returncode=2)
 
     with pytest.raises(GitError, match="something else"):
-        bisect_skip(git)
+        bisect_skip(git, Head())

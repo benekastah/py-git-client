@@ -24,8 +24,13 @@ the shape of the code or a rule here changes.
   command's environment; `added_environment` for native.py's reads). When a cache is
   attached, `rev-parse` can gather uncached metadata alongside the requested values
   (`where_questions`, `read_where`, `ask_where`).
-- `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises;
+- `src/git_client/errors.py`: `GitError`, and the subclass each failure git describes raises
+  (and `DetachedHeadError`, the library's own finding);
   `NoAnswerError` (a timeout, or not started), which isn't a `GitError`.
+- `src/git_client/current.py`: what a `CurrentBranch()` needs before git runs: `head_branch`,
+  the branch HEAD points at (libgit2's `native.head_target`, or one `git symbolic-ref`), and
+  `check_on_branch`, which every typed function that takes a revision calls, raising
+  `DetachedHeadError` where one holds a `CurrentBranch()` and HEAD is on no branch.
 - `src/git_client/native.py`: the libgit2 reads: `open_repository`, which opens a client's
   repository afresh for each call (so a read sees what git wrote before it) and raises
   `Unanswerable` for each case it detects libgit2 would read unlike git (documented there);
@@ -53,12 +58,13 @@ the shape of the code or a rule here changes.
   name cat-file exits on (and `symbolic_full_name` one `git rev-parse` per name), and
   `patch_id` takes one `git patch-id` for all its specs (with a `git log -p` for each walk,
   and a CatFile and `git diff-tree -p --stdin` for the diffs).
-- `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `Parent`,
-  `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
+- `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `CurrentBranch`,
+  `Head`, `Parent`, `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and
   diffs), `Name`, a str name with the operators as methods (on the objects too), and
   `revision_arg`, which writes one as git's syntax (`walk_arg` a walk's item, ranges too), and
-  `many`, which takes a parameter's one revision or several as a tuple.
+  `many`, which takes a parameter's one revision or several as a tuple; and
+  `uses_current_branch` and `held`, which find a `CurrentBranch()` in what a function's given.
 - `src/git_client/revision_syntax.py`: `parse_revision` and `parse_revisions`, which read
   git's revision syntax (e.g. a user's) into those objects, and a `Revisions`.
 - `src/git_client/history.py`: `rev_list`, a `git rev-list` for the commits a `Revisions`
@@ -114,8 +120,9 @@ the shape of the code or a rule here changes.
   file its `with` block makes), which `add`, `update_index`, `apply`, `read_tree` and
   `write_tree` take as `index=`, and whose methods call them.
 - `src/git_client/branches.py`: `branch`, one `git branch` in the mode it's given (`create`,
-  `delete`, `move` or `set_upstream`: a name, or a `CreateBranch`, `DeleteBranches`,
-  `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take `CreateBranch` too),
+  `delete`, `move` or `set_upstream`: a name, or a `CreateBranch` (`new_branch` makes one of
+  a name), `DeleteBranches`, `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take
+  `CreateBranch` too),
   `symbolic_ref` (`git symbolic-ref`, which reads one too, given no target), and
   `check_ref_format`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
@@ -153,7 +160,9 @@ the shape of the code or a rule here changes.
   dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler; what every
   node has, `Map` (whose function may add nodes: `Plan.expand`), `Value` and `Effect`
   (`nodes`); the resources nodes declare (`resources`);
-  what a node weighs, by system and by the client's backend (`cost`); and the git-backed
+  what a node weighs, by system and by the client's backend (`cost`); `ReadHead`, what
+  `CurrentBranch()` and `Head()` are in a plan, a read of HEAD that `lift` makes where one is
+  given (`head`); and the git-backed
   nodes, each module a typed function's family: config reads and writes (`config`), pushes
   and their probe of the remotes' tracking refs (`pushing`), reads of refs and what names them
   (`refs`: `rev_parse`, `for_each_ref`, `check_ref_format`, `git var`), history reads
@@ -243,7 +252,8 @@ the shape of the code or a rule here changes.
   (`revision_syntax.py`) maps git's documented revision operators (`gitrevisions(7)`) to the
   objects, leaving every name, opaque, to git or libgit2 to resolve (no ref-precedence or
   short-id rules), and refusing what it doesn't map. It follows two small rules of git's that
-  it relies on: `HEAD@{upstream}` is the current branch's upstream (`Upstream()`), and
+  it relies on: `HEAD@{upstream}` is the current branch's upstream
+  (`Upstream(CurrentBranch())`), and
   `u`, `upstream` and `push` in `@{...}` match in any case. Before adding a function, ask
   which git command answers it.
 - **No raw subprocess access for library users: typed functions for every operation.**
@@ -261,7 +271,8 @@ the shape of the code or a rule here changes.
   is an option of its function too, even where it returns something different (typed with
   overloads: `git branch -d` reports what it deleted). A mode is an object where it has
   options of its own (`MoveBranch`, `ForkPoint`), taking a str too where it has a simple case
-  (`branch(create="topic")` or `create=CreateBranch(...)`), and a literal or bool where it has
+  (`branch(create="topic")`, `CreateBranch("topic")` at `Head()`, or
+  `create=CreateBranch(...)`), and a literal or bool where it has
   none (`diff_tree(output="numstat")`, `merge_base(independent=True)`). A group of options
   git takes the same on several commands is one object they share: `CreateBranch` for `git
   branch`, `git switch -c` and `git worktree add -b`; `Message` for `git commit`, `git merge`
@@ -285,7 +296,23 @@ the shape of the code or a rule here changes.
   isn't porting git's ref-name rules (git still judges whether a name is valid), only
   refusing what it would read as more than a name. No function takes git's syntax in a str
   (`rev_parse` neither): a user's revision syntax is read with `parse_revision` or
-  `parse_revisions` into the objects first.
+  `parse_revisions` into the objects first. **What git takes implicitly is given
+  explicitly** (the maintainer's decision for 0.1.1): the current branch is `CurrentBranch()`,
+  always a branch (`Upstream(CurrentBranch())` is `@{upstream}`, `Reflog(CurrentBranch(), n)`
+  `@{n}`, never HEAD's reflog; every function given one checks HEAD first, `check_on_branch`,
+  raising `DetachedHeadError` before git runs where it's detached, and
+  `tests/test_current_branch.py` has a case for every parameter that can hold one); HEAD's
+  commit is `Head()` ("HEAD" is still a name). A default may be `Head()` itself, never None
+  meaning it, as "Head() is then part of the tree once constructed" (the maintainer's rule), so
+  a plan's node reads HEAD for it (a `ReadHead`, or for a `CreateBranch`'s, which git reads as
+  "HEAD", the node's own read): `reset`'s commit, a `CreateBranch`'s start point
+  (so `create="x"` is `CreateBranch("x")`), a `ForkPoint`'s commit, `tag`'s target and
+  `bisect_bad`'s commit. Nothing defaults to `CurrentBranch()`: `rebase`'s upstream and branch
+  and `pull`'s source are given, as are `bisect_good`'s and `bisect_skip`'s commits (one at
+  least) and `restore`'s source with `staged`; where None means something else (`restore`'s
+  source alone: the index; `bisect_reset`'s: where the bisect started), it stays, documented;
+  an explicit None where it once meant HEAD raises TypeError naming `Head()`. In a plan, each is
+  a read of HEAD where it's given (`plan.head`).
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
   than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for

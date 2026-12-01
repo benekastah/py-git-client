@@ -18,8 +18,12 @@ from git_client import (
     Changed,
     ConfigSet,
     ConflictError,
+    CreateBranch,
+    CurrentBranch,
+    DetachedHeadError,
     Git,
     GitError,
+    Head,
     MergeKind,
     MergeResult,
     Message,
@@ -31,6 +35,7 @@ from git_client import (
     Signature,
     TreePath,
     Untracked,
+    Upstream,
     add,
     am,
     clone,
@@ -184,7 +189,7 @@ def test_submodule_add(repo: Git, tmp_path: Path) -> None:
 
 
 def test_format_patch_and_am(repo: Git) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "add b", quiet=True)
@@ -216,7 +221,7 @@ def test_format_patch_of_one_commit_is_that_commit_not_since_it(repo: Git) -> No
 
 
 def test_format_patch_leaves_the_users_format_config_out(repo: Git) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "add b", quiet=True)
@@ -245,7 +250,7 @@ def test_format_patch_leaves_the_users_format_config_out(repo: Git) -> None:
 
 
 def test_am_that_doesnt_apply_raises_and_stops(repo: Git) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
     mailbox = format_patch(repo, Revisions("topic", "main"))
@@ -399,11 +404,11 @@ def test_switch_takes_one_of_a_target_create_and_orphan(repo: Git) -> None:
     with pytest.raises(ValueError, match="exactly one"):
         switch(repo)
     with pytest.raises(ValueError, match="detaches only at a target"):
-        switch(repo, create="topic", detach=True)
+        switch(repo, create=CreateBranch("topic", Head()), detach=True)
 
 
 def test_merge_no_commit_leaves_the_merge_in_progress(repo: Git) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     _write(repo, "b", "b\n")
     add(repo, ["b"])
     commit(repo, "b", quiet=True)
@@ -417,7 +422,7 @@ def test_merge_no_commit_leaves_the_merge_in_progress(repo: Git) -> None:
 
 
 def test_rebase_apply_uses_the_apply_backend(repo: Git) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
     switch(repo, "main", quiet=True)
@@ -442,7 +447,7 @@ def test_commit_a_bytes_message_verbatim(repo: Git) -> None:
 
 
 def test_merge_takes_a_message_with_its_cleanup(repo: Git) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     commit(repo, "on topic", allow_empty=True, quiet=True)
     switch(repo, "main", quiet=True)
 
@@ -461,7 +466,7 @@ def test_merge_takes_no_bytes_message(repo: Git) -> None:
 def test_restore_takes_a_side_of_a_conflict(
     repo: Git, side: Literal["ours", "theirs"], content: bytes
 ) -> None:
-    switch(repo, create="topic", quiet=True)
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
     _write(repo, "a", "topic\n")
     commit(repo, "topic", all=True, quiet=True)
     switch(repo, "main", quiet=True)
@@ -479,7 +484,7 @@ def test_restore_staged_alone_leaves_the_worktree(repo: Git) -> None:
     _write(repo, "a", "changed\n")
     add(repo, ["a"])
 
-    restore(repo, ["a"], staged=True)
+    restore(repo, ["a"], source=Head(), staged=True)
 
     assert _entries(repo) == {("a", ".", "M")}
     assert (Path(repo.directory) / "a").read_bytes() == b"changed\n"
@@ -491,7 +496,7 @@ def test_restore_staged_and_worktree_restores_both(repo: Git) -> None:
     _write(repo, "a", "changed\n")
     add(repo, ["a"])
 
-    restore(repo, ["a"], staged=True, worktree=True)
+    restore(repo, ["a"], source=Head(), staged=True, worktree=True)
 
     assert _entries(repo) == set()
 
@@ -557,7 +562,7 @@ def test_pull_of_an_annotated_tag_fast_forwards_to_its_commit(repo: Git, tmp_pat
     clone(repo, repo.directory, tmp_path / "cloned")
     cloned = Git(tmp_path / "cloned")
     upstream = commit(repo, "upstream", allow_empty=True, quiet=True)
-    tag(repo, "v1", annotate="v1")
+    tag(repo, "v1", Head(), annotate="v1")
 
     result = pull(cloned, "origin", ["refs/tags/v1"], ff="only", quiet=True)
 
@@ -616,13 +621,48 @@ def test_pull_takes_a_committer_and_a_merge_pull_an_author(
 def test_a_rebasing_pull_takes_no_author(repo: Git, git_calls: list[GitCall]) -> None:
     # Its commits keep the author they had.
     with pytest.raises(ValueError, match="author"):
-        pull(repo, rebase=True, author=AUTHOR)
+        pull(repo, Upstream(CurrentBranch()), rebase=True, author=AUTHOR)
     assert git_calls == []
 
 
-def test_pull_takes_branches_only_from_a_remote(repo: Git) -> None:
-    with pytest.raises(ValueError, match="only from a remote"):
-        pull(repo, None, ["main"])
+def test_pull_takes_a_remote_and_branches_or_the_current_branchs_upstream(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    # git would take the current branch's config for what's left out.
+    with pytest.raises(ValueError, match=r"takes the branches .*Upstream\(CurrentBranch\(\)\)"):
+        pull(repo, "origin")
+    with pytest.raises(ValueError, match="current branch's upstream"):
+        pull(repo, Upstream("main"))
+    with pytest.raises(ValueError, match="current branch's upstream"):
+        pull(repo, Upstream(CurrentBranch()), ["main"])
+    with pytest.raises(TypeError):
+        pull(repo)  # pyright: ignore[reportCallIssue]
+    assert git_calls == []
+
+
+def test_pull_of_the_current_branchs_upstream_is_git_pull_alone(
+    repo: Git, tmp_path: Path, git_calls: list[GitCall]
+) -> None:
+    clone(repo, repo.directory, tmp_path / "cloned")
+    cloned = Git(tmp_path / "cloned")
+    upstream = commit(repo, "upstream", allow_empty=True, quiet=True)
+    git_calls.clear()
+
+    result = pull(cloned, Upstream(CurrentBranch()), ff="only", quiet=True)
+
+    assert result == MergeResult(upstream, MergeKind.FAST_FORWARD)
+    [pulled] = [call for call in git_calls if "pull" in call]
+    assert pulled[pulled.index("pull") :] == ["pull", "--quiet", "--ff-only", "--no-edit"]
+
+
+def test_pull_of_the_current_branchs_upstream_refuses_a_detached_head(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    switch(repo, "main", detach=True, quiet=True)
+    git_calls.clear()
+    with pytest.raises(DetachedHeadError):
+        pull(repo, Upstream(CurrentBranch()))
+    assert git_calls == []
 
 
 def test_push_dry_run_changes_nothing(repo: Git, tmp_path: Path) -> None:

@@ -11,7 +11,9 @@ from git_client import (
     ConfigSet,
     ConfigUnset,
     CreateBranch,
+    CurrentBranch,
     Git,
+    Head,
     MoveBranch,
     RefUpdate,
     SetUpstream,
@@ -259,7 +261,10 @@ HEAD = RevParse("HEAD")
 @pytest.mark.parametrize(
     ("node", "text"),
     [
-        (Rebase("main", update_refs=True), "Rebase onto main --update-refs"),
+        (
+            Rebase("main", CurrentBranch(), update_refs=True),
+            "Rebase <ReadHead CurrentBranch()> onto main --update-refs",
+        ),
         (Rebase("main", "topic", onto=Ancestor("main", 2)), "Rebase topic onto main~2 from main"),
         (Fetch("origin", prune=True, tags=False), "Fetch origin --prune --no-tags"),
         (
@@ -281,7 +286,7 @@ HEAD = RevParse("HEAD")
         (WriteConfig(ConfigUnset("a.b"), scope="global"), "WriteConfig --unset a.b --global"),
         (BranchCreate(CreateBranch("topic", "main")), "BranchCreate topic main"),
         (BranchDelete("topic", force=True), "BranchDelete topic --force"),
-        (Switch(create="topic"), "Switch --create topic"),
+        (Switch(create=CreateBranch("topic", Head())), "Switch --create topic"),
         (Reset("main", mode="hard"), "Reset main --hard"),
         (Commit("message", amend=True), "Commit --amend"),
         (ForEachRef("refs/heads/", merged="main"), "ForEachRef refs/heads/ --merged=main"),

@@ -40,6 +40,7 @@ from git_client import (
     CorruptObjectError,
     CreateBranch,
     DeleteBranches,
+    DetachedHeadError,
     Diff,
     DiffPatch,
     EmptyCherryPickError,
@@ -154,6 +155,7 @@ ERRORS = (
     ConfigLockedError,
     ConflictError,
     CorruptObjectError,
+    DetachedHeadError,
     EmptyCherryPickError,
     FetchRejectedError,
     GitError,
@@ -198,7 +200,7 @@ EARLIER = Value("earlier")
 
 # What makes each of the plan's effects, but for `after`.
 EFFECTS: dict[str, Callable[[list[Node[object]]], Effect[object]]] = {
-    "BranchCreate": lambda after: BranchCreate(CreateBranch("topic"), after=after),
+    "BranchCreate": lambda after: BranchCreate(CreateBranch("topic", "main"), after=after),
     "BranchDelete": lambda after: BranchDelete("topic", after=after),
     "BranchMove": lambda after: BranchMove(MoveBranch("old", "new"), after=after),
     "BranchSetUpstream": lambda after: BranchSetUpstream(
@@ -209,7 +211,7 @@ EFFECTS: dict[str, Callable[[list[Node[object]]], Effect[object]]] = {
     "Fetch": lambda after: Fetch("origin", after=after),
     "Merge": lambda after: Merge("main", after=after),
     "Push": lambda after: Push("origin", "main", after=after),
-    "Rebase": lambda after: Rebase("main", after=after),
+    "Rebase": lambda after: Rebase("main", "b", after=after),
     "Reset": lambda after: Reset("main", after=after),
     "Revert": lambda after: Revert("main", after=after),
     "Sequence": lambda after: git_client.plan.Sequence("rebase", "abort", after=after),
@@ -344,7 +346,7 @@ CASES: dict[str, Case] = {
         lambda fake, items: push(fake, "origin", items), [PushUpdate("refs/heads/main", "main")]
     ),
     "rebase.stop_at": Case(
-        lambda fake, items: rebase(fake, "main", stop_at=items), [ZEROS], refused=True
+        lambda fake, items: rebase(fake, "main", "b", stop_at=items), [ZEROS], refused=True
     ),
     "remote.names": Case(lambda fake, items: remote(fake, items), ["origin"]),
     "replace_delete.originals": Case(lambda fake, items: replace_delete(fake, items), ["old"]),
@@ -386,7 +388,7 @@ CASES: dict[str, Case] = {
     "plan.LsTree.paths": Case(lambda fake, items: LsTree("tree", items).paths, ["a"]),
     # rebase reads it twice, so the node refuses an iterator as it's made.
     "plan.Rebase.stop_at": Case(
-        lambda fake, items: Rebase("main", stop_at=items).stop_at.get(), [ZEROS], refused=True
+        lambda fake, items: Rebase("main", "b", stop_at=items).stop_at.get(), [ZEROS], refused=True
     ),
 }
 

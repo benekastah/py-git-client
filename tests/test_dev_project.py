@@ -14,6 +14,7 @@ from git_client import (
     ConfigSet,
     CreateBranch,
     Git,
+    Head,
     PushUpdate,
     Revisions,
     add,
@@ -447,7 +448,7 @@ def test_release_refuses_a_tag_on_origin(repos: Path, github: FakeGitHub) -> Non
 
 
 def test_release_refuses_a_local_tag(repos: Path, github: FakeGitHub) -> None:
-    tag(Git(repos / "clone"), "v0.0.1")
+    tag(Git(repos / "clone"), "v0.0.1", Head())
     with pytest.raises(ReleaseError, match="v0.0.1 exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")
     assert tag_names(Git(repos / "origin.git")) == ""
@@ -553,7 +554,7 @@ def test_release_refuses_and_keeps_a_local_next_version_branch(
     repos: Path, github: FakeGitHub
 ) -> None:
     clone = Git(repos / "clone")
-    branch(clone, create="start-0.0.2")
+    branch(clone, create=CreateBranch("start-0.0.2", Head()))
     mine = rev(clone, "start-0.0.2")
     with pytest.raises(ReleaseError, match="start-0.0.2.* exists locally"):
         dev_project.publish(repos / "clone", "0.0.1")

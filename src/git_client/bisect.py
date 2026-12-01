@@ -18,7 +18,8 @@ from git_client.client import (
     stdout_of,
     writer,
 )
-from git_client.revisions import Rev, revision_arg
+from git_client.current import check_on_branch
+from git_client.revisions import Head, Rev, revision_arg
 
 # What git prints on stdout, in English (see git_process) and with the default terms (good
 # and bad: a bisect started with others raises GitError where these don't match), for each step (2.36 to 2.56; from
@@ -73,23 +74,24 @@ class Bisect(Generic[C_co]):  # noqa: UP046 (see C_co)
     first_step: BisectStep = BisectStep()
 
     def good(self: Bisect[Git], *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
-        """`bisect_good(git, *commits)`: these commits (HEAD if none) don't have the bug."""
+        """`bisect_good(git, *commits)`: these commits (e.g. `Head()`) don't have the bug."""
         return bisect_good(writer(self.git), *commits, timeout=timeout)
 
     def bad(
-        self: Bisect[Git], commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
+        self: Bisect[Git], commit: Rev = Head(), *, timeout: Timeout = CLIENT_TIMEOUT
     ) -> BisectStep:
-        """`bisect_bad(git, commit)`: this commit (HEAD if None) has the bug."""
+        """`bisect_bad(git, commit)`: this commit (by default `Head()`) has the bug."""
         return bisect_bad(writer(self.git), commit, timeout=timeout)
 
     def skip(self: Bisect[Git], *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
-        """`bisect_skip(git, *commits)`: these commits (HEAD if none) can't be tested."""
+        """`bisect_skip(git, *commits)`: these commits (e.g. `Head()`) can't be tested."""
         return bisect_skip(writer(self.git), *commits, timeout=timeout)
 
     def reset(
         self: Bisect[Git], commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
     ) -> None:
-        """`bisect_reset(git, commit)`: end the bisect (if there is one)."""
+        """`bisect_reset(git, commit)`: end the bisect (if there is one), checking out where
+        it started (None) or `commit`."""
         bisect_reset(writer(self.git), commit, timeout=timeout)
 
 
@@ -106,46 +108,54 @@ def bisect_start(
     commit, it waits to be told. Raises ValueError for good commits without a bad one, and for
     a str that isn't only a name (see `Rev`), e.g. one starting with `-`; GitError if git
     fails (e.g. a bisect already in progress, or a revision that names nothing)."""
+    good = list(good)  # read once, here: checked, then given to git
     if good and bad is None:
         raise ValueError("bisect_start takes good commits only after a bad one")
+    check_on_branch(git, bad, good, timeout=timeout)
     # revision_arg refuses a str starting with "-": `git bisect` takes no `--end-of-options`.
     args = ("bisect", "start", *map(revision_arg, [] if bad is None else [bad, *good]))
     return Bisect(git, _step(args, git_process(git, *args, capture_output=True, timeout=timeout)))
 
 
 def bisect_good(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
-    """Mark `commits` (HEAD if none) good, with one `git bisect good` for them all, and return
-    what git said: the next commit to test, which it checked out, or the first bad commit
-    (see `BisectStep`). Raises ValueError for a str that isn't only a name (see `Rev`);
-    GitError if git fails (e.g. no bisect in progress, or a commit already marked bad)."""
+    """Mark `commits` (at least one: `Head()` for the one checked out) good, with one `git
+    bisect good` for them all, and return what git said: the next commit to test, which it
+    checked out, or the first bad commit (see `BisectStep`). Raises ValueError for no commit,
+    and for a str that isn't only a name (see `Rev`); GitError if git fails (e.g. no bisect in
+    progress, or a commit already marked bad)."""
     return _mark(git, "good", commits, timeout)
 
 
-def bisect_bad(
-    git: Git, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT
-) -> BisectStep:
-    """Mark `commit` (HEAD if None) bad, with one `git bisect bad`, and return what git said,
-    as `bisect_good` does; or, for a merge base git checked out to test, that the bug was
-    fixed after it (`bad_merge_base`)."""
-    return _mark(git, "bad", () if commit is None else (commit,), timeout)
+def bisect_bad(git: Git, commit: Rev = Head(), *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    """Mark `commit` (by default `Head()`, the one checked out) bad, with one `git bisect bad`,
+    and return what git said, as `bisect_good` does; or, for a merge base git checked out to
+    test, that the bug was fixed after it (`bad_merge_base`)."""
+    return _mark(git, "bad", (commit,), timeout)
 
 
 def bisect_skip(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
-    """Mark `commits` (HEAD if none) as ones that can't be tested, with one `git bisect skip`
-    for them all, and return what git said, as `bisect_good` does: with only skipped commits
-    left, the candidates for the first bad one."""
+    """Mark `commits` (at least one: `Head()` for the one checked out) as ones that can't be
+    tested, with one `git bisect skip` for them all, and return what git said, as
+    `bisect_good` does: with only skipped commits left, the candidates for the first bad
+    one."""
     return _mark(git, "skip", commits, timeout)
 
 
 def bisect_reset(git: Git, commit: Rev | None = None, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
-    """End the bisect, with one `git bisect reset`, checking out where it started, or `commit`.
-    Without a bisect in progress, it does nothing (git says so and exits with status 0).
-    Raises ValueError for a str that isn't only a name (see `Rev`); GitError if git fails."""
+    """End the bisect, with one `git bisect reset`, checking out where it started (`commit`
+    None: the branch or commit checked out as it started, not HEAD), or `commit`. Without a
+    bisect in progress, it does nothing (git says so and exits with status 0). Raises
+    ValueError for a str that isn't only a name (see `Rev`); GitError if git fails."""
+    check_on_branch(git, commit, timeout=timeout)
     args = ("bisect", "reset", *([] if commit is None else [revision_arg(commit)]))
     stdout_of(args, git_process(git, *args, capture_output=True, timeout=timeout))
 
 
 def _mark(git: Git, term: str, commits: Sequence[Rev], timeout: Timeout) -> BisectStep:
+    if not commits:
+        # git would mark HEAD's: say so, with Head().
+        raise ValueError(f"bisect_{term} takes at least one commit: Head() for HEAD's")
+    check_on_branch(git, commits, timeout=timeout)
     args = ("bisect", term, *map(revision_arg, commits))
     return _step(args, git_process(git, *args, capture_output=True, timeout=timeout))
 

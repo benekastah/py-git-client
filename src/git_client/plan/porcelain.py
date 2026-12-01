@@ -27,16 +27,25 @@ but an empty commit is a plain GitError, git's message having gone to the termin
 from collections import abc
 from collections.abc import Hashable, Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal, Self, override
+from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast, override
 
 from git_client.bisect import Bisect
-from git_client.branches import CreateBranch
+from git_client.branches import CreateBranch, new_branch
 from git_client.client import Backend, Git, check_sequence
 from git_client.errors import ConflictError, EmptyCherryPickError, GitError
 from git_client.history import Signature
 from git_client.plan import cost as plan_cost
+from git_client.plan.head import ReadHead
 from git_client.plan.history import IN_PROCESS_READS, history_reads
-from git_client.plan.nodes import Effect, Node, described, lift, says_something, shown
+from git_client.plan.nodes import (
+    Effect,
+    Node,
+    described,
+    lift,
+    resolved,
+    says_something,
+    shown,
+)
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
@@ -57,12 +66,13 @@ from git_client.porcelain import (
     commit,
     merge,
     rebase,
+    refuse_current_branch_target,
     reset,
     revert,
     sequence,
     switch,
 )
-from git_client.revisions import Rev
+from git_client.revisions import CurrentBranch, Head, Rev, Upstream, refuse_none_for_head
 from git_client.stopped import (
     StoppedAm,
     StoppedCherryPick,
@@ -268,8 +278,10 @@ class Switch(WorktreeWrite[str | None]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
-        self.target = lift(target)
-        self.create = create
+        refuse_current_branch_target(target)
+        self.target = lift(target, git=git)
+        # A name is a branch at Head(), which is read where it's given (see plan.head).
+        self.create = lift(None if create is None else new_branch(create), git=git)
         self.orphan = orphan
         self.detach = detach
         self.force = force
@@ -279,10 +291,14 @@ class Switch(WorktreeWrite[str | None]):
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
-        return (self.target,)
+        return (self.target, self.create)
+
+    @override
+    def _arguments(self) -> Iterable[object]:
+        return (self.target,)  # create's name is a flag (see describe)
 
     def _new(self) -> CreateBranch | None:
-        return CreateBranch(self.create) if isinstance(self.create, str) else self.create
+        return self.create.get()
 
     @override
     def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
@@ -305,7 +321,7 @@ class Switch(WorktreeWrite[str | None]):
         return switch(
             git,
             self.target.get(),
-            create=self.create,
+            create=self._new(),
             orphan=self.orphan,
             detach=self.detach,
             force=self.force,
@@ -316,7 +332,7 @@ class Switch(WorktreeWrite[str | None]):
 
     @override
     def describe(self) -> str:
-        create = self.create if isinstance(self.create, str | None) else self.create.name
+        create = _created(self.create)
         flags = [
             *([f"--create {create}"] if create is not None else []),
             *([f"--orphan {self.orphan}"] if self.orphan is not None else []),
@@ -331,18 +347,27 @@ class Switch(WorktreeWrite[str | None]):
         return f"Switch({self.target!r})"
 
 
+def _created(create: Node[CreateBranch | None]) -> str | None:
+    """The name of the branch `create` makes, as a description shows it: known as it's given,
+    whether or not its start point is."""
+    given = resolved(create)
+    if isinstance(given, ReadHead):
+        given = cast("ReadHead[CreateBranch]", given).template
+    return None if given is None else cast("CreateBranch", given).name
+
+
 type ResetMode = Literal["soft", "mixed", "hard", "keep", "merge"]
 
 
 class Reset(_Moving[str | None]):
-    """`reset` to `commit` (HEAD if None) in `mode`, giving HEAD's commit afterwards (None on a
-    branch with no commits yet). It moves HEAD's branch (and ORIG_HEAD), and resets the index
-    and worktree as `mode` says; "hard" can't be undone (`irreversible`): the changes it
-    throws away are gone."""
+    """`reset` to `commit` (by default `Head()`, read where it's given) in `mode`, giving
+    HEAD's commit afterwards (None on a branch with no commits yet). It moves HEAD's branch
+    (and ORIG_HEAD), and resets the index and worktree as `mode` says; "hard" can't be undone
+    (`irreversible`): the changes it throws away are gone."""
 
     def __init__(
         self,
-        commit: Rev | None | Node[Rev | None] = None,
+        commit: Rev | Node[Rev] = Head(),
         *,
         mode: ResetMode = "mixed",
         inherit_output: bool = False,
@@ -351,7 +376,8 @@ class Reset(_Moving[str | None]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
-        self.commit = lift(commit)
+        refuse_none_for_head(commit, "Reset")
+        self.commit = lift(commit, git=git)
         self.mode: ResetMode = mode
         # It throws away changes, which nothing brings back ("keep" and "merge" keep them).
         self.irreversible = mode == "hard"
@@ -401,7 +427,7 @@ class Merge(_Moving[MergeResult]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
-        self.commit = lift(commit)
+        self.commit = lift(commit, git=git)
         self.ff: Literal["only", "no"] | None = ff
         self.message = message
         self.no_commit = no_commit
@@ -455,7 +481,7 @@ class CherryPick(_Moving[list[str]]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
-        self.commits = tuple(lift(commit) for commit in commits)
+        self.commits = tuple(lift(commit, git=git) for commit in commits)
         self.ff = ff
         self.record_origin = record_origin
         self.allow_empty = allow_empty
@@ -504,7 +530,7 @@ class Revert(_Moving[list[str]]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
-        self.commits = tuple(lift(commit) for commit in commits)
+        self.commits = tuple(lift(commit, git=git) for commit in commits)
         self.author = author
         self.committer = committer
 
@@ -534,7 +560,11 @@ class Revert(_Moving[list[str]]):
 
 class Rebase(_Moving[RebaseResult]):
     """`rebase` (`upstream`, `branch`, `root`, `onto`, `update_refs`, `stop_at`, `apply` and
-    `committer` as its), giving its RebaseResult. It may move any branch (`update_refs`, as
+    `committer` as its), giving its RebaseResult. A `CurrentBranch()` (or `Head()`) in them is
+    read where it's given (see plan.head), its branch a bare name; but
+    `Upstream(CurrentBranch())` with `CurrentBranch()` is git's own form, given neither (with
+    `--fork-point`: see `rebase`), which it runs as such, once those reads are done (they order
+    it, and fail where HEAD is detached). It may move any branch (`update_refs`, as
     the config says where None): it writes every ref, conservatively; it reads the other
     worktrees (git neither switches to nor moves a branch checked out in one). A conflict that
     stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase).
@@ -547,8 +577,8 @@ class Rebase(_Moving[RebaseResult]):
 
     def __init__(
         self,
-        upstream: Rev | None | Node[Rev | None] = None,
-        branch: Rev | None | Node[Rev | None] = None,
+        upstream: Rev | None | Node[Rev | None],
+        branch: Rev | Node[Rev],
         *,
         root: bool = False,
         onto: Rev | None | Node[Rev | None] = None,
@@ -565,9 +595,12 @@ class Rebase(_Moving[RebaseResult]):
         if not isinstance(stop_at, Node):
             # rebase reads it twice: refused now, before the plan runs, not as the node runs.
             check_sequence(stop_at, "Rebase's stop_at")
-        self.upstream = lift(upstream)
-        self.branch = lift(branch)
-        self.onto = lift(onto)
+        # git's own form, given neither (see rebase): kept for it, though each is read here too.
+        self.own_form = upstream == Upstream(CurrentBranch()) and branch == CurrentBranch()
+        self.upstream = lift(upstream, git=git)
+        # A branch to switch to is a bare name (git detaches at a full ref's commit).
+        self.branch = lift(branch, short_branch=True, git=git)
+        self.onto = lift(onto, git=git)
         self.stop_at = lift(stop_at)
         self.root = root
         self.update_refs = update_refs
@@ -580,10 +613,13 @@ class Rebase(_Moving[RebaseResult]):
 
     @override
     def _run(self, git: Git) -> RebaseResult:
+        upstream, branch = self.upstream.get(), self.branch.get()
+        if self.own_form:
+            upstream, branch = Upstream(CurrentBranch()), CurrentBranch()
         return rebase(
             git,
-            self.upstream.get(),
-            self.branch.get(),
+            upstream,
+            branch,
             root=self.root,
             onto=self.onto.get(),
             update_refs=self.update_refs,
@@ -769,21 +805,20 @@ class WorktreeAdd(WorktreeWrite[None]):
     ) -> None:
         super().__init__(git, after)
         self.path = Path(path)
-        self.commit = lift(commit)
-        self.create = create
+        self.commit = lift(commit, git=git)
+        self.create = lift(None if create is None else new_branch(create), git=git)
         self.detach = detach
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
-        return (self.commit,)
+        return (self.commit, self.create)
 
     def _new(self) -> CreateBranch | None:
-        return CreateBranch(self.create) if isinstance(self.create, str) else self.create
+        return self.create.get()
 
     @override
     def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
         new = self._new()
-        # A branch created at no start point starts at HEAD.
         found = history_reads("HEAD", self.commit.get(), None if new is None else new.start_point)
         # HEAD's reads (every ref under refs/) cover the remote-tracking branches, where
         # `checkout.guess` looks for one of a name's at any remote.
@@ -800,11 +835,11 @@ class WorktreeAdd(WorktreeWrite[None]):
 
     @override
     def _run(self, git: Git) -> None:
-        worktree_add(git, self.path, self.commit.get(), create=self.create, detach=self.detach)
+        worktree_add(git, self.path, self.commit.get(), create=self._new(), detach=self.detach)
 
     @override
     def describe(self) -> str:
-        create = self.create if isinstance(self.create, str | None) else self.create.name
+        create = _created(self.create)
         flags = [
             *([f"-b {create}"] if create is not None else []),
             *(["--detach"] if self.detach else []),

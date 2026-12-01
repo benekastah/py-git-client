@@ -13,7 +13,7 @@ from typing import Literal
 from git_client import native
 from git_client.batch import config_list
 from git_client.bisect import Bisect
-from git_client.branches import CreateBranch, track_options
+from git_client.branches import CreateBranch, new_branch, track_options
 from git_client.client import (
     CLIENT_TIMEOUT,
     GIT_NEEDED,
@@ -28,6 +28,7 @@ from git_client.client import (
     refuse_if_stopping,
     stdout_of,
 )
+from git_client.current import check_on_branch
 from git_client.errors import (
     GitError,
     NotARepositoryError,
@@ -604,18 +605,19 @@ def worktree_add(
     """Add a worktree at `path` (from the client's directory), with `commit` checked out:
     a branch's name checks the branch out there (which git refuses if it's checked out in
     another worktree), unless `detach`, which detaches HEAD at its commit, as any other
-    revision does. With `create` (a name, or a `CreateBranch`: `-b`, `-B` with its `force`),
-    a new branch is created and checked out there instead, at its start point (HEAD if
-    None). ValueError for `create` with a `commit` (its start point is the `CreateBranch`'s),
-    with `detach`, or with a `track` of "inherit", which `git worktree add` doesn't take; and
-    for neither `create` nor `commit`. One `git worktree add`,
-    which runs the post-checkout hook. Raises UnknownRevisionError if `commit` names nothing,
-    and GitError for what else git refuses (e.g. a path that exists and isn't empty). If the
-    post-checkout hook fails, it raises GitError (with the hook's exit status) though git has
-    added the worktree, which stays: the caller removes it if it doesn't want it
-    (`worktree_remove(..., force=True)`)."""
+    revision does. With `create` (a `CreateBranch`: `-b`, `-B` with its `force`; or a name,
+    `CreateBranch(name)`, at `Head()`), a new
+    branch is created and checked out there instead, at its start point. ValueError for
+    `create` with a `commit` (its start point is the `CreateBranch`'s), with `detach`, or with
+    a `track` of "inherit", which `git worktree add` doesn't take; and for neither `create` nor
+    `commit`. One `git worktree add`, which runs the post-checkout hook. Raises
+    UnknownRevisionError if `commit` names nothing, and GitError for what else git refuses
+    (e.g. a path that exists and isn't empty). If the post-checkout hook fails, it raises
+    GitError (with the hook's exit status) though git has added the worktree, which stays: the
+    caller removes it if it doesn't want it (`worktree_remove(..., force=True)`)."""
+    check_on_branch(git, commit, create, timeout=timeout)
     if create is not None:
-        new = CreateBranch(create) if isinstance(create, str) else create
+        new = new_branch(create)
         if commit is not None:
             raise ValueError("worktree_add with create takes no commit: give a start_point")
         if detach:
@@ -623,7 +625,7 @@ def worktree_add(
         if new.track == "inherit":
             raise ValueError("git worktree add doesn't take a CreateBranch's track='inherit'")
         options = ["-B" if new.force else "-b", new.name, *track_options(new.track)]
-        start = [] if new.start_point is None else [revision_arg(new.start_point)]
+        start = [revision_arg(new.start_point)]
     elif commit is None:
         raise ValueError("worktree_add takes a commit to check out, or a branch to create")
     else:

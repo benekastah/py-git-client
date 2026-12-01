@@ -16,7 +16,9 @@ from git_client import (
     CommitPatches,
     ConfigSet,
     ConfigUnset,
+    CreateBranch,
     Git,
+    Head,
     Patch,
     PushUpdate,
     RefUpdate,
@@ -617,7 +619,7 @@ def cost_scenario(name: str, git: Git) -> Plan:
         for _ in range(5):
             plan.add(Status())
     elif name == "porcelain writes each alone":
-        plan.add(Switch(create="new"))
+        plan.add(Switch(create=CreateBranch("new", Head())))
         plan.add(Commit("empty", allow_empty=True))
         plan.add(Switch("main"))
     elif name == "ref updates in one transaction":

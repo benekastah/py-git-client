@@ -18,6 +18,7 @@ from git_client import (
     DeleteBranches,
     Git,
     GitError,
+    Head,
     Ignored,
     ReadOnlyGit,
     Renamed,
@@ -152,7 +153,7 @@ def test_status_reports_a_submodules_state(repo_from: RepoFrom) -> None:
 
 def test_status_reports_a_conflict(repo: Git) -> None:
     top = Path(repo.directory)
-    switch(repo, create="other", quiet=True)
+    switch(repo, create=CreateBranch("other", Head()), quiet=True)
     (top / "a").write_bytes(b"other\n")
     commit(repo, "other", quiet=True, all=True)
     switch(repo, "main", quiet=True)
@@ -165,7 +166,7 @@ def test_status_reports_a_conflict(repo: Git) -> None:
 
 
 def test_status_reports_the_branch_its_upstream_and_counts(repo: Git) -> None:
-    branch(repo, create="base")
+    branch(repo, create=CreateBranch("base", Head()))
     commit(repo, "ahead", quiet=True, allow_empty=True)
     branch(repo, set_upstream=SetUpstream("main", "base"))
     head = rev(repo, "HEAD")
@@ -338,7 +339,7 @@ def same(path: str | Path) -> Path:
 
 def test_worktrees_lists_each_with_its_state(repo: Git, tmp_path: Path) -> None:
     head = rev(repo, "HEAD")
-    branch(repo, create="topic")
+    branch(repo, create=CreateBranch("topic", Head()))
     worktree_add(repo, str(tmp_path / "linked"), "topic")
     worktree_add(repo, str(tmp_path / "detached"), "HEAD", detach=True)
     worktree_lock(repo, tmp_path / "detached", reason="on a\nstick")
@@ -437,7 +438,7 @@ def test_status_skips_a_header_it_doesnt_know() -> None:
 def test_add_worktree_checks_out_a_commit_or_a_branch(
     repo: Git, tmp_path: Path, git_calls: list[GitCall]
 ) -> None:
-    branch(repo, create="topic")
+    branch(repo, create=CreateBranch("topic", Head()))
     head = rev(repo, "HEAD")
 
     worktree_add(repo, tmp_path / "detached", "topic", detach=True)
@@ -515,8 +516,8 @@ def test_add_worktree_raises_when_post_checkout_fails_but_leaves_the_worktree(
 def test_worktree_add_creates_a_branch(repo: Git, tmp_path: Path) -> None:
     worktree_add(repo, tmp_path / "one", create="one")
     worktree_add(repo, tmp_path / "two", create=CreateBranch("two", "HEAD", track=False))
-    branch(repo, create="free")
-    worktree_add(repo, tmp_path / "free", create=CreateBranch("free", force=True))
+    branch(repo, create=CreateBranch("free", Head()))
+    worktree_add(repo, tmp_path / "free", create=CreateBranch("free", Head(), force=True))
 
     assert {w.branch for w in worktree_list(repo)[1:]} == {
         "refs/heads/one",
@@ -528,9 +529,9 @@ def test_worktree_add_creates_a_branch(repo: Git, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("commit", "create", "detach", "message"),
     [
-        ("HEAD", "x", False, "no commit"),
-        (None, "x", True, "no detach"),
-        (None, CreateBranch("x", track="inherit"), False, "track='inherit'"),
+        ("HEAD", CreateBranch("x", Head()), False, "no commit"),
+        (None, CreateBranch("x", Head()), True, "no detach"),
+        (None, CreateBranch("x", "main", track="inherit"), False, "track='inherit'"),
         (None, None, False, "a commit to check out"),
     ],
 )
@@ -538,7 +539,7 @@ def test_worktree_add_refuses_create_with_a_commit_detach_or_inherit_and_neither
     repo: Git,
     tmp_path: Path,
     commit: str | None,
-    create: str | CreateBranch | None,
+    create: CreateBranch | None,
     detach: bool,
     message: str,
     git_calls: list[GitCall],

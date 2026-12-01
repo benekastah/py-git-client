@@ -14,6 +14,7 @@ from git_client.branches import (
     MoveBranch,
     SetUpstream,
     branch,
+    new_branch,
     symbolic_ref,
 )
 from git_client.errors import GitError
@@ -168,14 +169,14 @@ def _branch_ref(name: str) -> LocalRef:
 
 
 class BranchCreate(RefWrite[None]):
-    """Create a branch (a name, at HEAD, or a CreateBranch), as `branch(create=...)` does (a
-    git each: git creates one branch a process). It writes the branch, and its config
-    section (its upstream) unless `track` is False. It reads its start point (HEAD's commit
-    by default), and config: all of it, where its upstream may be the start point's own
-    (`track` "inherit", or None, as branch.autoSetupMerge may say "inherit"), else all but
-    the branches' sections; with `force`, the worktrees (WORKTREES: git refuses to move a
-    branch checked out in another). A name git would expand (`@{-1}`) fails it (see
-    `_branch_ref`)."""
+    """Create a branch (a CreateBranch, or a name: `CreateBranch(name)`, at `Head()`), as
+    `branch(create=...)` does (a git each: git creates one branch a process). It writes the
+    branch, and its config section (its upstream) unless `track` is False. It reads its start
+    point (a `Head()` or `CurrentBranch()` read where it's given: see plan.head), and config:
+    all of it, where its upstream may be the start point's own (`track` "inherit", or None, as
+    branch.autoSetupMerge may say "inherit"), else all but the branches' sections; with
+    `force`, the worktrees (WORKTREES: git refuses to move a branch checked out in another). A
+    name git would expand (`@{-1}`) fails it (see `_branch_ref`)."""
 
     def __init__(
         self,
@@ -184,20 +185,20 @@ class BranchCreate(RefWrite[None]):
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
-        self.create = lift(create)
+        # A name is a branch at Head(), which is read where it's given (see plan.head).
+        self.create = lift(create if isinstance(create, Node) else new_branch(create))
 
     @override
     def _reads(self) -> Iterable[Node[object]]:
         return (self.create,)
 
     def _branch(self) -> CreateBranch:
-        given = self.create.get()
-        return CreateBranch(given) if isinstance(given, str) else given
+        return new_branch(self.create.get())
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
         new = self._branch()
-        start = rev_reads("HEAD" if new.start_point is None else new.start_point)
+        start = rev_reads(new.start_point)
         if start is None:
             return None
         config = CONFIG if new.track in (None, "inherit") else CONFIG_BESIDES_BRANCHES
@@ -221,10 +222,8 @@ class BranchCreate(RefWrite[None]):
     @override
     def describe(self) -> str:
         def text(create: str | CreateBranch) -> str:
-            if isinstance(create, str):
-                return create
-            start = "" if create.start_point is None else f" {shown(create.start_point)}"
-            return f"{create.name}{start}"
+            new = new_branch(create)
+            return f"{new.name} {shown(new.start_point)}"
 
         return f"BranchCreate {shown(self.create, text)}"
 

@@ -150,6 +150,13 @@ class UnknownRevisionError(GitError):
         self.reason = stderr if reason is None else reason
 
 
+class DetachedHeadError(GitError):
+    """A `CurrentBranch()` was given while HEAD is detached (or points at a ref that's no
+    branch): the library's own finding, before any git runs (see `check_on_branch`), as
+    CurrentBranch() always means a branch. Its `command` is the read of HEAD that found it
+    (`symbolic-ref HEAD`, whether libgit2 or git read it)."""
+
+
 class WrongTypeError(GitError):
     """A name that names an object of the wrong type (e.g. a tree where git wants a commit).
     `expected` is the type git wanted, and `found` the one it found (e.g. "commit" and

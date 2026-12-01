@@ -12,6 +12,7 @@ from git_client import (
     Git,
     GitError,
     GitTimeoutError,
+    Head,
     NotARepositoryError,
     NotStartedError,
     Peel,
@@ -35,7 +36,7 @@ RepoFrom = Callable[[str, Callable[[Git], None]], Git]
 def make_refs(git: Git) -> None:
     """On make_repo's main: `a` at main, `b` a commit past it, and `sym`, a symbolic ref to
     `a`."""
-    branch(git, create="a")
+    branch(git, create=CreateBranch("a", Head()))
     branch(git, create=CreateBranch("b", commit_tree(git, Peel("main", "tree"), ["main"], "b\n")))
     symbolic_ref(git, "refs/heads/sym", "refs/heads/a")
 

@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Literal
 
 import pytest
 from conftest import config_value
@@ -6,9 +7,11 @@ from conftest import config_value
 from git_client import (
     ConfigSet,
     CreateBranch,
+    CurrentBranch,
     DeleteBranches,
     Git,
     GitError,
+    Head,
     MoveBranch,
     Peel,
     RefUpdate,
@@ -35,10 +38,10 @@ def make_branches(git: Git) -> None:
     it, and `previous`, checked out before main (so `@{-1}` names it); a remote, `origin`
     (never fetched), with `topic`, at main's commit."""
     ahead = commit_tree(git, Peel("main", "tree"), ["main"], "ahead\n")
-    branch(git, create="merged")
+    branch(git, create=CreateBranch("merged", Head()))
     git.write_configs(ConfigSet("branch.merged.note", "kept until deleted"))
     branch(git, create=CreateBranch("ahead", ahead))
-    switch(git, create="previous", quiet=True)
+    switch(git, create=CreateBranch("previous", Head()), quiet=True)
     switch(git, "main", quiet=True)
     remote_add(git, "origin", "../nowhere")
     update_ref(git, [RefUpdate("refs/remotes/origin/topic", "main")])
@@ -126,11 +129,37 @@ def test_branch_delete_raises_on_output_git_doesnt_print(line: str) -> None:
 
 def test_branch_create_at_a_start_point_or_head(branches: Git, git_calls: list[GitCall]) -> None:
     branch(branches, create=CreateBranch("new", "ahead"))
-    branch(branches, create="here")
+    branch(branches, create=CreateBranch("here", Head()))
 
     assert tip(branches, "new") == tip(branches, "ahead")
     assert tip(branches, "here") == tip(branches, "main")
     assert [call[:2] for call in git_calls if call[0] != "cat-file"] == [["branch", "--quiet"]] * 2
+
+
+def test_a_branch_to_create_starts_at_head_by_default(branches: Git) -> None:
+    # Head() is in what's made, so a plan reads HEAD for it (see plan.head).
+    assert CreateBranch("x") == CreateBranch("x", Head())
+    branch(branches, create="by-name")
+    switch(branches, create="switched", quiet=True)
+
+    assert tip(branches, "by-name") == tip(branches, "main")
+    assert tip(branches, "switched") == tip(branches, "main")
+
+
+@pytest.mark.parametrize("track", [True, "inherit"])
+def test_a_branch_tracking_heads_commit_is_refused(track: Literal[True, "inherit"]) -> None:
+    # Head() is a commit (in a plan, its id), which tracks nothing: the current branch is
+    # CurrentBranch().
+    with pytest.raises(ValueError, match=r"CurrentBranch\(\)"):
+        CreateBranch("x", Head(), track=track)
+    with pytest.raises(ValueError, match=r"CurrentBranch\(\)"):
+        CreateBranch("x", track=track)
+
+
+def test_a_branch_tracking_the_current_branch(branches: Git) -> None:
+    branch(branches, create=CreateBranch("follows", CurrentBranch(), track=True))
+
+    assert upstream(branches, "follows") == [".", "refs/heads/main"]
 
 
 def test_branch_create_refuses_an_existing_branch_unless_forced(branches: Git) -> None:
@@ -270,14 +299,14 @@ def test_symbolic_ref_takes_short_only_to_read_and_message_only_to_write(
 
 def test_branch_takes_exactly_one_mode(branches: Git, git_calls: list[GitCall]) -> None:
     with pytest.raises(ValueError, match="exactly one"):
-        branch(branches, create="x", delete="y")  # pyright: ignore[reportCallIssue]
+        branch(branches, create=CreateBranch("x", Head()), delete="y")  # pyright: ignore[reportCallIssue]
     with pytest.raises(ValueError, match="exactly one"):
         branch(branches)  # pyright: ignore[reportCallIssue]
     assert git_calls == []
 
 
 def test_branch_delete_takes_one_name_too(branches: Git) -> None:
-    branch(branches, create="gone")
+    branch(branches, create=CreateBranch("gone", Head()))
 
     assert set(branch(branches, delete="gone").deleted) == {"gone"}
 

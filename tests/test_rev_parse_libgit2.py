@@ -16,6 +16,7 @@ from git_client import (
     CreateBranch,
     Git,
     GitError,
+    Head,
     NeedsGitError,
     Parent,
     ReadOnlyGit,
@@ -104,9 +105,9 @@ GIT_ALONE: list[Rev] = [
 def history(repo: Git) -> Git:
     """repo, with two commits on main, an annotated tag v1 of the first, topic (whose upstream
     is main), and a switch from topic back to main."""
-    tag(repo, "v1", annotate="the first")
+    tag(repo, "v1", Head(), annotate="the first")
     commit(repo, "second", quiet=True, allow_empty=True)
-    branch(repo, create="topic")
+    branch(repo, create=CreateBranch("topic", Head()))
     branch(repo, set_upstream=SetUpstream("topic", "main"))
     switch(repo, "topic", quiet=True)
     switch(repo, "main", quiet=True)
@@ -194,7 +195,7 @@ def test_core_disambiguate_is_answered_as_git_does(repo: Git) -> None:
 def test_a_branch_and_tag_of_one_name_are_answered_as_git_does(repo: Git) -> None:
     commit(repo, "second", quiet=True, allow_empty=True)
     branch(repo, create=CreateBranch("dup", Ancestor("HEAD", 1)))
-    tag(repo, "dup")
+    tag(repo, "dup", Head())
     found = same_as_gits(repo, "dup", "heads/dup", "tags/dup", "refs/heads/dup")
     assert found == [rev(repo, "HEAD"), rev(repo, "HEAD~1"), rev(repo, "HEAD"), rev(repo, "HEAD~1")]
 

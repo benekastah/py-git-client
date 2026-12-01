@@ -12,9 +12,11 @@ from git_client import (
     Backend,
     ConflictError,
     CreateBranch,
+    CurrentBranch,
     DiffPatch,
     Git,
     GitError,
+    Head,
     Parent,
     Revisions,
     Signature,
@@ -102,7 +104,7 @@ def branches(git: Git) -> None:
     switch(git, "main", quiet=True)
     (root / "a").write_bytes(b"m\n")
     commit(git, "m", quiet=True, all=True)
-    switch(git, create="ahead", quiet=True)
+    switch(git, create=CreateBranch("ahead", Head()), quiet=True)
     (root / "e").write_bytes(b"e\n")
     add(git, ["e"])
     commit(git, "e", quiet=True)
@@ -149,24 +151,24 @@ def run_writes(git: Git, typed: bool) -> list[object]:
     update_refs = git_version_of_tests() >= (2, 38)  # --update-refs: older git refuses it
     if typed:
         return [
-            switch(git, create="topic"),
+            switch(git, create=CreateBranch("topic", Head())),
             commit(git, "one", allow_empty=True, author=WHO, committer=WHO),
             cherry_pick(git, "c", committer=WHO),
             revert(git, "HEAD", author=WHO, committer=WHO),
             reset(git, Parent("HEAD"), mode="hard"),
             merge(git, "ahead", ff="no", message="merged", author=WHO, committer=WHO),
-            rebase(git, "c", update_refs=update_refs, committer=WHO),
+            rebase(git, "c", CurrentBranch(), update_refs=update_refs, committer=WHO),
             switch(git, "main"),
         ]
     plan = Plan(git)
     nodes: list[Node[object]] = [
-        Switch(create="topic"),
+        Switch(create=CreateBranch("topic", Head())),
         Commit("one", allow_empty=True, author=WHO, committer=WHO),
         CherryPick("c", committer=WHO),
         Revert("HEAD", author=WHO, committer=WHO),
         Reset(Parent("HEAD"), mode="hard"),
         Merge("ahead", ff="no", message="merged", author=WHO, committer=WHO),
-        Rebase("c", update_refs=update_refs, committer=WHO),
+        Rebase("c", CurrentBranch(), update_refs=update_refs, committer=WHO),
         Switch("main"),
     ]
     for node in nodes:
@@ -205,7 +207,9 @@ def test_writes_give_what_their_typed_functions_do(
 
     assert found == expected
     assert [type(r) for r in found[5:7]] == [type(expected[5]), type(expected[6])]
-    reads = ("cat-file", "for-each-ref", "rev-parse")
+    # And under Backend.GIT, rebase's read of HEAD's branch (CurrentBranch()), the plan's as
+    # its ReadHead, the typed function's before git rebases.
+    reads = ("cat-file", "for-each-ref", "rev-parse", "symbolic-ref")
     ran = [c for c in commands(git_calls) if c not in reads]
     # One git each, and the reads of what each did, in-process under Backend.SMART.
     writes = ["switch", "commit", "cherry-pick", "revert", "reset", "merge", "rebase", "switch"]
@@ -367,12 +371,20 @@ def test_what_the_writes_declare(repo: Git) -> None:
     # rebase reads the other worktrees too.
     moves = [yes, no, yes, yes, yes, yes, no]
     assert declared(Commit("x")) == ([*[yes] * 6, no], moves)
-    assert declared(Rebase("main")) == ([yes] * 7, moves)
+    assert declared(Rebase("main", "b")) == ([yes] * 7, moves)
     # A switch: HEAD and the worktree, and a branch it may make (and its upstream).
     reads_head = [yes, yes, no, yes, yes, yes, yes]
     assert declared(Switch("c", detach=True)) == (reads_head, [yes, no, no, no, no, yes, no])
     assert declared(Switch("main")) == (reads_head, [yes, yes, no, yes, no, yes, no])
-    assert declared(Switch(create="new"))[1] == [yes, yes, no, no, no, yes, no]
+    assert declared(Switch(create=CreateBranch("new", "main")))[1] == [
+        yes,
+        yes,
+        no,
+        no,
+        no,
+        yes,
+        no,
+    ]
     # Worktrees: the record of them, and the branches they have checked out.
     # Going on with a stopped operation, as the operation itself.
     assert declared(Sequence("rebase", "continue")) == ([yes] * 7, moves)
@@ -434,13 +446,13 @@ def test_hooks_run_in_program_order_among_reads(repo: Git, tmp_path: Path) -> No
         plan = Plan(git, reorder=reorder)
         nodes: list[Node[object]] = [
             RevParse("c"),
-            Switch(create="topic"),
+            Switch(create=CreateBranch("topic", Head())),
             Status(),
             Commit("one", allow_empty=True, author=WHO, committer=WHO),
             RevParse("main"),
             Merge("ahead", ff="no", message="m", author=WHO, committer=WHO),
             Status(),
-            Rebase("c", committer=WHO),
+            Rebase("c", CurrentBranch(), committer=WHO),
             RevParse("HEAD"),
             Switch("main"),
             IsAncestor("topic", "main"),
@@ -486,7 +498,7 @@ def random_porcelain_node(rng: random.Random, ids: dict[str, str]) -> Node[objec
     if kind < 0.42:
         return Merge(rng.choice(["c", "ahead"]), author=WHO, committer=WHO)
     if kind < 0.46:
-        return Rebase(rng.choice(["main", "c"]), committer=WHO)
+        return Rebase(rng.choice(["main", "c"]), CurrentBranch(), committer=WHO)
     if kind < 0.51:
         return MoveRef("refs/heads/topic", rng.choice(["main", "c"]))
     if kind < 0.6:
@@ -609,7 +621,7 @@ def test_going_on_with_a_stopped_operation_can_stop_again(repo: Git) -> None:
 def test_aborting_a_stopped_operation_cant_be_undone(repo: Git) -> None:
     before = rev(repo, "HEAD")
     with pytest.raises(ConflictError):
-        rebase(repo, "b", committer=WHO)
+        rebase(repo, "b", CurrentBranch(), committer=WHO)
     plan = Plan(repo)
     aborted = plan.add(Sequence("rebase", "abort"))
     nothing = plan.add(Sequence("rebase", "abort"))  # nothing left to abort: git's error
@@ -627,8 +639,8 @@ def test_aborting_a_stopped_operation_cant_be_undone(repo: Git) -> None:
 def test_a_reset_hard_and_a_forced_switch_cant_be_undone(repo: Git) -> None:
     plan = Plan(repo)
     nodes = [
-        plan.add(Reset(mode="keep")),
-        plan.add(Reset(mode="hard")),
+        plan.add(Reset(Head(), mode="keep")),
+        plan.add(Reset(Head(), mode="hard")),
         plan.add(Switch("c")),
         plan.add(Switch("main", force=True)),
     ]

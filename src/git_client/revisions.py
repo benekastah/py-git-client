@@ -3,8 +3,8 @@
 every function that gives git a revision goes through."""
 
 import re
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, fields, is_dataclass
 from typing import Literal, Self, assert_never, cast, get_args
 
 # What git's revision syntax gives a meaning to, which git's ref-name rules
@@ -73,37 +73,69 @@ class Name(str, _Operators):
 
     @property
     def upstream(self) -> Upstream:
-        """`Upstream(self)`, git's `<branch>@{upstream}`, a branch's bare name; for "HEAD",
-        `Upstream()`, the current branch's, as git reads `HEAD@{upstream}`."""
-        return Upstream(None if self == "HEAD" else str(self))
+        """`Upstream(self)`, git's `<branch>@{upstream}`, a branch's bare name: not "HEAD"
+        (ValueError: the current branch's is `CurrentBranch().upstream`)."""
+        return Upstream(str(self))
 
     @property
     def push(self) -> Push:
-        """`Push(self)`, git's `<branch>@{push}`; for "HEAD", `Push()`, as `upstream`."""
-        return Push(None if self == "HEAD" else str(self))
+        """`Push(self)`, git's `<branch>@{push}`, as `upstream`."""
+        return Push(str(self))
+
+
+@dataclass(frozen=True)
+class CurrentBranch(_Operators):
+    """The branch HEAD points at, always a branch: wherever a function is given one (in any
+    object, e.g. `Upstream(CurrentBranch())`), it raises DetachedHeadError, before git runs,
+    if HEAD is detached (or points at a ref that's no branch), from one read of HEAD (see
+    `check_on_branch`). Where git has a form for the current branch, it's written as that:
+    `Upstream(CurrentBranch())` is `@{upstream}`, `Push(CurrentBranch())` `@{push}`,
+    `Reflog(CurrentBranch(), n)` `@{n}` (the branch's reflog, never HEAD's), and `rebase`'s
+    branch is no branch given; alone, as a revision, it's "HEAD" (its commit), after that
+    check. `upstream` and `push` are `Upstream(self)` and `Push(self)`. In a `Plan`, it's a
+    read of HEAD where it's given (see plan.head)."""
+
+    @property
+    def upstream(self) -> Upstream:
+        """`Upstream(self)`: git's `@{upstream}`."""
+        return Upstream(self)
+
+    @property
+    def push(self) -> Push:
+        """`Push(self)`: git's `@{push}`."""
+        return Push(self)
+
+
+@dataclass(frozen=True)
+class Head(_Operators):
+    """HEAD's commit, whether HEAD is on a branch or detached: git's "HEAD", as a function
+    that defaults to nothing takes it where git would (e.g. `reset(git, Head())`). The str
+    "HEAD" is that name too, where a `Rev` is taken; `Head()` says the commit HEAD names
+    now, which in a `Plan` is a read of HEAD where it's given (see plan.head)."""
 
 
 @dataclass(frozen=True)
 class Upstream(_Operators):
-    """The branch `branch` builds on (its upstream), or the current branch's if None: git's
-    `<branch>@{upstream}`, `@{upstream}`. `branch` is a branch's bare name ("feat", not
-    "refs/heads/feat", which git doesn't take there; nor "HEAD": give None)."""
+    """The branch `branch` builds on (its upstream): git's `<branch>@{upstream}`, or for
+    `CurrentBranch()`, `@{upstream}`. `branch` is a branch's bare name ("feat", not
+    "refs/heads/feat", which git doesn't take there; nor "HEAD": give CurrentBranch()), or
+    `CurrentBranch()`. None raises TypeError."""
 
-    branch: str | None = None
+    branch: str | CurrentBranch
 
     def __post_init__(self) -> None:
-        _check_branch(self.branch)
+        _check_branch(self.branch, self)
 
 
 @dataclass(frozen=True)
 class Push(_Operators):
-    """Where `branch` (the current branch if None) pushes to, as a remote-tracking branch:
-    git's `<branch>@{push}`, `@{push}`. `branch` is as `Upstream`'s."""
+    """Where `branch` pushes to, as a remote-tracking branch: git's `<branch>@{push}`, or for
+    `CurrentBranch()`, `@{push}`. `branch` is as `Upstream`'s."""
 
-    branch: str | None = None
+    branch: str | CurrentBranch
 
     def __post_init__(self) -> None:
-        _check_branch(self.branch)
+        _check_branch(self.branch, self)
 
 
 @dataclass(frozen=True)
@@ -190,14 +222,18 @@ class IndexPath:
 @dataclass(frozen=True)
 class Reflog(_Operators):
     """Where the ref `ref` was `n` changes ago, by its reflog (git's `<ref>@{<n>}`): 0, now.
-    `ref` None is the current branch's reflog (`@{<n>}`; HEAD's when detached), not HEAD's
-    ("HEAD")."""
+    `ref` is a ref's name ("HEAD" is HEAD's own reflog), or `CurrentBranch()`, the current
+    branch's (`@{<n>}`, which never falls back to HEAD's: a detached HEAD raises
+    DetachedHeadError). None raises TypeError."""
 
-    ref: str | None
+    ref: str | CurrentBranch
     n: int
 
     def __post_init__(self) -> None:
-        if self.ref is not None:
+        if self.ref is None:  # pyright: ignore[reportUnnecessaryComparison]: a caller's
+            why = "the current branch's reflog is Reflog(CurrentBranch(), n)"
+            raise TypeError(f"{self!r}: {why}")
+        if not isinstance(self.ref, CurrentBranch):
             check_name(self.ref)
         _check_count(self.n, 0, self)
 
@@ -215,6 +251,8 @@ class PreviousBranch(_Operators):
 
 type Rev = (
     str
+    | CurrentBranch
+    | Head
     | Upstream
     | Push
     | Parent
@@ -228,14 +266,15 @@ type Rev = (
 """A revision: one object (see gitrevisions(7)). A str is a name, and only a name: a ref's (full,
 e.g. "refs/heads/main", or as git expands it, e.g. "main", "origin/main", "origin" for its
 HEAD), an object id (full or abbreviated), or "HEAD", e.g. a `Name`, a str with git's operators
-as methods. Every other form is an object:
+as methods. Every other form is an object: `CurrentBranch` (the branch HEAD points at, never a
+detached HEAD) and `Head` (HEAD's commit), and
 `Parent`, `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog` and
-`PreviousBranch`, which nest where git's syntax does (e.g. `Ancestor(Upstream(), 2)` is
-`@{upstream}~2`). A str holding an operator ("~", "^", ":", "..", "@{"), which no ref's name
-can hold, raises ValueError, as do "", "@" (HEAD's alias: give "HEAD"), one starting with "-"
-(an option; a ref named so is "refs/heads/-x", in full), and a control character. To read
-git's syntax (e.g. what a user typed), `parse_revision`. A message search (`:/text`,
-`rev^{/text}`) has no object."""
+`PreviousBranch`, which nest where git's syntax does (e.g.
+`Ancestor(Upstream(CurrentBranch()), 2)` is `@{upstream}~2`). A str holding an operator ("~",
+"^", ":", "..", "@{"), which no ref's name can hold, raises ValueError, as do "", "@" (HEAD's
+alias: give "HEAD"), one starting with "-" (an option; a ref named so is "refs/heads/-x", in
+full), and a control character. To read git's syntax (e.g. what a user typed),
+`parse_revision`. A message search (`:/text`, `rev^{/text}`) has no object."""
 
 
 @dataclass(frozen=True)
@@ -285,8 +324,9 @@ def check_name(name: str) -> None:
         or _CONTROL.search(name)
     ):
         raise ValueError(
-            f"{name!r} isn't a name: give revision syntax as objects (Parent, Ancestor, Peel,"
-            " TreePath, IndexPath, Upstream, Push, Reflog, PreviousBranch, and for ranges"
+            f"{name!r} isn't a name: give revision syntax as objects (CurrentBranch, Head, Parent,"
+            " Ancestor, Peel, TreePath, IndexPath, Upstream, Push, Reflog, PreviousBranch, and for"
+            " ranges"
             ' Revisions, SymmetricDifference, MergeBase), "HEAD" for "@", and a ref starting'
             ' with "-" in full'
         )
@@ -304,13 +344,17 @@ def revision_arg(rev: Rev) -> str:
     own: given here, git would read it as a range where one revision was meant."""
     if isinstance(rev, _RANGES):  # not one of `rev`'s types, but a caller can give one anyway
         raise TypeError(f"a range where one revision was meant: {rev!r}")
+    refuse_none_for_head(rev)
     match rev:
         case str():
             check_name(rev)
             return rev
+        case CurrentBranch() | Head():
+            # The current branch's commit, once the caller has checked HEAD is on one.
+            return "HEAD"
         case Upstream(branch) | Push(branch):
             which = "upstream" if isinstance(rev, Upstream) else "push"
-            return f"{branch or ''}@{{{which}}}"
+            return f"{_branch_prefix(branch)}@{{{which}}}"
         case Parent(base, n):
             return f"{revision_arg(base)}^{n}"
         case Ancestor(base, n):
@@ -322,7 +366,7 @@ def revision_arg(rev: Rev) -> str:
         case IndexPath(path, stage):
             return f":{stage}:{path}"
         case Reflog(ref, n):
-            return f"{ref or ''}@{{{n}}}"
+            return f"{_branch_prefix(ref)}@{{{n}}}"
         case PreviousBranch(n):
             return f"@{{-{n}}}"
         case _:
@@ -367,12 +411,56 @@ def commit_arg(rev: Rev) -> str:
     return revision_arg(rev)
 
 
-def _check_branch(branch: str | None) -> None:
-    """Raises ValueError unless `branch` is None or a branch's bare name."""
-    if branch is not None:
-        check_name(branch)
-        if branch == "HEAD" or branch.startswith("refs/"):
-            raise ValueError(f"not a branch's bare name: {branch!r} (None for the current one)")
+def _branch_prefix(branch: str | CurrentBranch) -> str:
+    """What's written before `@{...}` for `branch`: nothing for the current branch."""
+    return "" if isinstance(branch, CurrentBranch) else branch
+
+
+def _check_branch(branch: str | CurrentBranch, of: object) -> None:
+    """Raises unless `branch` is CurrentBranch() or a branch's bare name: TypeError for None
+    (once the current branch's), ValueError for another str."""
+    if branch is None:  # pyright: ignore[reportUnnecessaryComparison]: a caller's
+        raise TypeError(f"{of!r}: the current branch's is given as CurrentBranch(), not None")
+    if isinstance(branch, CurrentBranch):
+        return
+    check_name(branch)
+    if branch == "HEAD" or branch.startswith("refs/"):
+        raise ValueError(
+            f"not a branch's bare name: {branch!r} (CurrentBranch() for the current one)"
+        )
+
+
+def refuse_none_for_head(given: object, of: object = None) -> None:
+    """Raise TypeError for None where a revision is meant (in `of`, if given): where it once
+    meant HEAD's commit (reset's commit, tag's target, ...), that's `Head()`, their default
+    now."""
+    if given is None:
+        where = "" if of is None else f" (in {of})"
+        raise TypeError(f"None isn't a revision{where}: give Head() for HEAD's commit")
+
+
+def uses_current_branch(value: object) -> bool:
+    """Whether `value` holds a `CurrentBranch()`: it, or an object, sequence (not a str or
+    bytes, nor an iterator, which this would use up), set or mapping holding one, at any
+    depth."""
+    return any(isinstance(found, CurrentBranch) for found in held(value))
+
+
+def held(value: object) -> Iterator[object]:
+    """`value`, and what it holds, at any depth: a dataclass's fields, a list's, tuple's or
+    set's items, a mapping's keys and values. Not a str's characters, nor an iterator's items."""
+    stack = [value]
+    while stack:
+        found = stack.pop()
+        yield found
+        if isinstance(found, str | bytes):
+            continue
+        if is_dataclass(found) and not isinstance(found, type):
+            stack += [getattr(found, f.name) for f in fields(found)]
+        elif isinstance(found, list | tuple | set | frozenset):
+            stack += cast("Iterable[object]", found)
+        elif isinstance(found, Mapping):
+            stack += [*cast("Mapping[object, object]", found).items()]
 
 
 def _check_path(path: str, of: object) -> None:
