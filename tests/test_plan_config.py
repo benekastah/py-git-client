@@ -20,6 +20,7 @@ from git_client import (
 )
 from git_client.plan import (
     ConfigColorbool,
+    ConfigList,
     ConfigValue,
     ExecutionException,
     Map,
@@ -62,6 +63,20 @@ def test_config_values_are_read_by_one_config_list(client: Git, git_calls: list[
 
     assert git_calls == processes(client, CONFIG_LIST)
     assert (one.get(), again.get(), unset.get(), empty.get()) == ("last", "last", None, "")
+
+
+def test_config_list_keeps_all_values_and_observes_writes(client: Git) -> None:
+    client.write_configs(ConfigSet("example.key", "first"), ConfigAdd("example.key", "last"))
+    plan = Plan(client)
+    before = plan.add(ConfigList())
+    plan.add(WriteConfig(ConfigSet("example.other", "after")))
+    after = plan.add(ConfigList())
+
+    plan.execute()
+
+    assert before.get()["example.key"] == ["first", "last"]
+    assert "example.other" not in before.get()
+    assert after.get()["example.other"] == ["after"]
 
 
 def test_a_key_can_be_a_nodes_value(repo: Git) -> None:

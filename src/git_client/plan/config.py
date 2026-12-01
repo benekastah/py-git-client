@@ -73,6 +73,36 @@ class ConfigRead[T](Node[T]):
         return ()
 
 
+class ConfigList(Node[dict[str, list[str | None]]]):
+    """Read git's effective config, preserving all values for each key."""
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return CONFIG, LocalRef("HEAD")
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return plan.git.backend is Backend.GIT
+
+    @override
+    @classmethod
+    def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
+        return 0 if cls.starts_process(plan) else CONFIG_FILES
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            plan.set_result(node, config_list(plan.git))
+
+    git_command = "config --list"
+
+
 class ConfigValue(ConfigRead[str | None]):
     """A config key's value as git reads it (the last one, for a key with several), or None
     if it's not set; a key with no value (`[core]` then `bare`) gives "", as `config_get`
