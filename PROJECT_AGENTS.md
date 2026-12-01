@@ -319,13 +319,14 @@ the shape of the code or a rule here changes.
   keeps any order it depends on, shown from git's docs or source and a test. Its failures may
   differ: which of independent nodes fails, or how git reports it, may vary from run to run (pushes
   of branches that don't depend on each other, say), as long as a node that would succeed alone
-  isn't made to fail, nor one that would fail made to succeed. Where that's unknown or only mostly
-  so, it runs alone: one git of its own, and, where what it reads or writes isn't known for sure
-  either, declaring none (unknown resources make it a barrier: nothing moves past it, no group runs
-  beside it). A missed batch costs processes, a wrong one costs correctness. Retryable (see
-  roadmap.md, "Which nodes are safe to run again"): no by default; only positive knowledge makes a
-  node safe to run again (a pure read, or a write whose failure is known to leave nothing changed),
-  and uncertainty is no.
+  isn't made to fail, nor one that would fail made to succeed (the maintainer, 2026-12-01: so pushes
+  a pre-push hook could refuse one of run alone, as such a refusal fails the whole push). Where
+  that's unknown or only mostly so, it runs alone: one git of its own, and, where what it reads or
+  writes isn't known for sure either, declaring none (unknown resources make it a barrier: nothing
+  moves past it, no group runs beside it). A missed batch costs processes, a wrong one costs
+  correctness. Retryable (see roadmap.md, "Which nodes are safe to run again"): no by default; only
+  positive knowledge makes a node safe to run again (a pure read, or a write whose failure is known
+  to leave nothing changed), and uncertainty is no.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of

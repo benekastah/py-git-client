@@ -22,8 +22,9 @@ making the current branch and HEAD explicit. git-stack is on the 0.1.0 API (its 
   these merges ("start merging 0.1.1 branches after a review loop", 2026-12-01).
 - **Nodes are batchable or retryable only when they really are** (PROJECT_AGENTS.md): a batch
   gives each node the same answer, side effects and hooks as alone; its failures may differ in
-  which or how, but (as written there) a node mustn't fail where alone it would succeed; in
-  doubt it runs alone. Put this in every node builder's brief and every node review.
+  which or how, but a node mustn't fail where alone it would succeed (the maintainer confirmed,
+  2026-12-01: so pushes a pre-push hook could refuse one of run alone); in doubt it runs alone.
+  Put this in every node builder's brief and every node review.
 - **CI on other systems catches what Linux can't** (macOS' regex library, Windows' file
   locking, git 2.36): never skip waiting for it.
 
@@ -63,14 +64,6 @@ a tool may need to change" lists each old → new. Built (2 commits; full suite 
    commit.
 3. A fresh review (`review-loop`), CI on every system, merge.
 4. Tell git-stack the migration list (its session, if open: `git-stack-agent-skills`).
-
-## Open questions for the maintainer
-
-- **May a batch make a node fail where alone it would succeed?** (e.g. a `pre-push` hook
-  refusing one ref fails the whole `git push`). PROJECT_AGENTS.md says no for now; #125 keeps
-  each live-output push alone because of it.
-- **The `0.1.1` integration branch** (git stack integration of the group): its sources have
-  merged; keep it (refresh with `git stack restack 0.1.1`) or delete it.
 
 ## Next, as git-stack asks
 
