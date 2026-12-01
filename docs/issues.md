@@ -121,10 +121,3 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
 - **`PatchId`'s description shows its spec's `repr`** (`PatchId CommitPatches(revisions=
   Revisions(include=('b',), ...))`), long in `str(plan)`. Fix: describe a `CommitPatches` as its
   walk's revisions (`b ^main`), a `DiffPatch` as its diff.
-
-- **A plan weighs a round's `RevParse(symbolic_full_name=True)` as one git, where git runs one
-  a name.** `rev_parse(symbolic_full_name=True)` asks git one name a process (`git rev-parse
-  --verify --symbolic-full-name` takes one) under `Backend.GIT` or a fallback, but
-  `RevParse.starts_process` counts one start for the group, so `plan.report()` understates it
-  (the README's table of costs says what runs). Fix: a `group_cost` that counts a start each
-  distinct name under `Backend.GIT`.

@@ -9,6 +9,7 @@ from conftest import make_repo, rev, with_remotes
 
 import git_client
 import git_client.plan
+import git_client.plan.cost
 from git_client import (
     Ancestor,
     Backend,
@@ -28,6 +29,7 @@ from git_client.plan import (
     CheckRefFormat,
     ExecutionException,
     ForEachRef,
+    Map,
     Node,
     Plan,
     RepositoryPath,
@@ -119,6 +121,23 @@ def test_full_names_are_a_group_of_their_own(client: Git, git_calls: list[GitCal
         "refs/heads/a",
         rev(client, "a"),
     )
+
+
+def test_full_names_weigh_a_git_a_name_where_git_answers(tmp_path: Path) -> None:
+    by_git = Plan(Git(tmp_path, backend=Backend.GIT))
+    start, base = git_client.plan.cost.process_start(), git_client.plan.cost.node_base_cost
+
+    def weight(*names: str | Node[str], full: bool = True, plan: Plan = by_git) -> float:
+        nodes = [RevParse(name, symbolic_full_name=full) for name in names]
+        return RevParse.group_cost(nodes, plan)
+
+    # As many rev-parses as names, as rev_parse runs them.
+    assert weight("HEAD", "a", "a") == 2 * start + 3 * base
+    unknown = Map(str, Value(1))  # not run: its name isn't known
+    assert weight("HEAD", unknown, "HEAD") == 2 * start + 3 * base
+    # One for every name, without symbolic_full_name; none in-process.
+    assert weight("HEAD", "a", full=False) == start + 2 * base
+    assert weight("HEAD", "a", plan=Plan(Git(tmp_path))) < start
 
 
 def test_an_upstream_is_read_from_the_config_written_before_it(remotes: Git) -> None:
