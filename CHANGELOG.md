@@ -282,8 +282,9 @@ The README describes each.
   (reads hoisted, a round's nodes of one kind batched, independent gits in threads). Nodes
   are futures that take other nodes as arguments (`Map`), ordered by `after=` or
   `plan.sequence`, in families for config, refs, history, trees and objects, ref writes,
-  remotes, porcelain and worktrees. A failure halts it with `ExecutionException` (its
-  `PlanState`) and `execute()` resumes; `report()` estimates its costs, `str(plan)` prints
+  remotes, porcelain and worktrees. A failed read fails alone, leaving only what needs it; a
+  failed write halts the plan; either raises `ExecutionException` (its `PlanState`) as the
+  run ends, and `execute()` resumes; `report()` estimates its costs, `str(plan)` prints
   its schedule and outcomes, and `execute(dry_run=True)` runs only its pure reads, showing
   each write with its arguments resolved. A `Map`'s function may return nodes, which the plan
   adds in its place (conditions and loops): only reads, unless `adds_writes=True`.

@@ -138,15 +138,20 @@ def test_a_tools_test_builds_an_execution_exception_as_a_plan_raises_it(repo: Gi
         ExecutionException(node, [node], PlanState(ran=(), failed={}, not_run=()))
 
 
-def test_the_first_failure_halts_the_plan(repo: Git) -> None:
-    # The failing Map and the read are in the first round: the Map fails as it runs, so the
-    # read, after it, doesn't run, as in program order; nor does anything later.
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_failed_read_fails_alone_leaving_what_needs_it(repo: Git, reorder: bool) -> None:
+    # The failing Map is a read: the nodes that don't need its result run, a write too, as
+    # they would without it; those that need it, directly, through a Map or as `after`, are
+    # left. execute() still raises, for the failure.
     cells: dict[str, int] = {}
-    plan = Plan(repo)
+    plan = Plan(repo, reorder=reorder)
     failing = plan.add(Map(fail))
     read = plan.add(Take(cells, "x"))
     written = plan.add(Put(cells, Value("y"), Value(1)))
     later = plan.add(Map(str, failing))
+    needing = plan.add(Put(cells, Value("z"), Map(len, later)))
+    ordered = plan.add(Put(cells, Value("w"), Value(1), after=[failing]))
+    last = plan.add(Take(cells, "y"))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
@@ -155,13 +160,64 @@ def test_the_first_failure_halts_the_plan(repo: Git) -> None:
     assert raised.value.group == (failing,)
     assert isinstance(raised.value.__cause__, ZeroDivisionError)
     state = raised.value.state
-    assert (state.ran, state.not_run) == ((), (read, written, later))
+    assert (state.ran, state.not_run) == (
+        (read, written, last),
+        (later, needing.source, needing, ordered),
+    )
     assert dict(state.failed) == {failing: raised.value.__cause__}
     with pytest.raises(NotExecuted, match="failed"):
         failing.get()
     with pytest.raises(NotExecuted, match="hasn't run"):
-        written.get()
-    assert cells == {}
+        needing.get()
+    assert (cells, last.get()) == ({"y": 2}, 2)
+    assert str(plan).endswith(
+        "  Map str(<Map fail()>): not run, needs Map fail()  (it may add reads)\n"
+        "  Map len(<Map str(<Map fail()>)>): not run, needs Map str(<Map fail()>)  (it may add"
+        " reads)\n"
+        "  Put z <Map len(<Map str(<Map fail()>)>)>: not run, needs Map len(<Map str(<Map"
+        " fail()>)>)\n"
+        "  Put w 1: not run, needs Map fail()"
+    )
+
+
+def test_a_failed_write_halts_the_plan_after_a_failed_read(repo: Git) -> None:
+    # The read fails alone in the first round; the write fails in the second, and nothing
+    # after it runs. The exception names the first failure in program order.
+    plan = Plan(repo)
+    read = plan.add(Map(fail))
+    write = plan.add(FailingWrite())
+    after = plan.add(Barrier())
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is read
+    state = raised.value.state
+    assert (list(state.failed), state.ran, state.not_run) == ([read, write], (), (after,))
+
+
+def test_a_retry_runs_a_failed_read_again_and_what_needed_it(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    runs: list[int] = []
+
+    def fail_once() -> int:
+        runs.append(len(runs))
+        if len(runs) == 1:
+            raise ZeroDivisionError
+        return 5
+
+    plan = Plan(repo)
+    flaky = plan.add(Map(fail_once))
+    needing = plan.add(Put(cells, Value("x"), flaky))
+    other = plan.add(Put(cells, Value("y"), Value(1)))
+    with pytest.raises(ExecutionException):
+        plan.execute()
+    assert (other.done, needing.done) == (True, False)
+
+    plan.execute()
+
+    assert (flaky.get(), needing.get(), cells) == (5, 6, {"x": 6, "y": 2})
+    assert plan.state().not_run == ()
 
 
 def test_the_state_says_which_nodes_that_ran_cant_be_undone(repo: Git) -> None:
@@ -201,9 +257,10 @@ def test_a_plan_runs_again_what_failed(repo: Git) -> None:
     assert (flaky.get(), dependent.get()) == (2, "2")
 
 
+@pytest.mark.parametrize("write", [False, True])
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
-def test_a_node_whose_question_fails_fails_itself(repo: Git, hook: str) -> None:
-    broken = Broken(hook)
+def test_a_node_whose_question_fails_fails_itself(repo: Git, hook: str, write: bool) -> None:
+    broken = Broken(hook, write=write)
     plan = Plan(repo)
     plan.add(broken)
     fine = plan.add(Map(str, Value(1)))
@@ -213,7 +270,8 @@ def test_a_node_whose_question_fails_fails_itself(repo: Git, hook: str) -> None:
 
     assert raised.value.node is broken
     assert isinstance(raised.value.__cause__, ZeroDivisionError)
-    assert raised.value.state.not_run == (fine,)  # after it, so it halts first
+    # After it: a write's failure halts first; a read's fails it alone.
+    assert raised.value.state.not_run == ((fine,) if write else ())
 
 
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
@@ -255,7 +313,7 @@ def test_a_read_waits_for_an_earlier_write_that_isnt_ready_yet(repo: Git) -> Non
     assert read.get() == 6
 
 
-def test_a_retry_resumes_where_the_plan_halted(repo: Git) -> None:
+def test_a_retry_resumes_what_a_failed_read_left(repo: Git) -> None:
     cells: dict[str, int] = {}
     runs: list[int] = []
 
@@ -271,11 +329,12 @@ def test_a_retry_resumes_where_the_plan_halted(repo: Git) -> None:
     later = plan.add(Put(cells, Value("x"), Value(5)))
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
-    assert (raised.value.state.ran, raised.value.state.not_run) == ((read,), (flaky, later))
+    # The Map fails alone: the write that needs it is left, the other runs.
+    assert (raised.value.state.ran, raised.value.state.not_run) == ((read, later), (flaky,))
 
     plan.execute()
 
-    # What failed, then the rest; the read, which succeeded, isn't repeated.
+    # What failed, then what needed it; the read, which succeeded, isn't repeated.
     assert (read.get(), flaky.get(), later.get()) == (0, 1, 6)
     assert runs == [0, 0]
 
@@ -306,10 +365,10 @@ def test_a_group_failing_starts_no_later_group_of_its_round_in_the_calling_threa
 
 
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
-def test_a_node_whose_question_fails_runs_nothing_after_it(repo: Git, hook: str) -> None:
+def test_a_write_whose_question_fails_runs_nothing_after_it(repo: Git, hook: str) -> None:
     cells: dict[str, int] = {}
     plan = Plan(repo)
-    broken = plan.add(Broken(hook))
+    broken = plan.add(Broken(hook, write=True))
     written = plan.add(Put(cells, Value("x"), Value(1)))
 
     with pytest.raises(ExecutionException) as raised:
@@ -318,6 +377,24 @@ def test_a_node_whose_question_fails_runs_nothing_after_it(repo: Git, hook: str)
     assert raised.value.node is broken
     assert raised.value.state.not_run == (written,)
     assert cells == {}
+
+
+@pytest.mark.parametrize("hook", ["batch_key", "reads", "writes", "settle"])
+def test_a_read_whose_question_fails_fails_alone(repo: Git, hook: str) -> None:
+    # What it reads isn't known: it fails at once, keeping nothing after it from running
+    # but what needs it.
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    broken = plan.add(Broken(hook))
+    written = plan.add(Put(cells, Value("x"), Value(1)))
+    needing = plan.add(Put(cells, Value("y"), broken))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is broken
+    assert (raised.value.state.ran, raised.value.state.not_run) == ((written,), (needing,))
+    assert cells == {"x": 2}
 
 
 class SetTwice(Map[int]):
@@ -459,14 +536,14 @@ def test_nodes_of_a_commute_class_batch_whatever_the_hooks(repo: Git, safe_hooks
 
 
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes"])
-def test_a_node_whose_question_fails_lets_the_writes_before_it_run(repo: Git, hook: str) -> None:
+def test_a_write_whose_question_fails_lets_the_writes_before_it_run(repo: Git, hook: str) -> None:
     # In program order the write and the read run before the broken node: so they do here,
     # though the read would otherwise run first, and the write wait for a later round.
     cells: dict[str, int] = {}
     plan = Plan(repo)
     written = plan.add(Put(cells, Value("x"), Value(1)))
     read = plan.add(Take(cells, "y"))
-    broken = plan.add(Broken(hook))
+    broken = plan.add(Broken(hook, write=True))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
@@ -478,7 +555,7 @@ def test_a_node_whose_question_fails_lets_the_writes_before_it_run(repo: Git, ho
 
 @pytest.mark.parametrize("reorder", [True, False])
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes", "settle"])
-def test_a_node_whose_question_fails_waits_for_every_node_before_it(
+def test_a_write_whose_question_fails_waits_for_every_node_before_it(
     repo: Git, hook: str, reorder: bool
 ) -> None:
     # The read waits for the first write: in program order it runs, as do both writes,
@@ -488,7 +565,7 @@ def test_a_node_whose_question_fails_waits_for_every_node_before_it(
     written = plan.add(Put(cells, Value("x"), Value(1)))
     other = plan.add(Put(cells, Value("y"), Value(1)))
     read = plan.add(Take(cells, "x"))
-    broken = plan.add(Broken(hook))
+    broken = plan.add(Broken(hook, write=True))
     later = plan.add(Put(cells, Value("z"), Value(1)))
 
     with pytest.raises(ExecutionException) as raised:
@@ -522,7 +599,7 @@ def test_a_node_settled_without_an_outcome_fails(repo: Git) -> None:
 
     assert raised.value.node is node
     assert "settled without an outcome" in str(raised.value.__cause__)
-    assert raised.value.state.not_run == (later,)
+    assert later.done  # a read's failure: the rest runs
 
 
 class FailsFirstThenRaises(Map[int]):

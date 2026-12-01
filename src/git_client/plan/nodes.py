@@ -28,7 +28,8 @@ class PlanState:
     """Where a plan's run stands, for a tool to tell its user what to do (and for a tool's
     tests to build, with an ExecutionException, giving the three fields first): the nodes that
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
-    error), those that didn't run (`not_run`), and those a Ctrl-C (or SystemExit) stopped as
+    error), those that didn't run (`not_run`: after a write that failed, or needing a read
+    that failed), and those a Ctrl-C (or SystemExit) stopped as
     they ran or settled (`interrupted`: what they did is unknown; a push may have updated the remote, or some
     of its branches), and, after a dry run (see Plan.execute), the writes it didn't make
     (`would_run`: in `not_run` otherwise), each in program order (but Values); `irreversible`
@@ -52,9 +53,9 @@ class PlanState:
 
 
 class ExecutionException(PlanError):
-    """A node failed, and the plan halted (see Plan): `node` is the first that failed in
-    program order, and `group` the nodes it ran with; the exception is chained from its
-    error. `state` says what ran, failed and didn't run (`failures` is its `failed`). A
+    """A node failed (see Plan.execute: a read alone, a write halting the plan), raised as
+    the run ends: `node` is the first that failed in program order, and `group` the nodes it
+    ran with; the exception is chained from its error. `state` says what ran, failed and didn't run (`failures` is its `failed`). A
     node's `batch_key`, `reads` or `writes` that raises fails that node, once every node
     before it in program order has finished; what its `check` or `settle` raises propagates
     out of `Plan.execute` as it is.
@@ -101,7 +102,8 @@ class Node[T]:
     pure: bool = True
     """Whether a dry run runs the node (see Plan.execute): it changes nothing, and is wanted
     for its result alone. An Effect isn't; nor a read that must be made for its own sake
-    (`ConfigRead(pure=False)`), which a dry run doesn't make either."""
+    (`ConfigRead(pure=False)`), which a dry run doesn't make either. A pure node that fails
+    fails alone, leaving what needs its result; one that isn't halts the plan."""
 
     dry_runs: ClassVar[bool] = False
     """Whether a dry run runs a group of the class, though it isn't pure, as its git's own

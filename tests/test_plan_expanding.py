@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any, assert_type, override
 
 import pytest
+from conftest import rev
 
 from git_client import (
     Ancestor,
@@ -92,6 +93,43 @@ def test_a_map_adds_a_node_where_a_read_says_so_and_a_round_batches_them(
     assert ran.count("merge-base") == (3 if backend is Backend.GIT else 0)
     expected = patch_id(repo, [CommitPatches(Revisions(b, exclude="main")) for b in "xy"])
     assert [node.get() for node in patches.values()] == [[], [expected[0]], [expected[1]]]
+
+
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+def test_a_branchs_read_that_fails_leaves_only_what_needs_it(
+    repo: Git, git_calls: list[GitCall], backend: Backend
+) -> None:
+    # git-stack's merge checks, a branch at a time: one branch is gone, so its check fails,
+    # alone; the other branches' answers stand, and what they add still runs in one round.
+    # A write that needs none of the failed check's results runs; one after it doesn't.
+    for name in ("x", "y"):
+        branch_off_main(repo, name, name)
+    git = Git(repo.directory, backend=backend)
+    plan = Plan(git)
+    checks: dict[str, IsAncestor] = {}
+    patches: dict[str, Map[list[Patches]]] = {}
+    for branch in ("x", "gone", "y"):
+        checks[branch] = IsAncestor(branch, "main")
+        adding = functools.partial(patches_unless_landed, branch)
+        patches[branch] = plan.add(Map(adding, checks[branch]))
+    independent = plan.add(UpdateRef(RefUpdate("refs/heads/kept", "main")))
+    needing = plan.add(UpdateRef(RefUpdate("refs/heads/left", "main"), after=[patches["gone"]]))
+    git_calls.clear()
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is checks["gone"]
+    assert list(raised.value.state.failed) == [checks["gone"]]
+    assert raised.value.state.not_run == (patches["gone"], needing)
+    ran = [command(call) for call in git_calls]
+    assert ran.count("patch-id") == 1
+    expected = patch_id(repo, [CommitPatches(Revisions(b, exclude="main")) for b in "xy"])
+    assert (patches["x"].get(), patches["y"].get()) == ([expected[0]], [expected[1]])
+    assert independent.done
+    assert rev_parse(repo, "refs/heads/kept", "refs/heads/left") == [rev(repo, "main"), None]
+    assert "IsAncestor gone main: failed: UnknownRevisionError\n" in str(plan)
+    assert ": not run, needs IsAncestor gone main  (it may add reads)\n" in str(plan)
 
 
 def command(call: GitCall) -> str:
@@ -377,7 +415,7 @@ def test_a_map_that_may_add_only_reads_fails_returning_a_later_write(repo: Git) 
     plan = Plan(repo)
     write = Put(cells, Value("x"), Value(10))
     first = plan.add(Map(lambda: write))
-    plan.add(Take(cells, "x"))
+    read = plan.add(Take(cells, "x"))
     plan.add(write)  # after the Map: returned, it would move before it
 
     with pytest.raises(ExecutionException) as raised:
@@ -386,7 +424,8 @@ def test_a_map_that_may_add_only_reads_fails_returning_a_later_write(repo: Git) 
     assert raised.value.node is first
     assert isinstance(first.error, PlanError)
     assert "adds_writes=True" in str(first.error)
-    assert (first.added, cells) == (None, {"x": 1})  # nothing moved, nothing written
+    # Nothing moved: the Map fails alone, and the write runs in its own place, after the read.
+    assert (first.added, read.get(), cells) == (None, 1, {"x": 11})
 
 
 def test_a_map_that_may_add_writes_moves_a_later_one_before_what_follows_it(repo: Git) -> None:
@@ -441,7 +480,8 @@ def test_a_map_that_may_add_only_reads_fails_returning_a_read_after_a_later_writ
 
     assert raised.value.node is first
     assert isinstance(first.error, PlanError)
-    assert cells == {"x": 1}
+    # Nothing moved: the Map fails alone, and the write and the read run in their places.
+    assert (first.added, read.get(), cells) == (None, 11, {"x": 11})
 
 
 def test_a_map_that_may_add_writes_moves_what_a_later_node_reads_with_it(repo: Git) -> None:

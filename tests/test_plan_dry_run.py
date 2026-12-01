@@ -204,11 +204,14 @@ def test_a_dry_run_runs_the_pushes_probes(remotes: Git) -> None:
     assert plan.state().would_run == tuple(pushes)
 
 
-def test_a_failed_read_halts_a_dry_run(repo: Git) -> None:
+def test_a_failed_read_fails_alone_in_a_dry_run(repo: Git) -> None:
+    # As in a run: the write that needs none of it would run; what needs it is left.
     repo.write_configs(ConfigSet("example.flag", "maybe"))
     plan = Plan(repo)
     flag = plan.add(ConfigValue("example.flag").as_bool())
     plan.add(WriteConfig(ConfigSet("example.other", "x")))
+    plan.add(Map(shout, Map(str, flag)))
+    plan.add(WriteConfig(ConfigSet("example.copy", "y"), after=[flag]))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute(dry_run=True)
@@ -217,7 +220,12 @@ def test_a_failed_read_halts_a_dry_run(repo: Git) -> None:
     assert str(plan) == (
         "Plan (dry run)\n"
         "  TypedConfig example.flag --type=bool: failed: GitError\n"
-        "  WriteConfig example.other=x: not run"
+        "  WriteConfig example.other=x: would run\n"
+        "  Map str(<TypedConfig example.flag --type=bool>): not run, needs TypedConfig"
+        " example.flag --type=bool  (it may add reads)\n"
+        "  Map shout(<Map str(<TypedConfig example.flag --type=bool>)>): not run, needs Map"
+        " str(<TypedConfig example.flag --type=bool>)  (it may add reads)\n"
+        "  WriteConfig example.copy=y: not run, needs TypedConfig example.flag --type=bool"
     )
 
 
@@ -342,6 +350,23 @@ def test_a_fetch_runs_its_own_dry_run(remotes: Git, git_calls: list[GitCall]) ->
     assert refs.get() == []
     assert tracked.get() == made
     assert [call for call in git_calls if "--dry-run" in call] == []
+
+
+@pytest.mark.needs_git(2, 41, reason="for fetch --porcelain")
+def test_a_map_left_by_a_failed_read_keeps_no_fetch_from_its_dry_run(remotes: Git) -> None:
+    # A Map whose input failed is left in a real run too, adding nothing: a fetch after it
+    # runs as it would without it, so its dry run does too.
+    remotes.write_configs(ConfigSet("example.flag", "maybe"))
+    plan = Plan(remotes)
+    flag = plan.add(ConfigValue("example.flag").as_bool())
+    left = plan.add(Map(str, flag))
+    fetched = plan.add(Fetch("mirror"))
+
+    with pytest.raises(ExecutionException):
+        plan.execute(dry_run=True)
+
+    assert plan.state().not_run == (left,)
+    assert fetched.done
 
 
 def test_a_fetch_git_cant_report_would_run(

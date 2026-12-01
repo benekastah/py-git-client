@@ -139,13 +139,17 @@ def fail() -> int:
 class Broken(Map[int]):
     """A Map (int of its input, if any) whose `hook` raises when the plan asks it, or that
     settles as failed, for the hook "settle": each time, or with `once`, the first time
-    only."""
+    only. A read, whose failure fails it alone; with `write`, a write (not `pure`), whose
+    failure halts the plan."""
 
-    def __init__(self, hook: str, *inputs: Node[int], once: bool = False) -> None:
+    def __init__(
+        self, hook: str, *inputs: Node[int], once: bool = False, write: bool = False
+    ) -> None:
         super().__init__(int, *inputs)
         # A node of questions that fail, not one that may add nodes, which reads hoist past
         # though its inputs haven't run: its settle failing there would halt before them.
         self.adds = None
+        self.pure = not write
         self.hook = hook
         self.once = once
         self.failed = False
@@ -469,7 +473,8 @@ def random_node(
     else:
         hook = rng.choice(["batch_key", "reads", "writes", "settle"])
         inputs = [rng.choice(numbers)] if numbers and rng.random() < 0.5 else []
-        node = Broken(hook, *inputs, once=True)
+        # A read's failure fails it alone, and what needs it; a write's halts the plan.
+        node = Broken(hook, *inputs, once=True, write=rng.random() < 0.5)
     nodes.append(node)
     numbers.append(node)
 

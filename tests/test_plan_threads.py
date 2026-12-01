@@ -317,6 +317,32 @@ def test_groups_that_take_turns_run_up_to_the_first_failure_in_program_order(
     assert {node.thread for node in (first, before)} == {threading.get_ident()}
 
 
+class ReadStep(Step):
+    """A Step that's a read (`pure`): its failure fails it alone."""
+
+    pure = True
+
+
+@pytest.mark.parametrize("threads", [False, True])
+def test_a_failed_read_keeps_no_later_group_of_its_round_from_running(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, threads: bool
+) -> None:
+    if not threads:
+        system = git_client.plan.cost.system
+        monkeypatch.setitem(git_client.plan.cost.thread_start_cost, system, 10**12)
+    plan = Plan(repo)
+    failing = plan.add(ReadStep("a", lambda: str(1 / 0)))
+    later = plan.add(ReadStep("b", lambda: "b"))
+    write = plan.add(CellWrite("c", lambda: "c"))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is failing
+    state = plan.state()
+    assert (state.ran, list(state.failed), state.not_run) == ((later, write), [failing], ())
+
+
 class Stopped(Exception):
     """What a git the plan stopped raises (a GitError, in the library)."""
 
