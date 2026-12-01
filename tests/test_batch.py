@@ -930,7 +930,7 @@ def test_patch_ids_checks_no_signature(
 def test_patch_ids_reads_the_object_format_once_per_client(
     repo: Git, git_calls: list[list[str]]
 ) -> None:
-    git = Git(repo.directory, cache=GitCache())
+    git = Git(repo.directory, cache=GitCache(), backend=Backend.GIT)
     patch_id(git, [CommitPatches(Revisions("HEAD"))])
     patch_id(git, [CommitPatches(Revisions("HEAD"))])
 

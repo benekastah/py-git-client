@@ -31,7 +31,8 @@ the shape of the code or a rule here changes.
   `Unanswerable` for each case it detects libgit2 would read unlike git (documented there);
   `read_local_objects`, objects named by full SHA-1 ids; `rev_parse_names`,
   `symbolic_full_names`, `git_dir`, `git_common_dir` and `show_toplevel` (`rev_parse`'s, the
-  syntax libgit2 reads as git does documented at `_REVISION`); `read_object_info` (CatFile's
+  syntax libgit2 reads as git does documented at `_REVISION`); `object_format`
+  (`object_id_length()`'s); `read_object_info` (CatFile's
   names), `ls_tree` and `config_list`; `merge_base`, `is_ancestor` and `independent`
   (`merge_base`'s); `branch_heads` (porcelain's `rebase`, as `for_each_ref` gives them);
   `operation_state`; and `read_repository_state`

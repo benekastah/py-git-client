@@ -210,7 +210,7 @@ def test_threads_asking_object_id_length_at_once_take_one_gits_answer(
             time.sleep(0.05)
             return super()._process(*args, **kwargs)
 
-    git = SlowGit(repo.directory, cache=GitCache())
+    git = SlowGit(repo.directory, cache=GitCache(), backend=Backend.GIT)
     asking = threading.Barrier(4)
 
     def length(_: int) -> int:
@@ -262,8 +262,8 @@ def test_clearing_cache_does_not_block_new_reads_on_an_earlier_query(
             return output
 
     cache = GitCache()
-    first = SlowGit(repo.directory, cache=cache)
-    second = Git(repo.directory, cache=cache)
+    first = SlowGit(repo.directory, cache=cache, backend=Backend.GIT)
+    second = Git(repo.directory, cache=cache, backend=Backend.GIT)
     with ThreadPoolExecutor(2) as pool:
         earlier = pool.submit(first.object_id_length)
         try:

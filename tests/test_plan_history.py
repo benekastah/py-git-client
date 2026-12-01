@@ -255,6 +255,36 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
     assert ids[3].get()[0][1] == rev(client, "topic")
 
 
+def test_a_patch_id_and_a_diff_tree_cost_what_their_functions_do(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    spec = DiffPatch("other")
+    plan = Plan(client)
+    ids = plan.add(PatchId(spec))
+    changes = plan.add(DiffTree("topic"))
+    git_calls.clear()
+
+    plan.execute()
+    planned = sorted(git_calls)
+    git_calls.clear()
+    assert [ids.get(), changes.get()] == [
+        patch_id(client, [spec])[0],
+        diff_tree(client, ["topic"])[0],
+    ]
+
+    assert planned == sorted(git_calls)
+    # The object format (patch_id's), and the CatFile resolving names, are libgit2's in-process
+    # but under Backend.GIT.
+    assert sorted(commands(planned)) == sorted(
+        [
+            "patch-id",
+            "diff-tree",
+            "diff-tree",
+            *["cat-file", "cat-file", "rev-parse"] * by_git(client),
+        ]
+    )
+
+
 @pytest.mark.needs_git(2, 40, reason="for merge-tree --merge-base")
 def test_a_rounds_merge_trees_are_one_merge_tree(client: Git, git_calls: list[GitCall]) -> None:
     main, topic, other = (rev(client, name) for name in ("main", "topic", "other"))
