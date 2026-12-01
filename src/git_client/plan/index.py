@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client.diffs import FilePatch
 from git_client.errors import ConflictError, PatchFailedError
-from git_client.index import TemporaryIndex, apply, read_tree, write_tree
+from git_client.index import TemporaryIndex, apply_from_top, read_tree, write_tree
 from git_client.plan import cost as plan_cost
 from git_client.plan.history import HistoryRead
 from git_client.plan.nodes import Node, lift, shown
@@ -69,8 +69,8 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
 
     It runs alone: a group of its own, and gits of its own (git has no batch form of `apply`
     or `write-tree`): a `git read-tree`, then for each patch a `git apply` (and the `git
-    rev-parse` `apply` asks where the top of the worktree is, unless the client's cache
-    knows) and a `git write-tree` (none for an empty patch after another tree: the tree is
+    rev-parse` of where the top of the worktree is, which `apply` needs, asked once for all
+    the patches, and not where the client's cache knows it) and a `git write-tree` (none for an empty patch after another tree: the tree is
     the one before; its weight counts every patch as one that isn't empty). It never shares a
     git with another node, as no git command applies patches to several indexes. Its groups
     may run in threads beside others (each starts gits): each git it runs writes only its own
@@ -90,14 +90,17 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
     object database, but declares no write of them, as MergeTree doesn't: their ids are known
     only from its result. So it's a read: a dry run runs it (it changes no ref, index or
     worktree of the repository), a Map that adds only reads may add it, and running it again
-    does what it did."""
+    does what it did. One caveat: with `core.splitIndex=true`, git writes the shared part of
+    any index it writes, this one's too, into the git directory (`sharedindex.<id>` files,
+    which git expires as `splitIndex.sharedIndexExpire` says), as `snapshot_tree`'s temporary
+    index does: files of git's own, which no ref, index or worktree names."""
 
     reads_attributes = True
 
     def __init__(
         self,
         tree: Rev | None | Node[Rev | None],
-        patches: Sequence[PatchText | Node[bytes] | Node[list[FilePatch]]],
+        patches: Iterable[PatchText | Node[bytes] | Node[list[FilePatch]]],
         *,
         three_way: bool = False,
     ) -> None:
@@ -131,11 +134,11 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
     def _processes(self, plan: Plan) -> int:
         """The gits the node starts, each patch taken to apply, and not to be empty (which
         isn't known till its input has run, and the weight of a node mustn't change as it
-        runs): a read-tree, and for each patch an apply, the rev-parse it asks where the top
-        of the worktree is (once where a cache keeps the answer) and a write-tree."""
+        runs): a read-tree, an apply and a write-tree for each patch, and the one rev-parse of
+        where the top of the worktree is that the applies need (none where the client's cache
+        knows it: the estimate takes it not to)."""
         patches = len(self.patches)
-        cdups = patches if plan.git.cache is None else min(patches, 1)
-        return 1 + 2 * patches + cdups
+        return 1 + 2 * patches + min(patches, 1)
 
     @override
     @classmethod
@@ -152,13 +155,23 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
                 trees: list[str] = []
                 failed: PatchFailedError | ConflictError | None = None
                 last: str | None = None
+                cdup: str | None = None  # asked once, for the first patch that isn't empty
                 for patch in patches:
                     if plan.aborting:  # each starts git: give up once the plan says so
                         return
                     if patch:
+                        if cdup is None:
+                            cdup = plan.git.cdup()
+                            if plan.aborting:
+                                return
                         try:
-                            apply(
-                                plan.git, patch, cached=True, three_way=node.three_way, index=index
+                            apply_from_top(
+                                plan.git,
+                                cdup,
+                                patch,
+                                cached=True,
+                                three_way=node.three_way,
+                                index=index,
                             )
                         except (PatchFailedError, ConflictError) as error:
                             failed = error

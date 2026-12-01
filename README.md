@@ -2151,7 +2151,7 @@ fallback isn't foreseen.
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
-| `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` (and a `git rev-parse` for where the top of the worktree is, once where the client's cache keeps it) and a `git write-tree`; each alone, several in threads | the same |
+| `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
@@ -2192,8 +2192,9 @@ which it makes as it starts and removes as it ends (`read_tree`, then `apply(cac
 after each: to tell whether a branch's commits are a rebased copy of others, without a
 worktree. A patch that doesn't apply is its result (`failed`: the `PatchFailedError`, or
 with `three_way` the `ConflictError`), not a failure, and the patches after it aren't
-applied. It changes no ref, index or worktree of the repository (it writes only objects), so
-a dry run runs it, and a `Map` may add it. Each runs its own gits; those of several run at
+applied. It changes no ref, index or worktree of the repository (it writes only objects, and
+with `core.splitIndex=true` git's `sharedindex.*` files in the git directory), so a dry run
+runs it, and a `Map` may add it. Each runs its own gits; those of several run at
 once, in threads, and their patches, `DiffTree`s, as one git.
 
 ```python

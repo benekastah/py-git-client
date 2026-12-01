@@ -351,3 +351,27 @@ def test_its_cost_counts_the_gits_it_starts(
     plan.execute()
 
     assert weight == plan_cost.process_start() * len(git_calls) + plan_cost.node_base_cost
+
+
+def test_it_asks_where_the_top_of_the_worktree_is_once(
+    replays: Git, git_calls: list[GitCall]
+) -> None:
+    patches = [patch_of(r(name)) for name in ("topic~1", "topic")]
+    plan = Plan(replays)  # no cache: apply alone would ask it each time
+    plan.add(ApplyPatches(r("onto"), [*patches, b""]))
+
+    plan.execute()
+
+    assert commands(git_calls).count("rev-parse") == 1
+    assert commands(git_calls).count("apply") == 2
+
+
+def test_empty_patches_alone_dont_ask_where_the_top_is(
+    replays: Git, git_calls: list[GitCall]
+) -> None:
+    plan = Plan(replays)
+    plan.add(ApplyPatches(r("onto"), [b""]))
+
+    plan.execute()
+
+    assert commands(git_calls) == ["read-tree", "write-tree"]

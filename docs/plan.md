@@ -183,7 +183,11 @@ its patches; it still runs only once every input has).
   index. So it's pure: a dry run runs it (as a dry run of the replay git-stack would make),
   a Map that adds only reads may add it, and running it again (a retry) does what it did, in a
   new index. It reads what `tree` names (`history_reads`), `WORKTREE` (a three-way merge reads
-  `.gitattributes`) and `OBJECTS` (the blobs the patches name by id).
+  `.gitattributes`) and `OBJECTS` (the blobs the patches name by id). One caveat: with
+  `core.splitIndex=true` git writes the shared part of any index it writes, a temporary one's
+  too, into the git directory (`sharedindex.<id>` files, expired by
+  `splitIndex.sharedIndexExpire`), as `snapshot_tree`'s does: git's own files, named by no ref,
+  index or worktree.
 - **Alone, and in threads.** No git command applies patches to several indexes, so each node
   is a group of its own (never batched). Its groups start gits, so the threads engine runs a
   round's at once where that pays: independent, as each git writes only its own index (in a
@@ -193,9 +197,10 @@ its patches; it still runs only once every input has).
   give what `reorder=False` gives. What it declares doesn't depend on its patches
   (`asked_after` is its tree), so while they're read it keeps nothing after it from a round:
   every branch's `DiffTree`s of a round are one `git diff-tree --stdin`.
-- **Costs:** a `git read-tree`, and for each patch a `git apply`, a `git write-tree` and the
-  `git rev-parse` `apply` asks for the top of the worktree (once where the client's cache keeps
-  it): every patch counted as one that applies and isn't empty (an empty one after a tree
+- **Costs:** a `git read-tree`, for each patch a `git apply` and a `git write-tree`, and one
+  `git rev-parse` for the top of the worktree, which the applies need, asked once for them all
+  (`index.apply_from_top`; none where the client's cache knows it, which the estimate takes it
+  not to): every patch counted as one that applies and isn't empty (an empty one after a tree
   writes none, but whether a patch is empty isn't known until its DiffTree has run, and a
   node's weight doesn't change as the plan runs).
 
@@ -780,7 +785,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
-| `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` (and a `git rev-parse` for where the top of the worktree is, once where the client's cache keeps it) and a `git write-tree`; each alone, several in threads | the same |
+| `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
