@@ -380,22 +380,22 @@ the shape of the code or a rule here changes.
 
 - **main's ruleset requires the "CI passed" check.**
 - **`ci.yml`'s time limits are this project's**, lower than the template's 5 minutes: static 1
-  minute, coverage 2 (it took 44 to 65 seconds once the Plan's tests landed, late November 2026,
-  and was cancelled at 1), the tests 2 on Linux (about 40 to 60 seconds a job) and 4 on macOS and
+  minute, coverage 2 (it took 44 to 65 seconds once the Plan's tests landed, late November 2026, and
+  was cancelled at 1), the tests 2 on Linux (about 40 to 60 seconds a job) and 4 on macOS and
   Windows, set by `matrix.os` in the tests job's `timeout-minutes`. On macOS, the Plan's tests
   (about 2,940 tests, late November 2026) took the job from about 1.5 minutes to past 2: it was
   cancelled at 2 with 85% of its tests run (126 seconds of pytest; the randomized plan tests, from
-  61% to 80% of the run, took a minute of it, as macOS starts processes slower), no one test slow
-  to fix; given longer, it took 2.85 minutes (pytest 156 seconds of it). On Windows process starts are slower still,
-  so its job takes about 2.2 to 2.85 minutes (late November 2026, pytest 120 to 151 seconds of it,
-  plus checkout and setup), and runs were cancelled at 3 minutes by the old limit, with no one slow
-  test to fix (the slowest is 2 seconds on Linux). The Plan's tests (about 2,150 tests to 2,580,
-  late November 2026) took Windows past 4 minutes (cancelled at 66% of its tests), and in two shards
-  each still took 3.4 to 3.9 minutes (pytest 171 to 193 seconds, plus about 25 seconds collecting),
-  with the randomized plan tests already split into parts: so Windows runs in three shards
-  (`test_shards_windows: 3`). Where an update changes one of those lines, keep this project's limit.
-  `project.yml`'s `oldest-git` has 2 too: about a minute when it builds git, 15 seconds from its
-  cache.
+  61% to 80% of the run, took a minute of it, as macOS starts processes slower), no one test slow to
+  fix; given longer, it took 2.85 minutes (pytest 156 seconds of it). On Windows process starts are
+  slower still, so its job takes about 2.2 to 2.85 minutes (late November 2026, pytest 120 to 151
+  seconds of it, plus checkout and setup), and runs were cancelled at 3 minutes by the old limit,
+  with no one slow test to fix (the slowest is 2 seconds on Linux). The Plan's tests (about 2,150
+  tests to 2,580, late November 2026) took Windows past 4 minutes (cancelled at 66% of its tests),
+  and in two shards each still took 3.4 to 3.9 minutes (pytest 171 to 193 seconds, plus about 25
+  seconds collecting), with the randomized plan tests already split into parts: so Windows runs in
+  three shards (`test_shards_windows: 3`). Where an update changes one of those lines, keep this
+  project's limit. `project.yml`'s `oldest-git` has 2 too: about a minute when it builds git, 15
+  seconds from its cache.
 - **`project.yml`'s `oldest-git` job runs the tests with git 2.36**, the oldest the README
   supports, built from kernel.org's tarball and cached; CI's other jobs run the newest. A test
   of what older git can't do is marked `needs_git(major, minor)` (see `tests/conftest.py`).
