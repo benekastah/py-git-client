@@ -102,3 +102,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   that has just gained a second value leaves one, where git refuses). Tools that write the
   config at once are rare, and the Plan's groups take turns. Fix: the common directory from
   pygit2, if it offers it; the race, if libgit2 checks under its lock.
+
+- **A config write libgit2 makes to a hand-edited file can differ from git's** (the
+  maintainer's choice: libgit2 writes them, with no detection, see `native.write_config`). A
+  section header sharing its line with an entry (`[a] b = 1 # c`), which git never writes:
+  libgit2's set or unset of any key, even an unrelated one, duplicates or keeps that entry,
+  where git handles it. A value with an unterminated quote (`b = "x`): git refuses the file
+  (exit 128), libgit2 writes it back repaired. A deprecated `[a.x]` header with
+  `ConfigSet("a.X.b", ...)`: git appends to `[a.x]` (whose subsection it reads in lower case),
+  libgit2 writes a new `[a "X"]`. Fix, if it matters: have git write such files (a detection
+  and a fallback).

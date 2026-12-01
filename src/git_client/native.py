@@ -785,6 +785,19 @@ def config_list(directory: str, env: Mapping[str, str | bytes]) -> list[tuple[by
 # - Accepted: a write another process makes after libgit2 has read the file to check it and
 #   before it has locked it (git checks under the lock). A write while another process holds
 #   the lock is git's, above; tools that write the config take turns (see the Plan).
+# - Accepted, by the maintainer's choice (libgit2 writes them, with no detection): a section
+#   header sharing its line with an entry (`[a] b = 1`), which git never writes, so only a
+#   hand-edited file has one: libgit2's set or unset of any key copies or keeps that entry
+#   where git rewrites it as it should; a value with an unterminated quote (`b = "x`), which
+#   git refuses as an invalid file and libgit2 reads and writes back repaired; and a
+#   deprecated `[a.x]` header, which git takes as the subsection "x" in any case: a set of
+#   "a.X.b" goes into it for git, into a new `[a "X"]` for libgit2. See docs/issues.md.
+# - What this reads of the git directory itself is metadata, to detect a difference, as the
+#   reads' detections do: whether the config is a symbolic link, and its permissions (and the
+#   umask, from /proc or a file made for it in the temporary directory). Never its content.
+# - A client whose settings give git config (`config=`, `global_config=`, ...) has git write:
+#   open_repository refuses that environment, and a `-c` value (core.sharedRepository, say)
+#   could change how git writes.
 
 
 def _created_mode() -> int:
