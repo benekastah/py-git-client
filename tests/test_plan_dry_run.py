@@ -262,7 +262,10 @@ def objects(git: Git) -> list[Path]:
 
 @pytest.mark.parametrize("backend", [Backend.GIT, Backend.SMART])
 def test_a_dry_run_changes_nothing_and_runs_no_hook(
-    remotes: Git, git_calls: list[GitCall], backend: Backend
+    remotes: Git,
+    git_calls: list[GitCall],
+    backend: Backend,
+    git_version: tuple[int, int, int],
 ) -> None:
     git = Git(remotes.directory, backend=backend)
     for name in ("reference-transaction", "pre-push", "pre-commit", "post-checkout"):
@@ -292,7 +295,10 @@ def test_a_dry_run_changes_nothing_and_runs_no_hook(
     plan.execute(dry_run=True)
 
     assert head.done
-    assert fetched.get() == ()
+    if git_version >= (2, 41):
+        assert fetched.get() == ()
+    else:  # git can't report what it would fetch, so it would run, as a write does
+        assert fetched in plan.state().would_run
     fetches = [call for call in git_calls if "fetch" in call]
     assert all("--dry-run" in call for call in fetches)
     assert [call for call in git_calls if command(call)[0] in WRITES] == []
