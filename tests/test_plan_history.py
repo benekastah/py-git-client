@@ -185,7 +185,18 @@ def test_rev_lists_answer_as_rev_list_one_git_each(client: Git, git_calls: list[
     assert listed.get() == rev_list(client, walk, reverse=True, messages=True)
     assert [c.subject for c in listed.get()] == ["t1", "t2"]
     assert (merges.get(), counted.get()) == (0, 2)
-    assert ran == ["rev-list"] * 3
+    # The counts libgit2's, in-process, but under Backend.GIT.
+    assert ran == ["rev-list"] * (1 + 2 * by_git(client))
+
+
+def test_a_count_libgit2_walks_weighs_no_process(history: Git) -> None:
+    in_process = RevCount(Revisions("topic", exclude="main"))
+    by_author = RevCount(Revisions("topic", exclude="main", author="x"))  # git's alone
+    smart, by_git_alone = Plan(history), Plan(Git(history.directory, backend=Backend.GIT))
+
+    assert in_process.weight(smart) < by_author.weight(smart)
+    assert by_author.weight(smart) == by_author.weight(by_git_alone)
+    assert in_process.weight(by_git_alone) == by_author.weight(by_git_alone)
 
 
 def test_a_rounds_reflogs_are_one_git(client: Git, git_calls: list[GitCall]) -> None:
@@ -485,7 +496,7 @@ def test_reads_of_other_refs_and_ids_run_before_a_ref_write_one_of_its_name_wait
     history: Git, git_calls: list[GitCall]
 ) -> None:
     main, first = rev(history, "main"), rev(history, "main~1")
-    plan = Plan(history)
+    plan = Plan(Git(history.directory, backend=Backend.GIT))  # so its counts are gits too
     plan.add(Reflog("refs/heads/topic"))
     plan.add(MoveRef("refs/heads/topic", "main"))
     other = plan.add(Reflog("refs/heads/old"))  # another ref's: it runs before, with the first
@@ -529,7 +540,7 @@ def test_a_read_by_id_waits_for_a_write_of_objects(history: Git) -> None:
 
 def test_a_config_write_orders_every_history_read(history: Git, git_calls: list[GitCall]) -> None:
     main = rev(history, "main")
-    plan = Plan(history)
+    plan = Plan(Git(history.directory, backend=Backend.GIT))  # so its count is a git too
     # An add, git's whatever the backend (a set is libgit2's, in-process): its git shows the order.
     plan.add(WriteConfig(ConfigAdd("example.key", "v")))
     count = plan.add(RevCount(Revisions(main)))

@@ -121,3 +121,13 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
 - **`PatchId`'s description shows its spec's `repr`** (`PatchId CommitPatches(revisions=
   Revisions(include=('b',), ...))`), long in `str(plan)`. Fix: describe a `CommitPatches` as its
   walk's revisions (`b ^main`), a `DiffPatch` as its diff.
+
+- **libgit2's walks and ancestry ignore grafts where a commit-graph exists.** libgit2 reads a
+  commit's parents from the commit-graph file first (commit_list.c's git_commit_list_parse),
+  which knows no grafts (`info/grafts`), and applies grafts only to a commit it parses; git
+  stops reading the commit-graph where there are grafts. So in a repository with both,
+  `merge_base`'s in-process modes and the in-process walks (`native.walk`) may answer from the
+  history without the grafts, where git answers with them. Grafts are deprecated, and git
+  writes no commit-graph while they're there, so it takes one written before them. Fix: send a
+  repository with grafts to git, once the library can tell without reading its git directory
+  (pygit2 doesn't say).

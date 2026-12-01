@@ -465,7 +465,9 @@ not "", "/a", or relative ("./a", "../a").
 ### Commits
 
 `rev_list` lists the commits git's revision walk finds, with what each says of itself, from one
-`git rev-list`, or with `count=True`, how many it finds, without listing them:
+`git rev-list`, or with `count=True`, how many it finds, without listing them: in-process (see
+"Backends") for a walk libgit2 walks as git does, one include and any excludes, maybe
+`first_parent` and `merges`:
 
 ```python
 from datetime import UTC, datetime
@@ -607,8 +609,9 @@ for changes in diff_tree(reader, ["main", ("main", "a"), MergeBase("main", "a")]
 [counts] = diff_tree(reader, [("a", "main")], output="numstat", paths=["src", "README.md"])
 for count in counts:  # only those paths, literally; one list each diff
     count.path, count.added, count.removed  # both None for a binary file
-# Or each commit a walk lists, by its id (git log --raw): one git rev-list and the diff-tree,
-# newest first, or as rev_list's reverse=True and topo_order=True say.
+# Or each commit a walk lists, by its id (git log --raw): the walk (libgit2's, in-process, or
+# one git rev-list) and the diff-tree, newest first, or as rev_list's reverse=True and
+# topo_order=True say.
 walk = Revisions("a", exclude="main")
 for commit_id, changes in diff_tree(reader, walk, reverse=True, topo_order=True).items():
     [change.path for change in changes]  # [] for a merge, which isn't diffed
@@ -1753,8 +1756,12 @@ So far libgit2 answers `rev_parse` (names of refs and ids, `@`, `@{u}`, `@{<n>}`
 linked worktrees, and the worktree's top where no worktree's own config sets `core.worktree`; but
 not `git_path`), `CatFile` (names in that syntax that git warns nothing of), `merge_base`
 (`is_ancestor`, `independent`, and two commits where one is the other's ancestor or they share no
-history; not `fork_point`, `octopus` or more commits), `ls_tree`
-without paths, `config_list`, and `config_get` without a type (a config that includes others, or
+history; not `fork_point`, `octopus` or more commits), the walks of `rev_list(count=True)` and
+`diff_tree` (one include, a revision, and any excludes, in git's default order,
+maybe `first_parent` and `merges`: not `topo_order`, more includes, a `SymmetricDifference`, or a
+filter by date, author or path; where a commit is dated before its parent, git's walk stops
+excluding by a heuristic libgit2 applies a little differently, accepted as insignificant),
+`ls_tree` without paths, `config_list`, and `config_get` without a type (a config that includes others, or
 sets `extensions.worktreeConfig`, is git's), and `object_id_length()` (a SHA-256 repository's is
 git's); the rest is git's (e.g. FETCH_HEAD, `@{push}`, and
 `reflog` and `worktree_list` so far). It reads `foo` as a ref even where a lowercase file `.git/foo`

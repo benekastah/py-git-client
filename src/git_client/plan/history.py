@@ -12,7 +12,14 @@ from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
 from git_client.client import Backend
 from git_client.errors import GitError
-from git_client.history import Commit, ReflogEntry, Revisions, check_reflog_ref, rev_list
+from git_client.history import (
+    Commit,
+    ReflogEntry,
+    Revisions,
+    check_reflog_ref,
+    rev_list,
+    walks_in_process,
+)
 from git_client.history import reflog as read_reflogs
 from git_client.plan import cost as plan_cost
 from git_client.plan.config import CONFIG_FILES
@@ -350,9 +357,12 @@ class RevList(HistoryRead[list[Commit]]):
         return f"RevList({self.revisions!r})"
 
 
-class RevCount(HistoryRead[int]):
+class RevCount(InProcessRead[int]):
     """How many commits `revisions` describes, at most `max_count` (`rev_list(count=True)`;
-    `max_count=1` asks whether there are any): one `git rev-list --count` each."""
+    `max_count=1` asks whether there are any): in-process under Backend.SMART where libgit2
+    walks as git does (see `history.walks_in_process`), else one `git rev-list --count`. Each
+    is a group of its own (git takes one walk a process, and libgit2 opens the repository for
+    each)."""
 
     def __init__(
         self, revisions: Revisions | Node[Revisions], *, max_count: int | None = None
@@ -363,6 +373,26 @@ class RevCount(HistoryRead[int]):
     @override
     def inputs(self) -> Iterable[Node[object]]:
         return (self.revisions,)
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        counts = [node for node in nodes if isinstance(node, RevCount)]
+        by_git = [
+            node
+            for node in counts
+            if cls.starts_process(plan)
+            or (
+                node.revisions.done
+                and not walks_in_process(node.revisions.get(), max_count=node.max_count)
+            )
+        ]
+        in_process = len(counts) - len(by_git)
+        return (
+            plan_cost.process_start() * len(by_git)
+            + plan_cost.disk_io() * IN_PROCESS_READS * in_process
+            + plan_cost.node_base_cost * len(nodes)
+        )
 
     @override
     @classmethod

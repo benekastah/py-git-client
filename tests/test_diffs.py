@@ -643,7 +643,12 @@ def test_diff_tree_of_a_walk_diffs_each_commit_it_lists_by_id(
     git_calls.clear()
 
     walked = diff_tree(reader, Revisions("m"), output="numstat", renames=False)
-    assert commands(git_calls) == ["rev-list", "diff-tree"]  # no CatFile
+    # No CatFile, and the walk libgit2's, in-process (a rev-list under Backend.GIT).
+    assert commands(git_calls) == ["diff-tree"]
+    git_calls.clear()
+    by_git = Git(diffs.directory, backend=Backend.GIT)
+    assert diff_tree(by_git, Revisions("m"), output="numstat", renames=False) == walked
+    assert commands(git_calls) == ["rev-list", "diff-tree"]
 
     # As git log does: newest first, the merge not diffed, the root against nothing.
     assert list(walked) == ids

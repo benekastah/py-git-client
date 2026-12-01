@@ -1,5 +1,6 @@
-"""Commits git lists by a revision walk, with one `git rev-list` for each question, and where
-refs have been, from their reflogs, with one `git log --walk-reflogs`."""
+"""Commits git lists by a revision walk, with one `git rev-list` for each question (or libgit2's
+walk, where it walks as git does), and where refs have been, from their reflogs, with one `git
+log --walk-reflogs`."""
 
 import re
 from collections.abc import Sequence
@@ -7,14 +8,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal, overload
 
+from git_client import native
 from git_client.client import (
     CLIENT_TIMEOUT,
+    GIT_NEEDED,
     EnvValue,
+    GitNeeded,
     ReadOnlyGit,
     Timeout,
+    added_environment,
     check_sequence,
     decode,
     encode,
+    libgit2_read,
     read_output,
 )
 from git_client.errors import GitError
@@ -24,6 +30,7 @@ from git_client.revisions import (
     Rev,
     SymmetricDifference,
     many,
+    revision_arg,
     walk_arg,
 )
 
@@ -225,7 +232,11 @@ def rev_list(
     `short_ids`, `reverse` and `topo_order` (ValueError).
 
     One `git rev-list`, given the revisions on its stdin, so there can be as many as git
-    takes. Raises UnknownRevisionError for a revision git can't resolve."""
+    takes. A `count` is in-process (see the client's `backend`) where libgit2 walks as git
+    does (see `walk_in_process`): else one `git rev-list` (with Backend.LIBGIT2, NeedsGitError
+    instead where libgit2 would answer otherwise, as for replace refs; a walk with no libgit2
+    path is git's whatever the backend). Raises UnknownRevisionError for a revision git can't
+    resolve."""
     options = [f"--max-count={max_count}"] if max_count is not None else []
     options += walk_order(reverse=reverse, topo_order=topo_order)
     if count:
@@ -237,6 +248,9 @@ def rev_list(
         }
         if given := [name for name, on in listing.items() if on]:
             raise ValueError(f"rev_list's count lists nothing, so takes no {', '.join(given)}")
+        ids = walk_in_process(git, revisions, max_count=max_count)
+        if ids is not GIT_NEEDED:
+            return len(ids)
         return int(_rev_list(git, revisions, "--count", *options, timeout=timeout))
     # In the order they're read below.
     format = _FORMAT + ("%B%x00" if messages else "") + ("%h%x00" if short_ids else "")
@@ -268,6 +282,67 @@ def rev_list(
             )
         )
     return found
+
+
+def walks_in_process(
+    revisions: Revisions, *, max_count: int | None = None, topo_order: bool = False
+) -> bool:
+    """Whether libgit2 has a path for the walk (see native.walk): one include, a `Rev`
+    (excludes of any kind), in git's default order (not `topo_order`), filtered by `merges`
+    and `first_parent` alone, and `max_count` none or 0 or more. Whether libgit2 then answers
+    is libgit2_read's to say (not for replace refs, or a name it reads otherwise)."""
+    [include, *more] = revisions.include
+    return not (
+        more
+        or isinstance(include, AllParents | SymmetricDifference)
+        or revisions.cherry_pick
+        or revisions.since is not None
+        or revisions.author is not None
+        or revisions.paths
+        or revisions.no_walk
+        or topo_order
+        or (max_count is not None and max_count < 0)
+    )
+
+
+def walk_in_process(
+    git: ReadOnlyGit,
+    revisions: Revisions,
+    *,
+    max_count: int | None = None,
+    reverse: bool = False,
+    topo_order: bool = False,
+) -> list[str] | GitNeeded:
+    """The ids of the commits `git rev-list` lists for `revisions` (and `max_count`,
+    `reverse`, `topo_order` as rev_list's), in its order, from libgit2's walk, in-process, or
+    GIT_NEEDED where git is to walk: always for a walk with no libgit2 path (see
+    walks_in_process), whatever the backend, and else as libgit2_read says (Backend.GIT;
+    replace refs; a name libgit2 reads otherwise, or that names nothing or no commit, which
+    git says)."""
+    if not walks_in_process(revisions, max_count=max_count, topo_order=topo_order):
+        return GIT_NEEDED
+    [tip] = revisions.include
+    assert not isinstance(tip, AllParents | SymmetricDifference)  # see walks_in_process
+    include = revision_arg(tip)
+    exclude = [revision_arg(rev) for rev in revisions.exclude if not isinstance(rev, AllParents)]
+    parents = [revision_arg(rev.rev) for rev in revisions.exclude if isinstance(rev, AllParents)]
+    found = libgit2_read(
+        git,
+        ("rev-list",),
+        lambda: native.walk(
+            git.directory,
+            added_environment(git),
+            include,
+            exclude,
+            exclude_parents=parents,
+            first_parent=revisions.first_parent,
+            merges=revisions.merges,
+            max_count=max_count,
+        ),
+    )
+    if found is GIT_NEEDED or not reverse:
+        return found
+    return found[::-1]  # as git's --reverse, after --max-count
 
 
 def walk_order(*, reverse: bool, topo_order: bool) -> list[str]:

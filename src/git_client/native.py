@@ -1,6 +1,7 @@
 """libgit2 reads: opening a client's repository as git would find it (`open_repository`),
-objects by full SHA-1 id (`read_local_objects`), and `read_repository_state`; and the one
-libgit2 write, of the repository's own config (`write_config`).
+objects by full SHA-1 id (`read_local_objects`), revision walks (`walk`), and
+`read_repository_state`; and the one libgit2 write, of the repository's own config
+(`write_config`).
 
 Each raises Unanswerable where libgit2 would answer (or write) differently from git, saying why; the
 client's backend then runs git or raises NeedsGitError (see client.libgit2_read). Each call
@@ -700,6 +701,80 @@ def independent(directory: str, env: Mapping[str, str | bytes], names: Sequence[
         for commit in commits
         if not any(other != commit and repository.descendant_of(other, commit) for other in commits)
     ]
+
+
+# The walks libgit2's revwalk (revwalk.c, commit_list.c, at 1.9) lists as `git rev-list`
+# (revision.c, commit.c) does, in the same order, decided from both sources: one included
+# commit, any excluded (`^<rev>`, `^<rev>^@`), unsorted (GIT_SORT_NONE, git's default order),
+# maybe first parents only (git_revwalk_simplify_first_parent), and then filtered by number of
+# parents and cut to a count, as git's --merges, --no-merges and --max-count do to what it
+# lists. Both pop the newest commit (by committer date) from a list each commit's parents are
+# inserted into by date, after any of the same date (commit_list_insert_by_date in each); the
+# parents of a commit already excluded all, of one included only the first with first parents
+# only (as git without --exclude-first-parent-only). With nothing excluded, neither limits the
+# walk: each lists commits as it pops them, the same. With an exclude, each first limits it
+# (limit_list), the same way, then lists what was left included, in that order: an included
+# commit is only ever inserted by an included child, so the order of those is the same
+# whatever order the excluded commits are popped in, which differs: git sorts the commits given
+# by date first, libgit2 takes them as pushed; and libgit2 inserts an excluded commit again for
+# each excluded child it's reached from, git once. Both stop limiting once only excluded
+# commits are left, older than the last included one, five pops later (SLOP); where commit
+# dates follow history (none before a parent's), nothing that stop leaves unvisited can reach
+# an included commit, so both list the same commits. Accepted as insignificant: where a commit
+# is dated before its parent (a wrong clock), git's stop can leave included a commit an
+# excluded one reaches (its documented heuristic), and libgit2's extra inserts can make it stop
+# at another point, so the two may then list different commits, each as git's heuristic would.
+#
+# git's alone: more than one included commit (git sorts them by date first, libgit2 doesn't, so
+# their histories interleave otherwise), `^@` included, a symmetric difference, --topo-order
+# (git's and libgit2's topological sorts break ties otherwise), and every other option.
+# Replace refs (which git applies, libgit2 doesn't) and a shallow clone are git's (see
+# open_repository, _ancestry); grafts both read.
+
+
+@_answers
+def walk(
+    directory: str,
+    env: Mapping[str, str | bytes],
+    include: str,
+    exclude: Sequence[str],
+    *,
+    exclude_parents: Sequence[str] = (),
+    first_parent: bool = False,
+    merges: bool | None = None,
+    max_count: int | None = None,
+) -> list[str]:
+    """The ids of the commits `git rev-list` lists, in its order, for the walk
+    from `include` excluding `exclude` and the parents of each of `exclude_parents` (as
+    `^<name>^@`), in the syntax libgit2 reads as git does (see _REVISION): with
+    `first_parent` (`--first-parent`), then only merges where `merges` is True (`--merges`),
+    none where it's False (`--no-merges`), and at most `max_count` (`--max-count`, 0 or more),
+    from libgit2's revwalk (see above). Raises Unanswerable where _ancestry does, and where
+    libgit2 fails walking (e.g. a missing commit, which git may walk past)."""
+    pygit2 = _pygit2()
+    repository, [tip, *hidden] = _ancestry(directory, env, [include, *exclude])
+    for named in _commits(repository, exclude_parents):
+        hidden.extend(cast("pygit2.Commit", repository[named]).parent_ids)
+    found: list[str] = []
+    if max_count == 0:
+        return found
+    try:
+        walker = repository.walk(tip, pygit2.enums.SortMode.NONE)
+        if first_parent:
+            walker.simplify_first_parent()
+        for commit in hidden:
+            walker.hide(commit)
+        for commit in walker:
+            # git's --merges keeps a commit of two parents or more, --no-merges one of one or
+            # none, counting all its parents, with first parents only too.
+            if merges is not None and (len(commit.parent_ids) > 1) != merges:
+                continue
+            found.append(str(commit.id))
+            if len(found) == max_count:
+                break
+    except (KeyError, ValueError) as error:  # pygit2's for a missing or invalid object
+        raise Unanswerable(f"libgit2 can't walk from {include!r}: {error}") from error
+    return found
 
 
 @_answers
