@@ -53,7 +53,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 ### Added
 
 - `Node.on_failure()` lets callers handle a node error while independent work continues.
-  `ErrorBoundary` contains failures in an ordered body so later Plan nodes can still run.
+  `ErrorBoundary` contains failures so later Plan nodes can still run. Reordering and batching
+  apply within each boundary.
 
 - Plan `ConfigList` reads all effective configuration values, including repeated keys.
 

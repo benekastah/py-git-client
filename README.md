@@ -2087,9 +2087,11 @@ node, including one inside a boundary. The callback receives the exception. Retu
 `plan.state().handled`, and nodes that need the failed result stay blocked. Use
 callbacks for decisions or reporting and express Git operations as nodes.
 
-Use `ErrorBoundary(nodes).on_failure(callback)` to stop a sequence at its first
-unhandled error while letting the enclosing Plan proceed. The optional callback
-receives the body's `ExecutionException` before the next outer node runs.
+Use `ErrorBoundary(nodes).on_failure(callback)` to contain failures while letting the
+enclosing Plan proceed. Reordering and batching follow the enclosing Plan's settings
+within the body. The boundary runs between the work before it and the work after it.
+The optional callback receives the body's `ExecutionException` before the next outer
+node runs.
 `boundary.get()` returns the body's `PlanState`, including failures and skipped
 nodes. Put operations that should still run, such as restoring a checkout, after
 the boundary. A dry run displays the body and skips running it.
