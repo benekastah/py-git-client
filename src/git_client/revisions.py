@@ -344,7 +344,7 @@ def revision_arg(rev: Rev) -> str:
     own: given here, git would read it as a range where one revision was meant."""
     if isinstance(rev, _RANGES):  # not one of `rev`'s types, but a caller can give one anyway
         raise TypeError(f"a range where one revision was meant: {rev!r}")
-    refuse_none_for_head(rev, "a revision")
+    refuse_none_for_head(rev)
     match rev:
         case str():
             check_name(rev)
@@ -430,11 +430,13 @@ def _check_branch(branch: str | CurrentBranch, of: object) -> None:
         )
 
 
-def refuse_none_for_head(given: object, of: object) -> None:
-    """Raise TypeError for None where a revision is meant: where it once meant HEAD's commit
-    (reset's commit, tag's target, ...), that's `Head()`, their default now."""
+def refuse_none_for_head(given: object, of: object = None) -> None:
+    """Raise TypeError for None where a revision is meant (in `of`, if given): where it once
+    meant HEAD's commit (reset's commit, tag's target, ...), that's `Head()`, their default
+    now."""
     if given is None:
-        raise TypeError(f"{of!s} takes a revision, not None: Head() for HEAD's commit")
+        where = "" if of is None else f" (in {of})"
+        raise TypeError(f"None isn't a revision{where}: give Head() for HEAD's commit")
 
 
 def uses_current_branch(value: object) -> bool:

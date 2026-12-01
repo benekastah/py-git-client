@@ -41,6 +41,7 @@ from git_client.plan import (
     Reset,
     RevParse,
     Switch,
+    WorktreeAdd,
 )
 from git_client.plan.head import ReadHead
 from git_client.plan.nodes import Node
@@ -269,20 +270,28 @@ def test_a_switch_to_the_current_branch_is_refused_as_its_made() -> None:
         Switch(CurrentBranch())
 
 
-def _switch_creating(name: str) -> Node[object]:
+def _branch_creating(name: str, where: Path) -> Node[object]:
+    return BranchCreate(name)
+
+
+def _switch_creating(name: str, where: Path) -> Node[object]:
     return Switch(create=name)
 
 
-@pytest.mark.parametrize("make", [BranchCreate, _switch_creating])
+def _worktree_creating(name: str, where: Path) -> Node[object]:
+    return WorktreeAdd(where / "added", create=name)
+
+
+@pytest.mark.parametrize("make", [_branch_creating, _switch_creating, _worktree_creating])
 def test_a_branch_at_head_tracks_as_git_does(
-    branched: Git, tmp_path: Path, make: Callable[[str], Node[object]]
+    branched: Git, tmp_path: Path, make: Callable[[str, Path], Node[object]]
 ) -> None:
     # git takes HEAD's branch to track for "HEAD", not for its commit's id.
     branched.write_configs(ConfigSet("branch.autoSetupMerge", "always"))
     typed = Git(shutil.copytree(branched.directory, tmp_path / "typed"))
     branch(typed, create="x")
     plan = Plan(branched)
-    plan.add(make("x"))
+    plan.add(make("x", tmp_path))
     plan.execute()
 
     keys = ("branch.x.remote", "branch.x.merge")
@@ -310,3 +319,21 @@ def test_a_read_of_another_worktrees_head_weighs_by_its_backend(branched: Git) -
     assert ReadHead(CurrentBranch(), git=by_git).weight(plan) > ReadHead(CurrentBranch()).weight(
         plan
     )
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_each_branch_at_head_starts_where_head_is_then(branched: Git, reorder: bool) -> None:
+    plan = Plan(branched, reorder=reorder)
+    plan.add(BranchCreate("a"))
+    plan.add(Switch("feat"))
+    plan.add(BranchCreate("b"))
+    plan.add(Switch("main", detach=True))
+    plan.add(BranchCreate("c"))
+
+    plan.execute()
+
+    assert [rev(branched, name) for name in ("a", "b", "c")] == [
+        rev(branched, "main"),
+        rev(branched, "feat"),
+        rev(branched, "main"),
+    ]

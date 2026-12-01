@@ -387,6 +387,6 @@ NONE_FOR_HEAD: list[Callable[[Git], Any]] = [
 def test_none_for_head_raises_naming_head_before_git_runs(
     repo: Git, git_calls: list[GitCall], call: Callable[[Git], object]
 ) -> None:
-    with pytest.raises(TypeError, match=r"Head\(\)"):
+    with pytest.raises(TypeError, match=r"None isn't a revision.*Head\(\)"):
         call(repo)
     assert git_calls == []
