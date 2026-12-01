@@ -25,7 +25,8 @@ class NotExecuted(PlanError):
 
 @dataclass(frozen=True)
 class PlanState:
-    """Where a plan's run stands, for a tool to tell its user what to do: the nodes that
+    """Where a plan's run stands, for a tool to tell its user what to do (and for a tool's
+    tests to build, with an ExecutionException, giving the three fields first): the nodes that
     ran (`ran`, whose results are readable), those that failed (`failed`, with each one's
     error), those that didn't run (`not_run`), and those a Ctrl-C (or SystemExit) stopped as
     they ran or settled (`interrupted`: what they did is unknown; a push may have updated the remote, or some
@@ -56,13 +57,20 @@ class ExecutionException(PlanError):
     error. `state` says what ran, failed and didn't run (`failures` is its `failed`). A
     node's `batch_key`, `reads` or `writes` that raises fails that node, once every node
     before it in program order has finished; what its `check` or `settle` raises propagates
-    out of `Plan.execute` as it is."""
+    out of `Plan.execute` as it is.
+
+    A tool's tests can build one as a plan raises it, for its code that handles one:
+    `ExecutionException(node, [node], PlanState(ran=(), failed={node: error}, not_run=()))`,
+    for any node (e.g. `RevParse("main")`, which needn't have run): chained from
+    `state.failed[node]` already (`__cause__`), as `raise ... from` would; KeyError if `node`
+    isn't in `state.failed`."""
 
     def __init__(self, node: Node[object], group: Sequence[Node[object]], state: PlanState) -> None:
         super().__init__(f"{node!r} failed: {state.failed[node]}")
         self.node = node
         self.group = tuple(group)
         self.state = state
+        self.__cause__ = state.failed[node]
 
     @property
     def failures(self) -> Mapping[Node[object], Exception]:

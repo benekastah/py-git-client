@@ -75,8 +75,8 @@ the shape of the code or a rule here changes.
   `_Output`'s splitting at headers) are `patch_id`'s too, and `OWN_ATTRIBUTES_CONFIG` its own:
   a change to them changes patch ids.
 - `src/git_client/blame.py`: `blame`, one `git blame --porcelain` per file, and its parser.
-- `src/git_client/merging.py`: `merge_tree`, many `git merge-tree --write-tree` in one
-  process.
+- `src/git_client/merging.py`: `merge_tree`, a CatFile for the names, then many `git
+  merge-tree --write-tree` in one process.
 - `src/git_client/pushing.py`: `push`, many `PushUpdate`s in one `git push`, and what git
   reported at each destination (`PushResult`, parsed from `--porcelain`).
 - `src/git_client/worktree.py`: `status`, a worktree's (`git status --porcelain=v2 -z`),

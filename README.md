@@ -194,19 +194,17 @@ merged, conflicts = merge_file(
 # Needs git 2.38.
 from git_client import (
     Git,
-    for_each_ref,
     merge_tree,
 )
 
-# Merges of commits, by their full ids (each pair as `git merge-tree --write-tree` merges it),
-# with one git for all of them: whether each is clean, its tree and its conflicted paths (from
-# git.directory), or, if git couldn't merge a pair (clean is None), why.
+# Merges of commits, each a revision (each pair as `git merge-tree --write-tree` merges it),
+# with one git for all of them, after one CatFile resolves the names that aren't full ids
+# (in-process where libgit2 answers): whether each is clean, its tree and its conflicted paths
+# (from git.directory), or, if git couldn't merge a pair (clean is None), why.
 git = Git("path/to/repo")
-heads = for_each_ref(git, "refs/heads/")
-a, b = heads["refs/heads/a"].object, heads["refs/heads/b"].object
-for merge in merge_tree(git, [(a, b), (b, a)]):
+for merge in merge_tree(git, [("a", "b"), ("b", "a")]):
     if merge.clean is None:
-        print(merge.error)  # e.g. UnknownRevisionError, or histories that share nothing
+        print(merge.error)  # e.g. UnknownRevisionError (a name that names nothing)
     else:
         print(merge.clean, merge.tree, merge.conflicts)  # e.g. True, "<a tree id>", ()
 ```
@@ -216,7 +214,6 @@ for merge in merge_tree(git, [(a, b), (b, a)]):
 from git_client import (
     Git,
     Merge,
-    for_each_ref,
     merge_tree,
 )
 
@@ -226,9 +223,7 @@ from git_client import (
 # trees. merge-ort's result can differ from `git apply --3way` of `git show`'s patch: it finds
 # renames, and for a merge commit brings in its second parent's changes.
 git = Git("path/to/repo")
-heads = for_each_ref(git, "refs/heads/")
-a, b, main = (heads[f"refs/heads/{name}"].object for name in ("a", "b", "main"))
-[picked] = merge_tree(git, [Merge(a, b, base=main)])
+[picked] = merge_tree(git, [Merge("a", "b", base="main")])
 print(picked.clean, picked.tree)  # e.g. True, "<a tree id>"
 ```
 
@@ -546,8 +541,9 @@ email and message, each ended by a NUL.
 
 ### Ancestry
 
-How commits are related, as `git merge-base` answers: `merge_base` gives the merge bases of
-commits, or, in one of git's modes, `is_ancestor`, `independent` or `fork_point`, its answer:
+How commits are related, as `git merge-base` answers: `merge_base` gives a list of the merge
+bases of commits (a list of one id without `all`, [] for none), or, in one of git's modes,
+`is_ancestor`, `independent` or `fork_point`, its answer:
 
 ```python
 from git_client import (
@@ -571,7 +567,8 @@ merge_base(git, "main", "a", "b", independent=True)  # the ids of those no other
 merge_base(git, fork_point=ForkPoint("refs/heads/main", "a"))
 ```
 
-Each runs one `git merge-base`, so `is_ancestor` takes one process a pair: git has no form for
+Each runs one `git merge-base` (or none, where libgit2 answers: see "Backends"), so
+`is_ancestor` takes one process a pair under `Backend.GIT`: git has no form for
 many pairs (to test many refs against one commit, `for_each_ref(git, merged=...)` asks once).
 `independent` takes as many commits as fit on a command line. A name that names nothing
 raises `UnknownRevisionError`, and one that names no commit (e.g. a tree) `WrongTypeError`.
@@ -2073,6 +2070,56 @@ a round with others of their kind in one git where git batches it:
 | Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
 | Worktrees | `Status`, `InProgress`, `RebaseInProgress` (and the other `*InProgress`), `RepositoryState`, `WorktreeList`, `WorktreeAdd`, `WorktreeRemove` | `status`, `in_progress`, `rebase_in_progress`, ..., `repository_state`, `worktree_list`, `worktree_add`, `worktree_remove` |
 
+What each node costs, by the client's backend (see "Backends"), from each node's class and the
+typed function it calls: "in-process" starts no git; "git" starts the processes it names,
+"a round's" being the nodes of one round the plan runs as one group (see "How it saves
+processes"). Where a node marked † meets a case libgit2 would read unlike git (replace refs, a
+shallow or partial clone, SHA-256, reftable, an environment libgit2 can't be given, or syntax
+it reads otherwise, e.g. `@{push}`), git answers instead, as the † says. `Backend.LIBGIT2`
+answers as `Backend.SMART` does, but raises `NeedsGitError` where † would run git. A plan's
+description (`Batch: in-process`) and `plan.report()` take libgit2 to answer where it may: a
+fallback isn't foreseen.
+
+| Node | `Backend.SMART` (the default) | `Backend.GIT` |
+| --- | --- | --- |
+| `Map`, `Value` | in-process | in-process |
+| `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
+| `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
+| `WriteConfig` | in-process for a set or unset of the repository's own config, a round's of one scope in one `write_configs`, in order († one `git config`; in a linked worktree, one `git rev-parse` for where the config is); any other change one `git config` each (again while the file is locked) | one `git config` each (again while the file is locked) |
+| `RevParse` | in-process, a round's of one `symbolic_full_name` together; † one `git cat-file --batch-check` for all their names (one more after each name git exits on), or with `symbolic_full_name`, one `git rev-parse` a name | one `git cat-file --batch-check` a round (as †); with `symbolic_full_name`, one `git rev-parse` a name (each name once, as the plan weighs it) |
+| `RepositoryPath` | in-process; † one `git rev-parse` a round's of one `which` (also `git_common_dir` with linked worktrees, `show_toplevel` where a worktree's config sets `core.worktree`) | one `git rev-parse` a round's of one `which` |
+| `ForEachRef` | git: one `git for-each-ref` a round's of the same patterns and options (`merged=` and the other filters too) | the same |
+| `SymbolicRef` | git: one `git symbolic-ref` a round's of one ref and `short` | the same |
+| `CheckRefFormat` | git: one `git check-ref-format` a round's of one name | the same |
+| `Var` | git: one `git var` a round's of one name | the same |
+| `IsAncestor` | in-process, each alone; † one `git merge-base --is-ancestor` | one `git merge-base` each |
+| `MergeBases` | in-process for two commits, each alone; † one `git merge-base` (also where their merge base is neither commit), as always for three or more, or `octopus` | one `git merge-base` each |
+| `Independent` | in-process, each alone; † one `git merge-base --independent` | one `git merge-base` each |
+| `ForkPoint` | git: one `git merge-base --fork-point` each | the same |
+| `RevList`, `RevCount` | git: one `git rev-list` each | the same |
+| `Reflog` | git: one `git log --walk-reflogs` a round | the same |
+| `PatchId` | git: one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), whose names a CatFile resolves in-process († one `git cat-file`); and the object format, in-process († one `git rev-parse`) | the same, one `git cat-file` for the `DiffPatch`es' names, and one `git rev-parse` for the object format (none where the client knows it) |
+| `DiffTree` | git: one `git diff-tree --stdin` a round's of the same options, whose names a CatFile resolves in-process († one `git cat-file`), and their `MergeBase`s' merge bases († one `git rev-parse`) | one `git diff-tree`, one `git cat-file`, and one `git rev-parse` for `MergeBase`s |
+| `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
+| `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
+| `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
+| `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
+| `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
+| `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
+| `BranchDelete` | git: one `git branch -d` (or `-D`) a round's of one `force` (where git deletes not all, one more each, after a read of their branches, in-process) | the same, the read a `git cat-file` |
+| `Fetch` | git: one `git fetch --multiple` a round's run of fetches with the same options (one each with refspecs, `write_fetch_head` or a URL); a dry run one `git remote` more each | the same |
+| `LsRemote` | git: one `git ls-remote` a round's of one remote and arguments | the same |
+| `Remote` | git: one `git remote` for each name and kind of URL, or one to list them | the same |
+| `Push` | git: one `git push` a round's to one remote with one `atomic`; and, where it may let pushes to two remotes run together, a read of the remotes' refspecs, in-process († one `git config --list`) | the same, the read a `git config --list` where it pays |
+| `Switch`, `Reset`, `Commit` | git: one each, and its function's read of what it did, in-process (†) | one each, and one `git` for that read |
+| `Merge`, `CherryPick`, `Revert`, `Rebase`, `Sequence` | git: one each, and its function's reads of what it did, before and after, in-process (†) | one each, and about two `git`s for those reads (the function's docstring says which) |
+| `WorktreeAdd`, `WorktreeRemove` | git: one `git worktree` each | the same |
+| `Status` | git: one `git status` a round's of the same options | the same |
+| `InProgress` | git: one `git status` a round | the same |
+| `RebaseInProgress`, `MergeInProgress`, `CherryPickInProgress`, `RevertInProgress`, `AmInProgress`, `BisectInProgress` | in-process, a round's of one class together; † one `git status` (also where libgit2's one state can't tell, e.g. a merge during a rebase) | one `git status` a round's of one class |
+| `RepositoryState` | in-process (libgit2's own answer) | in-process |
+| `WorktreeList` | git: one `git worktree list` a round | the same |
+
 ```python
 from git_client import CommitPatches, Git, Revisions, TreePath
 from git_client.plan import IsAncestor, PatchId, Plan, ReadObject, Reflog, RevCount
@@ -2170,6 +2217,22 @@ said and raises a subclass:
 | `EmptyCherryPickError` | A cherry-pick stopped because the commit it applies makes no change. |
 | `OperationInProgressError` | git refused to start because a merge, cherry-pick, revert, rebase or `git am` hasn't finished (its `operation`). |
 | `UnmergedPathsError` | git refused to start because the index has unmerged paths, which a stopped operation leaves, or something that's no operation (e.g. `git stash pop`). |
+
+Each is a `GitError`, so an `except GitError` before an `except PushRejectedError` (or any
+other above) takes it first: catch the subclass first. `PushRejectedError` stays a
+`GitError`, as a rejected push is git failing; a tool that handles a rejection apart puts its
+clause first:
+
+```python
+from git_client import Git, GitError, PushRejectedError, PushUpdate, push
+
+try:
+    push(Git("path/to/repo"), "origin", [PushUpdate("refs/heads/a", "a")])
+except PushRejectedError as rejected:  # first: a GitError too
+    print(rejected.result.destinations)  # what git did and refused, at each URL
+except GitError as error:  # anything else git failed at
+    print(error)
+```
 
 Any other failure is a plain `GitError`. Where git's exit status answers a yes-or-no
 question (`merge_base(is_ancestor=...)`, `check_ref_format`), the function returns a bool,
@@ -2346,6 +2409,25 @@ takes any iterable.
   git = FakeMyGit()
   git.respond(["var", "GIT_AUTHOR_IDENT"], stdout="A U Thor <a@example.com> 1 +0000\n")
   assert git.author() == "A U Thor <a@example.com> 1 +0000"
+  ```
+- **A plan's failure**, for your code that handles one, without making a plan fail: build the
+  `ExecutionException` a plan would raise, of any node (it needn't have run) and a
+  `PlanState` that says it failed, chained from its error as a plan's is.
+
+  ```python
+  from git_client import GitError
+  from git_client.plan import ExecutionException, PlanState, RevParse
+
+
+  def what_to_tell(failed: ExecutionException) -> str:  # your tool's
+      return f"{failed.node} failed: {failed.__cause__}"
+
+
+  node = RevParse("main")
+  error = GitError(["rev-parse"], 128, "fatal: bad revision 'main'")
+  state = PlanState(ran=(), failed={node: error}, not_run=())
+  failed = ExecutionException(node, [node], state)
+  assert what_to_tell(failed) == "RevParse main failed: " + str(error)
   ```
 
 ## Development

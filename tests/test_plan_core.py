@@ -12,7 +12,18 @@ import git_client
 import git_client.plan
 import git_client.plan.cost
 from git_client import Git
-from git_client.plan import ExecutionException, Map, Node, NotExecuted, Plan, PlanError, Value, lift
+from git_client.plan import (
+    ExecutionException,
+    Map,
+    Node,
+    NotExecuted,
+    Plan,
+    PlanError,
+    PlanState,
+    RevParse,
+    Value,
+    lift,
+)
 from git_client.plan.resources import Resource
 from tests.plan_helpers import (
     Barrier,
@@ -107,6 +118,24 @@ def test_sequence_runs_effects_one_after_another(repo: Git) -> None:
 
     assert groups == [1, 1]  # never one group
     assert second.after == [first]
+
+
+def test_a_tools_test_builds_an_execution_exception_as_a_plan_raises_it(repo: Git) -> None:
+    plan = Plan(repo)
+    failing = plan.add(Map(fail))
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+    node = RevParse("main")  # never run
+    error = ZeroDivisionError("division by zero")
+
+    built = ExecutionException(node, [node], PlanState(ran=(), failed={node: error}, not_run=()))
+
+    assert (built.node, built.group, built.failures) == (node, (node,), {node: error})
+    assert built.__cause__ is error
+    assert raised.value.__cause__ is raised.value.state.failed[failing]
+    assert str(built) == f"{node!r} failed: {error}"
+    with pytest.raises(KeyError):
+        ExecutionException(node, [node], PlanState(ran=(), failed={}, not_run=()))
 
 
 def test_the_first_failure_halts_the_plan(repo: Git) -> None:

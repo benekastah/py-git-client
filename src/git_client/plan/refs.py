@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal, Self, override
 from git_client.batch import Ref, SortKey, for_each_ref, rev_parse
 from git_client.branches import check_ref_format, symbolic_ref
 from git_client.client import OBJECT_ID, Backend
+from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import Node, lift, says_something, shown
 from git_client.plan.resources import (
     CONFIG,
@@ -118,7 +119,9 @@ class RevParse(Node[str | None]):
     on main; "HEAD" for a detached HEAD); None where it names nothing (see rev_parse). The
     RevParses of a round with one `symbolic_full_name` are one `rev_parse` of all their names:
     in-process under the client's Backend.SMART (where libgit2 reads the names as git does,
-    else one git for them all), one git under Backend.GIT. It reads what `rev_reads` says."""
+    else one git for them all), one git under Backend.GIT; but with `symbolic_full_name`, where
+    git answers, one `git rev-parse` a name, as it takes one (and as it weighs: see
+    group_cost). It reads what `rev_reads` says."""
 
     def __init__(self, name: Rev | Node[Rev], *, symbolic_full_name: bool = False) -> None:
         self.name = lift(name)
@@ -151,6 +154,18 @@ class RevParse(Node[str | None]):
     def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
         # Opening the repository once, and a ref each (unmeasured).
         return 0 if cls.starts_process(plan) else 1 + len(nodes)
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        # With symbolic_full_name, git takes one name a process: one start a name (each name
+        # not known yet counted apart), as rev_parse runs them.
+        reads = [node for node in nodes if isinstance(node, RevParse)]
+        if not cls.starts_process(plan) or not any(node.symbolic_full_name for node in reads):
+            return super().group_cost(nodes, plan)
+        known = {node.name.get() for node in reads if node.name.done}
+        starts = len(known) + sum(1 for node in reads if not node.name.done)
+        return plan_cost.process_start() * starts + plan_cost.node_base_cost * len(nodes)
 
     @override
     @classmethod

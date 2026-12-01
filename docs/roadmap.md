@@ -195,3 +195,34 @@ is done, remove it in the same change. What's wrong with what's built is in
   This is only about the automatic decision. `PlanState` should still report `failed`,
   `interrupted` and `irreversible` separately, since a tool (or a person) recovering by hand
   wants to know which of them it's looking at.
+- **A `Rebase` that declares the refs it writes, not every ref** (git-stack's Plan port: its
+  reads of other stacks' branches waited behind each rebase, though no rebase moves them).
+  `Rebase` writes `_EVERY_REF` (as each `_Moving` write does), so no read of a ref hoists past
+  it. What it moves is HEAD's branch (or `branch`), HEAD, ORIG_HEAD and the pseudo-refs, and
+  with `update_refs` the branches git's `--update-refs` moves: those pointing into the
+  rebased range, which git decides as it runs. Narrowing needs those named before it runs
+  (e.g. `update_refs` taking the branches the tool expects it to move, checked against
+  `RebaseResult`), or a resource for "branches pointing into this range".
+- **A node for a replay in a temporary index** (git-stack replays a commit onto another
+  without the worktree, as five typed calls the plan can't batch or see as one): a
+  `TemporaryIndex`, `read_tree` of the new parent, `diff_tree(output=Patch())` of the commit,
+  `apply(three_way=True, index=...)`, `write_tree`; then `commit_tree`. One node, whose group
+  shares one CatFile and one `diff-tree --stdin` for the round's diffs, each `apply` and
+  `write-tree` a git of its own.
+- **Reads as if refs were already elsewhere** (git-stack: "as if the parent were already at
+  X", to plan a restack's later reads before its writes run): an overlay of ref values for a
+  plan's reads, given as revisions resolved to ids before git sees them, never by Python
+  deciding what git would answer. Until then a tool passes the ids itself (`Map`).
+- **Seeding a plan with known answers, and answers kept across plans** (git-stack makes a
+  fresh plan per step, and reads again what the last one read): `plan.known(node, value)`, a
+  node done from the start as a `Value` is but standing for its read (so `str(plan)` and a
+  dry run show it), and a plan that uses a client's `GitCache` for its reads where the
+  typed functions do.
+- **switch's ambiguity warning per call** (git-stack turns `core.warnAmbiguousRefs` off for one
+  `switch`, which today takes a client of its own: `Git(config=...)`): an option of `switch`
+  (and the `Switch` node), as git's `-c core.warnAmbiguousRefs=false`, if the maintainer
+  agrees it's an option of the command rather than of the client.
+- **A `PushResult` written as git prints it** (git-stack shows its user git's push report,
+  which `push(inherit_output=True)` gives but a plan's `Push`, its output captured, doesn't):
+  a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,
+  as git's own report), so a tool prints what git would have, from the parsed result.

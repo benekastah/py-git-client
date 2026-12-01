@@ -8,6 +8,8 @@ from oracle import git_result
 
 import git_client.merging
 from git_client import (
+    Ancestor,
+    Backend,
     ConfigSet,
     CorruptObjectError,
     Git,
@@ -18,7 +20,10 @@ from git_client import (
     MergeTreeResult,
     MissingObjectError,
     NotARepositoryError,
+    Parent,
+    Peel,
     RefUpdate,
+    Rev,
     TemporaryIndex,
     UnknownRevisionError,
     WrongTypeError,
@@ -438,20 +443,91 @@ def test_conflicted_paths_are_from_the_clients_directory(
     assert result.conflicts == ("../a",)
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["-x", "--stdin", "main", "a" * 39, "A" * 40, "a" * 40 + "\n", "a" * 20 + " " + "a" * 19],
-)
-def test_anything_but_a_full_object_id_is_refused_before_git_starts(
+@pytest.mark.parametrize("name", ["-x", "--stdin", "main~1", "a..b", "a" * 40 + "\n", "", "@"])
+def test_a_str_that_isnt_only_a_name_is_refused_before_git_starts(
     repo: Git, name: str, git_calls: list[GitCall]
 ) -> None:
     head = rev(repo, "HEAD")
     git_calls.clear()
 
-    with pytest.raises(ValueError, match="full object id"):
+    with pytest.raises(ValueError, match=re.escape(repr(name))):
         merge_tree(repo, [(head, head), (head, name)])
 
     assert git_calls == []
+
+
+@NEEDS_BASE
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+def test_names_are_resolved_in_one_read_before_the_merges(
+    merges: tuple[Git, dict[str, str]], git_calls: list[GitCall], backend: Backend
+) -> None:
+    git, ids = merges
+    client = Git(git.directory, backend=backend)
+    by_name: list[tuple[Rev, Rev] | Merge] = [
+        ("ours", "theirs"),
+        (ids["x"], Parent("refs/heads/stacked")),
+        Merge("y", "stacked", base=Ancestor("stacked", 1)),
+        (ids["x"], "y"),
+    ]
+    by_id: list[tuple[str, str] | Merge] = [
+        (ids["ours"], ids["theirs"]),
+        (ids["x"], ids["x"]),
+        Merge(ids["y"], ids["stacked"], base=ids["x"]),
+        (ids["x"], ids["y"]),
+    ]
+    git_calls.clear()
+
+    results = merge_tree(client, by_name)
+
+    # A CatFile resolves the names: in-process under Backend.SMART, one git under Backend.GIT.
+    resolving = ["cat-file"] if backend is Backend.GIT else []
+    assert [call[0] for call in git_calls] == [*resolving, "merge-tree"]
+    assert results == merge_tree(git, by_id)
+    assert [result.clean for result in results] == [False, True, True, True]
+
+
+@NEEDS_STDIN
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+def test_full_ids_alone_take_no_read_of_names(
+    merges: tuple[Git, dict[str, str]], git_calls: list[GitCall], backend: Backend
+) -> None:
+    git, ids = merges
+    client = Git(git.directory, backend=backend)
+    git_calls.clear()
+
+    merge_tree(client, [(ids["x"], ids["y"])])
+
+    assert [call[0] for call in git_calls] == ["merge-tree"]
+
+
+@NEEDS_STDIN
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [
+        ("no-such-branch", UnknownRevisionError),
+        (Peel(Peel("main", "tree"), "commit"), WrongTypeError),
+    ],
+    ids=["nothing", "wrong-type"],
+)
+def test_a_name_that_names_no_object_gets_its_error_and_the_rest_merge(
+    merges: tuple[Git, dict[str, str]],
+    git_calls: list[GitCall],
+    backend: Backend,
+    name: Rev,
+    error: type[GitError],
+) -> None:
+    git, ids = merges
+    client = Git(git.directory, backend=backend)
+    git_calls.clear()
+
+    failed, merged = merge_tree(client, [("x", name), ("x", "y")])
+
+    assert isinstance(failed.error, error)
+    assert failed == MergeTreeResult(None, None, (), failed.error)
+    assert merged == merged_alone(git, ids["x"], ids["y"])
+    # The pair's name is resolved before git merges: merge-tree has only the other pair.
+    assert [call[0] for call in git_calls].count("merge-tree") == 1
 
 
 @pytest.mark.usefixtures("outside_any_repository")
@@ -608,14 +684,14 @@ def test_with_a_base_on_git_2_38_it_says_which_git_it_needs(
         merge_tree(git, [Merge(ids["y"], ids["stacked"], base=ids["x"])])
 
 
-@pytest.mark.parametrize("name", ["-x", "main", "a" * 39, "a" * 40 + " --"])
-def test_a_base_but_a_full_object_id_is_refused_before_git_starts(
+@pytest.mark.parametrize("name", ["-x", "main~1", "a" * 40 + "\n"])
+def test_a_base_that_isnt_only_a_name_is_refused_before_git_starts(
     repo: Git, name: str, git_calls: list[GitCall]
 ) -> None:
     head = rev(repo, "HEAD")
     git_calls.clear()
 
-    with pytest.raises(ValueError, match="full object id"):
+    with pytest.raises(ValueError, match=re.escape(repr(name))):
         merge_tree(repo, [Merge(head, head, base=name)])
 
     assert git_calls == []
