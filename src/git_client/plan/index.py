@@ -1,0 +1,185 @@
+"""A node that replays patches in a temporary index (`read_tree`, `apply` and `write_tree`
+with a `TemporaryIndex` of its own): what a tool asks to tell whether commits are a rebased
+copy of others, without a worktree."""
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Self, cast, override
+
+from git_client.diffs import FilePatch
+from git_client.errors import ConflictError, PatchFailedError
+from git_client.index import TemporaryIndex, apply, read_tree, write_tree
+from git_client.plan import cost as plan_cost
+from git_client.plan.history import HistoryRead
+from git_client.plan.nodes import Node, lift, shown
+from git_client.plan.resources import OBJECTS, Resource
+from git_client.revisions import Rev, revision_arg
+
+if TYPE_CHECKING:
+    from git_client.plan.running import Plan
+
+type PatchText = bytes | Sequence[FilePatch]
+"""A patch as `apply` takes it, or a diff's `FilePatch`es (`DiffTree(..., output=Patch(...))`'s
+result), joined."""
+
+
+@dataclass(frozen=True)
+class AppliedPatches:
+    """What `ApplyPatches` did: the id of the index's tree after each patch that applied, in
+    order (`trees`), and, if one didn't, the error `apply` raised for it (`failed`: a
+    PatchFailedError, nothing applied of that patch, or with `three_way` a ConflictError,
+    a conflict left), the patch after the last of `trees`; the patches after it aren't
+    applied."""
+
+    trees: tuple[str, ...]
+    failed: PatchFailedError | ConflictError | None = None
+
+    @property
+    def applied(self) -> bool:
+        """Whether every patch applied."""
+        return self.failed is None
+
+
+def _patch(text: PatchText) -> bytes:
+    """`text` as `apply` takes it."""
+    if isinstance(text, bytes):
+        return text
+    return b"".join(part.patch for part in text)
+
+
+class ApplyPatches(HistoryRead[AppliedPatches]):
+    """Apply `patches` in turn to `tree`'s (a `Rev` naming a tree or a commit; None, an empty
+    tree), in a temporary index of the node's own, and give the tree after each
+    (`AppliedPatches`): `read_tree(tree, index=)`, then for each patch `apply(patch,
+    cached=True, three_way=..., index=)` and `write_tree(index=)`, as a tool does in a `with
+    TemporaryIndex(git)` block. Each patch is bytes, as `apply` takes one, or a diff's
+    `FilePatch`es, joined (a `DiffTree(commit, output=Patch(binary=True))`'s result: a
+    round's DiffTrees are one `git diff-tree --stdin`, all the replays' patches together).
+
+    A patch that doesn't apply (`apply`'s PatchFailedError, or with `three_way` its
+    ConflictError) is the result, not a failure: `failed`, the trees before it, and no patch
+    after it applied. Any other failure (a tree that names nothing, a patch git can't read)
+    fails the node alone, as any read's.
+
+    One node mirrors the `with` block, not each typed function, so that the index is the
+    node's alone: made as it starts and removed as it ends, whether it succeeds, fails or is
+    interrupted, and read and written by no other node; so the node declares no resource of
+    it, and nodes replaying into other indexes are independent (see docs/plan.md, Replaying
+    patches).
+
+    It runs alone: a group of its own, and gits of its own (git has no batch form of `apply`
+    or `write-tree`): a `git read-tree`, then for each patch a `git apply` (and the `git
+    rev-parse` `apply` asks where the top of the worktree is, unless the client's cache
+    knows) and a `git write-tree` (none for an empty patch after another tree: the tree is
+    the one before; its weight counts every patch as one that isn't empty). It never shares a
+    git with another node, as no git command applies patches to several indexes. Its groups
+    may run in threads beside others (each starts gits): each git it runs writes only its own
+    index, a file in a directory of its own (git locks an index as `<index>.lock`, beside
+    it: lockfile.c), and objects, which git writes each to a temporary file it then links or
+    renames into place, an object that exists already being no error (object-file.c's
+    `finalize_object_file`); so two at once, or another git reading objects, see what each
+    alone would (`tests/test_plan_index.py` compares them with `reorder=False`).
+
+    What it declares doesn't depend on its patches (`asked_after`: its tree alone), so it
+    keeps no node after it from a round while they run: every branch's DiffTrees of a round
+    are one git.
+
+    It reads what `tree` names (see `history_reads`), the repository's attributes (WORKTREE: a
+    three-way merge reads `.gitattributes`), and the objects (OBJECTS: the patches name the
+    blobs they change by id, which a three-way apply reads). It writes trees and blobs to the
+    object database, but declares no write of them, as MergeTree doesn't: their ids are known
+    only from its result. So it's a read: a dry run runs it (it changes no ref, index or
+    worktree of the repository), a Map that adds only reads may add it, and running it again
+    does what it did."""
+
+    reads_attributes = True
+
+    def __init__(
+        self,
+        tree: Rev | None | Node[Rev | None],
+        patches: Sequence[PatchText | Node[bytes] | Node[list[FilePatch]]],
+        *,
+        three_way: bool = False,
+    ) -> None:
+        self.tree = lift(tree)
+        self.patches = tuple(cast(Node[PatchText], lift(patch)) for patch in patches)
+        self.three_way = three_way
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.tree, *self.patches)
+
+    @override
+    def asked_after(self) -> Iterable[Node[object]]:
+        return (self.tree,)  # what it reads, and its group, don't depend on its patches
+
+    @override
+    def _revisions(self) -> Iterable[object]:
+        return (self.tree.get(),)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        found = super().reads(plan)
+        return None if found is None else {*found, OBJECTS}
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        starts = sum(node._processes(plan) for node in nodes if isinstance(node, ApplyPatches))
+        return plan_cost.process_start() * starts + plan_cost.node_base_cost * len(nodes)
+
+    def _processes(self, plan: Plan) -> int:
+        """The gits the node starts, each patch taken to apply, and not to be empty (which
+        isn't known till its input has run, and the weight of a node mustn't change as it
+        runs): a read-tree, and for each patch an apply, the rev-parse it asks where the top
+        of the worktree is (once where a cache keeps the answer) and a write-tree."""
+        patches = len(self.patches)
+        cdups = patches if plan.git.cache is None else min(patches, 1)
+        return 1 + 2 * patches + cdups
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            tree = node.tree.get()
+            if tree is not None:
+                revision_arg(tree)  # raises for a str that isn't a name, before any git
+            patches = [_patch(patch.get()) for patch in node.patches]
+            if plan.aborting:
+                return
+            with TemporaryIndex(plan.git) as index:
+                read_tree(plan.git, tree, index=index)
+                trees: list[str] = []
+                failed: PatchFailedError | ConflictError | None = None
+                last: str | None = None
+                for patch in patches:
+                    if plan.aborting:  # each starts git: give up once the plan says so
+                        return
+                    if patch:
+                        try:
+                            apply(
+                                plan.git, patch, cached=True, three_way=node.three_way, index=index
+                            )
+                        except (PatchFailedError, ConflictError) as error:
+                            failed = error
+                            break
+                        last = None
+                    if last is None:
+                        last = write_tree(plan.git, index=index)
+                    trees.append(last)
+            plan.set_result(node, AppliedPatches(tuple(trees), failed))
+
+    git_command = "apply --cached"
+
+    @override
+    def describe(self) -> str:
+        count = len(self.patches)
+        noun = "patch" if count == 1 else "patches"
+        tree = self.tree if self.tree.done and self.tree.get() is None else None
+        onto = "an empty tree" if tree is not None else shown(self.tree)
+        three_way = " --3way" if self.three_way else ""
+        return f"ApplyPatches {count} {noun} onto {onto}{three_way}"
+
+    @override
+    def __repr__(self) -> str:
+        return f"ApplyPatches({self.tree!r}, {len(self.patches)} patches)"

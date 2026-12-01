@@ -9,19 +9,20 @@ A node is a value or an operation: `Map` and `Value`; the config nodes (`ConfigV
 reads (`RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var`; see
 Refs); the history and tree reads (`IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`,
 `RevList`, `RevCount`, `Reflog`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`;
-see History and trees); the porcelain and worktree writes and the reads of a worktree
-(`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`,
-`WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`, `RebaseInProgress` and the other
-`*InProgress`, `RepositoryState`, `WorktreeList`; see Porcelain and worktrees); the ref writes
-(`UpdateRef`, `BranchCreate`, `BranchDelete`, `BranchMove`, `BranchSetUpstream`,
-`SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); and the remotes' (`Fetch`, `LsRemote`,
-`Remote`; see Remotes). The other typed functions get nodes as tools need them (`roadmap.md`).
-Node classes outside the library aren't supported yet: what a node class implements, and the
-`Plan` methods it calls, are the library's own. Its fields are nodes too (`lift` wraps a plain
-value), read with `get()` once they've run. `plan.add()` adds an op, and `plan.execute()` runs
-every node not done yet. A node's operation is the library's typed functions, called with the
-plan's client (`Plan.git`; a worktree node, with another worktree's, if given one: see
-Porcelain and worktrees): never a command line (the raw runners are private), and never `env=`.
+see History and trees); `ApplyPatches` (see Replaying patches); the porcelain and worktree
+writes and the reads of a worktree (`Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`,
+`Rebase`, `Commit`, `Sequence`, `WorktreeAdd`, `WorktreeRemove`; `Status`, `InProgress`,
+`RebaseInProgress` and the other `*InProgress`, `RepositoryState`, `WorktreeList`; see
+Porcelain and worktrees); the ref writes (`UpdateRef`, `BranchCreate`, `BranchDelete`,
+`BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite`) and `VerifyRefs` (see Ref writes); and
+the remotes' (`Fetch`, `LsRemote`, `Remote`; see Remotes). The other typed functions get nodes
+as tools need them (`roadmap.md`). Node classes outside the library aren't supported yet: what
+a node class implements, and the `Plan` methods it calls, are the library's own. Its fields are
+nodes too (`lift` wraps a plain value), read with `get()` once they've run. `plan.add()` adds
+an op, and `plan.execute()` runs every node not done yet. A node's operation is the library's
+typed functions, called with the plan's client (`Plan.git`; a worktree node, with another
+worktree's, if given one: see Porcelain and worktrees): never a command line (the raw runners
+are private), and never `env=`.
 
 ## Semantics
 
@@ -45,8 +46,8 @@ Each node declares what it reads and writes (`Node.reads`, `Node.writes`, asked 
 are done), as typed resources. Two nodes conflict when one writes what the other reads or
 writes. A node that declares nothing (`None`) conflicts with everything, and so does one whose
 inputs haven't run (its resources aren't known yet): those its questions read
-(`Node.asked_after`, every input but where a class says otherwise; it still runs only once
-every input has).
+(`Node.asked_after`, every input but where a class says otherwise, as `ApplyPatches` does of
+its patches; it still runs only once every input has).
 
 - `LocalRef(ref)`: a ref of the repository, by its full name, or `HEAD`. It overlaps the same
   ref and the refs its name is a directory of or under (`refs/heads/a` and `refs/heads/a/b`,
@@ -150,6 +151,53 @@ every input has).
 - **Costs:** the in-process ones weigh `IN_PROCESS_READS` disk reads each (the repository's
   config files, then refs and objects; unmeasured); a group that runs several gits
   (`PatchId`, `DiffTree` under `Backend.GIT`, `MergeBases` of three commits) weighs each.
+
+## Replaying patches
+
+- **`ApplyPatches(tree, patches, three_way=False)`**: `read_tree(tree, index=)` into a
+  `TemporaryIndex` of the node's own, then for each patch (bytes, or a `DiffTree`'s
+  `FilePatch`es, joined) `apply(patch, cached=True, three_way=, index=)` and
+  `write_tree(index=)`; its result, `AppliedPatches`, the tree after each patch that applied,
+  and `failed`, the `PatchFailedError` (or with `three_way` the `ConflictError`) of the first
+  that didn't, after which none is applied. For git-stack's `is_rebased_copy`: per branch, a
+  `RevList` of each side, then a `Map` adding the replay of one side's commits' patches onto the
+  other's base and the other side's trees (`RevParse(Peel(id, "tree"))`), then a `Map`
+  comparing them.
+- **One node for the `with` block, not a node a typed function** (the maintainer's rule is one
+  node a typed function; this is the justified exception). With a node each (a TemporaryIndex
+  handle, `ReadTree`, `Apply`, `WriteTree`, the index a resource), the index would outlive the
+  nodes: the engine would need to remove it as a run ends, on a failure or an interrupt too
+  (it has no such hook); its writes would be writes, so a dry run wouldn't make them and a Map
+  adding only reads couldn't add them (an `adds_writes` Map bars every read after it); and a
+  conflicted apply leaves an index `write_tree` refuses, so each step would need a Map
+  deciding whether to go on: three rounds a commit, against one for every branch's replay.
+  As one node, the index lives in its `execute_group`'s `with` block, removed however the
+  block ends (a Ctrl-C in a thread too, as the plan stops its git and the block unwinds), and
+  no other node can name it, so it declares no resource of it.
+- **Failures are results.** A patch that doesn't apply is an answer git-stack branches on
+  (not a copy), so it's in the result, not a failure: a caller writes the comparison as a
+  `Map`, with no `try` around `execute()`. Any other failure of git's (a tree that names
+  nothing, a patch git can't read) fails the node alone, as a read's.
+- **A read.** It changes no ref, index or worktree of the repository: it writes objects,
+  declared no more than `MergeTree`'s (their ids are known only from its result), and its own
+  index. So it's pure: a dry run runs it (as a dry run of the replay git-stack would make),
+  a Map that adds only reads may add it, and running it again (a retry) does what it did, in a
+  new index. It reads what `tree` names (`history_reads`), `WORKTREE` (a three-way merge reads
+  `.gitattributes`) and `OBJECTS` (the blobs the patches name by id).
+- **Alone, and in threads.** No git command applies patches to several indexes, so each node
+  is a group of its own (never batched). Its groups start gits, so the threads engine runs a
+  round's at once where that pays: independent, as each git writes only its own index (in a
+  directory of its own, locked as `<index>.lock` beside it: git's lockfile.c) and objects,
+  each written to a temporary file then linked or renamed into place, an existing object no
+  error (object-file.c's `finalize_object_file`); `tests/test_plan_index.py` checks threads
+  give what `reorder=False` gives. What it declares doesn't depend on its patches
+  (`asked_after` is its tree), so while they're read it keeps nothing after it from a round:
+  every branch's `DiffTree`s of a round are one `git diff-tree --stdin`.
+- **Costs:** a `git read-tree`, and for each patch a `git apply`, a `git write-tree` and the
+  `git rev-parse` `apply` asks for the top of the worktree (once where the client's cache keeps
+  it): every patch counted as one that applies and isn't empty (an empty one after a tree
+  writes none, but whether a patch is empty isn't known until its DiffTree has run, and a
+  node's weight doesn't change as the plan runs).
 
 ## Config
 
@@ -732,6 +780,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
+| `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` (and a `git rev-parse` for where the top of the worktree is, once where the client's cache keeps it) and a `git write-tree`; each alone, several in threads | the same |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |

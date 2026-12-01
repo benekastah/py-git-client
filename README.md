@@ -2110,7 +2110,7 @@ a round with others of their kind in one git where git batches it:
 | Config | `ConfigValue` (`.as_bool()`, `.as_int()`, `.as_type()`: a `TypedConfig`), `ConfigColorbool`, `WriteConfig` | `config_list`, `config_get`, `config_get_colorbool`, `Git.write_configs` |
 | Refs | `RevParse`, `RepositoryPath`, `ForEachRef`, `SymbolicRef`, `CheckRefFormat`, `Var` | `rev_parse`, `for_each_ref`, `symbolic_ref`, `check_ref_format`, `Git.var` |
 | History | `IsAncestor`, `MergeBases`, `Independent`, `ForkPoint`, `RevList`, `RevCount`, `Reflog`, `PatchId` | `merge_base`, `rev_list`, `reflog`, `patch_id` |
-| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject` | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile` |
+| Trees and objects | `DiffTree`, `LsTree`, `MergeTree`, `ReadObject`, `ApplyPatches` (a temporary index's `with` block) | `diff_tree`, `ls_tree`, `merge_tree`, `CatFile`; `read_tree`, `apply`, `write_tree` |
 | Ref writes | `UpdateRef`, `VerifyRefs`, `BranchCreate`, `BranchMove`, `BranchDelete`, `BranchSetUpstream`, `SymbolicRefWrite` | `update_ref`, `ref_transaction`, `branch`, `symbolic_ref` |
 | Remotes | `Fetch`, `LsRemote`, `Remote`, `Push` | `fetch`, `ls_remote`, `remote`, `push` |
 | Porcelain | `Switch`, `Reset`, `Merge`, `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence` | `switch`, `reset`, `merge`, `cherry_pick`, `revert`, `rebase`, `commit`, `sequence` |
@@ -2151,6 +2151,7 @@ fallback isn't foreseen.
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
+| `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` (and a `git rev-parse` for where the top of the worktree is, once where the client's cache keeps it) and a `git write-tree`; each alone, several in threads | the same |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
 | `BranchCreate`, `BranchMove`, `BranchSetUpstream`, `SymbolicRefWrite` | git: one `git branch` (or `git symbolic-ref`) each | the same |
@@ -2183,6 +2184,35 @@ with Plan(Git("path/to/repo")) as plan:
     readme = plan.add(ReadObject(TreePath("main", "README.md")))
     plan.execute()
     print([m.get() for m in merged], ahead.get(), readme.get() is not None)  # [True, True] 0 True
+```
+
+`ApplyPatches(tree, patches, three_way=)` replays patches in a temporary index of its own,
+which it makes as it starts and removes as it ends (`read_tree`, then `apply(cached=True)` and
+`write_tree` for each patch, as in a `with TemporaryIndex(git)` block), and gives the tree
+after each: to tell whether a branch's commits are a rebased copy of others, without a
+worktree. A patch that doesn't apply is its result (`failed`: the `PatchFailedError`, or
+with `three_way` the `ConflictError`), not a failure, and the patches after it aren't
+applied. It changes no ref, index or worktree of the repository (it writes only objects), so
+a dry run runs it, and a `Map` may add it. Each runs its own gits; those of several run at
+once, in threads, and their patches, `DiffTree`s, as one git.
+
+```python
+from git_client import Git, Patch, Peel
+from git_client.plan import ApplyPatches, DiffTree, Plan, RevParse
+
+plan = Plan(Git("path/to/repo"))
+# main's commit's patch (every file's, binary ones too), replayed onto an empty tree.
+patch = DiffTree("main", output=Patch(binary=True))
+replayed = plan.add(ApplyPatches(None, [patch], three_way=True))
+tree = plan.add(RevParse(Peel("main", "tree")))
+print(plan)
+# Prints:
+# Plan (predicted)
+#   DiffTree main
+#   RevParse main^{tree}
+#   ApplyPatches 1 patch onto an empty tree --3way
+plan.execute()
+print(replayed.get().trees == (tree.get(),), replayed.get().failed)  # True None
 ```
 
 ```python

@@ -97,6 +97,7 @@ from git_client import (
     verify_pack,
 )
 from git_client.plan import (
+    ApplyPatches,
     BranchCreate,
     BranchDelete,
     BranchMove,
@@ -365,6 +366,9 @@ CASES: dict[str, Case] = {
     "Plan.expand.added": Case(_expanded, [EARLIER]),
     "ExecutionException.group": Case(
         lambda fake, items: ExecutionException(EARLIER, items, _failed_state()).group, [EARLIER]
+    ),
+    "plan.ApplyPatches.patches": Case(
+        lambda fake, items: [p.get() for p in ApplyPatches(None, items).patches], [b"patch"]
     ),
     "plan.DiffTree.paths": Case(
         lambda fake, items: DiffTree((ZEROS, ZEROS), paths=items).paths, ["src"]

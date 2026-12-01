@@ -43,6 +43,7 @@ from git_client.plan.history import (
     RevCount,
     RevList,
 )
+from git_client.plan.index import AppliedPatches, ApplyPatches
 from git_client.plan.nodes import (
     ExecutionException,
     Map,
@@ -100,6 +101,8 @@ from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
     "AmInProgress",
+    "AppliedPatches",
+    "ApplyPatches",
     "BisectInProgress",
     "BranchCreate",
     "BranchDelete",

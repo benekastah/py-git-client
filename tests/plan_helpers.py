@@ -17,6 +17,7 @@ from git_client import (
     ConfigSet,
     ConfigUnset,
     Git,
+    Patch,
     PushUpdate,
     RefUpdate,
     Revisions,
@@ -27,6 +28,7 @@ from git_client import (
     update_ref,
 )
 from git_client.plan import (
+    ApplyPatches,
     BranchDelete,
     Commit,
     ConfigValue,
@@ -100,6 +102,9 @@ COST_REDUCTIONS = {
     "ref checks in one transaction": 0.7,  # 5 checks: 1 update-ref, against 5
     "fetches in one git": 0.4,  # 2 fetches alike: 1 process, against 2
     "ls-remotes alike in one git": 0.7,  # 5 of one remote alike: 1 process, against 5
+    # 3 replays of a patch each (a read-tree, a rev-parse, an apply and a write-tree), their
+    # diffs in 1 diff-tree: 13 processes, against 15
+    "replays alone, their diffs in one git": 0.1,
 }
 
 COST_REDUCTIONS_BY_PROFILE: dict[tuple[str, str], float] = {
@@ -631,6 +636,9 @@ def cost_scenario(name: str, git: Git) -> Plan:
     elif name == "ls-remotes alike in one git":
         for _ in range(5):
             plan.add(LsRemote("origin", heads=True))
+    elif name == "replays alone, their diffs in one git":
+        for branch in "cde":
+            plan.add(ApplyPatches(None, [DiffTree(branch, output=Patch(binary=True))]))
     else:
         plan.add(Put(cells, Value("c"), Take(cells, "x")))
     return plan
