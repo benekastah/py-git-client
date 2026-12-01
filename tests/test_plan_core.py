@@ -1034,3 +1034,17 @@ def test_boundary_callback_failure_is_reported_once(repo: Git) -> None:
     assert isinstance(boundary.error, ExceptionGroup)
     group = cast(ExceptionGroup[Exception], boundary.error)
     assert group.exceptions == (seen[0], callback_error)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_boundaries_reject_a_shared_body_node(repo: Git, nested: bool) -> None:
+    cells: dict[str, int] = {}
+    shared = Put(cells, Value("shared"), Value(1))
+    first, second = ErrorBoundary([shared]), ErrorBoundary([shared])
+    plan = Plan(repo)
+    plan.add(first)
+    plan.add(ErrorBoundary([second]) if nested else second)
+
+    with pytest.raises(PlanError, match="exclusive"):
+        plan.execute()
+    assert not cells

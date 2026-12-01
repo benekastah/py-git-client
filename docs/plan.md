@@ -667,7 +667,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   its error and the original error are reported together. Invalid plans and interrupts
   propagate. A boundary returns the body's `PlanState`, so failures and skipped nodes
   remain available without retrying the body on the next execution. Use `after` to
-  supply completed inputs from the enclosing Plan. A dry run lists the body without
+  supply completed inputs from the enclosing Plan. Each body owns its nodes, including
+  nested bodies. Reuse a result across scopes by passing a completed enclosing input. A dry run lists the body without
   running it. Put restoration or other unconditional work after the boundary.
 - **Independent groups overlap, in threads.** Each group is a call of a typed function, which
   starts its git process, waits for it and parses its answer as it would outside a plan. A
@@ -1241,7 +1242,8 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
 ## Restoring the checkout
 
 `Plan(git, restore_checkout=True)` uses a boundary around the original execution and
-schedules restoration nodes after it. It records the plan client's checkout before each real
+schedules restoration nodes after it. The original plan keeps its scheduling and failure policy.
+It records the plan client's checkout before each real
 execution. After the scheduler finishes, it attempts a quiet switch to the starting
 branch at its current tip, or detaches at the saved commit. If already at the saved
 checkout, it does nothing. A branch that disappeared is a restoration error. If the

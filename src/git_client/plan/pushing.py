@@ -184,7 +184,7 @@ class Push(Effect[PushReport]):
 
     @override
     def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
-        found = self._repeats(plan, before)
+        found = self._repeats(plan, before, preflight=True)
         if found is not None and found._parameters() != self._parameters():
             raise ConflictingPushes(found, self)
 
@@ -199,7 +199,9 @@ class Push(Effect[PushReport]):
             plan.copy_outcome(self, found)
         return True
 
-    def _repeats(self, plan: Plan, before: Sequence[Node[object]]) -> Push | None:
+    def _repeats(
+        self, plan: Plan, before: Sequence[Node[object]], *, preflight: bool = False
+    ) -> Push | None:
         """The nearest earlier Push of this ref of this remote in this run, if nothing
         between them may have changed what they push, where, or what git leaves in this
         push's remote-tracking ref (it sets it even when the remote is up to date): no node
@@ -221,6 +223,12 @@ class Push(Effect[PushReport]):
                 and plan.access(earlier) is not None
                 and (earlier.remote.get(), earlier._update().target) == here
             ):
+                # Preflight must wait for the outcome of a push that could handle a
+                # failure. Once accepted, its error cannot settle a replacement push.
+                if plan.handled_failure(earlier) or (
+                    preflight and not earlier.done and plan.has_failure_handler(earlier)
+                ):
+                    return None
                 return earlier
             if self._may_change(plan, earlier):
                 return None

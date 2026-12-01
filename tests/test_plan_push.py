@@ -1225,3 +1225,24 @@ def test_the_plans_push_doesnt_shadow_git_clients() -> None:
     assert git_client.Push is git_client.revisions.Push
     assert git_client.plan.Push is not git_client.Push
     assert git_client.ConflictingPushes is git_client.plan.ConflictingPushes
+
+
+@pytest.mark.parametrize("force_replacement", [False, True])
+def test_a_handled_push_does_not_settle_a_replacement(
+    remotes: Git, git_calls: list[GitCall], force_replacement: bool
+) -> None:
+    git_branch(remotes, "a", "HEAD~1")
+    git_calls.clear()
+    plan = Plan(remotes)
+    first = plan.add(Push("origin", "a").on_failure(lambda _error: True))
+    replacement = plan.add(Push("origin", "a", force=force_replacement))
+
+    if force_replacement:
+        plan.execute()
+        assert replacement.done
+    else:
+        with pytest.raises(ExecutionException) as raised:
+            plan.execute()
+        assert raised.value.node is replacement
+    assert len(pushes(git_calls)) == 2
+    assert plan.state().handled == {first: first.error}

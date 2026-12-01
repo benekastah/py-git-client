@@ -417,3 +417,18 @@ def test_checkout_restoration_runs_a_switch_node(
     assert switches[:2] == [away, failed]
     assert len(switches) == 3
     assert switches[2].target.get() == "main"
+
+
+def test_restore_checkout_keeps_independent_work_after_a_read_failure(branched: Git) -> None:
+    original = rev(branched, "HEAD")
+    switch(branched, original, detach=True, quiet=True)
+    plan = Plan(branched, restore_checkout=True)
+    read = plan.add(ReadHead(CurrentBranch()))
+    independent = plan.add(Switch(create="made-on-detached-head"))
+
+    with pytest.raises(ExecutionException) as caught:
+        plan.execute()
+    assert caught.value.node is read
+    assert independent.done
+    assert rev(branched, "HEAD") == original
+    assert git_result(branched.directory, "symbolic-ref", "--quiet", "HEAD").returncode == 1

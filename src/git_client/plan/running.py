@@ -190,6 +190,9 @@ class Plan:
         self._handled: dict[Node[object], Exception] = {}
         self._notified_failures: set[Node[object]] = set()
         self._fail_fast = False
+        self._boundary_owner: ErrorBoundary | None = None
+        self._boundary_inputs: set[Node[object]] = set()
+        self._boundary_owners: dict[Node[object], ErrorBoundary | None] = {}
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -307,15 +310,10 @@ class Plan:
     def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
         body = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
         body._fail_fast = True
-        for op in boundary.body:
-            body.add(op)
-        before = set(self._order[: self._position[boundary]])
-        body_order = set(body.order())
-        scoped = {node for node in body_order - before if not isinstance(node, Value)}
-        if (scoped | set(boundary.body)).intersection(self._order):
-            raise PlanError("Error boundary nodes must be exclusive to its body")
-        if any(not node.done for node in before.intersection(body_order)):
-            raise PlanError("Error boundary inputs must have completed before it runs")
+        body._ops.extend(boundary.body)
+        body._boundary_owner = boundary
+        body._boundary_owners = self._boundary_owners
+        body._boundary_inputs = self._boundary_inputs | set(self._order[: self._position[boundary]])
         try:
             body.execute()
         except ExecutionException as failure:
@@ -495,12 +493,15 @@ class Plan:
         self._unknown.clear()
         self._needs_failed.clear()
         self._unmade.clear()
+        self._check_boundary_inputs(left)
         for node in left:
             set_outcome(node, done=False)
         for node in left:  # asked again, once their inputs are done: they may change
             self._access.pop(node, None)
             self._key.pop(node, None)
             self._failing.pop(node, None)
+        if self._boundary_owner is None:
+            self._boundary_owners.clear()
         self._check(left)
         groups_of: dict[Node[object], list[Node[object]]] = {}
         self._last_run = len(self._ran)
@@ -588,6 +589,7 @@ class Plan:
         self._order = self.order()
         self._position = {node: index for index, node in enumerate(self._order)}
         new = [node for node in self._order if node not in old]
+        self._check_boundary_inputs(new)
         for node in new:
             if node.done and not isinstance(node, Value):
                 self._done_before.add(node)  # done in another plan: it isn't run again
@@ -663,7 +665,7 @@ class Plan:
         return (
             node.error is not None
             and node not in self._handled
-            and (self._fail_fast or self.restore_checkout or not _fails_alone(node, node.error))
+            and (self._fail_fast or not _fails_alone(node, node.error))
         )
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
@@ -786,9 +788,7 @@ class Plan:
                         may_run.append(node)
                         running.add(node)
                 if failing(node):
-                    alone = not (self._fail_fast or self.restore_checkout) and _fails_alone(
-                        node, self._failing[node]
-                    )
+                    alone = not self._fail_fast and _fails_alone(node, self._failing[node])
                     if alone or not before:  # a read, or all before it have finished
                         set_outcome(node, done=False, error=self._failing.pop(node))
                         if settled is not None:
@@ -797,12 +797,7 @@ class Plan:
                         continue  # it fails alone: it keeps nothing after it from running
                     break  # a write's failure halts the plan: nothing after it is chosen
             before.append(node)
-            if (
-                self._fail_fast
-                or self.restore_checkout
-                or has_handler
-                or self._bars(node, running, sim)
-            ):
+            if self._fail_fast or has_handler or self._bars(node, running, sim):
                 break  # nothing after it may be chosen: asking them would change nothing
         if not self.reorder:
             may_run = may_run[:1]
@@ -1003,7 +998,7 @@ class Plan:
         order = self.order()
         version = (
             self._version,
-            (self.git, self.reorder, self.safe_hooks, self.restore_checkout),
+            (self.git, self.reorder, self.safe_hooks),
             tuple(order),
             # A node's inputs change as it's ordered after another (Plan.sequence, `after`),
             # in any plan it's in; its outcome, as any plan runs it.
@@ -1264,9 +1259,48 @@ class Plan:
             self._ask(node)
         return self._access.get(node)
 
+    def _check_boundary_scopes(
+        self,
+        order: Sequence[Node[object]],
+        owner: ErrorBoundary | None,
+        shared_inputs: set[Node[object]],
+        active: frozenset[ErrorBoundary] = frozenset(),
+    ) -> None:
+        """Claim body nodes before execution, including nodes added by expansion."""
+        for node in order:
+            if node in shared_inputs or isinstance(node, Value):
+                continue
+            if node in self._boundary_owners and self._boundary_owners[node] is not owner:
+                raise PlanError("Error boundary nodes must be exclusive to their body")
+            self._boundary_owners[node] = owner
+        before = set(shared_inputs)
+        for node in order:
+            if isinstance(node, ErrorBoundary) and node not in shared_inputs:
+                if node in active:
+                    raise PlanError("Error boundaries cannot contain themselves")
+                child = Plan(self.git)
+                child._ops.extend(node.body)
+                body_order = child.order()
+                if any(
+                    member in order and (member not in before or member in node.body)
+                    for member in body_order
+                    if not isinstance(member, Value)
+                ):
+                    raise PlanError("Error boundary nodes must be exclusive to their body")
+                self._check_boundary_scopes(body_order, node, before, active | {node})
+            before.add(node)
+
+    def _check_boundary_inputs(self, nodes: Iterable[Node[object]]) -> None:
+        if any(node in self._boundary_inputs and not node.done for node in nodes):
+            raise PlanError("Error boundary inputs must have completed before it runs")
+
     def _check(self, left: list[Node[object]]) -> None:
         """Ask each node whose inputs are done whether the plan is wrong (Node.check),
         before anything runs."""
+        if self._boundary_owner is not None or any(
+            isinstance(node, ErrorBoundary) for node in self._order
+        ):
+            self._check_boundary_scopes(self._order, self._boundary_owner, self._boundary_inputs)
         for node in left:
             if all(input.done for input in _asked_after(node)):
                 self._ask(node)
@@ -1423,6 +1457,14 @@ class Plan:
             error = PlanError(f"{node!r} has its outcome already")
             set_outcome(node, done=False, error=error)  # its class's bug: it fails
             raise error
+
+    def handled_failure(self, node: Node[object]) -> bool:
+        """Whether this plan accepted the node's failure (see Node.on_failure)."""
+        return node in self._handled
+
+    def has_failure_handler(self, node: Node[object]) -> bool:
+        """Whether a node may handle its failure before later work starts."""
+        return self._failure_handler(node) is not None
 
     def ran_before(self, node: Node[object]) -> bool:
         """Whether the node (a probe too, not a Value) was done before this run: what the
