@@ -1048,3 +1048,26 @@ def test_boundaries_reject_a_shared_body_node(repo: Git, nested: bool) -> None:
     with pytest.raises(PlanError, match="exclusive"):
         plan.execute()
     assert not cells
+
+
+def test_nested_boundary_rejects_a_grandparent_body_entry(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    saved = plan.add(Put(cells, Value("saved"), Value(1)))
+    plan.add(ErrorBoundary([ErrorBoundary([saved])]))
+
+    with pytest.raises(PlanError, match="exclusive"):
+        plan.execute()
+    assert not cells
+
+
+def test_nested_boundary_can_read_a_completed_grandparent_input(repo: Git) -> None:
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    saved = plan.add(Put(cells, Value("saved"), Value(1)))
+    use_saved = Put(cells, Value("used"), saved)
+    plan.add(ErrorBoundary([ErrorBoundary([use_saved])]))
+
+    plan.execute()
+
+    assert cells == {"saved": 2, "used": 3}

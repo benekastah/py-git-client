@@ -1282,9 +1282,10 @@ class Plan:
                 child._ops.extend(node.body)
                 body_order = child.order()
                 if any(
-                    member in order and (member not in before or member in node.body)
+                    member in before and not isinstance(member, Value) for member in node.body
+                ) or any(
+                    member in order and member not in before and not isinstance(member, Value)
                     for member in body_order
-                    if not isinstance(member, Value)
                 ):
                     raise PlanError("Error boundary nodes must be exclusive to their body")
                 self._check_boundary_scopes(body_order, node, before, active | {node})

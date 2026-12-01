@@ -668,7 +668,7 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   propagate. A boundary returns the body's `PlanState`, so failures and skipped nodes
   remain available without retrying the body on the next execution. Use `after` to
   supply completed inputs from the enclosing Plan. Each body owns its nodes, including
-  nested bodies. Reuse a result across scopes by passing a completed enclosing input. A dry run lists the body without
+  nested bodies. Reuse a completed enclosing input as a dependency of a body node. A dry run lists the body without
   running it. Put restoration or other unconditional work after the boundary.
 - **Independent groups overlap, in threads.** Each group is a call of a typed function, which
   starts its git process, waits for it and parses its answer as it would outside a plan. A
