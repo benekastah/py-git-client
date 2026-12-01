@@ -202,12 +202,9 @@ is done, remove it in the same change. What's wrong with what's built is in
   rebased range, which git decides as it runs. Narrowing needs those named before it runs
   (e.g. `update_refs` taking the branches the tool expects it to move, checked against
   `RebaseResult`), or a resource for "branches pointing into this range".
-- **A node for a replay in a temporary index** (git-stack replays a commit onto another
-  without the worktree, as five typed calls the plan can't batch or see as one): a
-  `TemporaryIndex`, `read_tree` of the new parent, `diff_tree(output=Patch())` of the commit,
-  `apply(three_way=True, index=...)`, `write_tree`; then `commit_tree`. One node, whose group
-  shares one CatFile and one `diff-tree --stdin` for the round's diffs, each `apply` and
-  `write-tree` a git of its own.
+- **A node for a replay onto a commit** (git-stack replays a commit onto another without the
+  worktree): its patches replayed in a temporary index are `ApplyPatches`; the commit made of
+  the tree after it (`commit_tree`) has no node yet.
 - **Reads as if refs were already elsewhere** (git-stack: "as if the parent were already at
   X", to plan a restack's later reads before its writes run): an overlay of ref values for a
   plan's reads, given as revisions resolved to ids before git sees them, never by Python
@@ -221,7 +218,3 @@ is done, remove it in the same change. What's wrong with what's built is in
   which `push(inherit_output=True)` gives but a plan's `Push`, its output captured, doesn't):
   a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,
   as git's own report), so a tool prints what git would have, from the parsed result.
-- **The nodes git-stack needs to make no direct git call (0.1.1, the maintainer's choice).**
-  git-stack will run every git operation through a plan; the gap its inventory found that's
-  left: nodes for replaying commits' patches in a `TemporaryIndex` (read-tree, `apply --cached
-  --3way`, write-tree; sequential per branch, branches in parallel), for its `is_rebased_copy`.

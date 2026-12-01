@@ -17,6 +17,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
   `CherryPick`, `Revert`, `Rebase`, `Commit`, `Sequence`, `Fetch` and `Push` gives git's
   progress and hook output (and stdin, for a hook's prompt) to the terminal as it runs. Such a
   node is a git of its own, and its round runs in the calling thread, one group at a time.
+- `ApplyPatches(tree, patches, three_way=...)`: a plan node that replays patches onto a tree in
+  a temporary index of its own (read-tree, `apply --cached`, write-tree), giving the tree after
+  each, or the patch that didn't apply as its result (`AppliedPatches`), for checking whether a
+  branch's commits are a copy of another's. Replays of different branches run in parallel.
 
 ## 0.1.0 (2026-11-30)
 

@@ -158,7 +158,10 @@ the shape of the code or a rule here changes.
   and their probe of the remotes' tracking refs (`pushing`), reads of refs and what names them
   (`refs`: `rev_parse`, `for_each_ref`, `check_ref_format`, `git var`), history reads
   (`history`: ancestry, walks, reflogs, patch ids) and tree and object reads (`trees`:
-  merges, diffs, `ls_tree`, CatFile reads), and the porcelain and worktree writes and the
+  merges, diffs, `ls_tree`, CatFile reads), patches replayed in a temporary index (`index`:
+  `ApplyPatches`, one node for a `with TemporaryIndex` block of `read_tree`, `apply` and
+  `write_tree`, the index its own, so a read; see docs/plan.md, Replaying patches), and the
+  porcelain and worktree writes and the
   reads of a worktree (`porcelain`: a node given `git=` runs in that client's worktree,
   declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,

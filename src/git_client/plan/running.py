@@ -1558,11 +1558,11 @@ def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
 
 
 def _asked_after(node: Node[object]) -> Iterable[Node[object]]:
-    """The nodes that must be done before the plan asks `node` what it accesses: its inputs;
-    none for a Map that may add nodes, whose questions don't read them, so that it's known at
-    once to read and write nothing, and its inputs' readers judged against what it may add
-    (see Plan._may_affect), not barred."""
-    return () if isinstance(node, Map) and node.adds is not None else node.inputs()
+    """The nodes that must be done before the plan asks `node` what it accesses: the inputs
+    its questions read (Node.asked_after); none for a Map that may add nodes, whose questions
+    don't read them, so that it's known at once to read and write nothing, and its inputs'
+    readers judged against what it may add (see Plan._may_affect), not barred."""
+    return () if isinstance(node, Map) and node.adds is not None else node.asked_after()
 
 
 def _read_by(node: Node[object]) -> Iterator[Node[object]]:

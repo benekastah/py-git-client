@@ -183,6 +183,15 @@ class Node[T]:
         """The nodes this one reads, which run before it."""
         return ()
 
+    def asked_after(self) -> Iterable[Node[object]]:
+        """The inputs the node's questions (`batch_key`, `reads`, `writes`, `check`) read,
+        which must be done before the plan asks them: every input by default. A class whose
+        questions read only some (ApplyPatches': its tree, not its patches) names those, so
+        that the plan knows what it accesses while the rest run, and it bars nothing after it
+        (a node whose questions can't be asked yet conflicts with every node). It still runs
+        only once every input is done."""
+        return self.inputs()
+
     def probes(self) -> Iterable[Node[object]]:
         """Reads the node doesn't wait for, made only to find out whether an optimization
         applies (e.g. a push's of its remote's tracking refs, which may let pushes to two

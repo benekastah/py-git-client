@@ -329,7 +329,30 @@ def apply(
         raise ValueError("apply takes an index only with cached")
     if not patch:
         return
-    cdup = git.cdup(timeout=timeout)
+    apply_from_top(
+        git,
+        git.cdup(timeout=timeout),
+        patch,
+        cached=cached,
+        three_way=three_way,
+        index=index,
+        timeout=timeout,
+    )
+
+
+def apply_from_top(
+    git: Git,
+    cdup: str,
+    patch: bytes,
+    *,
+    cached: bool,
+    three_way: bool,
+    index: TemporaryIndex | None,
+    timeout: Timeout = CLIENT_TIMEOUT,
+) -> None:
+    """`apply`'s git for a patch that isn't empty, given `cdup`, the client's `cdup()`: for
+    the library's own callers that apply many patches with one client, which ask it once
+    (the plan's ApplyPatches). Not exported."""
     args: list[Arg] = [
         # From the top: a second -C is from the first, the client's directory.
         *(["-C", cdup] if cdup else []),
