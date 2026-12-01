@@ -36,34 +36,10 @@ making the current branch and HEAD explicit. git-stack is on the 0.1.0 API (its 
   its round in the calling thread).
 - #126: `ApplyPatches` (patches replayed in a temporary index of the node's own, for git-stack's
   `is_rebased_copy`), and `Node.asked_after()`.
-
-## In progress: `explicit-head-0.1.1` (pushed, draft PR; not reviewed yet)
-
-`CurrentBranch()` and `Head()`, the maintainer's decisions (2026-12-01): an argument meaning
-the current branch, or HEAD's commit, is an explicit object, never None or a default; a
-detached HEAD raises `DetachedHeadError` before git runs; in a plan they are `ReadHead` nodes,
-resolved at their place in program order (after earlier Switch and other HEAD writes: "they
-represent a dependency on the current state of things"). Breaking: the CHANGELOG's 0.1.1 "What
-a tool may need to change" lists each old → new. Built (2 commits; full suite passed: 3146).
-
-**To finish, in order:**
-1. Changes the maintainer approved after the build, not made yet:
-   - keep `create="x"` as shorthand for `CreateBranch("x", Head())` on `branch`, `switch` and
-     `worktree_add` (and their nodes), documented as that (the build made `start_point`
-     required and dropped the str form). The maintainer's rule for such defaults: "as long as
-     Head() is part of the tree once constructed, it's fine": a default of `Head()` (not
-     None) is allowed wherever the constructed object holds `Head()`, so a plan sees the
-     dependency on HEAD (e.g. `CreateBranch(name, start_point=Head())`); reconsider the other
-     now-required `Head()` arguments (reset, tag, ForkPoint, bisect_bad, restore's staged
-     source) in that light;
-   - `CreateBranch(x, Head(), track=True)` raises, pointing at `CurrentBranch()` as the start
-     point (in a plan `Head()` is a commit id, which tracks nothing);
-   - `switch(git, CurrentBranch())` raises before git (it renders `HEAD`, which git refuses).
-2. Keep the build's stricter calls (the maintainer didn't object): `rebase(root=True)` needs a
-   branch; `pull(git, "origin")` with no branches raises; `bisect_good`/`bisect_skip` need a
-   commit.
-3. A fresh review (`review-loop`), CI on every system, merge.
-4. Tell git-stack the migration list (its session, if open: `git-stack-agent-skills`).
+- #127: the current branch and HEAD's commit are explicit (`CurrentBranch()`, `Head()`,
+  `DetachedHeadError`; in a plan, nodes resolved at their place in program order). Breaking:
+  CHANGELOG's 0.1.1 "What a tool may need to change" lists each old → new. The maintainer's
+  rule for defaults: "as long as Head() is part of the tree once constructed, it's fine".
 
 ## Next, as git-stack asks
 
