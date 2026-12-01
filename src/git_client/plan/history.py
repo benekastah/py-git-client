@@ -95,6 +95,7 @@ def run_isolated[N: Node[object], R](
     run: Callable[[Sequence[N]], Sequence[R]],
     *,
     halt: bool = False,
+    split_launch: bool = False,
 ) -> None:
     """Run a group of `nodes` with one call, `run` (its results in order), so that one member
     that would fail it fails alone: first each is checked (`check`, which raises ValueError or
@@ -102,6 +103,7 @@ def run_isolated[N: Node[object], R](
     fails with that error; then if git fails the call (a GitError), each member runs again
     alone, failing or not on its own, which costs more only where a group fails. A batch
     of pure reads without hooks also splits on argument-size launch errors.
+    A writer can opt in with `split_launch` when a launch rejection has no effects.
 
     With `halt` (a write's), members run as if one at a time, in program order (the group's
     order), up to the first that fails: the members after it are left without an outcome
@@ -147,7 +149,7 @@ def run_isolated[N: Node[object], R](
         for node, result in zip(group, found, strict=True):
             plan.set_result(node, result)
 
-    if all(node.pure and not node.runs_hooks for node in valid):
+    if split_launch or all(node.pure and not node.runs_hooks for node in valid):
         run_argument_batches(valid, plan, execute)
     else:
         execute(valid)

@@ -6,7 +6,6 @@ from collections.abc import Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client.plan import cost as plan_cost
-from git_client.plan.arguments import run_argument_batches
 from git_client.plan.history import run_isolated
 from git_client.plan.nodes import Effect, Node, described, lift, shown
 from git_client.plan.resources import (
@@ -191,19 +190,16 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
                 raise _UnreportedError
             return [result.refs if dry_run else None] * len(group)
 
-        def execute(group: Sequence[Self]) -> None:
-            try:
-                run_isolated(group, plan, check, run)
-            except _UnreportedError:
-                for node in group:
-                    if not node.done and node.error is None:
-                        plan.skip(node)
-
         runs = _runs(nodes)
         for i, run_of in enumerate(runs):
             if i and plan.aborting:  # each starts git: give up once the plan says so
                 return
-            run_argument_batches(run_of, plan, execute)
+            try:
+                run_isolated(run_of, plan, check, run, split_launch=True)
+            except _UnreportedError:
+                for node in run_of:
+                    if not node.done and node.error is None:
+                        plan.skip(node)
             if any(node.error is not None for node in run_of):
                 # The plan halts at the failure: the runs after it are left, as one at a
                 # time, in program order, they wouldn't have run.

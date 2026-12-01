@@ -619,8 +619,9 @@ def test_reordering_fetches_gives_what_program_order_gives(
     assert together  # fetches of two remotes in one git, in some
 
 
+@pytest.mark.parametrize("invalid", [False, True])
 def test_budgeted_fetches_split_the_remote_list(
-    remotes: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall], invalid: bool
 ) -> None:
     def fits(command: Sequence[str | bytes], _env: Mapping[str, str]) -> bool:
         return "--multiple" not in map(os.fsdecode, command)
@@ -630,7 +631,14 @@ def test_budgeted_fetches_split_the_remote_list(
     first = plan.add(Fetch("origin"))
     second = plan.add(Fetch("mirror"))
 
-    plan.execute()
+    if invalid:
+        blank = plan.add(Fetch(""))
+        with pytest.raises(ExecutionException) as caught:
+            plan.execute()
+        assert set(caught.value.failures) == {blank}
+        assert isinstance(blank.error, ValueError)
+    else:
+        plan.execute()
 
     assert (first.get(), second.get()) == (None, None)
     # On 2.41+, fetches includes the oversized --porcelain attempt before launch.
