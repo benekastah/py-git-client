@@ -3,6 +3,7 @@ lists (`rev_list`), reflogs (`reflog`, a round's in one git) and patch ids (`pat
 round's in one call); and what a read of history declares it reads (`history_reads`)."""
 
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar, Self, cast, override
 
 from git_client import revisions as revs
@@ -10,14 +11,15 @@ from git_client.ancestry import ForkPoint as ForkPointQuestion
 from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
-from git_client.client import Backend
-from git_client.errors import GitError
+from git_client.client import GIT_NEEDED, Backend
+from git_client.errors import GitError, NeedsGitError
 from git_client.history import (
     Commit,
     ReflogEntry,
     Revisions,
     check_reflog_ref,
     rev_list,
+    walk_in_process,
     walks_in_process,
 )
 from git_client.history import reflog as read_reflogs
@@ -313,8 +315,11 @@ class ForkPoint(HistoryRead[str | None]):
 
 class RevList(HistoryRead[list[Commit]]):
     """The commits `revisions` describes, as `rev_list` lists them (`max_count`, `reverse`,
-    `topo_order`, `messages`, `short_ids` as its): one `git rev-list` each, whatever the
-    backend, as git takes one walk a process."""
+    `topo_order`, `messages`, `short_ids` as its). Under Backend.GIT, one `git rev-list`
+    each, as git takes one walk a process. Else a round's are one group: libgit2 walks those
+    it walks as git does (see `history.walk_in_process`), in-process, and one `rev_list` of
+    the commits they list (`Revisions(no_walk=True)`, each once) reads them all, as git
+    formats them; each other is one `git rev-list`, which fails alone."""
 
     def __init__(
         self,
@@ -338,19 +343,88 @@ class RevList(HistoryRead[list[Commit]]):
         return (self.revisions,)
 
     @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return id(self) if plan.git.backend is Backend.GIT else None
+
+    def _walks_in_process(self, plan: Plan) -> bool:
+        """Whether libgit2 is to walk it, as the estimate takes it (see walks_in_process)."""
+        return (
+            plan.git.backend is not Backend.GIT
+            and self.revisions.done
+            and walks_in_process(
+                self.revisions.get(), max_count=self.max_count, topo_order=self.topo_order
+            )
+        )
+
+    @override
+    @classmethod
+    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
+        lists = [node for node in nodes if isinstance(node, RevList)]
+        walked = sum(node._walks_in_process(plan) for node in lists)
+        # A rev-list each walk git walks, and one for the commits of all libgit2 walks.
+        starts = len(lists) - walked + (1 if walked else 0)
+        return (
+            plan_cost.process_start() * starts
+            + plan_cost.disk_io() * IN_PROCESS_READS * walked
+            + plan_cost.node_base_cost * len(nodes)
+        )
+
+    @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        walked: dict[Self, list[str]] = {}
         for node in nodes:
-            found = rev_list(
-                plan.git,
-                node.revisions.get(),
-                max_count=node.max_count,
-                reverse=node.reverse,
-                topo_order=node.topo_order,
-                messages=node.messages,
-                short_ids=node.short_ids,
+            if plan.aborting:  # each may start git: give up once the plan says so
+                return
+            try:
+                ids = walk_in_process(
+                    plan.git,
+                    node.revisions.get(),
+                    max_count=node.max_count,
+                    reverse=node.reverse,
+                    topo_order=node.topo_order,
+                )
+                if ids is not GIT_NEEDED:
+                    walked[node] = ids
+                    continue
+                found = rev_list(
+                    plan.git,
+                    node.revisions.get(),
+                    max_count=node.max_count,
+                    reverse=node.reverse,
+                    topo_order=node.topo_order,
+                    messages=node.messages,
+                    short_ids=node.short_ids,
+                )
+            except (GitError, NeedsGitError) as error:
+                plan.fail(node, error)
+            else:
+                plan.set_result(node, found)
+        commits = list(dict.fromkeys(commit for ids in walked.values() for commit in ids))
+        if not commits:
+            for node in walked:
+                plan.set_result(node, [])
+            return
+        # Each commit as git formats it, by its full id, whatever order git gives them in.
+        read = rev_list(
+            plan.git,
+            Revisions(commits, no_walk=True),
+            messages=any(node.messages for node in walked),
+            short_ids=any(node.short_ids for node in walked),
+        )
+        by_id = {commit.id: commit for commit in read}
+        for node, ids in walked.items():
+            plan.set_result(
+                node,
+                [
+                    replace(
+                        by_id[commit],
+                        message=by_id[commit].message if node.messages else None,
+                        short_id=by_id[commit].short_id if node.short_ids else None,
+                    )
+                    for commit in ids
+                ],
             )
-            plan.set_result(node, found)
 
     @override
     def __repr__(self) -> str:

@@ -106,10 +106,13 @@ inputs haven't run (its resources aren't known yet).
   `octopus` take git), opens the repository for each, so grouping would save nothing.
   `for_each_ref(merged=...)` would answer many refs against one commit in one git, but isn't
   the same question, so the plan doesn't rewrite into it.
-- **Walks:** `RevList(revisions, ...)`, one `git rev-list` each (git takes one walk a
-  process), and `RevCount(revisions, max_count=)`, in-process under `Backend.SMART` where
-  libgit2 walks as git does (`history.walks_in_process`: one include, any excludes, git's
-  default order), else one `git rev-list --count` each.
+- **Walks:** `RevList(revisions, ...)` and `RevCount(revisions, max_count=)`. git takes one
+  walk a process, so under `Backend.GIT` each is one `git rev-list`. Under `Backend.SMART`,
+  libgit2 walks in-process those it walks as git does (`history.walks_in_process`: one
+  include, any excludes, git's default order): a RevCount is then in-process, and a round's
+  RevLists are one group, whose walks libgit2 makes, and whose commits one `rev_list` of them
+  all (`no_walk`, each once) reads as git formats them; each other is a `git rev-list` of its
+  own, failing alone.
 - **`Reflog(ref)`:** a round's Reflogs are one `reflog`, one `git log --walk-reflogs` ([] for
   a ref with no reflog). It reads what `rev_reads` says of its ref: for HEAD every ref too,
   as HEAD's reflog grows as its branch moves.

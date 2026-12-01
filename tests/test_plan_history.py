@@ -3,7 +3,7 @@ import random
 import shutil
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import Literal, Self, cast, override
+from typing import Any, Literal, Self, cast, override
 
 import pytest
 from conftest import git_version_of_tests, rev
@@ -187,6 +187,49 @@ def test_rev_lists_answer_as_rev_list_one_git_each(client: Git, git_calls: list[
     assert (merges.get(), counted.get()) == (0, 2)
     # The counts libgit2's, in-process, but under Backend.GIT.
     assert ran == ["rev-list"] * (1 + 2 * by_git(client))
+
+
+def test_a_rounds_rev_lists_libgit2_walks_are_one_git(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    walks: list[tuple[Revisions, dict[str, Any]]] = [
+        (Revisions("topic", exclude="main"), {"messages": True}),
+        (Revisions("main"), {"reverse": True, "max_count": 2}),
+        (Revisions("other", Ancestor("main", 1), first_parent=True), {"short_ids": True}),
+        (Revisions("topic", exclude="main"), {}),  # the same walk, without messages
+        (Revisions("main", exclude="main"), {}),  # none
+    ]
+    gits: list[tuple[Revisions, dict[str, Any]]] = [
+        (Revisions("topic"), {"topo_order": True})
+    ]  # git's whatever the backend
+    plan = Plan(client)
+    lists = [plan.add(RevList(walk, **options)) for walk, options in [*walks, *gits]]
+    missing = plan.add(RevList(Revisions("topic", exclude="nothing")))
+    git_calls.clear()
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+    ran = commands(git_calls)
+
+    expected = [
+        rev_list(
+            client,
+            node.revisions.get(),
+            max_count=node.max_count,
+            reverse=node.reverse,
+            topo_order=node.topo_order,
+            messages=node.messages,
+            short_ids=node.short_ids,
+        )
+        for node in lists
+    ]
+    assert [found.get() for found in lists] == expected
+    assert expected[0][0].message and expected[3][0].message is None
+    assert expected[2][0].short_id and expected[4] == []
+    assert outcome(missing) == "failed: UnknownRevisionError"
+    # Under Backend.GIT, one each; else one for all libgit2 walks, one for the topological
+    # order, one for the name libgit2 finds nothing for (where git fails alone).
+    assert ran == ["rev-list"] * (7 if by_git(client) else 3)
 
 
 def test_a_count_libgit2_walks_weighs_no_process(history: Git) -> None:
