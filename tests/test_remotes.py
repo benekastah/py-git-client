@@ -241,6 +241,29 @@ def test_a_dry_run_reports_what_fetch_would_do_and_writes_no_ref(
     )
 
 
+def test_a_dry_run_starts_no_maintenance(
+    origin_fetched: tuple[Git, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # git starts `git maintenance run --auto` after a fetch, which may gc: repack, pack refs,
+    # prune. A dry run writes nothing, so starts none.
+    fetched, _ = origin_fetched
+    remote_only_commit(fetched)
+    # The tests' config turns maintenance off: on, as a user's may.
+    git = Git(fetched.directory, config={"maintenance.auto": "true", "gc.auto": "1"})
+    trace = tmp_path / "trace"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+
+    fetch(git, ["origin"], dry_run=True)
+
+    started = [
+        line for line in trace.read_text(encoding="utf-8").splitlines() if "run_command" in line
+    ]
+    assert started  # the trace records what git starts
+    assert not [line for line in started if "maintenance" in line or " gc" in line]
+
+
 def test_a_dry_run_before_git_2_41_reports_no_refs_and_writes_none(
     origin_fetched: tuple[Git, dict[str, str]],
     monkeypatch: pytest.MonkeyPatch,

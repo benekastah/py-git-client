@@ -1054,8 +1054,8 @@ for ref in result.refs or ():  # None before git 2.41
 ```
 
 With `dry_run=True`, `refs` is what git would do (`--dry-run`): it writes no ref, nor
-FETCH_HEAD, nor a remote's HEAD, and runs no hook, but brings the objects (unreferenced, till
-`gc`), so their ids can be read; it takes a `git remote` more.
+FETCH_HEAD, nor a remote's HEAD, and runs no hook nor maintenance (gc), but brings the
+objects (unreferenced, till `gc`), so their ids can be read; it takes a `git remote` more.
 
 Given several remotes, or a group (`remotes.<group>`), `fetch` fetches each one's configured
 refspecs with one `git fetch --multiple` (git fetches them one after another), and takes no

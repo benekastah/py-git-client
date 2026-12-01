@@ -148,7 +148,9 @@ def fetch(
 
     With `dry_run`, git reports what it would do (`--dry-run`) and changes no ref, nor
     FETCH_HEAD, but it fetches the objects it would (unreferenced, till gc prunes them), so
-    the ids it reports can be read. It runs no hook, as a dry run implies no_verify: git runs
+    the ids it reports can be read. It starts no maintenance (`--no-auto-maintenance`: git
+    would run `git maintenance run --auto` after it, whose gc may repack, pack refs and
+    prune). It runs no hook, as a dry run implies no_verify: git runs
     the reference-transaction hook even then (for a transaction with nothing in it), so it
     runs with `core.hooksPath` naming an empty directory. And it makes git leave every
     remote's HEAD as it is (`remote.<name>.followRemoteHEAD=never`, which git from 2.48 would
@@ -204,6 +206,8 @@ def fetch(
         "--no-tags": tags is False,
         "--no-write-fetch-head": not write_fetch_head,
         "--dry-run": dry_run,
+        # git (2.29+) would start `git maintenance run --auto` after it, which may gc.
+        "--no-auto-maintenance": dry_run,
     }
     options = [switch for switch, on in switches.items() if on]
     if not dry_run:

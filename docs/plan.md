@@ -227,7 +227,9 @@ inputs haven't run (its resources aren't known yet).
   runs the reference-transaction hook, and commutes with other fetches (`commute_class`), as
   a batched fetch runs it for each remote's transaction as fetches one at a time would. In a
   dry run (see Dry runs) it runs `fetch(dry_run=True)` (`fetch --dry-run --porcelain`,
-  git 2.41+), in the same groups: no ref written, no FETCH_HEAD, no hook (git runs the
+  git 2.41+), in the same groups: no ref written, no FETCH_HEAD, no maintenance
+  (`--no-auto-maintenance`: git would start `git maintenance run --auto`, which may gc), no
+  hook (git runs the
   reference-transaction hook even then, for a transaction with nothing in it, so `fetch` gives
   that git `core.hooksPath` naming an empty directory), and no remote's HEAD (git 2.48+ would
   create `refs/remotes/<remote>/HEAD` even then, so `fetch` sets every remote's
