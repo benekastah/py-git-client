@@ -579,8 +579,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   update. A `FakeGit` can't run it (it can't start a ref transaction).
 - **`RefTransaction(refs, update=...)`**: verify expectations and make one leased
   `RefUpdate` in a single no-deref transaction. `refs` maps each full refname to its
-  expected revision (None requires absence). The update has its own lease in `old` (all
-  zeros for an absent ref) and its ref must be omitted from `refs`. Git prepares and
+  expected revision. The update has its own lease in `old` and its ref must be omitted
+  from `refs`. None in `refs` or an all-zero `old` requires the ref to resolve to no
+  object ID, which includes a dangling symbolic ref. Git prepares and
   commits the update. Without an update it prepares and aborts. Each node uses a separate
   transaction and declares the refs locked as writes for scheduling, so their locks cannot
   contend within the plan. It declares the resolution of each compared value as a read,

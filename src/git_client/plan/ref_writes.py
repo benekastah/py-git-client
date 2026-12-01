@@ -615,16 +615,20 @@ class VerifyRefs(Effect[None]):
 
 
 class RefTransaction(RefWrite[None]):
-    """Verify `refs` (each a full refname and its expected revision, or None to require
-    absence) and optionally make one leased `update` while those refs are locked.
+    """Verify `refs` (each a full refname and its expected revision) and optionally make one
+    leased `update` while those refs are locked.
 
     The update's ref must be omitted from `refs`: its expected value is `update.old`
-    (required, all zeros for an absent ref). The transaction prepares and commits the update,
-    or prepares and aborts if there is no update. Git locks the named refs (`--no-deref`).
-    For a symbolic ref it compares the resolved object ID but only locks the named ref,
-    which an update replaces or deletes. Each node is a separate transaction and declares
-    its locks so it cannot run alongside another node that locks an overlapping ref.
-    A `FakeGit` can't start the transaction."""
+    (required). None in `refs` or an all-zero `update.old` requires the ref to resolve to
+    no object ID, which includes a dangling symbolic ref. The transaction prepares and
+    commits the update, or prepares and aborts if there is no update. With `--no-deref`,
+    Git compares a symbolic ref's resolved object ID and locks the named ref. An update
+    replaces or deletes the named ref. Git may reject a transaction that verifies
+    `HEAD` and updates the checked-out branch, since the branch update can also update
+    the `HEAD` reflog.
+
+    Each node is a separate transaction and declares its locks so it cannot run alongside
+    another node that locks an overlapping ref. A `FakeGit` can't start the transaction."""
 
     git_command = "update-ref --no-deref --stdin"
 

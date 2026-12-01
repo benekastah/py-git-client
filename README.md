@@ -2299,9 +2299,9 @@ with Plan(Git("path/to/repo")) as plan:
 
 Use `RefTransaction(refs, update=RefUpdate(target, new, old))` from `git_client.plan`
 when the verified refs must stay locked through the update. `refs` maps full refnames
-to their expected revisions, or None for absence. Give the target's expectation in
-`old` alone (an all-zero object ID for absence). Without an update, the transaction
-prepares and aborts.
+to their expected revisions. Give the target's expectation in `old` alone. None in
+`refs` or an all-zero `old` requires the ref to resolve to no object ID, which includes
+a dangling symbolic ref. Without an update, the transaction prepares and aborts.
 
 ```python
 from git_client import Git

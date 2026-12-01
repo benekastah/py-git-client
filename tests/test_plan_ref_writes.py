@@ -627,6 +627,23 @@ def test_a_ref_transaction_updates_the_named_symbolic_ref(remotes: Git) -> None:
     assert rev_parse(remotes, alias, target) == [first, second]
 
 
+def test_a_ref_transaction_accepts_a_dangling_symref_as_a_zero_lease(remotes: Git) -> None:
+    second = rev(remotes, "HEAD")
+    alias = "refs/remotes/origin/HEAD"
+    target = "refs/remotes/origin/missing"
+    symbolic_ref(remotes, alias, target)
+    plan = Plan(remotes)
+    plan.add(RefTransaction({alias: None}))
+
+    plan.execute()
+
+    assert symbolic_ref(remotes, alias) == target
+    plan.add(RefTransaction({}, update=RefUpdate(alias, second, ABSENT)))
+    plan.execute()
+
+    assert rev_parse(remotes, alias, target) == [second, None]
+
+
 @pytest.mark.parametrize("also_verified", [True, False], ids=["duplicate", "unleased"])
 def test_a_ref_transaction_requires_one_lease_for_its_update(
     remotes: Git, git_calls: list[GitCall], also_verified: bool
