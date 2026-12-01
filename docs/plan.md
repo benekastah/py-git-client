@@ -683,7 +683,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `Commit`, `Sequence`, `Fetch`, `Push`), passed to the typed function: git's output, and its
   input for prompts and editors, are the tool's terminal as it runs (the porcelain's without
   `--quiet`), so a tool shows git's progress and hooks' output live, and a hook can ask the
-  user (on /dev/tty: git gives a hook no terminal on stdin). Two gits can't share a terminal
+  user (on /dev/tty: git gives a hook no terminal on stdin). `CherryPick` and `Rebase` pass
+  `stdout=` through to git with `inherit_output=True`. Two gits can't share a terminal
   (their output mixed, two prompts at once), and Ctrl-C must reach the git that has it:
   - Such a node is a group of its own, its batch key its own (`Plan._declared`), so it never
     shares a git with a node that captures, nor with another that shows its output: their

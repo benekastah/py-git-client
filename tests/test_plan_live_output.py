@@ -25,9 +25,12 @@ from git_client import (
     CurrentBranch,
     Git,
     Head,
+    Parent,
     PushStatus,
     RefUpdate,
+    Rev,
     Signature,
+    add,
     branch,
     commit,
     rebase,
@@ -39,6 +42,7 @@ from git_client import (
     update_ref,
 )
 from git_client.plan import (
+    CherryPick,
     Commit,
     ExecutionException,
     Fetch,
@@ -228,7 +232,7 @@ def test_ctrl_c_as_it_shows_output_interrupts_it_and_stops_nothing_else(
 # Real git
 
 
-def tip(git: Git, name: str) -> str:
+def tip(git: Git, name: Rev) -> str:
     [found] = rev_parse(git, name)
     assert found is not None
     return found
@@ -350,6 +354,44 @@ def test_porcelain_writes_that_show_output_give_what_their_typed_functions_do(
     assert capfd.readouterr() == shown  # what git showed: the same
     assert "Switched to a new branch 'topic'" in shown.err
     assert "one" in shown.out  # commit's summary, on stdout
+
+
+@pytest.mark.parametrize("operation", ["cherry-pick", "rebase"])
+def test_replay_can_redirect_inherited_stdout(
+    repo: Git, tmp_path: Path, capfd: pytest.CaptureFixture[str], operation: str
+) -> None:
+    switch(repo, create=CreateBranch("topic", Head()), quiet=True)
+    (Path(repo.directory) / "topic.txt").write_text("topic change\n", encoding="utf-8")
+    add(repo, ["topic.txt"])
+    commit(repo, "topic change", quiet=True)
+    switch(repo, "main", quiet=True)
+    base = commit(repo, "main advances", allow_empty=True, quiet=True)
+    capfd.readouterr()
+    plan = Plan(repo)
+    output = tmp_path / "replay-output"
+    with output.open("wb") as destination:
+        if operation == "rebase":
+            replay = plan.add(
+                Rebase("main", "topic", apply=True, inherit_output=True, stdout=destination)
+            )
+        else:
+            replay = plan.add(CherryPick("topic", inherit_output=True, stdout=destination))
+        plan.execute()
+
+    assert "topic change" in output.read_text(encoding="utf-8")
+    assert capfd.readouterr().out == ""
+    assert tip(repo, Parent(Head())) == base
+    if isinstance(replay, Rebase):
+        assert replay.get().head == tip(repo, "HEAD")
+    else:
+        assert replay.get() == [tip(repo, "HEAD")]
+
+
+def test_replay_stdout_needs_inherited_output() -> None:
+    with pytest.raises(ValueError, match="inherit_output"):
+        CherryPick("topic", stdout=subprocess.DEVNULL)
+    with pytest.raises(ValueError, match="inherit_output"):
+        Rebase("main", "topic", stdout=subprocess.DEVNULL)
 
 
 @pytest.mark.needs_git(2, 41, reason="a dry run's fetch reports what it would do from 2.41")
