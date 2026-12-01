@@ -25,6 +25,7 @@ from git_client import (
     GitTimeoutError,
     IndexEntry,
     IndexPath,
+    NeedsGitError,
     NotARepositoryError,
     Peel,
     Push,
@@ -63,6 +64,7 @@ from git_client import (
     reflog,
     remote_add,
     remote_set_head,
+    replace,
     rev_list,
     rev_parse,
     revert,
@@ -1803,3 +1805,12 @@ def test_patch_ids_of_many_walks_libgit2_walks_take_two_processes(
     assert patch_id(repo, specs) == expected
     ran = [command_name(call) for call in git_calls if call[0] != "rev-parse"]
     assert ran == ["diff-tree", "patch-id"]
+
+
+def test_patch_ids_of_a_walk_through_replaced_commits_need_git(repo: Git) -> None:
+    make_patches(repo)
+    replace(repo, "side", Ancestor("patches", 1))
+    spec = CommitPatches(Revisions("patches", exclude="side"))
+    with pytest.raises(NeedsGitError, match="replace refs"):
+        patch_id(Git(repo.directory, backend=Backend.LIBGIT2), [spec])
+    assert patch_id(repo, [spec]) == patch_id(Git(repo.directory, backend=Backend.GIT), [spec])

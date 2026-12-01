@@ -1035,7 +1035,9 @@ def patch_id(
     one `git log -p` for it; and one `git patch-id` for all, each within `timeout`; and
     the object format, `git.object_id_length()`'s (in-process where libgit2 reads the
     repository; a `git rev-parse` where it can't, or under Backend.GIT, unless known). So for
-    any number of specs libgit2 walks, two processes (the diff-tree and the patch-id).
+    any number of specs libgit2 walks, two processes (the diff-tree and the patch-id). With
+    Backend.LIBGIT2, a walk libgit2 would walk otherwise (e.g. through replace refs) raises
+    NeedsGitError, as that backend runs no git where libgit2 can't answer exactly.
     After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
     one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
     """

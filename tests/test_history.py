@@ -719,6 +719,17 @@ def test_a_walk_libgit2_has_no_path_for_is_gits_whatever_the_backend(
     assert [_command(call) for call in git_calls] == ["rev-list"] * 2
 
 
+def test_a_walk_of_one_commit_given_without_its_history_is_gits(
+    tangle: Git, git_calls: list[GitCall]
+) -> None:
+    # One include, which libgit2 would walk the history of: no_walk is git's alone.
+    strict = Git(tangle.directory, backend=Backend.LIBGIT2)
+    walk = Revisions("tip", no_walk=True)
+    assert rev_list(strict, walk, count=True) == 1
+    assert list(diff_tree(strict, walk)) == [rev(tangle, "tip")]
+    assert [_command(call) for call in git_calls] == ["rev-list", "rev-list", "diff-tree"]
+
+
 def test_a_walk_in_topological_order_is_gits_whatever_the_backend(
     tangle: Git, git_calls: list[GitCall]
 ) -> None:
