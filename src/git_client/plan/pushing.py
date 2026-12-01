@@ -68,9 +68,9 @@ class Push(Effect[PushReport]):
     at its `source` (any revision, an id too), or delete it (`source` None), forced or leased as
     it says. A str is a branch, pushed to the same branch of the remote (`refs/heads/<branch>`
     both), forced if `force` says so, or only if the remote's branch is at `lease`; a PushUpdate
-    carries its own, and `force` or `lease` given with one raises ValueError (once the node's
-    inputs are known, where they're nodes). Its result is a PushReport: what git reported of the
-    update's target at each of the remote's push URLs, and the whole push's report.
+    carries its own, and `force` True or a `lease` given with one raises ValueError (once known,
+    where a node gives it). Its result is a PushReport: what git reported of the update's target
+    at each of the remote's push URLs, and the whole push's report.
 
     `set_upstream` sets the upstream of the local branch it pushes (to a branch: see `push`),
     and `no_verify` skips the pre-push hook. Output is captured, as the plan's other writes have
@@ -341,9 +341,12 @@ def _source_reads(source: Rev) -> frozenset[Resource] | None:
 
 
 def _refuse_options(force: object, lease: object) -> None:
-    """Raise ValueError if `force` or `lease` says something (a node's value, once known),
-    given with a PushUpdate, which carries its own."""
-    if says_something(force) or says_something(lease) or resolved(lease) == "":
+    """Raise ValueError if `force` is True or `lease` given (a node's value, once it has one:
+    till then, nothing), with a PushUpdate, which carries its own."""
+    force, lease = resolved(force), resolved(lease)
+    if (force is not False and not isinstance(force, Node)) or (
+        lease is not None and not isinstance(lease, Node)
+    ):
         raise ValueError("a PushUpdate carries its own force and lease: give them there")
 
 

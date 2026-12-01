@@ -446,6 +446,7 @@ def test_a_push_update_carries_its_own_force_and_lease(remotes: Git) -> None:
         Push("origin", update, lease="")
     plan = Plan(remotes)
     given = plan.add(Push("origin", Value(update), force=Value(True)))  # known as it runs
+    plan.add(Push("mirror", update, force=ConfigValue("x.unset").as_bool(default=False)))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
