@@ -218,3 +218,22 @@ is done, remove it in the same change. What's wrong with what's built is in
   which `push(inherit_output=True)` gives but a plan's `Push`, its output captured, doesn't):
   a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,
   as git's own report), so a tool prints what git would have, from the parsed result.
+- **Plugin nodes for services such as GitHub.** Make the node extension API public so a
+  tool can add typed GitHub reads and writes to the same plan as its Git operations.
+  Nodes declare their inputs and the resources they read or write. A read of PR #43
+  can move ahead of an update to PR #42 if their resources are disjoint. A read of
+  #42 after the update waits for it. A query listing open PRs overlaps changes to
+  that list, and opening a PR can explicitly wait for the Git push that publishes its
+  head branch (`after=(push,)`).
+  - Expose the existing `batch_key()`, `execute_group()` and `group_cost()` hooks.
+    The scheduler selects the compatible nodes that are ready. The plugin can combine
+    their field selections into one GraphQL query with aliases and give each node its
+    own result or error. Group by client so a request uses one endpoint and credentials,
+    and split large groups to respect query limits. Start with reads batched and
+    mutations run individually. Since the scheduler groups by class and key, different
+    typed reads (e.g. PR metadata and repository settings) can share a GraphQL query
+    node internally if combining them pays.
+  - Let a node describe blocking I/O independently of whether it starts a Git process.
+    The scheduler can then weigh overlapping an HTTP request with independent Git work.
+    Document the extension contract for request timeouts, cancellation and partial
+    failures before supporting external node classes.
