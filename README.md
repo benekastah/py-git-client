@@ -1931,11 +1931,17 @@ with Plan(Git("path/to/repo")) as plan:
     print(statuses)  # [CREATED, CREATED]
 ```
 
-**Failures.** The first node to fail halts the plan: nothing more starts, and `execute()`
-raises `ExecutionException`, chained from the node's error, with the first node that failed in
-order (`node`) and where the plan stands (`state`, a `PlanState`: what `ran`, `failed`,
+**Failures.** A read that fails (a read node, or a `Map`) fails alone: the nodes that need its
+result (as an argument, `after=` it, or through a `Map`) don't run, and every other node runs
+as it would without it, writes too, though in program order a raising read would have stopped
+the program before them. So a read of each of many branches, one of them gone, still answers
+for the others. A write that fails halts the plan: nothing more starts; so does a `PlanError`,
+a bug in the plan itself. Either way, as the run ends `execute()` raises `ExecutionException`,
+chained from the error of the first node that failed in order (`node`), with where the plan
+stands (`state`, a `PlanState`: what `ran`, `failed`,
 didn't run, `not_run`, or was `interrupted`, and what ran that can't be undone,
-`irreversible`, e.g. a push); `plan.state()` says the same at any time. Nodes git ran as one
+`irreversible`, e.g. a push); `plan.state()` says the same at any time, and `str(plan)` shows
+each node left as `not run, needs <the read>`. Nodes git ran as one
 fail together where git fails them together. A write git stops part-way (a conflict in a
 rebase, merge, cherry-pick or revert) fails with `OperationStopped`, whose `stopped` is the
 operation, left for the caller to go on with or abort. A Ctrl-C stops the gits the plan runs,

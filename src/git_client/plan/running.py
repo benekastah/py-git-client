@@ -105,10 +105,12 @@ class Plan:
 
     With failures, batching changes which nodes fail: a group fails as a whole, where
     running its nodes one at a time would fail only some. So results equal program order's
-    only for plans that succeed. The first failure halts the plan (see execute): of the
-    round's groups not started, only those with a node before it in program order run, so
-    the outcome doesn't depend on which groups ran in threads, but for a group a thread had
-    started already, or one that took the config lock before the failing group finished.
+    only for plans that succeed. A read that fails (a `pure` node: Node.pure) fails alone:
+    the nodes that need its result are left, and the rest run as they would without it. A
+    write that fails halts the plan (see execute): of the round's groups not started, only
+    those with a node before it in program order run, so the outcome doesn't depend on
+    which groups ran in threads, but for a group a thread had started already, or one that
+    took the config lock before the failing group finished.
 
     Finding the order that runs the fewest git processes is a combinatorial optimization
     (NP-hard in general): the plan's rounds are a greedy heuristic, which gets the large
@@ -163,7 +165,7 @@ class Plan:
         self._lock = threading.Lock()  # for _Run's flags, and _aborted
         # Whether the round was interrupted: its groups not started stay so (see aborting).
         self._aborted = False
-        # The program-order position of the round's first failed node so far, if any: a
+        # The program-order position of the round's first failed write so far, if any: a
         # group not started whose nodes all follow it doesn't start (see _run).
         self._halt: int | None = None
         self._probes = 0.0
@@ -171,8 +173,8 @@ class Plan:
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
         self._key: dict[Node[object], Hashable] = {}
-        # Nodes whose questions raised, or that settled as failed, in this run: they fail
-        # once every node before them has finished (see _round).
+        # Nodes whose questions raised, or that settled as failed, in this run: a read fails
+        # at once, a write once every node before it has finished (see _round).
         self._failing: dict[Node[object], Exception] = {}
         # Members a group left without an outcome on purpose, as a halt would (see leave).
         self._left: set[Node[object]] = set()
@@ -197,10 +199,12 @@ class Plan:
         # run (see execute), those it left unknown and why (after a node it didn't make, or
         # needing one: see _unknown), and the writes it didn't make (or made only as a dry
         # run) with what each declared, which a later node that may read them waits for for
-        # ever (see _unknown).
+        # ever (see _unknown). In any run, `_unknown` has the nodes left as they need a read
+        # that failed (directly, or through another such node: `_needs_failed`, see _leave).
         self._dry = False
         self._would_run: set[Node[object]] = set()
         self._unknown: dict[Node[object], tuple[str, Node[object]]] = {}
+        self._needs_failed: set[Node[object]] = set()
         self._unmade: dict[Node[object], Access | None] = {}
         # What dry runs answered since the last run that wasn't one: no barrier to the next
         # run (see ran_before), as nothing outside the plan writes in between.
@@ -337,11 +341,21 @@ class Plan:
         answered, taking the repository to be as it was (no one writes it in between: a
         caller that waits, or lets the user change it, makes a fresh plan).
 
-        The first failure halts the plan: no later round starts, and of the round's groups
-        not started, only those with a node before the round's first failure in program
-        order, as program order would run them (see _run); ExecutionException names the
-        first failure in program order, whichever thread failed first, and says where the
-        plan stands (`state`: what ran, failed and didn't run; see `state()`).
+        A read that fails (a `pure` node: Node.pure, the reads, Maps and probes) fails
+        alone: the nodes that need its result (as an input, `after` it, or through a Map:
+        transitively) are left, not run (`not run, needs <the node>` in `str(plan)`), and
+        every other node, reads and writes, runs as it would without it. So a write that
+        program order would have reached only had the read not raised runs all the same:
+        a read's failure is an answer (a ref that doesn't exist, say), not a reason to stop
+        what doesn't depend on it. A write that fails (or a read that must run for its own
+        sake, `ConfigRead(pure=False)`, or any node failing with a PlanError: a bug in the
+        caller's plan, such as a Map that may add only reads adding a write) halts the
+        plan: no later round starts, and of the round's groups not started, only those with
+        a node before the round's first such failure in program order, as program order
+        would run them (see _run). Either way,
+        once the run ends, ExecutionException names the first failure in program order,
+        whichever thread failed first, and says where the plan stands (`state`: what ran,
+        failed and didn't run; see `state()`), so a caller that doesn't check still sees it.
 
         Run again, it resumes: it runs what failed and what didn't run, and nodes added
         since; what succeeded isn't repeated, and a failed group only its members its run
@@ -365,6 +379,7 @@ class Plan:
         self._dry, self._dried = dry_run, self._dried or dry_run
         self._would_run.clear()
         self._unknown.clear()
+        self._needs_failed.clear()
         self._unmade.clear()
         for node in left:
             set_outcome(node, done=False)
@@ -406,8 +421,8 @@ class Plan:
                 if expanded:
                     left = self._grow(left)
                 self._complete(left)
-                if any(node.error is not None for node in left):
-                    break  # the first failure halts the plan
+                if any(_halts(node) for node in left):
+                    break  # a write's failure halts the plan; a read's fails it alone
                 still = [
                     node
                     for node in left
@@ -469,10 +484,10 @@ class Plan:
     def _complete(self, left: list[Node[object]]) -> None:
         """Give each node of `left` that expanded (see expand) its outcome, once the nodes it
         added have theirs: their results (a node's, or a list or tuple of theirs), or the
-        error of the first that failed. In a dry run, one whose added node won't run (it's a
-        write the run doesn't make, or a read it leaves unknown) is unknown: it needs that
-        node. In program order, so a node added by another that expanded is given its
-        outcome first."""
+        error of the first that failed. One whose added node won't run (it needs a read that
+        failed; or in a dry run, it's a write the run doesn't make, or a read it leaves
+        unknown) is left: it needs that node. In program order, so a node added by another
+        that expanded is given its outcome first."""
         for node in left:
             added = node.added
             if added is None or node.done or node.error is not None or self._unran(node):
@@ -482,7 +497,7 @@ class Plan:
             if failed is not None:
                 set_outcome(node, done=False, error=failed.error)
             elif unran is not None:
-                self._unknown[node] = ("needs", unran)
+                self._leave(node, unran)
             elif all(each.done for each in added):
                 results = [each.get() for each in added]
                 if node._added_one:  # pyright: ignore[reportPrivateUsage]
@@ -540,9 +555,11 @@ class Plan:
         settled: list[Node[object]] | None = None,
     ) -> list[list[Node[object]]]:
         """The groups to run now, of the nodes `left` (in program order): see Plan. Settles
-        a node that settle() gives an outcome. A node whose questions raise, or that settle()
-        fails, waits, and nothing after it in program order is chosen, until every node
-        before it has finished, as in program order; then it fails, and the plan halts.
+        a node that settle() gives an outcome. A write whose questions raise, or that
+        settle() fails, waits, and nothing after it in program order is chosen, until every
+        node before it has finished, as in program order; then it fails, and the plan halts.
+        Such a read fails at once, alone (see execute). A node that needs a read that failed
+        is left, at once (see _leave).
 
         With `sim`, the same choice for a run the plan predicts (see _predict), changing
         nothing: the nodes `sim` holds finished count as done, a node is asked nothing until
@@ -565,6 +582,10 @@ class Plan:
         for node in left:
             if node.added is not None:
                 continue  # expanded: it waits for what it added, reading and writing nothing
+            failed = None if sim is not None else self._failed_input(node)
+            if failed is not None:  # never runs, nor keeps another from running
+                self._leave(node, failed)
+                continue
             skips = sim is None and self._skips(node)
             if sim is None and self._dry and not skips:
                 why = self._unknowable(node)
@@ -595,11 +616,14 @@ class Plan:
                         may_run.append(node)
                         running.add(node)
                 if failing(node):
-                    if not before:  # every node before it has finished: it fails now
+                    alone = _fails_alone(node, self._failing[node])
+                    if alone or not before:  # a read, or all before it have finished
                         set_outcome(node, done=False, error=self._failing.pop(node))
                         if settled is not None:
                             settled.append(node)
-                    break  # the first failure halts the plan: nothing after it is chosen
+                    if alone:
+                        continue  # it fails alone: it keeps nothing after it from running
+                    break  # a write's failure halts the plan: nothing after it is chosen
             before.append(node)
             if self._bars(node, running, sim):
                 break  # nothing after it may be chosen: asking them would change nothing
@@ -679,8 +703,29 @@ class Plan:
         return self._dry and not node.pure and not type(node).dry_runs
 
     def _unran(self, node: Node[object]) -> bool:
-        """Whether the dry run running, or the last, didn't run the node, nor will."""
+        """Whether the run running, or the last, didn't run the node, nor will: in a dry run,
+        a write it doesn't make, or a node it leaves unknown; in any run, a node left as it
+        needs a read that failed."""
         return node in self._would_run or node in self._unknown
+
+    def _failed_input(self, node: Node[object]) -> Node[object] | None:
+        """The first input of the node that failed in this run, or that's left as it needs a
+        read that failed (see _leave), if any: the node needs it, so it can't run. (One whose
+        input is a write that failed is never asked: the plan halts first.)"""
+        for input in node.inputs():
+            if input.error is not None or input in self._needs_failed:
+                return input
+        return None
+
+    def _leave(self, node: Node[object], needs: Node[object]) -> None:
+        """Leave the node, which can't run as it needs `needs` (see execute): not run, `needs`
+        it in `str(plan)`. Where `needs` failed, or is left for a failure itself, the node is
+        left for a failure too: a dry run doesn't take it for a node whose additions may
+        change what follows it (see _unknowable), as a real run would leave it too, adding
+        nothing."""
+        self._unknown[node] = ("needs", needs)
+        if needs.error is not None or needs in self._needs_failed:
+            self._needs_failed.add(node)
 
     def _ask_unmade(self, node: Node[object]) -> None:
         """Ask a node the dry run doesn't make, some of whose inputs it doesn't run either,
@@ -719,6 +764,8 @@ class Plan:
             ):
                 return "after", write
         for adder in self._unknown:  # what it may add would be such a write
+            if adder in self._needs_failed:
+                continue  # a real run leaves it too, as it needs a read that failed
             earlier = self._position[adder] < position
             if earlier and self._may_add(adder) and self._may_affect(adder, node, None):
                 return "after", adder
@@ -866,7 +913,8 @@ class Plan:
         what it would run (`Plan (predicted)`: the rounds and groups it would choose now, by
         the code that chooses them as it runs, as `report` estimates them: see _predict);
         once it has, what it ran, each node with its outcome (`ok`, `failed: <error's
-        class>`, `not run` or `interrupted`), then the nodes it hasn't run, in order. A
+        class>`, `not run` or `interrupted`), then the nodes it hasn't run, in order (one
+        left as it needs a read that failed: `not run, needs <the node>`). A
         group of nodes run as one is `Batch: <what it runs>` (e.g. `git push origin`, or
         `in-process`), its nodes beneath; a group of one is its node alone. The groups of a
         round run at once, in threads, are beneath `Parallel` (the calling thread runs its
@@ -983,7 +1031,9 @@ class Plan:
             return "would run"
         if node in self._unknown:
             why, other = self._unknown[node]
-            return f"not run, {why} {other.describe()}{self._adds_note(node)}"
+            # A Map left as it needs a failed read adds nothing this run: no note of it.
+            note = "" if node in self._needs_failed else self._adds_note(node)
+            return f"not run, {why} {other.describe()}{note}"
         return "interrupted" if node in self._interrupted else "not run"
 
     def _batchable(self) -> bool:
@@ -1188,14 +1238,15 @@ class Plan:
         """Run the round's groups, each by its class's execute_group: in the calling thread,
         one after another; or, where threads pay (see _workers), those that start a process
         each in a thread of its own, at once, and the rest in the calling thread, one after
-        another. The groups are in program order of their first nodes. Once a group fails, a
+        another. The groups are in program order of their first nodes. Once a write fails, a
         group that hasn't started runs only if a node of it comes before the round's first
-        failed node in program order, as program order would have run it; the rest don't
-        start. So groups that take turns, or run in the calling thread, leave what threads
-        would, whichever of them runs first: only a group already running in a thread when
-        the failure comes finishes, as does one that took the config lock before the failing
-        group finished (which of a round's config writers takes it first is a race). Each group started weighs its cost, added in group order,
-        so the plan's costs don't depend on which thread finished first.
+        failed write in program order, as program order would have run it; the rest don't
+        start (a read that fails fails alone: see execute). So groups that take turns, or
+        run in the calling thread, leave what threads would, whichever of them runs first:
+        only a group already running in a thread when the failure comes finishes, as does
+        one that took the config lock before the failing group finished (which of a round's
+        config writers takes it first is a race). Each group started weighs its cost, added
+        in group order, so the plan's costs don't depend on which thread finished first.
 
         On an interrupt (KeyboardInterrupt or SystemExit, which reach the calling thread
         alone), no group starts that hasn't, the client's gits are stopped (stop_running) until
@@ -1319,7 +1370,7 @@ class Plan:
 
     def _run_group_now(self, run: _Run) -> None:
         """_run_group's work, once the group's turn has come: none if the round was
-        interrupted, or a node before all of the group's has failed (see _run)."""
+        interrupted, or a write before all of the group's nodes has failed (see _run)."""
         with self._lock:
             if self._aborted:
                 return
@@ -1359,7 +1410,7 @@ class Plan:
                     error = PlanError(f"{node!r} was given no result")
                 set_outcome(node, done=False, error=error)
             run.finished = True
-            failed = [self._position[node] for node in group if node.error is not None]
+            failed = [self._position[node] for node in group if _halts(node)]
             if self._halt is not None:
                 failed.append(self._halt)
             self._halt = min(failed, default=None)
@@ -1449,6 +1500,19 @@ def _probes(scheduled: _Round, plan: Plan) -> bool:
         and kind.group_cost(run.group, plan) > plan_cost.node_base_cost * len(run.group)
         for run in scheduled.runs
     )
+
+
+def _fails_alone(node: Node[object], error: Exception) -> bool:
+    """Whether the node, failing with `error`, fails alone (see Plan.execute): a read
+    (Node.pure), unless the error is a PlanError, the caller's plan's bug (a Map that may
+    add only reads adding a write, a cycle), which halts the plan as a write's failure
+    does."""
+    return node.pure and not isinstance(error, PlanError)
+
+
+def _halts(node: Node[object]) -> bool:
+    """Whether the node failed so that the plan halts (see _fails_alone)."""
+    return node.error is not None and not _fails_alone(node, node.error)
 
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:

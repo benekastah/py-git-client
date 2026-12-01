@@ -33,6 +33,10 @@ worktrees): never a command line (the raw runners are private), and never `env=`
   can't change a result.
 - **Results don't depend on batching or reordering, for plans that succeed.** With failures,
   they may: a batched group fails as a whole (see below).
+- **A read that fails fails alone** (the maintainer's decision for 0.1.0, at git-stack's
+  request: its merge checks of many branches lost every branch's answer where one branch's
+  read failed): what needs its result is left, and the rest runs. A write that fails halts
+  the plan. See Failures in the rules.
 - `Plan(git, reorder=False)` runs one node at a time, in program order. The rules that
   change the program itself (`Node.settle`, `Node.check`) hold in both modes.
 
@@ -368,7 +372,8 @@ inputs haven't run (its resources aren't known yet).
   other failure is git's error alone: an operation stopped then is an earlier one's (git refused
   to start beside it, e.g. for local changes in the way, and its stop isn't the node's to go on
   with), or one a hook's refusal left, which the caller reads (`RebaseInProgress`, ...). Where
-  the read itself fails, git's error is raised, from it. The plan halts as at any failure:
+  the read itself fails, git's error is raised, from it. The plan halts as at any write's
+  failure:
   `ExecutionException` (whose cause it is) says what ran (reads hoisted before it too) and what
   didn't. A retry runs the node again: a caller aborts the operation first, or, having gone on
   with it (`stopped.continue_()`), makes a new plan of what's left. A `Rebase` with `stop_at`
@@ -474,22 +479,43 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   and Ref writes). A write group that isolates them stops at its first failure, in program
   order, leaving its later members without an outcome (`Plan.leave`), as a halt would. That
   differs from running its nodes one at a time, and is accepted by design.
-- **The first failure halts the plan.** No later round starts, and of the round's groups
-  that haven't started, only those with a node before its first failure in program order
-  run, as program order would have run them, in program order of their first nodes; the
-  rest don't. So which groups ran in threads, or took turns, doesn't change the outcome,
-  but for a group in a thread that had started before the failure came, which finishes, and
-  a group that takes the config lock (see Threads) before the failing group finishes, which
-  runs. A node whose `batch_key`, `reads` or `writes` raises, or that `settle` fails, is
-  found as a round is chosen, often before the nodes before it have run: it waits, nothing
-  after it in program order is chosen, and the rounds go on until every node before it has
-  finished, as program order would run them; then it fails, and the plan halts. `execute()`
-  raises `ExecutionException`, for the first failure in program order, with a `PlanState`
-  (also `Plan.state()`): the nodes that ran (with readable results), those that failed (with
-  their errors), those that didn't run, and which of the ones that ran can't be undone
-  (`Node.irreversible`), so a tool can tell its user how to recover.
-- **Retries resume.** `execute()` again runs what failed, what didn't run, and nodes added
-  since; what succeeded isn't repeated. A failed group resumes only the members its run
+- **A failed read fails alone.** A pure node (`Node.pure`, the dry run's notion: the reads,
+  `Map`s and probes) that fails leaves only the nodes that need its result: as an input,
+  `after` it, or through a node left so (a `Map` of it, and so what that Map would add),
+  transitively (`Plan._leave`); each is `not run, needs <the node>` in `str(plan)` (a Map
+  so left without `(it may add reads)`: it adds nothing this run), and in `not_run`. Every other node runs as it would without the failed read and the nodes it
+  leaves, as if they were taken out of the program. That differs from running the nodes one
+  at a time, on purpose: there a raising read stops the program, and the writes after it don't
+  run; here they do, unless they need its result, as a read's failure is an answer (a branch
+  that doesn't exist, say), not a reason to stop what doesn't depend on it. A node that only
+  conflicts with a failed read (a later write of what it would have read) isn't left: a retry
+  runs the read, and what it left, after it (see Retries). Not an option: the plan always does
+  so (no `keep_going=`), as a caller that wants a write to wait for a read to pass says so
+  with `after=` (a guard; a failed `VerifyRefs`, an Effect, halts the plan).
+- **A failed write halts the plan.** A node that isn't pure (an Effect, a
+  `ConfigRead(pure=False)`) that fails halts it, as does any node that fails with a
+  `PlanError` (the maintainer's decision): a bug in the caller's plan (a Map that may add only
+  reads adding a write, a cycle, a node settled without an outcome), not an answer: no later round starts, and of the round's
+  groups that haven't started, only those with a node before its first such failure in
+  program order run, as program order would have run them, in program order of their first
+  nodes; the rest don't. So which groups ran in threads, or took turns, doesn't change the
+  outcome, but for a group in a thread that had started before the failure came, which
+  finishes, and a group that takes the config lock (see Threads) before the failing group
+  finishes, which runs. A write whose `batch_key`, `reads` or `writes` raises, or that `settle`
+  fails, is found as a round is chosen, often before the nodes before it have run: it waits,
+  nothing after it in program order is chosen, and the rounds go on until every node before it
+  has finished, as program order would run them; then it fails, and the plan halts. Such a
+  read fails at once, alone: what it reads isn't known, but it never runs, so it keeps nothing
+  from running but what needs it.
+- **What `execute()` raises.** Either way, as the run ends, `execute()` raises
+  `ExecutionException`, for the first failure in program order, with a `PlanState` (also
+  `Plan.state()`): the nodes that ran (with readable results), those that failed (with their
+  errors), those that didn't run (after a failed write, or needing a failed read), and which of
+  the ones that ran can't be undone (`Node.irreversible`), so a tool can tell its user how to
+  recover. A caller that doesn't check still sees the failure; one that does reads the answers
+  of the reads that didn't fail.
+- **Retries resume.** `execute()` again runs what failed, what didn't run (what a failed read
+  left too), and nodes added since; what succeeded isn't repeated. A failed group resumes only the members its run
   didn't report done, from its typed result's per-member reports; members with no report (a
   group that failed before git reported anything) run again whole. A retry runs after
   everything the earlier run did, so it isn't program order. A node done in an earlier run is
@@ -513,11 +539,12 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   write renames its config.lock over the config just as git does, so it takes turns too. Groups that take turns are weighed one after another, so a
   round of them starts no threads that would buy nothing. The round ends with its groups: no
   process is left running between rounds. Costs are added per group and in group order, so
-  they don't depend on which thread finished first. A failure halts the plan as
+  they don't depend on which thread finished first. A write's failure halts the plan as
   above, whichever thread runs each group: a group that starts after it (in the calling
   thread, or a thread's after its turn) runs only if one of its nodes comes before the
-  round's first failure in program order, and `ExecutionException` names the first failure
-  in program order, whichever thread failed first.
+  round's first failed write in program order; a read's failure keeps no group from starting.
+  `ExecutionException` names the first failure in program order, whichever thread failed
+  first.
 - **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
   reach the calling thread alone, the typed function running there stops its git as it
   always does; no group of the round starts that hadn't, `Plan.aborting` says so (as it does
@@ -754,8 +781,11 @@ any operation that would mutate is not run, but instead skipped".
   result once it has run (`Node.describe`, `shown`): so a write whose inputs ran shows the
   branch, the remote and the id it would write. The writes an earlier dry run didn't make
   aren't shown again.
-- **Then for real.** A dry run halts at its first failure, as a run does. The caller may add
-  nodes and dry-run again, or run for real: neither runs again what a dry run answered. That
+- **Failures** are a run's: a failed read fails alone, and a failed write (a `Fetch`'s dry
+  run, say) halts it. A node it leaves as it needs a failed read isn't taken for a `Map` whose
+  additions may change what follows it (`after` it), as a real run leaves it too, adding
+  nothing.
+- **Then for real.** The caller may add nodes and dry-run again, or run for real: neither runs again what a dry run answered. That
   takes the repository to be as the dry run read it, the plan's assumption of no other writer
   (see Assumptions) stretched across the runs, so what a dry run since the last real run
   answered isn't a barrier (`ran_before`) to the next; a caller that waits in between, or
@@ -790,9 +820,11 @@ in a Map node."
   Map returning a Map, till one returns a `Value`.
 - **The Map's outcome.** It runs no group of its own once it has expanded: as each round ends,
   an expanded Map whose added nodes are done gets their results (`_complete`), in program order,
-  so a nested one first; once one of them fails, it fails with that error, and the plan halts at
-  the added node, as at any failure (`ExecutionException.node` is the added node, the first
-  failure in program order). A retry runs what failed, the added nodes too, and doesn't call
+  so a nested one first; once one of them fails, it fails with that error, and the plan goes on
+  as at any failure of the added node: what needs the Map is left, if it's a read; the plan
+  halts, if it's a write (`ExecutionException.node` is the added node, the first failure in
+  program order). One whose added node is left (it needs a read that failed) is left too,
+  needing it; one whose input failed is left, adding nothing. A retry runs what failed, the added nodes too, and doesn't call
   `fn` again: the expansion is kept, its inputs having succeeded. `fn` raising fails the Map,
   which adds nothing; a retry calls it again.
 - **Until it has run** (the barrier), what it adds isn't known. Each Map says what it may add
@@ -867,9 +899,11 @@ The randomized tests compare `reorder=True` with `reorder=False` on random plans
 nodes, and of real pushes, config reads and writes and ref moves against real remotes, with
 `Push.settle` and `check` off for program order, so git answers each push), run and then
 retried with more nodes: among them a barrier that declares nothing but reads and writes
-cells, and nodes whose questions (or `settle`) fail once, so a halt and its retry are
-compared too (a failure found as a round is chosen; groups never fail there, since a failed
-group differs from program order by design), and of history and tree reads, by name and by
+cells, and reads and writes whose questions (or `settle`) fail once, so a read failing alone
+(and what needs it left), a write's halt, and their retries are compared too (the oracle,
+`reorder=False`, follows the same rule: a failed read fails alone in both; a failure found as
+a round is chosen; groups never fail there, since a failed group differs from program order
+by design), and of history and tree reads, by name and by
 id, among branch moves, merges and writes of objects some of them read by id, under each
 backend; of porcelain writes (switches, commits, resets, cherry-picks, merges, rebases,
 some stopping on a conflict) among reads of HEAD, branches, ids, the status, config, diffs and
