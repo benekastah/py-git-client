@@ -2048,6 +2048,9 @@ as from a shell. Its result is its function's, read from the repository (a push'
 its captured stdout, so the terminal shows no ref lines), and so is its failure: a plain
 `GitError` where git's message went to the terminal. A dry run captures its output.
 
+`Fetch` also takes `stdout=` with `inherit_output=True`. For example, pass `sys.stderr`
+to keep the tool's stdout available for JSON.
+
 ```python
 from git_client import CurrentBranch, Git
 from git_client.plan import Fetch, Plan, Rebase

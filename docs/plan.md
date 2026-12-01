@@ -699,8 +699,9 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
     captured `--porcelain` stdout); its failure too, so where git's message went to the
     terminal it's a plain `GitError` (a conflict still `OperationStopped`, from the unmerged
     paths; an empty cherry-pick not).
-  - A dry run never inherits output: its writes don't run, and a `Fetch`'s dry run
-    captures, so its round may start threads, and `str(plan)` shows no mark on it.
+  - `Fetch` accepts `stdout=` with `inherit_output=True` to route git's live stdout.
+    A dry run captures its output, so its round may start threads and `str(plan)` shows
+    no mark on it.
   - It gives up batching: N such pushes to one remote are N `git push`es, where batched they
     would be one (`Plan.report` counts them, a group each); and the overlap of its round's
     other groups, which it doesn't weigh, as costs never count threads.

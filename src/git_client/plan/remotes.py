@@ -82,11 +82,10 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
     report), at the cost of a git each, only on failure.
 
     With `inherit_output`, git's output, and its input for prompts (a password), are the
-    tool's as it fetches, with stdout routed to `stdout` if given. It runs as
-    Node.inherit_output says: a
-    git of its own, so what the terminal shows, and the hooks git runs, are its alone; a
-    failure is a plain GitError, git's message having gone to the terminal. A dry run's
-    captures its output.
+    tool's as it fetches. Give `stdout` to route its standard output to that destination.
+    As Node.inherit_output says, it runs in a git of its own, so what the terminal shows and
+    the hooks git runs are its alone. A failure is a plain GitError, with git's message
+    already shown. A dry run captures its output.
 
     Its result is None: git's report names the local refs it wrote, not the remote each came
     from (see docs/issues.md); a tool reads what a fetch left with the reads (RevParse,

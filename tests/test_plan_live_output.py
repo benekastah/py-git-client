@@ -34,6 +34,7 @@ from git_client import (
     reset,
     rev_parse,
     switch,
+    symbolic_ref,
     tag,
     update_ref,
 )
@@ -358,7 +359,7 @@ def test_a_dry_run_captures_its_fetches_output(
     branch(Git(Path(remotes.directory).parent / "origin.git"), create=CreateBranch("new", "a"))
     capfd.readouterr()
     plan = Plan(remotes)
-    fetch = plan.add(Fetch("origin", inherit_output=True))
+    fetch = plan.add(Fetch("origin", inherit_output=True, stdout=subprocess.DEVNULL))
     push = plan.add(Push("mirror", "main", inherit_output=True))
 
     plan.execute(dry_run=True)
@@ -371,21 +372,32 @@ def test_a_dry_run_captures_its_fetches_output(
     assert f"  {push.describe()} (output shown): would run" in lines
 
 
-def test_fetch_can_redirect_inherited_stdout(remotes: Git, monkeypatch: pytest.MonkeyPatch) -> None:
-    original = git_client.client.start_process
-    destinations: list[object] = []
-
-    def recording(git: Any, args: Sequence[Any], *rest: Any, **kwargs: Any) -> Any:
-        if command([os.fsdecode(arg) for arg in args]) == "fetch":
-            destinations.append(kwargs.get("stdout"))
-        return original(git, args, *rest, **kwargs)
-
-    monkeypatch.setattr(git_client.client, "start_process", recording)
+@pytest.mark.needs_git(2, 48, reason="for followRemoteHEAD")
+def test_fetch_can_redirect_inherited_stdout(
+    remotes: Git, capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    origin = Git(Path(remotes.directory).parent / "origin.git")
+    symbolic_ref(origin, "HEAD", "refs/heads/a")
+    branch(origin, create=CreateBranch("new", "a"))
+    symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/b")
+    remotes.write_configs(ConfigSet("remote.origin.followRemoteHEAD", "warn"))
+    capfd.readouterr()
     plan = Plan(remotes)
-    plan.add(Fetch("origin", inherit_output=True, stdout=subprocess.DEVNULL))
-    plan.execute()
+    output = tmp_path / "fetch-output"
+    with output.open("wb") as destination:
+        plan.add(Fetch("origin", inherit_output=True, stdout=destination))
+        plan.execute()
 
-    assert destinations == [subprocess.DEVNULL]
+    redirected = output.read_text(encoding="utf-8")
+    assert "'HEAD' at 'origin' is 'a', but we have 'b' locally." in redirected
+    shown = capfd.readouterr()
+    assert shown.out == ""
+    assert "origin/new" in shown.err
+
+
+def test_fetch_stdout_needs_inherited_output() -> None:
+    with pytest.raises(ValueError, match="inherit_output"):
+        Fetch("origin", stdout=subprocess.DEVNULL)
 
 
 def test_a_failure_as_it_shows_output_is_gits(remotes: Git) -> None:
