@@ -598,14 +598,15 @@ def worktree_add(
     path: str | os.PathLike[str],
     commit: Rev | None = None,
     *,
-    create: CreateBranch | None = None,
+    create: str | CreateBranch | None = None,
     detach: bool = False,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
     """Add a worktree at `path` (from the client's directory), with `commit` checked out:
     a branch's name checks the branch out there (which git refuses if it's checked out in
     another worktree), unless `detach`, which detaches HEAD at its commit, as any other
-    revision does. With `create` (a `CreateBranch`: `-b`, `-B` with its `force`), a new
+    revision does. With `create` (a `CreateBranch`: `-b`, `-B` with its `force`; or a name,
+    `CreateBranch(name)`, at `Head()`), a new
     branch is created and checked out there instead, at its start point. ValueError for
     `create` with a `commit` (its start point is the `CreateBranch`'s), with `detach`, or with
     a `track` of "inherit", which `git worktree add` doesn't take; and for neither `create` nor

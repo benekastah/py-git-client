@@ -4,19 +4,19 @@ many tags at objects in one process, see `update_ref`)."""
 from git_client.client import CLIENT_TIMEOUT, Git, Timeout, git_process, stdout_of
 from git_client.current import check_on_branch
 from git_client.porcelain import Message, message_args
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Head, Rev, revision_arg
 
 
 def tag(
     git: Git,
     name: str,
-    target: Rev,
+    target: Rev = Head(),
     *,
     annotate: str | Message | None = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> None:
-    """Make the tag `name` (`refs/tags/<name>`) at `target` (a `Rev` naming any object:
-    `Head()` for HEAD's commit, where git tags given none),
+    """Make the tag `name` (`refs/tags/<name>`) at `target` (a `Rev` naming any object: by
+    default `Head()`, HEAD's commit, where git tags given none),
     with one `git tag`: lightweight, a ref straight to it, or with `annotate`, annotated, a
     tag object holding that message (`--annotate`, the message on stdin: a str cleaned up as
     git does by default, "strip", or a `Message` with its `cleanup`). Raises GitError if git

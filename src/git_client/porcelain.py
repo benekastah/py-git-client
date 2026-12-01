@@ -36,6 +36,7 @@ from git_client.objects import identity_variables
 from git_client.revisions import (
     Ancestor,
     CurrentBranch,
+    Head,
     Parent,
     Peel,
     Rev,
@@ -266,7 +267,7 @@ def switch(
     git: Git,
     target: Rev | None = None,
     *,
-    create: CreateBranch | None = None,
+    create: str | CreateBranch | None = None,
     orphan: str | None = None,
     detach: bool = False,
     force: bool = False,
@@ -279,16 +280,17 @@ def switch(
     """Switch with one `git switch`, given exactly one of these (else ValueError): `target`,
     the branch to switch to, or with `detach`, the commit to check out, HEAD detached
     (`--detach`); `create`, a new branch (a `CreateBranch`: `--create`, `--force-create` with
-    its `force`) to create and switch to; or `orphan`, a new branch with no commits yet to
-    switch to, its worktree and index emptied of tracked files (`--orphan`). `detach` takes
-    only a `target`. `force` throws away changes and untracked files in the way
-    (`--discard-changes`); without, git refuses to lose them, or to overwrite an untracked
-    file. `quiet` has git print nothing (`--quiet`) but its warnings. `warn_ambiguous_refs`
-    False has git not warn that a `target` is ambiguous (`-c core.warnAmbiguousRefs=false`),
-    e.g. where a tag has the branch's name, which git switch can't mean, as it takes only a
-    branch (git passes the setting on to the gits its post-checkout hook runs, as for any
-    `-c`). See `merge` for `inherit_output`, `stdout` and what's
-    raised. The post-checkout hook runs. Returns HEAD's commit afterwards,
+    its `force`; or a name, `CreateBranch(name)`, at `Head()`) to create and switch to; or
+    `orphan`, a new branch with no commits yet to switch to, its worktree and index emptied of
+    tracked files (`--orphan`). `detach` takes only a `target`. `force` throws away changes and
+    untracked files in the way (`--discard-changes`); without, git refuses to lose them, or to
+    overwrite an untracked file. `quiet` has git print nothing (`--quiet`) but its warnings.
+    `warn_ambiguous_refs` False has git not warn that a `target` is ambiguous (`-c
+    core.warnAmbiguousRefs=false`), e.g. where a tag has the branch's name, which git switch
+    can't mean, as it takes only a branch (git passes the setting on to the gits its
+    post-checkout hook runs, as for any `-c`). `target` `CurrentBranch()` raises ValueError:
+    git would be given "HEAD", which it refuses. See `merge` for `inherit_output`, `stdout` and
+    what's raised. The post-checkout hook runs. Returns HEAD's commit afterwards,
     or None on an `orphan` branch, which has none yet (see `merge` for how it's read).
 
     A `target` (a `Rev`) reaches git as it is, which decides what it means: one that names no
@@ -299,6 +301,7 @@ def switch(
     if detach and target is None:
         raise ValueError("switch detaches only at a target")
     switches = {"--quiet": quiet, "--detach": detach, "--discard-changes": force}
+    refuse_current_branch_target(target)
     check_on_branch(git, target, create, timeout=timeout)
     if create is not None:
         new = new_branch(create)
@@ -322,7 +325,7 @@ def switch(
 
 def reset(
     git: Git,
-    commit: Rev,
+    commit: Rev = Head(),
     *,
     mode: Literal["soft", "mixed", "hard", "keep", "merge"] = "mixed",
     quiet: bool = False,
@@ -330,8 +333,8 @@ def reset(
     stdout: Stdout = None,
     timeout: Timeout = CLIENT_TIMEOUT,
 ) -> str | None:
-    """Point the current branch (or a detached HEAD) at `commit` (`Head()` for HEAD's, as git
-    does given none) with one `git reset --<mode>`: `soft` leaves the index and worktree
+    """Point the current branch (or a detached HEAD) at `commit` (by default `Head()`, HEAD's,
+    as git does given none) with one `git reset --<mode>`: `soft` leaves the index and worktree
     alone, `mixed` resets the index, `hard` both, throwing away changes; `keep` resets both but
     refuses (raising GitError, changing nothing) to lose a change, and `merge` keeps changes
     that aren't staged. `quiet` has git print nothing (`--quiet`). See `merge` for
@@ -354,6 +357,16 @@ type SequenceAction = Literal["continue", "abort", "skip"]
 
 type GoingOn = Literal["continue", "skip"]
 """The actions that go on with a stopped operation, making commits (all but "abort")."""
+
+
+def refuse_current_branch_target(target: object) -> None:
+    """Raise ValueError for a switch to `CurrentBranch()`, which would be "HEAD", which git
+    refuses (a branch is expected): it's checked out already."""
+    if target == CurrentBranch():
+        raise ValueError(
+            "switch to CurrentBranch(): it's checked out already, and git switch takes a"
+            " branch's name, not HEAD"
+        )
 
 
 def _check_action(

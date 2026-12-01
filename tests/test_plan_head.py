@@ -44,7 +44,7 @@ from git_client.testing import GitCall
 
 def _branched(git: Git) -> None:
     """main, and feat one commit on from it, its upstream main; on main."""
-    switch(git, create=CreateBranch("feat", Head(), track=True), quiet=True)
+    switch(git, create=CreateBranch("feat", CurrentBranch(), track=True), quiet=True)
     commit(git, "on feat", allow_empty=True, quiet=True)
     switch(git, "main", quiet=True)
 
@@ -236,3 +236,24 @@ def test_a_rebase_of_the_current_branch_onto_its_upstream_is_git_rebase_alone(
     assert rebased[rebased.index("rebase") :] == ["rebase", "--end-of-options"]
     assert _subjects(branched)[:2] == ["on feat", "on main"]
     assert _subjects(Git(gits))[:2] == ["on feat", "on main"]
+
+
+def test_defaults_of_head_are_reads_of_head(branched: Git) -> None:
+    # A default of Head() is in what's made, so it's read where given, as one passed is.
+    plan = Plan(branched)
+    plan.add(Switch("feat"))
+    created = plan.add(BranchCreate("here"))
+    switched = plan.add(Switch(create="there"))
+    reset = plan.add(Reset())
+
+    for node in (created, switched, reset):
+        assert any(isinstance(read, ReadHead) for read in node.inputs())
+    plan.execute()
+
+    assert rev(branched, "here") == rev(branched, "there") == rev(branched, "feat")
+    assert reset.get() == rev(branched, "feat")
+
+
+def test_a_switch_to_the_current_branch_is_refused_as_its_made() -> None:
+    with pytest.raises(ValueError, match=r"switch to CurrentBranch\(\)"):
+        Switch(CurrentBranch())

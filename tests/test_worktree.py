@@ -514,7 +514,7 @@ def test_add_worktree_raises_when_post_checkout_fails_but_leaves_the_worktree(
 
 
 def test_worktree_add_creates_a_branch(repo: Git, tmp_path: Path) -> None:
-    worktree_add(repo, tmp_path / "one", create=CreateBranch("one", Head()))
+    worktree_add(repo, tmp_path / "one", create="one")
     worktree_add(repo, tmp_path / "two", create=CreateBranch("two", "HEAD", track=False))
     branch(repo, create=CreateBranch("free", Head()))
     worktree_add(repo, tmp_path / "free", create=CreateBranch("free", Head(), force=True))
@@ -531,7 +531,7 @@ def test_worktree_add_creates_a_branch(repo: Git, tmp_path: Path) -> None:
     [
         ("HEAD", CreateBranch("x", Head()), False, "no commit"),
         (None, CreateBranch("x", Head()), True, "no detach"),
-        (None, CreateBranch("x", Head(), track="inherit"), False, "track='inherit'"),
+        (None, CreateBranch("x", "main", track="inherit"), False, "track='inherit'"),
         (None, None, False, "a commit to check out"),
     ],
 )

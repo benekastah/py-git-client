@@ -23,7 +23,7 @@ from git_client.client import (
 from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Head, Rev, revision_arg
 
 # What `git branch --delete` prints of each branch it deleted, in English (see git_process),
 # with core.abbrev=no: what it pointed at is a full id (a symbolic ref's target, or "broken").
@@ -48,29 +48,34 @@ class DeletedBranches:
 @dataclass(frozen=True)
 class CreateBranch:
     """`branch(create=...)`, `switch(create=...)` and `worktree_add(create=...)`'s branch:
-    `name`, at `start_point` (a `Rev`: `Head()` for HEAD's commit, where git starts one given
-    none; or `CurrentBranch()`, the same but never a detached HEAD). With `force`, an existing
-    branch of that name is moved there (git refuses to move the branch checked out in a
-    worktree); without, git refuses. `track`: whether the new branch's upstream is
-    `start_point` (True, `--track`: a remote-tracking or local branch; for `Head()` or
-    `CurrentBranch()`, the branch HEAD points at, as git reads "HEAD"), none (False,
-    `--no-track`), `start_point`'s own upstream ("inherit"), or as git's config
-    `branch.autoSetupMerge` says (None)."""
+    `name`, at `start_point` (a `Rev`: by default `Head()`, HEAD's commit, where git starts one
+    given none, held as a value so a plan reads HEAD for it; or `CurrentBranch()`, the branch
+    checked out, never a detached HEAD). With `force`, an existing branch of that name is moved
+    there (git refuses to move the branch checked out in a worktree); without, git refuses.
+    `track`: whether the new branch's upstream is `start_point` (True, `--track`: a
+    remote-tracking or local branch, or `CurrentBranch()`), none (False, `--no-track`),
+    `start_point`'s own upstream ("inherit"), or as git's config `branch.autoSetupMerge` says
+    (None). A `Head()` start point with `track` True or "inherit" raises ValueError: it's a
+    commit (in a plan, its id), which has no upstream and is no branch to track; the current
+    branch is `CurrentBranch()`."""
 
     name: str
-    start_point: Rev
+    start_point: Rev = Head()
     force: bool = False
     track: bool | Literal["inherit"] | None = None
 
+    def __post_init__(self) -> None:
+        if isinstance(self.start_point, Head) and self.track in (True, "inherit"):
+            raise ValueError(
+                f"{self!r}: Head() is a commit, which tracks nothing: track the current branch"
+                " with CurrentBranch() as the start point"
+            )
 
-def new_branch(create: CreateBranch) -> CreateBranch:
-    """`create`, a `CreateBranch`: TypeError for a name alone, once HEAD's (see the class)."""
-    if isinstance(create, str):  # pyright: ignore[reportUnnecessaryIsInstance]: a caller's
-        raise TypeError(
-            f"a branch to create is a CreateBranch, which says where: CreateBranch({create!r},"
-            " Head()) for HEAD's commit"
-        )
-    return create
+
+def new_branch(create: str | CreateBranch) -> CreateBranch:
+    """`create`, a name (a branch at HEAD's commit: `CreateBranch(name)`) or a `CreateBranch`,
+    as a `CreateBranch`."""
+    return CreateBranch(create) if isinstance(create, str) else create
 
 
 def track_options(track: bool | Literal["inherit"] | None) -> list[str]:
@@ -117,7 +122,7 @@ class SetUpstream:
 
 
 @overload
-def branch(git: Git, *, create: CreateBranch, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
+def branch(git: Git, *, create: str | CreateBranch, timeout: Timeout = CLIENT_TIMEOUT) -> None: ...
 @overload
 def branch(
     git: Git, *, delete: str | Sequence[str] | DeleteBranches, timeout: Timeout = CLIENT_TIMEOUT
@@ -129,7 +134,7 @@ def branch(git: Git, *, set_upstream: SetUpstream, timeout: Timeout = CLIENT_TIM
 def branch(
     git: Git,
     *,
-    create: CreateBranch | None = None,
+    create: str | CreateBranch | None = None,
     delete: str | Sequence[str] | DeleteBranches | None = None,
     move: MoveBranch | None = None,
     set_upstream: SetUpstream | None = None,
@@ -137,8 +142,9 @@ def branch(
 ) -> DeletedBranches | None:
     """One `git branch`, in one of its modes, given exactly one (else ValueError):
 
-    - `create`: create the branch (a `CreateBranch`, which says where). Raises GitError if
-      git refuses, e.g. for a name git doesn't take as a branch's (see `check_ref_format`).
+    - `create`: create the branch (a `CreateBranch`, which says where, or a name alone,
+      `CreateBranch(name)`, at `Head()`). Raises GitError if git refuses, e.g. for a name git
+      doesn't take as a branch's (see `check_ref_format`).
     - `delete`: delete the branches (a name, names, or a `DeleteBranches`), with their config
       (`branch.<name>.*`) and reflogs, with `git branch --delete`, which deletes each it can
       and says why not of the others: a branch that doesn't exist, isn't merged, or is

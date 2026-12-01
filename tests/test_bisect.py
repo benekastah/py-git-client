@@ -70,7 +70,7 @@ def test_bisecting_through_to_the_first_bad_commit(repo: Git) -> None:
 
     while step.next is not None:
         tested.append(step.next)
-        step = bisect.bad(Head()) if ids.index(step.next) >= 5 else bisect.good(Head())
+        step = bisect.bad() if ids.index(step.next) >= 5 else bisect.good(Head())
 
     assert step == BisectStep(first_bad=first_bad)
     assert len(tested) <= 3  # halving 6 candidates
@@ -266,7 +266,7 @@ def test_each_way_git_reports_a_step(stdout: str, returncode: int, step: BisectS
     git = FakeGit()
     git.respond(["bisect", "bad"], stdout=stdout, returncode=returncode)
 
-    assert bisect_bad(git, Head()) == step
+    assert bisect_bad(git) == step  # Head(), by default
     assert git.commands == [["bisect", "bad", "HEAD"]]
 
 

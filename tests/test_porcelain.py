@@ -722,7 +722,7 @@ def _rewritten_upstream(git: Git) -> None:
     root = Path(git.directory)
     for name, subject in (("b", "B"), ("t", "T"), ("b2", "B2")):
         if subject == "T":
-            switch(git, create=CreateBranch("topic", Head(), track=True), quiet=True)
+            switch(git, create=CreateBranch("topic", CurrentBranch(), track=True), quiet=True)
         elif subject == "B2":
             switch(git, "main", quiet=True)
             reset(git, Parent(Head()), mode="hard", quiet=True)
@@ -764,6 +764,27 @@ def test_rebase_of_the_current_branch_refuses_a_detached_head(
     with pytest.raises(DetachedHeadError):
         rebase(repo, "main", CurrentBranch())
     assert git_calls == []
+
+
+def test_switch_refuses_the_current_branch_before_git_runs(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    # It would be "HEAD", which git refuses: a branch is expected.
+    with pytest.raises(ValueError, match=r"switch to CurrentBranch\(\)"):
+        switch(repo, CurrentBranch())
+    assert git_calls == []
+
+
+def test_reset_and_tag_default_to_head(repo: Git) -> None:
+    commit(repo, "second", allow_empty=True, quiet=True)
+    (Path(repo.directory) / "a").write_bytes(b"changed\n")
+    add(repo, ["a"])
+
+    assert reset(repo) == rev(repo, "main")  # git reset: the index, at HEAD
+    tag(repo, "here")
+
+    assert status(repo).entries != ()
+    assert rev(repo, "here") == rev(repo, "main")
 
 
 def test_rebase_from_the_root_takes_no_upstream(repo: Git) -> None:

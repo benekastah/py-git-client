@@ -575,7 +575,7 @@ merge_base(git, is_ancestor=IsAncestor("main", "a"))  # whether main is in a's h
 merge_base(git, "main", "a", "b", independent=True)  # the ids of those no other reaches
 # Where a forked from main, looking in main's reflog too, for a commit main was rewritten
 # from; None if git finds none. main must be a ref: a name that names none raises. The commit
-# is given: Head() for HEAD's, where git takes it given none.
+# is Head() by default, HEAD's, as git takes it given none.
 merge_base(git, fork_point=ForkPoint("refs/heads/main", "a"))
 ```
 
@@ -902,7 +902,7 @@ from git_client import (
 git = Git("path/to/repo")
 init(git, "../made", initial_branch="main")  # from the client's directory; bare=True, ...
 clone(git, ".", "../cloned.git", bare=True)  # a path or URL; no_checkout=True, filter="blob:none"
-tag(git, "v1", Head())  # lightweight, at HEAD; or tag(git, "v1.0", "main", annotate="Release 1.0")
+tag(git, "v1")  # lightweight, at Head(); or tag(git, "v1.0", "main", annotate="Release 1.0")
 remote_add(git, "cloned", "../cloned.git")  # from the worktree's top; nothing fetched
 # Its HEAD: a branch's tracking branch, None to delete it, or auto=True (with None): as the
 # remote's HEAD says, asking it (over the network for a URL).
@@ -1174,10 +1174,12 @@ from git_client import (
 )
 
 git = Git("path/to/repo")
-branch(git, create=CreateBranch("topic", Head()))  # at HEAD's commit, where git starts one
+branch(git, create="topic")  # CreateBranch("topic"): at Head(), HEAD's commit, as git
 # At a start point; force=True moves an existing one. track: True follows the start point,
 # False nothing, "inherit" the start point's upstream, None (the default) as
-# branch.autoSetupMerge says. switch and worktree_add take a CreateBranch too.
+# branch.autoSetupMerge says; to follow the current branch, CurrentBranch() is the start
+# point (Head() is a commit, which tracks nothing: ValueError). switch and worktree_add take
+# a CreateBranch (or a name) too.
 branch(git, create=CreateBranch("mine", "origin/main", track=False))
 branch(git, set_upstream=SetUpstream("mine", "origin/main"))  # branch.mine.remote and .merge
 branch(git, set_upstream=SetUpstream("mine", None))  # no upstream (GitError if it has none)
@@ -1342,7 +1344,7 @@ read from the repository (see below), never from what git printed:
 
 ```python
 git = Git("path/to/repo")
-# Or create=CreateBranch("topic", Head()), orphan="topic" (a branch with no commits), a target with
+# Or create="topic" (at Head()), orphan="topic" (a branch with no commits), a target with
 # detach=True, and force=True (throw away changes in the way). CreateBranch's force=True
 # moves an existing branch (--force-create).
 switch(git, create=CreateBranch("topic", "main", track=False))
@@ -1381,9 +1383,9 @@ assert rebase(git, "main", "topic", onto=Ancestor("main", 1), update_refs=False)
 # sequence editor marking it "edit". root=True: from the root (--root).
 root_commit = rev_list(git, Revisions("HEAD"))[-1].id  # a line of commits: its oldest
 rebase(git, None, CurrentBranch(), root=True, stop_at=[root_commit])
-# What git takes implicitly is given: a rebase's upstream and branch (git rebase alone is
-# rebase(git, Upstream(CurrentBranch()), CurrentBranch()), with git's --fork-point), reset's
-# commit (Head()), pull's source (pull(git, Upstream(CurrentBranch())): the current branch's
+# What git takes implicitly is given, or a default of Head() (reset's commit, tag's target):
+# a rebase's upstream and branch (git rebase alone is rebase(git, Upstream(CurrentBranch()),
+# CurrentBranch()), with git's --fork-point), pull's source (pull(git, Upstream(CurrentBranch())): the current branch's
 # upstream, git pull alone; or a remote and its branches, pull(git, "origin", ["main"])).
 # CurrentBranch() raises DetachedHeadError, before git runs, where HEAD is detached.
 try:
@@ -1632,7 +1634,7 @@ repack(git, all=True, delete=True)
 # checked out to test; first_bad, once found; candidates, with only skipped commits left; or
 # bad_merge_base, a merge base marked bad (the bug was fixed, not introduced, after it).
 bisect = bisect_start(git)  # no bad or good commit yet: git waits (an empty first_step)
-bisect.bad(Head())  # its good(*commits), bad(commit), skip(*commits) each return the step
+bisect.bad()  # at Head(); its good(*commits), bad(commit), skip(*commits) each give the step
 step = bisect.good(Ancestor("HEAD", 1))  # first_bad: HEAD, unless HEAD is a merge (then a next)
 bisect.reset()  # back where it started (not HEAD); reset(commit) checks that out
 ```

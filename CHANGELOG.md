@@ -8,9 +8,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
-What git takes implicitly, the current branch or HEAD's commit, is now given explicitly: a
-call that left it out raises (TypeError, or ValueError naming what to give) rather than let
-git choose.
+What git takes implicitly is now explicit: the current branch is given (`CurrentBranch()`),
+and a call that left it out raises (TypeError, or ValueError naming what to give) rather than
+let git choose; HEAD's commit is `Head()`, the default where git takes it (`reset(git)`,
+`tag(git, name)`, `create="x"`, `ForkPoint(upstream)` and `bisect_bad(git)` work as before).
 
 - `Upstream()`, `Upstream(None)` → `Upstream(CurrentBranch())` (`@{upstream}`); `Push()` →
   `Push(CurrentBranch())`; `Reflog(None, n)` → `Reflog(CurrentBranch(), n)` (`@{n}`), which
@@ -20,12 +21,11 @@ git choose.
 - `parse_revision("@{u}")` (and `HEAD@{u}`, `@{push}`) gives `Upstream(CurrentBranch())`
   (`Push(...)`), and `parse_revision("@{2}")` `Reflog(CurrentBranch(), 2)`, where they gave
   `Upstream()` and `Reflog(None, 2)`.
-- `CreateBranch(name)` → `CreateBranch(name, Head())` (`start_point` is required), and
-  `branch(create="x")`, `switch(create="x")`, `worktree_add(..., create="x")` (and the plan's
-  `BranchCreate("x")`, `Switch(create="x")`, `WorktreeAdd(..., create="x")`) →
-  `create=CreateBranch("x", Head())`: a str raises TypeError.
-- `reset(git)` / `reset(git, mode=...)` → `reset(git, Head(), mode=...)`; the plan's
-  `Reset(mode=...)` → `Reset(Head(), mode=...)`.
+- `CreateBranch(name, track=True)` (or `"inherit"`), at its default start point, now `Head()`,
+  raises ValueError (and `create="x"` keeps meaning `CreateBranch("x")`): Head() is a commit,
+  which tracks nothing → `CreateBranch(name, CurrentBranch(), track=True)`, which git reads as
+  it did "HEAD", tracking the current branch.
+- `switch(git, CurrentBranch())` raises ValueError before git runs (git refuses "HEAD").
 - `rebase(git, upstream)` → `rebase(git, upstream, CurrentBranch())` (the branch checked out;
   `Head()` rebases HEAD's commit detached, as git does given "HEAD"); `rebase(git)` (git's
   own, with `--fork-point`) → `rebase(git, Upstream(CurrentBranch()), CurrentBranch())`;
@@ -37,10 +37,7 @@ git choose.
   ["main"])`, or the current branch's upstream.
 - `restore(git, paths, staged=True)` → `restore(git, paths, source=Head(), staged=True)`;
   `restore` without `staged` keeps None for the index.
-- `tag(git, name)` → `tag(git, name, Head())` (`target` is required).
-- `ForkPoint(upstream)` → `ForkPoint(upstream, Head())`, the plan's too.
-- `bisect_bad(git)`, `Bisect.bad()` → `bisect_bad(git, Head())`, `.bad(Head())`;
-  `bisect_good(git)` / `bisect_skip(git)` with no commit (and the `Bisect` methods) raise
+- `bisect_good(git)` / `bisect_skip(git)` with no commit (and the `Bisect` methods) raise
   ValueError → `bisect_good(git, Head())`. `bisect_reset(git)` is unchanged (where the bisect
   started, not HEAD).
 - Under `Backend.GIT`, a call given a `CurrentBranch()` runs one `git symbolic-ref --quiet
@@ -53,7 +50,9 @@ git choose.
   revision object), it's git's current-branch form (`@{upstream}`, `@{push}`, `@{n}`,
   `rebase`'s no branch, "HEAD" alone), after one read of HEAD, which raises
   `DetachedHeadError` (a `GitError`, exported) before git runs where HEAD is detached. `Head()`,
-  HEAD's commit (git's "HEAD"), detached or not.
+  HEAD's commit (git's "HEAD"), detached or not, and the default where git takes HEAD's commit
+  given none: `reset`'s commit, `CreateBranch`'s start point (so `create="x"`), `tag`'s
+  target, `ForkPoint`'s commit and `bisect_bad`'s (a plan reads HEAD for each, as given).
 - In a `Plan`, each is a read of HEAD where it's given (`ReadHead`, `plan.head`): ordered after
   the writes of HEAD before it (a `Switch`, ...), so `plan.add(Switch("feat"));
   plan.add(Push("origin", CurrentBranch()))` pushes feat. `Push` takes `CurrentBranch()` as its

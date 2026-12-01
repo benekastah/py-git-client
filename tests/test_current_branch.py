@@ -175,7 +175,8 @@ CASES: dict[str, Case] = {
     "rev_list.revisions": Case(lambda git, r: rev_list(git, Revisions(r))),
     "rev_parse.names": Case(lambda git, r: rev_parse(git, r)),
     "revert.commits": Case(lambda git, r: revert(git, r)),
-    "switch.target": Case(lambda git, r: switch(git, r, detach=True, quiet=True)),
+    # Parent(r, 0): CurrentBranch() alone, as "HEAD", is refused (see test_porcelain).
+    "switch.target": Case(lambda git, r: switch(git, Parent(r, 0), detach=True, quiet=True)),
     "switch.create": Case(lambda git, r: switch(git, create=CreateBranch("x", r), quiet=True)),
     "tag.target": Case(lambda git, r: tag(git, "t", r)),
     "update_ref.updates": Case(lambda git, r: update_ref(git, [RefUpdate("refs/heads/x", r)])),

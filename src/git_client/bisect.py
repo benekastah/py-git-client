@@ -19,7 +19,7 @@ from git_client.client import (
     writer,
 )
 from git_client.current import check_on_branch
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Head, Rev, revision_arg
 
 # What git prints on stdout, in English (see git_process) and with the default terms (good
 # and bad: a bisect started with others raises GitError where these don't match), for each step (2.36 to 2.56; from
@@ -77,8 +77,10 @@ class Bisect(Generic[C_co]):  # noqa: UP046 (see C_co)
         """`bisect_good(git, *commits)`: these commits (e.g. `Head()`) don't have the bug."""
         return bisect_good(writer(self.git), *commits, timeout=timeout)
 
-    def bad(self: Bisect[Git], commit: Rev, *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
-        """`bisect_bad(git, commit)`: this commit (e.g. `Head()`) has the bug."""
+    def bad(
+        self: Bisect[Git], commit: Rev = Head(), *, timeout: Timeout = CLIENT_TIMEOUT
+    ) -> BisectStep:
+        """`bisect_bad(git, commit)`: this commit (by default `Head()`) has the bug."""
         return bisect_bad(writer(self.git), commit, timeout=timeout)
 
     def skip(self: Bisect[Git], *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
@@ -124,10 +126,10 @@ def bisect_good(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> B
     return _mark(git, "good", commits, timeout)
 
 
-def bisect_bad(git: Git, commit: Rev, *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
-    """Mark `commit` (`Head()` for the one checked out) bad, with one `git bisect bad`, and
-    return what git said, as `bisect_good` does; or, for a merge base git checked out to test,
-    that the bug was fixed after it (`bad_merge_base`)."""
+def bisect_bad(git: Git, commit: Rev = Head(), *, timeout: Timeout = CLIENT_TIMEOUT) -> BisectStep:
+    """Mark `commit` (by default `Head()`, the one checked out) bad, with one `git bisect bad`,
+    and return what git said, as `bisect_good` does; or, for a merge base git checked out to
+    test, that the bug was fixed after it (`bad_merge_base`)."""
     return _mark(git, "bad", (commit,), timeout)
 
 

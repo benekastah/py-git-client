@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast, override
 
 from git_client.bisect import Bisect
-from git_client.branches import CreateBranch
+from git_client.branches import CreateBranch, new_branch
 from git_client.client import Backend, Git, check_sequence
 from git_client.errors import ConflictError, EmptyCherryPickError, GitError
 from git_client.history import Signature
@@ -66,12 +66,13 @@ from git_client.porcelain import (
     commit,
     merge,
     rebase,
+    refuse_current_branch_target,
     reset,
     revert,
     sequence,
     switch,
 )
-from git_client.revisions import CurrentBranch, Rev, Upstream
+from git_client.revisions import CurrentBranch, Head, Rev, Upstream
 from git_client.stopped import (
     StoppedAm,
     StoppedCherryPick,
@@ -266,7 +267,7 @@ class Switch(WorktreeWrite[str | None]):
         self,
         target: Rev | Node[Rev] | None = None,
         *,
-        create: CreateBranch | None = None,
+        create: str | CreateBranch | None = None,
         orphan: str | None = None,
         detach: bool = False,
         force: bool = False,
@@ -277,8 +278,10 @@ class Switch(WorktreeWrite[str | None]):
     ) -> None:
         super().__init__(git, after)
         self.inherit_output = inherit_output
+        refuse_current_branch_target(target)
         self.target = lift(target, git=git)
-        self.create = lift(create, git=git)
+        # A name is a branch at Head(), which is read where it's given (see plan.head).
+        self.create = lift(None if create is None else new_branch(create), git=git)
         self.orphan = orphan
         self.detach = detach
         self.force = force
@@ -357,14 +360,14 @@ type ResetMode = Literal["soft", "mixed", "hard", "keep", "merge"]
 
 
 class Reset(_Moving[str | None]):
-    """`reset` to `commit` (`Head()` for HEAD's) in `mode`, giving HEAD's commit afterwards
-    (None on a branch with no commits yet). It moves HEAD's branch (and ORIG_HEAD), and resets
-    the index and worktree as `mode` says; "hard" can't be undone (`irreversible`): the
-    changes it throws away are gone."""
+    """`reset` to `commit` (by default `Head()`, read where it's given) in `mode`, giving
+    HEAD's commit afterwards (None on a branch with no commits yet). It moves HEAD's branch
+    (and ORIG_HEAD), and resets the index and worktree as `mode` says; "hard" can't be undone
+    (`irreversible`): the changes it throws away are gone."""
 
     def __init__(
         self,
-        commit: Rev | Node[Rev],
+        commit: Rev | Node[Rev] = Head(),
         *,
         mode: ResetMode = "mixed",
         inherit_output: bool = False,
@@ -794,7 +797,7 @@ class WorktreeAdd(WorktreeWrite[None]):
         path: str | os.PathLike[str],
         commit: Rev | None | Node[Rev | None] = None,
         *,
-        create: CreateBranch | None = None,
+        create: str | CreateBranch | None = None,
         detach: bool = False,
         git: Git | None = None,
         after: Iterable[Node[object]] = (),
@@ -802,7 +805,7 @@ class WorktreeAdd(WorktreeWrite[None]):
         super().__init__(git, after)
         self.path = Path(path)
         self.commit = lift(commit, git=git)
-        self.create = lift(create, git=git)
+        self.create = lift(None if create is None else new_branch(create), git=git)
         self.detach = detach
 
     @override

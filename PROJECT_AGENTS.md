@@ -120,9 +120,9 @@ the shape of the code or a rule here changes.
   file its `with` block makes), which `add`, `update_index`, `apply`, `read_tree` and
   `write_tree` take as `index=`, and whose methods call them.
 - `src/git_client/branches.py`: `branch`, one `git branch` in the mode it's given (`create`,
-  `delete`, `move` or `set_upstream`: a `CreateBranch`, a name or `DeleteBranches`, a
-  `MoveBranch` or a `SetUpstream`; `switch` and `worktree_add` take `CreateBranch` too, and
-  `new_branch` refuses a str for one),
+  `delete`, `move` or `set_upstream`: a name, or a `CreateBranch` (`new_branch` makes one of
+  a name), `DeleteBranches`, `MoveBranch` or `SetUpstream`; `switch` and `worktree_add` take
+  `CreateBranch` too),
   `symbolic_ref` (`git symbolic-ref`, which reads one too, given no target), and
   `check_ref_format`, a `git check-ref-format --branch`.
 - `src/git_client/transaction.py`: `ref_transaction`, a `RefTransaction` over one long-lived
@@ -271,9 +271,8 @@ the shape of the code or a rule here changes.
   is an option of its function too, even where it returns something different (typed with
   overloads: `git branch -d` reports what it deleted). A mode is an object where it has
   options of its own (`MoveBranch`, `ForkPoint`), taking a str too where it has a simple case
-  (`branch(delete="topic")` or `delete=DeleteBranches(...)`; but no str where it would leave
-  git to take HEAD or the current branch: `CreateBranch(name, start_point)`), and a literal or
-  bool where it has
+  (`branch(create="topic")`, `CreateBranch("topic")` at `Head()`, or
+  `create=CreateBranch(...)`), and a literal or bool where it has
   none (`diff_tree(output="numstat")`, `merge_base(independent=True)`). A group of options
   git takes the same on several commands is one object they share: `CreateBranch` for `git
   branch`, `git switch -c` and `git worktree add -b`; `Message` for `git commit`, `git merge`
@@ -303,12 +302,14 @@ the shape of the code or a rule here changes.
   `@{n}`, never HEAD's reflog; every function given one checks HEAD first, `check_on_branch`,
   raising `DetachedHeadError` before git runs where it's detached, and
   `tests/test_current_branch.py` has a case for every parameter that can hold one); HEAD's
-  commit is `Head()` ("HEAD" is still a name). No parameter defaults to either: `reset`'s
-  commit, a `CreateBranch`'s start point, a `ForkPoint`'s commit, `tag`'s target, `bisect_bad`'s
-  commit, `bisect_good`'s and `bisect_skip`'s (one at least), `restore`'s source with `staged`,
-  `rebase`'s upstream and branch, and `pull`'s source are given; where None means something
-  else (`restore`'s source alone: the index; `bisect_reset`'s: where the bisect started), it
-  stays, documented. In a plan, each is a read of HEAD where it's given (`plan.head`).
+  commit is `Head()` ("HEAD" is still a name). A default may be `Head()` itself, never None
+  meaning it, as "Head() is then part of the tree once constructed" (the maintainer's rule), so
+  a plan's node lifts it into a read of HEAD: `reset`'s commit, a `CreateBranch`'s start point
+  (so `create="x"` is `CreateBranch("x")`), a `ForkPoint`'s commit, `tag`'s target and
+  `bisect_bad`'s commit. Nothing defaults to `CurrentBranch()`: `rebase`'s upstream and branch
+  and `pull`'s source are given, as are `bisect_good`'s and `bisect_skip`'s commits (one at
+  least) and `restore`'s source with `staged`; where None means something else (`restore`'s
+  source alone: the index; `bisect_reset`'s: where the bisect started), it stays, documented. In a plan, each is a read of HEAD where it's given (`plan.head`).
 - **No raw environment in the API.** An environment variable git reads is an implementation
   detail: each one a caller needs is an optional argument, named for what it does rather
   than for the variable, of the function it affects (`index=`, a `TemporaryIndex`, for

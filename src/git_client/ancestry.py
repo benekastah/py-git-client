@@ -22,7 +22,7 @@ from git_client.client import (
 from git_client.current import check_on_branch
 from git_client.errors import GitError
 from git_client.performance import record_read
-from git_client.revisions import Rev, revision_arg
+from git_client.revisions import Head, Rev, revision_arg
 
 # merge-base's exit status for a no: not an ancestor, or no merge base or fork point found.
 _NO = 1
@@ -67,11 +67,11 @@ class IsAncestor:
 
 @dataclass(frozen=True)
 class ForkPoint:
-    """`merge_base(fork_point=...)`: where the history of `commit` (e.g. `Head()`, HEAD's)
-    forked from the ref `upstream` (`--fork-point`)."""
+    """`merge_base(fork_point=...)`: where the history of `commit` (by default `Head()`,
+    HEAD's, as git takes it given none) forked from the ref `upstream` (`--fork-point`)."""
 
     upstream: Rev
-    commit: Rev
+    commit: Rev = Head()
 
 
 @overload

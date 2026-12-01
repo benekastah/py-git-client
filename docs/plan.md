@@ -442,7 +442,7 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
 ## Porcelain and worktrees
 
 - **The writes** (`plan/porcelain.py`): `Switch(target, create=, orphan=, detach=, force=,
-  warn_ambiguous_refs=)`, `Reset(commit, mode=)` (`Head()` for HEAD's), `Merge(commit, ff=, message=, no_commit=, ...)`,
+  warn_ambiguous_refs=)`, `Reset(commit=Head(), mode=)`, `Merge(commit, ff=, message=, no_commit=, ...)`,
   `CherryPick(*commits, ...)`, `Revert(*commits, ...)`, `Rebase(upstream, branch, root=, onto=,
   update_refs=, stop_at=, apply=, ...)`, `Commit(message, all=, amend=, allow_empty=,
   no_verify=, ...)`, `WorktreeAdd(path, commit, create=, detach=)` and `WorktreeRemove(path,

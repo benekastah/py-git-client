@@ -271,7 +271,7 @@ def test_output_git_doesnt_document_raises(ask: Ask, output: bytes) -> None:
 def test_fork_point_of_head_by_default(graph: Git) -> None:
     switch(graph, "topic")
 
-    assert merge_base(graph, fork_point=ForkPoint("up", Head())) == rev(graph, "topic~1")
+    assert merge_base(graph, fork_point=ForkPoint("up")) == rev(graph, "topic~1")
 
 
 def test_octopus_takes_one_commit(graph: Git) -> None:

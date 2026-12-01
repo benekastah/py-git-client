@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Literal
 
 import pytest
 from conftest import config_value
@@ -6,6 +7,7 @@ from conftest import config_value
 from git_client import (
     ConfigSet,
     CreateBranch,
+    CurrentBranch,
     DeleteBranches,
     Git,
     GitError,
@@ -132,6 +134,32 @@ def test_branch_create_at_a_start_point_or_head(branches: Git, git_calls: list[G
     assert tip(branches, "new") == tip(branches, "ahead")
     assert tip(branches, "here") == tip(branches, "main")
     assert [call[:2] for call in git_calls if call[0] != "cat-file"] == [["branch", "--quiet"]] * 2
+
+
+def test_a_branch_to_create_starts_at_head_by_default(branches: Git) -> None:
+    # Head() is in what's made, so a plan reads HEAD for it (see plan.head).
+    assert CreateBranch("x") == CreateBranch("x", Head())
+    branch(branches, create="by-name")
+    switch(branches, create="switched", quiet=True)
+
+    assert tip(branches, "by-name") == tip(branches, "main")
+    assert tip(branches, "switched") == tip(branches, "main")
+
+
+@pytest.mark.parametrize("track", [True, "inherit"])
+def test_a_branch_tracking_heads_commit_is_refused(track: Literal[True, "inherit"]) -> None:
+    # Head() is a commit (in a plan, its id), which tracks nothing: the current branch is
+    # CurrentBranch().
+    with pytest.raises(ValueError, match=r"CurrentBranch\(\)"):
+        CreateBranch("x", Head(), track=track)
+    with pytest.raises(ValueError, match=r"CurrentBranch\(\)"):
+        CreateBranch("x", track=track)
+
+
+def test_a_branch_tracking_the_current_branch(branches: Git) -> None:
+    branch(branches, create=CreateBranch("follows", CurrentBranch(), track=True))
+
+    assert upstream(branches, "follows") == [".", "refs/heads/main"]
 
 
 def test_branch_create_refuses_an_existing_branch_unless_forced(branches: Git) -> None:
