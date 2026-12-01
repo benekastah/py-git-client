@@ -195,6 +195,48 @@ def test_a_failed_write_halts_the_plan_after_a_failed_read(repo: Git) -> None:
     assert (list(state.failed), state.ran, state.not_run) == ([read, write], (), (after,))
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_map_whose_added_node_needs_a_failed_read_is_left_with_what_needs_it(
+    repo: Git, dry_run: bool
+) -> None:
+    # The Map runs, adding a node that needs the failed read: that node is left, then the
+    # Map, needing it, then the write after the Map; the independent write runs (or, in a
+    # dry run, would).
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    failing = plan.add(Map(fail))
+
+    def add(_: int) -> Node[str]:
+        return Map(str, failing)
+
+    mapped = plan.add(Map(add, Value(0)))
+    needing = plan.add(Put(cells, Value("z"), Value(1), after=[mapped]))
+    independent = plan.add(Put(cells, Value("y"), Value(1)))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute(dry_run=dry_run)
+
+    assert raised.value.node is failing
+    assert mapped.added is not None
+    [added] = mapped.added
+    state = plan.state()
+    assert state.not_run == (added, mapped, needing)
+    assert (state.would_run, cells) == (((independent,), {}) if dry_run else ((), {"y": 2}))
+    # The Map ran in the first round, with the failed read: shown there, with what it added.
+    name = f"Map {add.__qualname__}(0)"
+    assert str(plan) == "\n".join(
+        [
+            "Plan (dry run)" if dry_run else "Plan",
+            "  Map fail(): failed: ZeroDivisionError",
+            f"  {name}: 1 node: not run, needs Map str(<Map fail()>)",
+            "    Map str(<Map fail()>)",
+            f"  Put y 1: {'would run' if dry_run else 'ok'}",
+            "  Map str(<Map fail()>): not run, needs Map fail()",
+            f"  Put z 1: not run, needs {name}",
+        ]
+    )
+
+
 def test_a_read_failing_with_a_plan_error_halts_the_plan(repo: Git) -> None:
     # A PlanError is a bug in the caller's plan, not an answer: it halts, as a write's would.
     cells: dict[str, int] = {}
