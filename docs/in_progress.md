@@ -50,8 +50,8 @@ introspection can't evaluate). Release 0.1.1 once git-stack's planned commands w
 
 ### One Plan per git-stack command
 
-Sync can handle expected errors with node callbacks and express fail-fast work and
-cleanup as an error boundary. It still needs safe scheduling across linked worktrees
+Sync can handle expected errors with node callbacks and put fail-fast work inside an error boundary
+with cleanup after it. It still needs safe scheduling across linked worktrees
 and Git clients with temporary config or literal history. Track shared refs and objects
 separately from worktree-local HEAD, index and files, and keep reads with different
 effective configuration from batching together. GitHub calls can stay outside the Plan

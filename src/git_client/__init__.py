@@ -243,6 +243,7 @@ if TYPE_CHECKING:
     from git_client.plan import (
         ConflictingPushes,
         CostReport,
+        ErrorBoundary,
         ExecutionException,
         NotExecuted,
         OperationStopped,
@@ -290,6 +291,7 @@ __all__ = [
     "DiffPatch",
     "EmptyCherryPickError",
     "EnvValue",
+    "ErrorBoundary",
     "ExecutionException",
     "FetchRef",
     "FetchRefspec",
@@ -491,6 +493,7 @@ _PLAN_NAMES = frozenset(
     {
         "ConflictingPushes",
         "CostReport",
+        "ErrorBoundary",
         "ExecutionException",
         "NotExecuted",
         "OperationStopped",

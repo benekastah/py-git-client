@@ -154,8 +154,7 @@ the shape of the code or a rule here changes.
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
 - `src/git_client/plan/`: the `Plan` (`running`), which handles optional checkout restoration around execution
-  runs failure callbacks in the calling thread, schedules fail-fast error boundaries with
-  cleanup, and runs typed operations as a graph of
+  runs failure callbacks in the calling thread, schedules fail-fast error boundaries that contain errors, and runs typed operations as a graph of
   nodes in program order, hoisting reads and batching each round's nodes of one class and
   batch key into one `execute_group`, which calls the library's typed functions, or, as a
   dry run (`execute(dry_run=True)`), only its pure nodes (`Node.pure`) and the writes' own

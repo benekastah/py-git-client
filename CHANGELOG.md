@@ -52,8 +52,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
-- `Plan.on_failure()` lets callers handle a node error while independent work continues.
-  `Plan.error_boundary()` runs scoped cleanup even after a fail-fast body fails.
+- `Node.on_failure()` lets callers handle a node error while independent work continues.
+  `ErrorBoundary` contains failures in an ordered body so later Plan nodes can still run.
 
 - Plan `ConfigList` reads all effective configuration values, including repeated keys.
 

@@ -11,9 +11,8 @@ from dataclasses import dataclass, field
 from threading import Thread
 from typing import Self, cast, override
 
-from git_client.batch import for_each_ref, rev_parse
+from git_client.batch import Ref
 from git_client.client import Git
-from git_client.current import head_branch
 from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import (
     Effect,
@@ -23,10 +22,12 @@ from git_client.plan.nodes import (
     PlanError,
     PlanState,
     Value,
+    resolved,
     set_outcome,
 )
+from git_client.plan.porcelain import Switch
+from git_client.plan.refs import ForEachRef, RevParse, SymbolicRef
 from git_client.plan.resources import CONFIG, Access
-from git_client.porcelain import switch
 
 _log = logging.getLogger(__name__)
 
@@ -186,11 +187,9 @@ class Plan:
         # group not started whose nodes all follow it doesn't start (see _run).
         self._halt: int | None = None
         self._probes = 0.0
-        self._failure_handlers: dict[Node[object], Callable[[Exception], bool]] = {}
         self._handled: dict[Node[object], Exception] = {}
         self._notified_failures: set[Node[object]] = set()
         self._fail_fast = False
-        self._boundary_bodies: dict[_ErrorBoundary, Plan] = {}
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -305,71 +304,32 @@ class Plan:
         self._version += 1
         return op
 
-    def on_failure(self, node: Node[object], handler: Callable[[Exception], bool]) -> None:
-        """Register a callback for an ordinary failure of a node in this plan.
-
-        The callback runs in the calling thread. Return True to record the failure
-        as handled and continue independent work. The node still has no result.
-        A callback should only handle errors that leave Git safe to continue.
-        Dry runs and PlanError do not invoke callbacks.
-        """
-        self._failure_handlers[node] = handler
-        self._version += 1
-
-    def error_boundary(
-        self,
-        body: Iterable[Node[object]],
-        *,
-        cleanup: Iterable[Node[object]],
-        after: Iterable[Node[object]] = (),
-    ) -> Node[None]:
-        """Add a fail-fast sequence with cleanup that runs after success or failure.
-
-        Give earlier inputs in `after`. Keep the body and cleanup nodes within
-        this boundary. Use the returned node to depend on the boundary's success.
-        """
-        return self.add(_ErrorBoundary(tuple(body), tuple(cleanup), tuple(after)))
-
-    def _execute_boundary(self, boundary: _ErrorBoundary) -> None:
-        body = self._boundary_bodies.get(boundary)
-        if body is None:
-            body = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
-            for op in boundary.body:
-                body.add(op)
-            self._boundary_bodies[boundary] = body
-        cleanup = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
-        for op in boundary.cleanup:
-            cleanup.add(op)
-        body._fail_fast = cleanup._fail_fast = True
-        body._failure_handlers = cleanup._failure_handlers = self._failure_handlers.copy()
+    def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
+        body = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
+        body._fail_fast = True
+        for op in boundary.body:
+            body.add(op)
         before = set(self._order[: self._position[boundary]])
-        body_order, cleanup_order = set(body.order()), set(cleanup.order())
-        body_nodes = body_order - before
-        cleanup_nodes = cleanup_order - before
-        scoped = {node for node in body_nodes | cleanup_nodes if not isinstance(node, Value)}
-        shared = body_nodes & cleanup_nodes
-        roots = set(boundary.body + boundary.cleanup)
-        if (scoped | roots).intersection(self._order) or any(
-            not isinstance(node, Value) for node in shared
-        ):
-            raise PlanError("Error boundary nodes must be exclusive to their body or cleanup")
-        if any(not node.done for node in before.intersection(body_order | cleanup_order)):
+        body_order = set(body.order())
+        scoped = {node for node in body_order - before if not isinstance(node, Value)}
+        if (scoped | set(boundary.body)).intersection(self._order):
+            raise PlanError("Error boundary nodes must be exclusive to its body")
+        if any(not node.done for node in before.intersection(body_order)):
             raise PlanError("Error boundary inputs must have completed before it runs")
-        # Cleanup belongs to an attempt. A retry may change repository state again.
-        for node in cleanup_nodes:
-            if not isinstance(node, Value):
-                set_outcome(node, done=False)
         try:
             body.execute()
-        except BaseException as failure:
-            try:
-                cleanup.execute()
-            except BaseException as cleanup_failure:  # noqa: BLE001 - preserve both failures
-                raise BaseExceptionGroup(
-                    "Error boundary body and cleanup failed", [failure, cleanup_failure]
-                ) from None
-            raise
-        cleanup.execute()
+        except ExecutionException as failure:
+            if _plan_misuse(failure):
+                raise
+            if boundary.failure_callback is not None:
+                try:
+                    boundary.failure_callback(failure)
+                except Exception as callback_error:  # noqa: BLE001 - preserve both errors
+                    raise ExceptionGroup(
+                        "Error boundary body and callback failed", [failure, callback_error]
+                    ) from None
+            return failure.state
+        return body.state()
 
     def sequence[N: Effect[object]](self, *ops: N) -> tuple[N, ...]:
         """Add `ops`, each to run after the one before it (added to its `after`, so to the
@@ -462,32 +422,52 @@ class Plan:
             self._execute(dry_run=dry_run)
             return
 
-        branch = head_branch(self.git)
-        original = branch if branch is not None else rev_parse(self.git, "HEAD")[0]
-        if original is None:
-            raise PlanError("Cannot save checkout: HEAD resolves to no commit or branch")
-        try:
-            self._execute(dry_run=False)
-        except BaseException as failure:
-            try:
-                self._restore_checkout(original, detached=branch is None)
-            except BaseException as restoration:  # noqa: BLE001 - preserve both failures
-                raise BaseExceptionGroup(
-                    "Plan execution and checkout restoration both failed", [failure, restoration]
-                ) from None
-            raise
-        self._restore_checkout(original, detached=branch is None)
+        self._execute_with_checkout_restoration()
 
-    def _restore_checkout(self, original: str, *, detached: bool) -> None:
-        branch = head_branch(self.git)
-        if detached:
-            if branch is not None or rev_parse(self.git, "HEAD")[0] != original:
-                switch(self.git, original, detach=True, quiet=True)
-        elif branch != original:
-            # A missing branch must not trigger git switch's remote-branch guessing.
-            if original not in for_each_ref(self.git, original):
-                raise PlanError(f"Cannot restore checkout: {original} no longer exists")
-            switch(self.git, original.removeprefix("refs/heads/"), quiet=True)
+    def _execute_with_checkout_restoration(self) -> None:
+        driver = Plan(self.git, safe_hooks=self.safe_hooks)
+        saved_branch = driver.add(SymbolicRef("HEAD"))
+        saved_commit = driver.add(RevParse("HEAD"))
+        driver.execute()
+        branch, commit = saved_branch.get(), saved_commit.get()
+        if branch is None and commit is None:
+            raise PlanError("Cannot save checkout: HEAD resolves to no commit or branch")
+
+        def restore(
+            _finished: PlanState, current_branch: str | None, current_commit: str | None
+        ) -> Node[str | None] | None:
+            if branch is None:
+                if current_branch is None and current_commit == commit:
+                    return None
+                return Switch(commit, detach=True)
+            if current_branch == branch:
+                return None
+
+            def checked_switch(refs: dict[str, Ref]) -> Node[str | None]:
+                if branch not in refs:
+                    raise PlanError(f"Cannot restore checkout: {branch} no longer exists")
+                return Switch(branch.removeprefix("refs/heads/"))
+
+            return Map(checked_switch, ForEachRef(branch), adds_writes=True)
+
+        boundary = driver.add(_CheckoutBody(self))
+        driver.add(Map(restore, boundary, SymbolicRef("HEAD"), RevParse("HEAD"), adds_writes=True))
+        try:
+            driver.execute()
+        except BaseException as error:
+            restoration = error.__cause__ if isinstance(error, ExecutionException) else error
+            if restoration is None:
+                restoration = error
+            if boundary.failure is not None:
+                raise BaseExceptionGroup(
+                    "Plan execution and checkout restoration both failed",
+                    [boundary.failure, restoration],
+                ) from None
+            if restoration is error:
+                raise
+            raise restoration from None
+        if boundary.failure is not None:
+            raise boundary.failure
 
     def _execute(self, *, dry_run: bool) -> None:
         order = self.order()
@@ -549,8 +529,8 @@ class Plan:
                         if not node.pure and node.done:  # its git's dry run (Node.dry_runs)
                             self._dry_made.add(node)
                             self._unmade[node] = self._access.get(node)
-                if self._failure_handlers:
-                    for node in left:
+                for node in left:
+                    if node.error is not None:
                         self._handle_failure(node)
                 expanded, self._expanded = self._expanded, []
                 if expanded:
@@ -650,9 +630,12 @@ class Plan:
                     result = results
                 set_outcome(node, done=True, result=result)
 
+    def _failure_handler(self, node: Node[object]) -> Callable[[Exception], bool] | None:
+        return node._failure_handler  # pyright: ignore[reportPrivateUsage]
+
     def _handle_failure(self, node: Node[object]) -> None:
         error = node.error
-        handler = self._failure_handlers.get(node)
+        handler = self._failure_handler(node)
         if (
             error is None
             or handler is None
@@ -678,7 +661,7 @@ class Plan:
         return (
             node.error is not None
             and node not in self._handled
-            and (self._fail_fast or not _fails_alone(node, node.error))
+            and (self._fail_fast or self.restore_checkout or not _fails_alone(node, node.error))
         )
 
     def _finish(self, groups_of: dict[Node[object], list[Node[object]]]) -> None:
@@ -762,7 +745,8 @@ class Plan:
             return sim is None and node in self._failing
 
         for node in left:
-            if node.added is None and node in self._failure_handlers and before:
+            has_handler = self._failure_handler(node) is not None
+            if node.added is None and has_handler and before:
                 break  # let earlier work finish before deciding whether to handle a failure
             if node.added is not None:
                 continue  # expanded: it waits for what it added, reading and writing nothing
@@ -800,16 +784,23 @@ class Plan:
                         may_run.append(node)
                         running.add(node)
                 if failing(node):
-                    alone = not self._fail_fast and _fails_alone(node, self._failing[node])
+                    alone = not (self._fail_fast or self.restore_checkout) and _fails_alone(
+                        node, self._failing[node]
+                    )
                     if alone or not before:  # a read, or all before it have finished
                         set_outcome(node, done=False, error=self._failing.pop(node))
                         if settled is not None:
                             settled.append(node)
-                    if alone and node not in self._failure_handlers:
+                    if alone and not has_handler:
                         continue  # it fails alone: it keeps nothing after it from running
                     break  # a write's failure halts the plan: nothing after it is chosen
             before.append(node)
-            if node in self._failure_handlers or self._bars(node, running, sim):
+            if (
+                self._fail_fast
+                or self.restore_checkout
+                or has_handler
+                or self._bars(node, running, sim)
+            ):
                 break  # nothing after it may be chosen: asking them would change nothing
         if not self.reorder:
             may_run = may_run[:1]
@@ -1010,11 +1001,11 @@ class Plan:
         order = self.order()
         version = (
             self._version,
-            (self.git, self.reorder, self.safe_hooks),
+            (self.git, self.reorder, self.safe_hooks, self.restore_checkout),
             tuple(order),
             # A node's inputs change as it's ordered after another (Plan.sequence, `after`),
             # in any plan it's in; its outcome, as any plan runs it.
-            tuple((tuple(n.inputs()), n.done, n.error) for n in order),
+            tuple((tuple(n.inputs()), n.done, n.error, self._failure_handler(n)) for n in order),
         )
         if self._prediction is not None and self._prediction[0] == version:
             return self._prediction[1], self._prediction[2]
@@ -1221,6 +1212,10 @@ class Plan:
     def _outcome(self, node: Node[object]) -> str:
         """What became of the node, as __str__ shows it."""
         if node.done:
+            if isinstance(node, ErrorBoundary):
+                result = resolved(node)
+                if isinstance(result, PlanState) and result.failed:
+                    return "contained failure"
             return node.describe_dry_run() if node in self._dry_made else "ok"
         if node.error is not None:
             status = "handled" if node in self._handled else "failed"
@@ -1639,31 +1634,59 @@ class Plan:
                 self._interrupted.add(node)
 
 
-class _ErrorBoundary(Effect[None]):
-    """One scheduling barrier containing separate fail-fast body and cleanup scopes."""
+class ErrorBoundary(Effect[PlanState]):
+    """Run a fail-fast body in order, containing ordinary failures within it.
+
+    The result describes the body's execution, including failures and skipped nodes.
+    The enclosing plan continues after the boundary. The body may depend on completed
+    inputs from the enclosing plan; give those in `after`. Access body results through
+    the boundary's result or read completed nodes after execution.
+    """
 
     def __init__(
         self,
-        body: tuple[Node[object], ...],
-        cleanup: tuple[Node[object], ...],
-        after: tuple[Node[object], ...],
+        body: Iterable[Node[object]],
+        *,
+        on_failure: Callable[[ExecutionException], None] | None = None,
+        after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(after)
-        self.body = body
-        self.cleanup = cleanup
+        self.body = tuple(body)
+        self.failure_callback = on_failure
 
     @override
     def describe(self) -> str:
         body = ", ".join(node.describe() for node in self.body)
-        cleanup = ", ".join(node.describe() for node in self.cleanup)
-        return f"Error boundary [{body}] finally [{cleanup}]"
+        return f"Error boundary [{body}]"
+
+    def _run_body(self, plan: Plan) -> PlanState:
+        return plan._execute_boundary(self)  # pyright: ignore[reportPrivateUsage]
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            plan._execute_boundary(node)  # pyright: ignore[reportPrivateUsage]
-            plan.set_result(node, None)
+            plan.set_result(node, node._run_body(plan))
+
+
+class _CheckoutBody(ErrorBoundary):
+    """Contain the original execution so restoration nodes get their turn."""
+
+    def __init__(self, body: Plan) -> None:
+        super().__init__(body.ops)
+        self._body = body
+        self.failure: BaseException | None = None
+
+    @override
+    def _run_body(self, plan: Plan) -> PlanState:
+        try:
+            self._body._execute(dry_run=False)  # pyright: ignore[reportPrivateUsage]
+        except BaseException as error:  # noqa: BLE001 - restore even on interruption
+            self.failure = error
+            if isinstance(error, ExecutionException):
+                return error.state
+            return PlanState(ran=(), failed={}, not_run=())
+        return self._body.state()
 
 
 @dataclass(eq=False)

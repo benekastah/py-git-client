@@ -102,6 +102,17 @@ class Node[T]:
     `adds`, `added`, `logged_if_unused`) is the library's own, and may change in any release.
     """
 
+    _failure_handler: Callable[[Exception], bool] | None = None
+
+    def on_failure(self, handler: Callable[[Exception], bool]) -> Self:
+        """Attach a callback to this node and return it.
+
+        Return True to handle a failure and continue independent work. The callback
+        runs in the calling thread during real execution and should leave Git alone.
+        """
+        object.__setattr__(self, "_failure_handler", handler)
+        return self
+
     reported: ClassVar[bool] = True
     """Whether PlanState lists the node (not a Value, done from the start)."""
 

@@ -395,3 +395,25 @@ def test_plan_restores_checkout_after_failure(branched: Git, delete_original: bo
             plan.execute()
         assert rev(branched, "HEAD") == rev(branched, "main")
     assert failed.error is not None
+
+
+def test_checkout_restoration_runs_a_switch_node(
+    branched: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    switches: list[Switch] = []
+    original = Switch.execute_group
+
+    def record(nodes: list[Switch], plan: Plan) -> None:
+        switches.extend(nodes)
+        original(nodes, plan)
+
+    monkeypatch.setattr(Switch, "execute_group", staticmethod(record))
+    plan = Plan(branched, restore_checkout=True)
+    away = plan.add(Switch("feat"))
+    failed = plan.add(Switch("does-not-exist"))
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert switches[:2] == [away, failed]
+    assert len(switches) == 3
+    assert switches[2].target.get() == "main"
