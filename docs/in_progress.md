@@ -4,110 +4,80 @@ What's being built now, what each piece blocks, and the order to finish it in. `
 has what's left to build after this, and `issues.md` what's wrong with what's built. Each PR
 that finishes a step removes it here, and each decision that changes the plan updates it.
 
-All of it leads to one breaking release, 0.1.0 (the maintainer's choice over 0.0.3: the API
-changes throughout), after which git-stack, git-recommit and move-forward migrate once. The
-goal: a small public API of typed functions, one per git command, named after it; no raw
-command lines or environment from callers; as few git processes as possible, with pygit2
-answering in-process wherever it can; and then a `Plan` that batches and reorders those
-functions.
+0.1.0 is released (2026-11-30, `v0.1.0`): the typed API, libgit2 reads, and the Plan. `main`
+carries 0.1.1 (unreleased): what git-stack needs to run every git operation through a plan, and
+making the current branch and HEAD explicit. git-stack is on the 0.1.0 API (its draft stack
+#147..#153) and is porting its commands to plans; it reports what it needs to this effort.
 
-## Decisions for this effort (2026-11-29)
+## How this effort works
 
-The maintainer's answers to the questions asked before starting, so the work can run without
-stopping:
+- **PRs now** (since the 0.1.0 release): each branch is built on a worktree of its own, tracked
+  by git stack in the group `release-0.1.1`, reviewed by fresh Sonnet agents until a review
+  finds no bug or should-fix (`review-loop`), moved onto the latest `main` with `git stack pull
+  --latest <branch>` (a plain restack won't move a branch on the root), given its line in
+  CHANGELOG's `## 0.1.1 (unreleased)` section, checked locally (`python3 dev.py static`, reading
+  its exit code, and the full `python3 dev.py tests`), published with `git stack push --prs`
+  (a draft PR; write its description, the first line saying an AI agent wrote it, and label it
+  `enhancement`), and squash-merged once CI passes on every system. The maintainer authorized
+  these merges ("start merging 0.1.1 branches after a review loop", 2026-12-01).
+- **Nodes are batchable or retryable only when they really are** (PROJECT_AGENTS.md): a batch
+  gives each node the same answer, side effects and hooks as alone; its failures may differ in
+  which or how, but (as written there) a node mustn't fail where alone it would succeed; in
+  doubt it runs alone. Put this in every node builder's brief and every node review.
+- **CI on other systems catches what Linux can't** (macOS' regex library, Windows' file
+  locking, git 2.36): never skip waiting for it.
 
-- **Scope today:** step 1 for `rev_parse`, `in_progress` and the per-operation reads, and the
-  simple reads (`cat_file`'s reads, `ls_tree`, `reflog`, `merge_base`, `config_get` and
-  `config_list`, `worktree_list`); the other reads (`for_each_ref`, `rev_list`, `diff_tree`,
-  `blame`) go to `roadmap.md`. Steps 2 to 6 in full. The Plan (7) and the tools' migration (8)
-  come after the release, as their own effort.
-- **Process:** each PR goes through a review loop (fresh reviewer agents, Sonnet), merges once
-  it's clean and CI passes, bottom of the stack first. The maintainer authorized the merges and
-  `--force` pushes (with leases) this needs.
-- **The tools aren't changed here.** git-stack, git-recommit and move-forward move to 0.1.0
-  later, on their own. So every change's CHANGELOG entry says, in enough detail to act on, what
-  each tool must change: e.g. git-stack keeps its lock holder in the lock file's contents
-  instead of giving every git `GIT_STACK_LOCK_HELD` through its `Git.environment` override,
-  which is private now.
-- **Backend:** `Git(..., backend=Backend.SMART)`, with `Backend.GIT`, `Backend.LIBGIT2` and
-  `Backend.SMART`, on `Git` and `ReadOnlyGit`, replacing `native=`. Under `LIBGIT2` a function
-  with no libgit2 path at all (a hook-running write, `status`) still runs git, and its
-  docstring says so: strict only refuses to work around a difference or fall back.
-- **`rev_parse`:** one mode per call, with overloads: `rev_parse(git, *names) -> list[str |
-  None]`; `git_path=[...] -> list[Path]`; `git_dir=True -> Path`; `git_common_dir=True ->
-  Path`; `show_toplevel=True -> Path | None`; `symbolic_full_name=True` for `Head`.
-  `git_paths_and_head` goes: in-process, combining modes saves nothing.
-- **Revisions are objects, not syntax.** A revision a function takes is a `str` that is only a
-  name (a ref name, a full or short id, `HEAD`), or an object: `Upstream(branch)`,
-  `Push(branch)`, `Parent(rev, n)`, `Ancestor(rev, n)`, `Peel(rev, type)`, `TreePath(rev,
-  path)`, `Reflog(ref, n)`, `PreviousBranch(n)`, `IndexPath(path, stage)` (`:<stage>:<path>`, a
-  staged blob), `AllParents(rev)`, and for ranges `Revisions(b, exclude=a)` (`a..b`),
-  `SymmetricDifference(a, b)` (`a...b` in a walk) and `MergeBase(a, b)` (`a...b` in a diff). A
-  string with an operator (`~ ^ : @{ ..`, which git's ref-name rules forbid in a name) raises
-  ValueError. Each object writes the syntax git accepts (`Upstream("feat")` as
-  `feat@{upstream}`, a bare branch name), and libgit2 answers it through its own API rather
-  than its revision parser, where it can. `Name(name)` is a name with the operators as methods
-  (`Name("HEAD") - 2`, `.parent(n)`, `.peel(type)`, `/ "path"`, `.upstream`, `.push`, `a ^ b`),
-  and so are the objects. No function takes git's syntax in a str: a revision a user typed (a
-  tool's argument, e.g. "HEAD~2") is read with `parse_revision` (a walk's with
-  `parse_revisions`), which maps git's documented operators to the objects and leaves names to
-  git. `rev_parse` takes objects too, refusing operators in a str.
-- **Typed results, not output.** A write returns what it did, read from the repository
-  afterwards (in-process where libgit2 answers; `pull`'s FETCH_HEAD from one git), never git's
-  printed text, so its type is the same under any backend: `commit` the new commit's id;
-  `merge` and `pull` a `MergeResult(head, kind)`, `kind` an enum (up to date, fast-forward,
-  merge, and for a rebasing pull, rebase); `cherry_pick`, `revert` and `am` the new commits'
-  ids; `rebase` always a `RebaseResult(head, moved_refs=...)`, whether or not `update_refs`
-  moved any; `reset`, `switch` and `restore` the new HEAD where useful, else None; `bisect_*` a
-  `BisectStep` (maintainer, confirmed each). Text stays only where it is the answer
-  (`stripspace`, `format_patch`, `hook_run`'s hook output). Failures keep git's message in the
-  error.
-- **Scoped objects:** `rebase_in_progress(git) -> StoppedRebase | None` (and one for each
-  operation) gives the object, whose `continue_()`, `abort()` and `skip()` call those
-  functions, which stay, passing `inherit_output`, `stdout` and `timeout` (and `edit` to a
-  merge's and a revert's `continue_`), but not `env`. Named `Stopped*` as `Merge` is
-  `merge_tree`'s already. `bisect_start` returns a `Bisect`. The porcelain functions still
-  raise `ConflictError` when git stops; their return types don't change.
-- **Temporary index:** a `TemporaryIndex` (a path, with methods calling `read_tree`,
-  `update_index`, `add` and `write_tree`) replaces `index_file=`; `snapshot_tree` uses it.
-- **Message:** one `Message(text, cleanup=...)` group for `commit`, `tag(annotate=...)` and
-  `merge`, a `str` its simple case. `commit(amend=True | Amend(no_edit=True))`.
-  `remote_set_head(head="main" | None, auto=True)`.
-- **`PushRejectedError`:** `push` raises it when git rejects an update, with the `PushResult`
-  on the error.
-- **`FakeGit`:** can't fake in-process reads, so a `FakeGit` client uses `Backend.GIT`.
-- **`command` and `environment`** become private with the raw runners.
+## Done for 0.1.1 (on `main`)
 
-## Order
+- #124: `ConfigColorbool`, `RepositoryPath("git_path", name)`, `switch(warn_ambiguous_refs=)`
+  and the `Switch` node's.
+- #125: `inherit_output=True` on the write nodes (live output; each such node a git of its own,
+  its round in the calling thread).
+- #126: `ApplyPatches` (patches replayed in a temporary index of the node's own, for git-stack's
+  `is_rebased_copy`), and `Node.asked_after()`.
 
-Done and on `main`: reads through libgit2 (`Backend`, `rev_parse`, the `*_in_progress` reads,
-`CatFile`/`ls_tree`/config/`merge_base` in-process), the typed tests, argument modes and the
-API audit, revision objects (`Name`, `parse_revision`), removing `env=`, scoped objects
-(`Stopped*`, `Bisect`, `TemporaryIndex`), private raw runners, typed results, the whole-code
-review and its fixes (security, option injection, bugs, coverage, docs; landed 2026-11-30),
-`stop_running()` and the client as a context manager, and the Plan's core
-(`git_client.plan`, public, and its `Plan` exported from `git_client`). The reads left on git are in `roadmap.md`.
+## In progress: `explicit-head-0.1.1` (pushed, draft PR; not reviewed yet)
 
-| Step | Work | Blocked by | Blocks |
-|---|---|---|---|
-| 7 | [The Plan](#7-the-plan) | nothing | 8 |
-| 8 | [Release 0.1.0](#8-release-010-and-the-tools-migration) | 7 | nothing |
+`CurrentBranch()` and `Head()`, the maintainer's decisions (2026-12-01): an argument meaning
+the current branch, or HEAD's commit, is an explicit object, never None or a default; a
+detached HEAD raises `DetachedHeadError` before git runs; in a plan they are `ReadHead` nodes,
+resolved at their place in program order (after earlier Switch and other HEAD writes: "they
+represent a dependency on the current state of things"). Breaking: the CHANGELOG's 0.1.1 "What
+a tool may need to change" lists each old → new. Built (2 commits; full suite passed: 3146).
 
-**The Plan ships in 0.1.0** (the maintainer, 2026-11-29), so step 7 blocks the release: the
-whole effort was for the Plan ("the goal" above), and releasing without it ships the
-scaffolding and not the thing it was built for. Its export was release-blocking too (done:
-`docs/plan.md`, The public API).
+**To finish, in order:**
+1. Changes the maintainer approved after the build, not made yet:
+   - keep `create="x"` as shorthand for `CreateBranch("x", Head())` on `branch`, `switch` and
+     `worktree_add` (and their nodes), documented as that (the build made `start_point`
+     required and dropped the str form). The maintainer's rule for such defaults: "as long as
+     Head() is part of the tree once constructed, it's fine": a default of `Head()` (not
+     None) is allowed wherever the constructed object holds `Head()`, so a plan sees the
+     dependency on HEAD (e.g. `CreateBranch(name, start_point=Head())`); reconsider the other
+     now-required `Head()` arguments (reset, tag, ForkPoint, bisect_bad, restore's staged
+     source) in that light;
+   - `CreateBranch(x, Head(), track=True)` raises, pointing at `CurrentBranch()` as the start
+     point (in a plan `Head()` is a commit id, which tracks nothing);
+   - `switch(git, CurrentBranch())` raises before git (it renders `HEAD`, which git refuses).
+2. Keep the build's stricter calls (the maintainer didn't object): `rebase(root=True)` needs a
+   branch; `pull(git, "origin")` with no branches raises; `bisect_good`/`bisect_skip` need a
+   commit.
+3. A fresh review (`review-loop`), CI on every system, merge.
+4. Tell git-stack the migration list (its session, if open: `git-stack-agent-skills`).
 
-**How this effort works (the maintainer's choices, 2026-11-29):** no PRs for now. Each step is
-built by Opus agents on local branches (one worktree each), reviewed by fresh Sonnet agents
-until a review finds no bug or should-fix, the full suite run locally (`python3 dev.py tests`,
-and `python3 dev.py static`, reading its exit code) on the branch rebased onto origin/main,
-then pushed straight to `main` as one squashed commit per branch (title, then a list of the
-branch's commits). CI failures on other systems get a PR of their own, as #120 fixed Windows
-and git 2.36. The maintainer authorized force pushes with leases and merging; the release
-(`python3 dev.py release 0.1.0`) is theirs to run. Reviews are worth it for the small branches
-too: on 2026-11-30 they found a false premise (`no-walk-paths`: git 2.55's own regression), a
-flaky test, a silent CatFile failure and two scheduling bugs in the Plan.
+## Open questions for the maintainer
+
+- **May a batch make a node fail where alone it would succeed?** (e.g. a `pre-push` hook
+  refusing one ref fails the whole `git push`). PROJECT_AGENTS.md says no for now; #125 keeps
+  each live-output push alone because of it.
+- **The `0.1.1` integration branch** (git stack integration of the group): its sources have
+  merged; keep it (refresh with `git stack restack 0.1.1`) or delete it.
+
+## Next, as git-stack asks
+
+git-stack's port of its writes (untrack, restack, pull, push) into plans will find more; the
+roadmap has candidates (`Rebase` declaring narrower writes, a `CommitTree` node, seeding a plan
+with known answers, `str(plan)` saying a group has no batch form, the ~140 public signatures
+introspection can't evaluate). Release 0.1.1 once git-stack's planned commands work.
 
 ## Picking this up
 
@@ -118,95 +88,12 @@ Traps this effort hit:
 
 - **`core.hooksPath` may be unset in a clone**, so `git_hooks/pre-commit` and `pre-push` run
   for nothing (and in every worktree, which shares the clone's config). `dev.py install` sets
-  it (`dev.py:674`), or set it by hand.
+  it, or set it by hand.
 - **Read `python3 dev.py static`'s exit code, not its last lines.** It runs each check even
-  when another fails, so Ruff's complaint scrolls past above a clean basedpyright summary.
+  when another fails.
 - **A pytest started in the background has SIGINT ignored**, and git inherits it;
   `tests/test_timeouts.py` restores the default handler per test (`gits_take_sigint`).
-
-## 7. The Plan
-
-**Why:** a `Plan` collects typed operations as a graph of nodes, and runs them in the fewest
-git processes: it batches what git can batch, hoists reads up to the nearest earlier write
-that affects them, and merges pushes to one remote.
-
-**State:** the core is on `main` (`src/git_client/plan/`: nodes, resources, cost, running;
-reviewed clean after fixes: a failing question or settle no longer halts the plan early, a
-group's failure keeps a member's own error, interrupts are marked wherever they arise; the
-random tests include failing nodes and were mutation-checked). `docs/plan.md` describes it,
-with what's planned marked so. The prototype (PR #74, branch `plan-prototype`) can be closed.
-
-**Exported (2026-11-30):** `git_client.plan` is public, its `__all__` the API (`Plan`, its
-errors and state, the nodes, names kept), and `git_client` exports `Plan` and what a caller
-catches or reads of it, imported on first use; node classes outside the library aren't
-supported yet (documented as the library's own, `docs/plan.md`'s "The public API"). The README's
-Plans is user documentation, `docs/issues.md` has the plan's standing assumptions, and the
-CHANGELOG one entry for it.
-
-**Decisions taken 2026-11-29/30, written down in `docs/plan.md` and `roadmap.md`:**
-- Built: a round's independent groups that start a git run in threads, where the saving beats
-  the threads' cost; a node whose git the plan stopped is interrupted, not failed.
-- Built: `with Plan(git) as plan:` logs at debug level, as the block ends, the reads nothing
-  used (the plan can't elide them: the caller's `get()` is invisible to it).
-- Built: `ConfigRead(pure=False)`, a config read the plan never drops (it pins its group).
-- **Node retryability goes to `roadmap.md`, not built.** Two states, not three: either we know
-  a node can be run again or we don't, and uncertainty is as good as knowing it can't be. So a
-  predicate defaulting to False, lifted by the node's class (a read, whatever the error) or by
-  the error (`ConfigLockedError`, `PushRejectedError`, a refusal raised before git ran), never
-  by a timeout, an interrupt or a git the plan stopped. Automatic retry can't be safe until
-  that exists: `execute()`'s resume re-runs everything without an outcome, interrupted nodes
-  included, so it would silently repeat an interrupted `commit` that in fact landed.
-
-**To finish:**
-- On `main`: the engine (threads for a round's independent groups; `with Plan(git) as plan:`
-  logging at DEBUG the reads nothing used; `Plan.leave`; groups that join in program order),
-  and every node family git-stack's git operations need.
-- **The Plan covers every git operation git-stack runs** (the maintainer, 2026-11-30). An
-  inventory of git-stack found 66 distinct operations; the node families, built in two waves:
-  - wave 1 (on `main`): ref and revision reads (`rev_parse`, `for_each_ref`, `symbolic_ref`,
-    `check_ref_format`, `var`), history and tree reads (`merge_base`, `rev_list`, `reflog`,
-    `patch_id`, `merge_tree`, `diff_tree`, `ls_tree`, CatFile), and the typed functions
-    git-stack lacked: `apply` (into a `TemporaryIndex` too), `diff_tree` of a walk,
-    `StoppedRebase.branch()`, `symbolic_ref`'s read; `--cherry-pick --right-only` was there
-    already (`Revisions(cherry_pick=True)`), and no git command lists a stopped rebase's
-    `--update-refs` branches (`issues.md`);
-  - wave 2 (on `main`): remotes (`fetch` of several remotes in one process, `ls_remote`,
-    `remote`), ref writes (`update_ref`, ref transactions, `branch`
-    create/move/delete/set-upstream, `symbolic_ref`'s write), and porcelain and worktrees
-    (`rebase` with `update_refs`, `cherry_pick`, `revert`, `switch`, `reset`, `merge`,
-    `status`, `worktree_*`, the in-progress reads).
-  Note: git sets one config key per process, so config writes can be ordered but not merged
-  into one git; libgit2 makes a round's sets and unsets in-process instead (below).
-- Done: the export (branch `plan-export`).
-- Done: a dry run (`execute(dry_run=True)`, branch `plan-dry-run`), and a fetch's own
-  (`fetch --dry-run`) in it; the other writes' git dry runs are in `roadmap.md`.
-- In progress, for 0.1.0: Maps that add nodes (conditions and loops, git-stack's request, in
-  place of conditional nodes; branch `plan-expanding-map`; see `docs/plan.md`).
-- In review: `Push` takes every option `push` does (a `PushUpdate`: any revision to any ref,
-  or a delete; `set_upstream`, `no_verify`) and gives a `PushReport` with the whole push's
-  report (branch `plan-push-options`), so git-stack can plan its pushes.
-- A fresh review of each branch, the full suite, push to `main`.
-- After the Plan: declared costs checked by tests, and nodes for the other typed functions as
-  tools need them (`roadmap.md`).
-- Designed, not built: commit points with rollback, the cost model's per-system costs, node
-  retryability.
-
-## 8. Release 0.1.0 and the tools' migration
-
-**To finish:**
-- Step 7 first (done).
-- Done: CI on `main` again (#121: old git's config lock and Windows' config reads in the
-  Plan's threads, and test fixes for git 2.36 and Windows); a plan prints its schedule; the
-  gap git-stack's migration found (`show_toplevel` with a worktree's own `core.worktree`).
-- Done (the maintainer's decision, 2026-11-30): config sets and unsets of the repository's
-  own config through libgit2, where it writes as git does, and the Plan's WriteConfigs of a
-  round in one `write_configs`: git-stack's `sync` of a 10-branch stack ran 43 of its 152 git
-  processes as `git config` writes.
-- Release once git-stack's migration (in its own session, pinned to a `main` commit) has
-  found nothing more the library must change.
-- Date CHANGELOG's "## 0.1.0 (unreleased)" in a commit first: `dev.py release` refuses an
-  undated section, and refuses notes over GitHub's 125,000-character limit (the section is
-  about 118,000).
-- The maintainer runs `python3 dev.py release 0.1.0` (an agent never does).
-- git-stack, git-recommit and move-forward re-pin and migrate, each a PR, following the
-  CHANGELOG's "What a tool may need to change".
+- **The shell is zsh**: `$b:refs` is a modifier (`:r`), and an unquoted `$list` isn't split;
+  run loops that build git arguments under `bash -c`.
+- **Pushing straight to `main` from a script that also runs checks** is refused by the
+  permission check: run the checks, then push in a separate step.
