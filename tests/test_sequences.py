@@ -26,7 +26,7 @@ import inspect
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import pytest
 
@@ -109,8 +109,10 @@ from git_client.plan import (
     ForEachRef,
     LsRemote,
     LsTree,
+    Map,
     Merge,
     Node,
+    Plan,
     PlanState,
     Push,
     Rebase,
@@ -222,6 +224,28 @@ EFFECTS: dict[str, Callable[[list[Node[object]]], Effect[object]]] = {
 
 def _effect_case(make: Callable[[list[Node[object]]], Effect[object]]) -> Case:
     return Case(lambda fake, items: make(items).after, [EARLIER])
+
+
+class _Expanding(Map[object]):
+    """A Map that gives the plan `items` to add, as they are (see the Plan.expand case)."""
+
+    def __init__(self, items: object) -> None:
+        super().__init__(object)
+        self.items = items
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        for node in nodes:
+            plan.expand(node, node.items)
+
+
+def _expanded(fake: FakeGit, items: object) -> object:
+    """What a Map gets of the nodes `items` it adds (Plan.expand)."""
+    plan = Plan(fake)
+    node = plan.add(_Expanding(items))
+    plan.execute()
+    return node.get()
 
 
 def _failed_state() -> PlanState:
@@ -338,6 +362,7 @@ CASES: dict[str, Case] = {
     ),
     **{f"{error.__name__}.args": _error_case(error) for error in ERRORS},
     **{f"plan.{name}.after": _effect_case(make) for name, make in EFFECTS.items()},
+    "Plan.expand.added": Case(_expanded, [EARLIER]),
     "ExecutionException.group": Case(
         lambda fake, items: ExecutionException(EARLIER, items, _failed_state()).group, [EARLIER]
     ),

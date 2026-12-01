@@ -112,3 +112,12 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   `ConfigSet("a.X.b", ...)`: git appends to `[a.x]` (whose subsection it reads in lower case),
   libgit2 writes a new `[a "X"]`. Fix, if it matters: have git write such files (a detection
   and a fallback).
+
+- **A `Map`'s typing can't follow a function that returns a node at times and another value
+  at others** (but None): `Map(fn)` is typed as its value, while the plan adds the node and
+  gives its result. Fix: none in Python's types; such a function returns a list (`[]` or
+  `[node]`) or ends with a `Value` (see `docs/plan.md`, Maps that add nodes).
+
+- **`PatchId`'s description shows its spec's `repr`** (`PatchId CommitPatches(revisions=
+  Revisions(include=('b',), ...))`), long in `str(plan)`. Fix: describe a `CommitPatches` as its
+  walk's revisions (`b ^main`), a `DiffPatch` as its diff.

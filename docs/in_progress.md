@@ -178,8 +178,10 @@ CHANGELOG one entry for it.
   Note: git sets one config key per process, so config writes can be ordered but not merged
   into one git; libgit2 makes a round's sets and unsets in-process instead (below).
 - Done: the export (branch `plan-export`).
-- In review: a dry run (`execute(dry_run=True)`, branch `plan-dry-run`), and a fetch's own
+- Done: a dry run (`execute(dry_run=True)`, branch `plan-dry-run`), and a fetch's own
   (`fetch --dry-run`) in it; the other writes' git dry runs are in `roadmap.md`.
+- In progress, for 0.1.0: Maps that add nodes (conditions and loops, git-stack's request, in
+  place of conditional nodes; branch `plan-expanding-map`; see `docs/plan.md`).
 - A fresh review of each branch, the full suite, push to `main`.
 - After the Plan: declared costs checked by tests, and nodes for the other typed functions as
   tools need them (`roadmap.md`).

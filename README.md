@@ -1854,6 +1854,43 @@ error), and `done` and `error` say which. A node's arguments may be other nodes,
 aren't known yet, and `Map(fn, *nodes)` computes a value in Python from theirs: the plan runs
 a node after the nodes it reads.
 
+**Conditions and loops.** A `Map`'s function may return a node, or a list (or tuple) of nodes,
+`[]` for none: the plan adds them in the Map's place, runs them with the rest (batched with
+their round's nodes of their kind), and the Map's result is that node's, or a list of theirs;
+one that fails fails the Map. So a node can depend on what a read found, and a Map that
+returns another Map loops (ending with a `Value`). Until a Map has run, what it adds isn't
+known: by default it may add only reads, so reads after it may still run before it, and writes
+wait for it (a write it adds fails, before it runs); `Map(fn, ..., adds_writes=True)` may add
+any node, and nothing that reads or writes runs before it.
+
+```python
+from git_client import CommitPatches, Git, Revisions
+from git_client.plan import IsAncestor, Map, PatchId, Plan, Value
+
+
+def patches_unless_landed(landed: bool, branch: str) -> list[PatchId]:
+    # A read to add where the branch hasn't landed on main, none where it has.
+    return [] if landed else [PatchId(CommitPatches(Revisions(branch, exclude="main")))]
+
+
+plan = Plan(Git("path/to/repo"))
+patches = [
+    plan.add(Map(patches_unless_landed, IsAncestor(branch, "main"), Value(branch)))
+    for branch in ("a", "b")
+]
+print(plan)
+# Prints:
+# Plan (predicted)
+#   IsAncestor a main
+#   IsAncestor b main
+#   Map patches_unless_landed(<IsAncestor a main>, a)  (it may add reads)
+#   Map patches_unless_landed(<IsAncestor b main>, b)  (it may add reads)
+plan.execute()
+# The PatchIds the Maps add, of the branches that haven't landed, run as one git patch-id;
+# print(plan) shows each beneath its Map ("Map patches_unless_landed(False, b): 1 node: ok").
+print([len(node.get()) for node in patches])  # [0, 0]: both have landed
+```
+
 **How it saves processes.** Each node declares what it reads and writes (refs, config, the
 worktree, objects, ...). A node runs before its place in the order only where no node before
 it that hasn't run writes what it reads, or touches what it writes: so reads run as early as
@@ -1959,7 +1996,9 @@ would run, chosen by the code that chooses it as it runs: each group of nodes ru
 arguments come from another's result shows that node as a placeholder (`<RevParse HEAD>`),
 till it has run, then its result, and runs alone in the prediction, as what it touches isn't
 known yet. After, it shows what
-ran, each node with its outcome (`ok`, `failed: <error>`, `not run` or `interrupted`).
+ran, each node with its outcome (`ok`, `failed: <error>`, `not run` or `interrupted`). A Map
+that hasn't run says it may add nodes (`(it may add reads)`), whatever follows it shown as if
+it adds none; once it has, how many it added, each beneath it (`Map f(...): 1 node: ok`).
 Describing a plan runs nothing.
 
 ```python
@@ -1992,7 +2031,8 @@ nothing (the reads, `Map`s), and none of the writes, nor any hook: each would ru
 (`PlanState.would_run`), but a `Fetch`, which runs `fetch(dry_run=True)`: its result is
 then what it would do (git 2.41 or newer; before, it would run). A read after a write it may
 read, or needing what a write gives, isn't run (it would answer for the repository before
-the write): it's left unknown. So a tool
+the write): it's left unknown. A Map whose inputs it knows runs, and what it adds joins the
+dry run (its reads run, its writes would). So a tool
 can read what the plan's reads answered, add the writes they decide, dry-run again, and show
 its user the plan, each write with the values it would be given. Running it for real, or dry
 again, doesn't make the reads again: so nothing else should write the repository in between

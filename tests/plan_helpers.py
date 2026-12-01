@@ -1,6 +1,7 @@
 """Fake nodes, plans and checks the plan's tests share."""
 
 import contextlib
+import functools
 import random
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass
@@ -141,6 +142,9 @@ class Broken(Map[int]):
 
     def __init__(self, hook: str, *inputs: Node[int], once: bool = False) -> None:
         super().__init__(int, *inputs)
+        # A node of questions that fail, not one that may add nodes, which reads hoist past
+        # though its inputs haven't run: its settle failing there would halt before them.
+        self.adds = None
         self.hook = hook
         self.once = once
         self.failed = False
@@ -398,13 +402,40 @@ def cell_of(number: int) -> str:
     return "xy"[number % 2]
 
 
+def expansion(cells: dict[str, int], kind: str, name: str, value: int) -> list[Node[object]]:
+    """What a random expanding Map adds (see random_node): nothing for an odd value; else a
+    take of the cell `name`, a Map that does this of it ("nested"), a put of the value to it,
+    or a stamp of it."""
+    if value % 2:
+        return []
+    if kind == "take":
+        return [Take(cells, name)]
+    if kind == "nested":
+        return [Map(functools.partial(expansion, cells, "take", name), Take(cells, name))]
+    if kind == "put":
+        return [Put(cells, Value(name), Value(value))]
+    return [Stamp(cells, name, value % 3)]
+
+
 def random_node(
-    rng: random.Random, cells: dict[str, int], nodes: list[Node[object]], numbers: list[Node[int]]
+    rng: random.Random,
+    cells: dict[str, int],
+    nodes: list[Node[object]],
+    numbers: list[Node[int]],
+    *,
+    expanding: bool = False,
 ) -> None:
     """Add to `nodes` a random put (to a cell named by an earlier node, at times), take,
     stamp, barrier, or node that fails once as the plan asks it, after earlier nodes at
-    times."""
+    times; and with `expanding`, at times a Map of an earlier node that adds some (see
+    expansion), writes too where it may."""
     name = rng.choice("xy")
+    if expanding and rng.random() < 0.3:
+        kind = rng.choice(["take", "nested", "put", "stamp"])
+        source = rng.choice(numbers) if numbers else Value(rng.randrange(4))
+        adding = functools.partial(expansion, cells, kind, name)
+        nodes.append(Map(adding, source, adds_writes=kind in ("put", "stamp")))
+        return
     after: list[Node[object]] = [node for node in nodes if rng.random() < 0.2]
     kind = rng.random()
     node: Node[int]
@@ -431,22 +462,23 @@ def random_node(
 type RandomRuns = tuple[list[str], dict[str, int], list[str], dict[str, int]]
 
 
-def run_random_plan(seed: int, git: Git, reorder: bool) -> RandomRuns:
-    """A plan of random nodes, added in a random order, run, then given more and run again
-    (which runs again what failed): each node's outcome and the cells after each run."""
-    return _random_plan_runs(seed, git, reorder=reorder, dry_first=False)[0]
+def run_random_plan(seed: int, git: Git, reorder: bool, *, expanding: bool = False) -> RandomRuns:
+    """A plan of random nodes (with `expanding`, Maps that add some among them: see
+    random_node), added in a random order, run, then given more and run again (which runs
+    again what failed): each node's outcome and the cells after each run."""
+    return _random_plan_runs(seed, git, reorder=reorder, dry_first=False, expanding=expanding)[0]
 
 
-def dry_run_random_plan(seed: int, git: Git) -> RandomRuns | None:
+def dry_run_random_plan(seed: int, git: Git, *, expanding: bool = False) -> RandomRuns | None:
     """run_random_plan's (reordered), each run a dry run first, which must change no cell:
     None if a node that fails once failed as the dry run ran or asked it (it then succeeds
     in the real run, where a run without the dry run fails it)."""
-    runs, failed = _random_plan_runs(seed, git, reorder=True, dry_first=True)
+    runs, failed = _random_plan_runs(seed, git, reorder=True, dry_first=True, expanding=expanding)
     return None if failed else runs
 
 
 def _random_plan_runs(
-    seed: int, git: Git, *, reorder: bool, dry_first: bool
+    seed: int, git: Git, *, reorder: bool, dry_first: bool, expanding: bool
 ) -> tuple[RandomRuns, bool]:
     rng = random.Random(seed)
     cells: dict[str, int] = {}
@@ -458,7 +490,7 @@ def _random_plan_runs(
     for count in (12, 4):
         added = len(nodes)
         for _ in range(count):
-            random_node(rng, cells, nodes, numbers)
+            random_node(rng, cells, nodes, numbers, expanding=expanding)
         for node in rng.sample(nodes[added:], len(nodes) - added):
             plan.add(node)
         if dry_first:
