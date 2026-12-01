@@ -68,7 +68,8 @@ class Push(Effect[PushReport]):
     at its `source` (any revision, an id too), or delete it (`source` None), forced or leased as
     it says. A str is a branch, pushed to the same branch of the remote (`refs/heads/<branch>`
     both), forced if `force` says so, or only if the remote's branch is at `lease`; a PushUpdate
-    carries its own, and `force` True or a `lease` given with one raises ValueError (once known,
+    carries its own, and `force` True or a `lease` given with one, or a target that isn't a full
+    ref name (`refs/...`, which git would guess from the source), raises ValueError (once known,
     where a node gives it). Its result is a PushReport: what git reported of the update's target
     at each of the remote's push URLs, and the whole push's report.
 
@@ -89,7 +90,7 @@ class Push(Effect[PushReport]):
     It reads the config but the branches' sections (which a push of refspecs to a remote it's
     given doesn't read), HEAD, and what its source names (as `rev_reads` says, but a full ref
     name, which is that ref: see docs/plan.md, Assumptions); and writes the remote's target and
-    its remote-tracking ref (which a delete deletes), and with `set_upstream` the source's
+    its remote-tracking ref (which a delete deletes), or with remote "." the local ref, and with `set_upstream` the source's
     branch's section of the config (`upstream_writes`). Pushes don't conflict with each other
     (see TrackingRef), but for two of one ref of any remotes. Two of one ref of one remote with
     nothing between them that may change what they push are one: the second is settled with the
@@ -121,7 +122,7 @@ class Push(Effect[PushReport]):
     ) -> None:
         super().__init__(after)
         if isinstance(update, PushUpdate):
-            _refuse_options(force, lease)
+            _check_update(update, force, lease)
         self.remote = lift(remote)
         self.update: Node[str | PushUpdate] = lift(update)
         self.force = lift(force)
@@ -169,6 +170,8 @@ class Push(Effect[PushReport]):
         }
         if self.set_upstream:
             found |= upstream_writes(update)
+        if self.remote.get() == ".":  # this repository: the target is a local ref
+            found |= ref_reads(update.target)
         return found
 
     @override
@@ -237,7 +240,7 @@ class Push(Effect[PushReport]):
         """The update, once the inputs are known: a branch's as a PushUpdate."""
         update, force, lease = self.update.get(), self.force.get(), self.lease.get()
         if isinstance(update, PushUpdate):
-            _refuse_options(force, lease)
+            _check_update(update, force, lease)
             return update
         ref = f"refs/heads/{update}"
         return PushUpdate(ref, ref, force=force, lease=lease)
@@ -332,17 +335,23 @@ def upstream_writes(update: PushUpdate) -> frozenset[Resource]:
 
 def _source_reads(source: Rev) -> frozenset[Resource] | None:
     """What a push of `source` reads: what `rev_reads` says, but for a full ref name
-    ("refs/heads/a"), that ref alone. git's refspec would find `refs/<name>` too
-    ("refs/refs/heads/a"), which a plan assumes no tool makes (see docs/plan.md, Assumptions):
-    declared, a branch's push would conflict with every other push's unknown tracking ref."""
+    ("refs/heads/a"), that ref alone. git matches a refspec's source among the local refs
+    (`match_explicit_lhs` in remote.c), where `refs/<name>` ("refs/refs/heads/a") is a strong
+    match too: git refuses the push if both exist, and pushes that one if only it does. A
+    plan assumes no tool makes such a ref (see docs/plan.md, Assumptions): declared, a
+    branch's push would conflict with every other push's unknown tracking ref."""
     if isinstance(source, str) and source.startswith("refs/"):
         return ref_reads(source)
     return rev_reads(source)
 
 
-def _refuse_options(force: object, lease: object) -> None:
-    """Raise ValueError if `force` is True or `lease` given (a node's value, once it has one:
-    till then, nothing), with a PushUpdate, which carries its own."""
+def _check_update(update: PushUpdate, force: object, lease: object) -> None:
+    """Raise ValueError for a PushUpdate whose target isn't a full ref name (git would guess
+    its full name from the source's, `guess_ref` in remote.c, which the plan can't declare:
+    "x" may be refs/heads/x), or given with `force` True or a `lease` (a node's value, once it
+    has one: till then, nothing), as it carries its own."""
+    if not update.target.startswith("refs/"):
+        raise ValueError(f"a plan's push names its target in full (refs/...): {update.target!r}")
     force, lease = resolved(force), resolved(lease)
     if (force is not False and not isinstance(force, Node)) or (
         lease is not None and not isinstance(lease, Node)

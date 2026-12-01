@@ -171,30 +171,32 @@ inputs haven't run (its resources aren't known yet).
 ## Pushes
 
 - **`Push(remote, update, force=, lease=, atomic=False, set_upstream=False,
-  no_verify=False)`**: `update` is `push`'s `PushUpdate` (any revision, or an id, to any ref;
-  a delete with `source` None; its own `force` and `lease`), or a branch's name, pushed to the
-  remote's same branch, forced or leased as `force=` and `lease=` say (which a PushUpdate
-  refuses). `set_upstream` and `no_verify` are `push`'s. The pushes to one remote with one
-  `atomic`, `set_upstream` and `no_verify` (git applies them to every ref of a push) that run
-  in a round are one typed `push`, an update each, whose pre-push hook runs once for them all.
-  Each node's result is a `PushReport`: what git reported of its ref at each destination
-  (each push URL, so a tool sees which took it), and the whole push's `PushResult`, every
-  node of its group at every URL (also on a node that succeeded where git rejected another).
-  Where git rejects some (`PushRejectedError`), each node is done or not from its `result`:
-  done where every destination finished its report and pushed the ref, else failed with that
-  error, so a retry pushes only the rest. Any other failure of git's (a remote it can't
-  reach, the pre-push hook) fails the whole group.
-- **What it declares.** It reads `CONFIG_BESIDES_BRANCHES` (a push of refspecs to a remote
-  it's given reads no branch's section), `HEAD` and what its source names (`rev_reads`, but a
-  full ref name is that ref alone: see Assumptions), and writes the target's `RemoteRef` and
-  `TrackingRef` (a delete deletes both), and with `set_upstream` the `BranchConfig` of the
-  branch its source may be (`CONFIG` for HEAD, which git follows to its branch, or a revision
-  other than a name; none for an id, another full ref, a delete, or a target that isn't a
-  branch). So pushes with `set_upstream` still batch, and a read of a branch's upstream waits
-  for the push that sets it. A source given by a short name may be a remote-tracking ref,
-  which a push to another remote may write: such a push waits for the pushes before it unless
-  their probe has read the refspecs. It runs hooks (pre-push, reference-transaction) but
-  commutes with other pushes (`commute_class`), and can't be undone (`irreversible`).
+  no_verify=False)`**: `update` is `push`'s `PushUpdate` (any revision, or an id, to any ref
+  named in full, `refs/...`, which the plan refuses otherwise: git would guess its full name
+  from the source's; a delete with `source` None; its own `force` and `lease`), or a branch's
+  name, pushed to the remote's same branch, forced or leased as `force=` and `lease=` say
+  (which a PushUpdate refuses). `set_upstream` and `no_verify` are `push`'s. The pushes to one
+  remote with one `atomic`, `set_upstream` and `no_verify` (git applies them to every ref of a
+  push) that run in a round are one typed `push`, an update each, whose pre-push hook runs once
+  for them all. Each node's result is a `PushReport`: what git reported of its ref at each
+  destination (each push URL, so a tool sees which took it), and the whole push's `PushResult`,
+  every node of its group at every URL (also on a node that succeeded where git rejected
+  another). Where git rejects some (`PushRejectedError`), each node is done or not from its
+  `result`: done where every destination finished its report and pushed the ref, else failed
+  with that error, so a retry pushes only the rest. Any other failure of git's (a remote it
+  can't reach, the pre-push hook) fails the whole group.
+- **What it declares.** It reads `CONFIG_BESIDES_BRANCHES` (a push of refspecs to a remote it's
+  given reads no branch's section), `HEAD` and what its source names (`rev_reads`, but a full
+  ref name is that ref alone: see Assumptions), and writes the target's `RemoteRef` and
+  `TrackingRef` (a delete deletes both), and with remote `.` (this repository) the local ref,
+  and with `set_upstream` the `BranchConfig` of the branch its source may be (`CONFIG` for
+  HEAD, which git follows to its branch, or a revision other than a name; none for an id,
+  another full ref, a delete, or a target that isn't a branch). So pushes with `set_upstream`
+  still batch, and a read of a branch's upstream waits for the push that sets it. A source
+  given by a short name may be a remote-tracking ref, which a push to another remote may write:
+  such a push waits for the pushes before it unless their probe has read the refspecs. It runs
+  hooks (pre-push, reference-transaction) but commutes with other pushes (`commute_class`), and
+  can't be undone (`irreversible`).
 - **No `inherit_output`.** Its output is captured, as the porcelain writes' is: a plan's gits
   may run at once, in threads, and two can't share a terminal (their progress mixed, two
   prompts at once). Its dry run (`push --dry-run`) is the roadmap's.
@@ -931,11 +933,14 @@ threshold says why.
   what program order does even then; the assumption is kept so a later relaxation (fetches of
   other options reordered) stays sound.
 - **A full ref name is that ref.** A push's source written in full (`refs/heads/a`) is that
-  ref, though git's refspec matching would find `refs/<name>` too (`refs/refs/heads/a`),
-  which no tool makes.
-- **Remotes are other repositories**, but `.`: a remote configured, or a URL given, that is
-  this repository isn't seen as one, so a fetch or ls-remote of it doesn't declare that it
-  reads the local refs (nor a push to it that it writes them).
+  ref. git matches a refspec's source among the local refs (`match_explicit_lhs`), where
+  `refs/<name>` (`refs/refs/heads/a`) is a strong match too: with both, git refuses the push
+  ("src refspec matches more than one"); with only `refs/refs/heads/a`, it pushes that, where
+  the plan declared `refs/heads/a`. No tool makes such a ref.
+- **Remotes are other repositories**, but `.`: a remote configured, or a URL or path given,
+  that is this repository isn't seen as one, so a fetch or ls-remote of it doesn't declare
+  that it reads the local refs, nor a push to it that it writes them. A push to `.` itself
+  does (see Pushes).
 
 ## The public API
 

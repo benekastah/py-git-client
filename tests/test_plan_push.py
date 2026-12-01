@@ -548,6 +548,35 @@ def test_pushes_of_one_ref_that_differ_in_their_options_conflict(
     assert (raised.value.first, raised.value.second) == (first, second)
 
 
+def test_a_push_update_names_its_target_in_full(remotes: Git) -> None:
+    # git would guess the target's full name from the source's, which the plan can't declare.
+    with pytest.raises(ValueError, match="refs/"):
+        Push("origin", PushUpdate("x", "refs/heads/a"))
+    plan = Plan(remotes)
+    given = plan.add(Push("origin", Value(PushUpdate("x", "refs/heads/a"))))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is given
+    assert isinstance(raised.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_a_push_to_this_repository_writes_its_ref(remotes: Git, reorder: bool) -> None:
+    behind = rev(remotes, "HEAD~1")
+    plan = Plan(remotes, reorder=reorder)
+    plan.add(Push(".", PushUpdate("refs/heads/x", behind)))
+    plan.add(Push(".", PushUpdate("refs/heads/y", "refs/heads/a"), set_upstream=True))
+    read = plan.add(ReadRef("refs/heads/x"))
+    upstream = [plan.add(ConfigValue(f"branch.a.{key}")) for key in ("remote", "merge")]
+
+    plan.execute()
+
+    assert read.get() == behind
+    assert [node.get() for node in upstream] == [".", "refs/heads/y"]
+
+
 def test_a_push_update_is_described_as_its_refspec() -> None:
     lease = PushUpdate("refs/heads/t", Ancestor("c", 1), lease="")
     assert [
