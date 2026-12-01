@@ -18,7 +18,9 @@ from git_client.branches import (
     new_branch,
     symbolic_ref,
 )
-from git_client.errors import GitError
+from git_client.client import limit_batch_arguments
+from git_client.errors import ArgumentListTooLongError, GitError
+from git_client.plan.arguments import run_argument_batches
 from git_client.plan.history import run_isolated
 from git_client.plan.nodes import Effect, Node, described, lift, shown
 from git_client.plan.refs import ref_reads, rev_reads
@@ -291,6 +293,10 @@ class BranchDelete(RefWrite[str]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        run_argument_batches(nodes, plan, lambda group: cls._execute_chunk(group, plan))
+
+    @classmethod
+    def _execute_chunk(cls, nodes: Sequence[Self], plan: Plan) -> None:
         if len(nodes) == 1:
             [node] = nodes
             node._give(cls._delete(nodes, plan), plan)
@@ -309,7 +315,15 @@ class BranchDelete(RefWrite[str]):
         # what it pointed at is unknown: it fails with the call's error.
         gone: set[Self] = set()
         if failed is not None:
-            gone = {node for node, tip in zip(left, cls._tips(left, plan), strict=True) if not tip}
+            try:
+                gone = {
+                    node for node, tip in zip(left, cls._tips(left, plan), strict=True) if not tip
+                }
+            except ArgumentListTooLongError as error:
+                # The failed delete may already have had effects. Do not replay it.
+                for node in left:
+                    plan.fail(node, error)
+                return
         # Each of the others runs alone, in program order, up to the first that fails,
         # leaving the rest, as a halt would.
         halted = False
@@ -323,8 +337,9 @@ class BranchDelete(RefWrite[str]):
                 return
             else:
                 try:
-                    halted = not node._give(cls._delete([node], plan), plan)
-                except GitError as error:
+                    with limit_batch_arguments(False):
+                        halted = not node._give(cls._delete([node], plan), plan)
+                except (GitError, ArgumentListTooLongError) as error:
                     plan.fail(node, error)
                     halted = True
 

@@ -667,6 +667,13 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   supply completed inputs from the enclosing Plan. Each body owns its nodes, including
   nested bodies. Reuse a completed enclosing input as a dependency of a body node. A dry run lists the body without
   running it. Put restoration or other unconditional work after the boundary.
+- **Oversized command lines.** Executors that can safely split a batch check the
+  launch budget against the encoded command. If the estimate or OS rejects it,
+  they bisect the group at node boundaries and execute smaller chunks in order.
+  An oversized singleton gives its launch error. Pure reads can continue, and a
+  failed write leaves later chunks pending. Git runs the normal hooks for each
+  invocation. Explicit atomic push groups stay intact, as does each node's own
+  transaction. A path-filtered history walk keeps its full filter set in one command.
 - **Independent groups overlap, in threads.** Each group is a call of a typed function, which
   starts its git process, waits for it and parses its answer as it would outside a plan. A
   round's groups never conflict, so where overlapping them pays, each group that starts a

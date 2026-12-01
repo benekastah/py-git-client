@@ -2413,9 +2413,10 @@ When git gives no answer, every call raises a `NoAnswerError`, which isn't a `Gi
 
 History walks move literal path filters to standard input when the process approaches its
 OS argument budget. Paths containing line breaks stay in the argument list so Git receives
-the exact names. The command still walks the complete filter set in one process. Some
-batched reads retry independently after an argument-size error, so one oversized read
-can fail without taking the other reads with it.
+the exact names. Git still walks the complete filter set in one process. Plan batches
+that combine independently runnable nodes, such as non-atomic pushes, can split at node
+boundaries when a launch is too large. Git runs its normal hooks for each invocation.
+Explicit atomic push groups and individual transactions remain intact.
 
 It has a `GitError`'s attributes, its `returncode` None. An error's message starts
 `git <command> failed (<status>):`, then its `stderr`. The status is git's exit status or,

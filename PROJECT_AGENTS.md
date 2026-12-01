@@ -347,12 +347,13 @@ the shape of the code or a rule here changes.
   especially the fewest git subprocesses.
 - **A node is batchable or retryable only when it really is** (the maintainer, 2026-12-01, as tools
   start asking for nodes). Batchable: nodes share a git process (a batch key, a join) only where
-  git's batch form gives each the answer, the side effects and the hooks it would get alone, and
-  keeps any order it depends on, shown from git's docs or source and a test. Its failures may
-  differ: which of independent nodes fails, or how git reports it, may vary from run to run (pushes
-  of branches that don't depend on each other, say), as long as a node that would succeed alone
-  isn't made to fail, nor one that would fail made to succeed (the maintainer, 2026-12-01: so pushes
-  a pre-push hook could refuse one of run alone, as such a refusal fails the whole push). Where
+  git's batch form preserves each node's requested operation and its side effects, and
+  keeps any order it depends on, shown from git's docs or source and a test. Hooks run
+  normally for each actual Git invocation. The scheduler may split an oversized group at
+  node boundaries, so a hook can see smaller groups of updates. Keep explicitly atomic
+  operations intact. A pre-launch size failure can be split only where none of the group's
+  work needs to be undone or repeated. A read may split and let the other reads finish,
+  and a write that fails leaves later chunks for the caller to retry. Where
   that's unknown or only mostly so, it runs alone: one git of its own, and, where what it reads or
   writes isn't known for sure either, declaring none (unknown resources make it a barrier: nothing
   moves past it, no group runs beside it). A missed batch costs processes, a wrong one costs

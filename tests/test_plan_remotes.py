@@ -1,6 +1,7 @@
 import contextlib
+import os
 import random
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self, override
 
@@ -616,3 +617,21 @@ def test_reordering_fetches_gives_what_program_order_gives(
             compared += 1
     assert compared >= len(seeds) // 2
     assert together  # fetches of two remotes in one git, in some
+
+
+def test_budgeted_fetches_split_the_remote_list(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    def fits(command: Sequence[str | bytes], _env: Mapping[str, str]) -> bool:
+        return "--multiple" not in map(os.fsdecode, command)
+
+    monkeypatch.setattr("git_client.client._command_fits", fits)
+    plan = Plan(remotes)
+    first = plan.add(Fetch("origin"))
+    second = plan.add(Fetch("mirror"))
+
+    plan.execute()
+
+    assert (first.get(), second.get()) == (None, None)
+    # On 2.41+, fetches includes the oversized --porcelain attempt before launch.
+    assert [names for names in fetches(git_calls) if len(names) == 1] == [["origin"], ["mirror"]]

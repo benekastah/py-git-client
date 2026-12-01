@@ -56,7 +56,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 - History walks move large literal path lists to stdin while keeping line-break filenames
   intact. A command the OS refuses to launch because of its argument list raises
-  `ArgumentListTooLongError`, a `NotStartedError`.
+  `ArgumentListTooLongError`, a `NotStartedError`. Oversized Plan batches of independent
+  nodes can split into smaller invocations, each with normal Git hooks.
 
 - `WithGit(git, nodes)` scopes Plan nodes to a Git client for linked worktrees or different
   settings. Nodes using the same client object may batch across scopes.

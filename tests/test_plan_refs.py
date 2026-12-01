@@ -1,7 +1,7 @@
 import contextlib
 import os
 import random
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Self, override
 
@@ -638,3 +638,23 @@ def test_the_plans_ref_nodes_dont_shadow_git_clients_names() -> None:
     for name in ("RevParse", "ForEachRef", "SymbolicRef", "CheckRefFormat", "Var"):
         assert name in git_client.plan.__all__
         assert not hasattr(git_client, name)
+
+
+def test_budgeted_git_paths_split_without_changing_results(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    names = ["HEAD", "index", "objects", "hooks"]
+    expected = [git_path_alone(repo, name) for name in names]
+    git_calls.clear()
+
+    def fits(command: Sequence[str | bytes], _env: Mapping[str, str]) -> bool:
+        return sum(os.fsdecode(arg) == "--git-path" for arg in command) <= 2
+
+    monkeypatch.setattr("git_client.client._command_fits", fits)
+    plan = Plan(repo)
+    nodes = [plan.add(RepositoryPath("git_path", name)) for name in names]
+    plan.execute()
+
+    assert [node.get() for node in nodes] == expected
+    # git_calls also records the four-path attempt that failed preflight.
+    assert [call.count("--git-path") for call in git_calls] == [4, 2, 2]
