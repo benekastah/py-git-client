@@ -3,6 +3,7 @@ can say exactly what they'd do: a fetch's dry run's report, a switch, a reset (s
 plan.would_be)."""
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from conftest import rev
@@ -16,6 +17,7 @@ from git_client import (
     DetachedHeadError,
     Git,
     Head,
+    Peel,
     Ref,
     RefUpdate,
     Revisions,
@@ -225,6 +227,26 @@ def test_a_dry_run_switch_that_detaches_leaves_no_current_branch(remotes: Git) -
     assert isinstance(raised.value.__cause__, DetachedHeadError)
     assert branch in plan.state().not_run
     assert head.get() == rev(remotes, "b")
+
+
+@pytest.mark.parametrize("operation", ["detach", "create", "reset"])
+def test_dry_run_cannot_predict_a_tree_as_the_head(
+    remotes: Git, operation: Literal["detach", "create", "reset"]
+) -> None:
+    target = Peel(Head(), "tree")
+    plan = Plan(remotes)
+    match operation:
+        case "detach":
+            plan.add(Switch(target, detach=True))
+        case "create":
+            plan.add(Switch(create=CreateBranch("new", target)))
+        case "reset":
+            plan.add(Reset(target))
+    head = plan.add(RevParse(Head()))
+
+    plan.execute(dry_run=True)
+
+    assert not head.done
 
 
 def test_head_after_a_dry_run_reset_is_its_commit(remotes: Git) -> None:

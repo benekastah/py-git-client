@@ -336,7 +336,7 @@ class Switch(WorktreeWrite[str | None]):
         new, target = self._new(), self.target.get()
         if new is not None:
             start = "HEAD" if isinstance(new.start_point, Head) else new.start_point
-            commit = state.resolve(plan.git, start, rev_reads)
+            commit = state.resolve(plan.git, start, rev_reads, peel_to_commit=True)
             ref = f"refs/heads/{new.name}"
             tip = _branch_tip(plan, state, new.name)
             if not isinstance(commit, str) or tip is UNKNOWN or (tip and not new.force):
@@ -344,7 +344,7 @@ class Switch(WorktreeWrite[str | None]):
             # Its upstream, where git sets one, is config.
             return WouldBe({ref: commit}, head=Branch(ref), besides=frozenset({WORKTREE, CONFIG}))
         if self.detach and target is not None:
-            commit = state.resolve(plan.git, target, rev_reads)
+            commit = state.resolve(plan.git, target, rev_reads, peel_to_commit=True)
             if not isinstance(commit, str):
                 return None
             return WouldBe(head=Detached(commit), besides=frozenset({WORKTREE}))
@@ -416,7 +416,7 @@ class Reset(_Moving[str | None]):
     def would_be(self, plan: Plan, state: State) -> WouldBe | None:
         # HEAD's branch at the commit, or HEAD itself where detached; and ORIG_HEAD, the
         # index and the worktree.
-        commit = state.resolve(plan.git, self.commit.get(), rev_reads)
+        commit = state.resolve(plan.git, self.commit.get(), rev_reads, peel_to_commit=True)
         if not isinstance(commit, str):
             return None
         besides = frozenset({WORKTREE, LocalRef("ORIG_HEAD")})

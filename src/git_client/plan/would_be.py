@@ -168,19 +168,33 @@ class State:
         return value if isinstance(value, str) else None
 
     def resolve(
-        self, git: ReadOnlyGit, rev: Rev, reads: Callable[[Rev], Iterable[Resource] | None]
+        self,
+        git: ReadOnlyGit,
+        rev: Rev,
+        reads: Callable[[Rev], Iterable[Resource] | None],
+        *,
+        peel_to_commit: bool = False,
     ) -> str | None | Unknown:
         """The id `rev` would name once the writes had run, as `rev_parse` gives it after
         substituting (see `substitute`): None where it would name nothing, UNKNOWN where that
         can't be told. `reads` says what reading a revision reads, which mustn't be what they
-        write `besides`."""
+        write `besides`. With `peel_to_commit`, return the commit the object peels to.
+        """
         found = substitute(rev, self.name)
         if found is None:
             return UNKNOWN
         declared = reads(cast(Rev, found))
         if declared is None or self.conflicts(declared, handles_refs=False):
             return UNKNOWN
-        [commit] = rev_parse(git, cast(Rev, found))
+        [oid] = rev_parse(git, cast(Rev, found))
+        if oid is None or not peel_to_commit:
+            return oid
+        # A suffix can be part of the original revision's search or tree path.
+        peeled = Peel(oid, "commit")
+        declared = reads(peeled)
+        if declared is None or self.conflicts(declared, handles_refs=False):
+            return UNKNOWN
+        [commit] = rev_parse(git, peeled)
         return commit
 
     def _reads_refs(self, declared: Iterable[Resource], *, head_for_config_only: bool) -> bool:
