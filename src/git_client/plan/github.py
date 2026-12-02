@@ -3,7 +3,7 @@
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import batched
-from typing import cast, override
+from typing import Literal, cast, override
 
 from git_client.plan import Node, Plan, Resource, lift
 
@@ -52,6 +52,98 @@ class RepositoryResource(Resource):
         )
 
 
+type PullRequestState = Literal["OPEN", "CLOSED", "MERGED"]
+
+
+@dataclass(frozen=True)
+class PullRequestPage[T]:
+    """One connection page. Callers decide whether and when to fetch the next one."""
+
+    nodes: tuple[T, ...]
+    has_next_page: bool
+    end_cursor: str | None
+
+
+@dataclass(frozen=True)
+class LandingPullRequest:
+    """Pull-request history fields for determining how a change landed."""
+
+    number: int
+    state: str
+    draft: bool
+    cross_repository: bool
+    head_oid: str
+    base: str
+    merge_commit_oid: str | None
+
+
+@dataclass(frozen=True)
+class PullRequestReview:
+    """The first page of latest opinionated review states and the mergeability fields."""
+
+    draft: bool
+    base: str
+    decision: str | None
+    merge_state_status: str
+    states: tuple[str, ...]
+    has_next_page: bool
+
+
+@dataclass(frozen=True)
+class ProtectedPullRequest:
+    """Fields for checking whether an open pull request may be affected by a ref change."""
+
+    number: int
+    state: str
+    in_merge_queue: bool
+    repository: str
+    review: PullRequestReview | None
+
+
+_LANDING = "number state isDraft isCrossRepository headRefOid baseRefName mergeCommit { oid }"
+_QUEUE = "number state isInMergeQueue repository { nameWithOwner }"
+_REVIEW = (
+    "isDraft baseRefName reviewDecision mergeStateStatus "
+    "latestOpinionatedReviews(first: 20) { nodes { state } pageInfo { hasNextPage } }"
+)
+
+
+@dataclass(frozen=True)
+class _PageSelection:
+    field: Literal["headRefName", "baseRefName", "qualifiedName"]
+    ref: str
+    after: str | None
+    fields: str
+    states: tuple[PullRequestState, ...] | None = None
+
+    def render(self, alias: str, variables: dict[str, object], declarations: list[str]) -> str:
+        declarations.append(f"${alias}: String!")
+        variables[alias] = self.ref
+        args = ["first: 10"]
+        if self.after is not None:
+            cursor = f"{alias}_after"
+            declarations.append(f"${cursor}: String!")
+            variables[cursor] = self.after
+            args.append(f"after: ${cursor}")
+        if self.field == "headRefName":
+            args.append("orderBy: {field: CREATED_AT, direction: DESC}")
+            if self.states is not None:
+                states = f"{alias}_states"
+                declarations.append(f"${states}: [PullRequestState!]!")
+                variables[states] = self.states
+                args.append(f"states: ${states}")
+        else:
+            args.append("states: OPEN")
+        selection = f"{{ nodes {{ {self.fields} }} pageInfo {{ hasNextPage endCursor }} }}"
+        if self.field == "qualifiedName":
+            return (
+                f"{alias}: ref(qualifiedName: ${alias}) "
+                f"{{ associatedPullRequests({', '.join(args)}) {selection} }}"
+            )
+        args.insert(0, f"{self.field}: ${alias}")
+        return f"{alias}: pullRequests({', '.join(args)}) {selection}"
+
+
 @dataclass(eq=False, frozen=True)
 class GitHubQueries:
     """GraphQL reads in one repository. The transport owns authentication and its deadline."""
@@ -74,6 +166,55 @@ class GitHubQueries:
         """Look up the repository's default branch."""
         return _Query(self, "defaultBranchRef", _name)
 
+    def repository_id(self) -> Node[str]:
+        """Read the repository's GraphQL ID."""
+        return _Query(self, "id", _repository_id)
+
+    def pull_requests_by_head(
+        self,
+        head: str,
+        *,
+        states: tuple[PullRequestState, ...] | None = None,
+        after: str | None = None,
+    ) -> Node[PullRequestPage[LandingPullRequest]]:
+        """Read one newest-first page by unqualified head name."""
+        if states is not None and any(
+            state not in ("OPEN", "CLOSED", "MERGED") for state in states
+        ):
+            raise ValueError("Invalid pull request state")
+        selection = _PageSelection("headRefName", head, after, _LANDING, states)
+        return _Query(self, "pullRequest", _landing_page, page=selection)
+
+    def open_pull_requests_by_base(
+        self, base: str, *, after: str | None = None, include_reviews: bool = True
+    ) -> Node[PullRequestPage[ProtectedPullRequest]]:
+        """Read one page of open pull requests targeting an unqualified base name."""
+        fields = f"{_QUEUE} {_REVIEW}" if include_reviews else _QUEUE
+        selection = _PageSelection("baseRefName", base, after, fields)
+        return _Query(
+            self,
+            "pullRequest",
+            lambda value: _page(value, lambda pr: _protected_pr(pr, include_reviews)),
+            page=selection,
+        )
+
+    def open_pull_requests_for_ref(
+        self, ref: str, *, after: str | None = None, include_reviews: bool = True
+    ) -> Node[PullRequestPage[ProtectedPullRequest] | None]:
+        """Read one page of open PRs associated with a qualified ref, or None if absent."""
+        fields = f"{_QUEUE} {_REVIEW}" if include_reviews else _QUEUE
+        selection = _PageSelection("qualifiedName", ref, after, fields)
+
+        def decode(value: object) -> PullRequestPage[ProtectedPullRequest] | None:
+            if value is None:
+                return None
+            return _page(
+                _object(value).get("associatedPullRequests"),
+                lambda pr: _protected_pr(pr, include_reviews),
+            )
+
+        return _Query(self, "pullRequest", decode, page=selection)
+
 
 class _Query[T](Node[T]):
     def __init__(
@@ -82,11 +223,14 @@ class _Query[T](Node[T]):
         field: str,
         decode: Callable[[object], T],
         number: Node[int] | None = None,
+        *,
+        page: _PageSelection | None = None,
     ) -> None:
         self.github = github
         self.field = field
         self.decode = decode
         self.number = number
+        self.page = page
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
@@ -109,6 +253,10 @@ class _Query[T](Node[T]):
             self.field,
             number,
         )
+        if self.page is not None and self.page.field == "qualifiedName":
+            yield RepositoryResource(
+                self.github.host, self.github.owner, self.github.repository, "ref"
+            )
 
     @override
     def writes(self, plan: Plan) -> Iterable[Resource]:
@@ -116,7 +264,8 @@ class _Query[T](Node[T]):
 
     @override
     def describe(self) -> str:
-        return f"GitHub {self.github.owner}/{self.github.repository} {self.field}"
+        query = self.field if self.page is None else f"{self.page.field}={self.page.ref}"
+        return f"GitHub {self.github.owner}/{self.github.repository} {query}"
 
     @override
     @classmethod
@@ -151,8 +300,11 @@ def _request(
     selections: list[str] = []
     aliases = {f"q{i}": node for i, node in enumerate(nodes)}
     for alias, node in aliases.items():
-        if node.number is None:
-            selections.append(f"{alias}: defaultBranchRef {{ name }}")
+        if node.page is not None:
+            selections.append(node.page.render(alias, variables, declarations))
+        elif node.number is None:
+            field = "defaultBranchRef { name }" if node.field == "defaultBranchRef" else "id"
+            selections.append(f"{alias}: {field}")
         else:
             declarations.append(f"${alias}: Int!")
             variables[alias] = node.number.get()
@@ -227,4 +379,70 @@ def _pull_request(value: object) -> PullRequest | None:
         _field(data, "baseRefName", str),
         _field(data, "isCrossRepository", bool),
         None if author is None else _field(_object(author), "login", str),
+    )
+
+
+def _repository_id(value: object) -> str:
+    if not isinstance(value, str):
+        raise GitHubQueryError("Invalid GitHub repository ID")
+    return value
+
+
+def _optional_string(data: Mapping[str, object], key: str) -> str | None:
+    if key not in data:
+        raise GitHubQueryError(f"GitHub omitted field {key}")
+    return None if data[key] is None else _field(data, key, str)
+
+
+def _page[T](value: object, decode: Callable[[object], T]) -> PullRequestPage[T]:
+    data = _object(value)
+    info = _object(data.get("pageInfo"))
+    has_next_page = _field(info, "hasNextPage", bool)
+    end_cursor = _optional_string(info, "endCursor")
+    if has_next_page and end_cursor is None:
+        raise GitHubQueryError("GitHub indicated another page without an end cursor")
+    return PullRequestPage(
+        tuple(decode(node) for node in _array(data.get("nodes"))),
+        has_next_page,
+        end_cursor,
+    )
+
+
+def _landing_page(value: object) -> PullRequestPage[LandingPullRequest]:
+    return _page(value, _landing_pr)
+
+
+def _landing_pr(value: object) -> LandingPullRequest:
+    data = _object(value)
+    merge = data.get("mergeCommit")
+    return LandingPullRequest(
+        _field(data, "number", int),
+        _field(data, "state", str),
+        _field(data, "isDraft", bool),
+        _field(data, "isCrossRepository", bool),
+        _field(data, "headRefOid", str),
+        _field(data, "baseRefName", str),
+        None if merge is None else _field(_object(merge), "oid", str),
+    )
+
+
+def _protected_pr(value: object, include_reviews: bool) -> ProtectedPullRequest:
+    data = _object(value)
+    review = None
+    if include_reviews:
+        reviews = _object(data.get("latestOpinionatedReviews"))
+        review = PullRequestReview(
+            _field(data, "isDraft", bool),
+            _field(data, "baseRefName", str),
+            _optional_string(data, "reviewDecision"),
+            _field(data, "mergeStateStatus", str),
+            tuple(_field(_object(node), "state", str) for node in _array(reviews.get("nodes"))),
+            _field(_object(reviews.get("pageInfo")), "hasNextPage", bool),
+        )
+    return ProtectedPullRequest(
+        _field(data, "number", int),
+        _field(data, "state", str),
+        _field(data, "isInMergeQueue", bool),
+        _field(_object(data.get("repository")), "nameWithOwner", str),
+        review,
     )

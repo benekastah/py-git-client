@@ -50,3 +50,17 @@ for the synchronous external read pilot. Other scheduler internals can still cha
 the GraphQL document and variables and returns the decoded response envelope. Reuse
 a client instance to batch its reads. Lookups from separate clients stay in separate
 requests, but resource conflicts still use host and repository rather than credentials.
+
+## Connection pages
+
+Use `pull_requests_by_head(head, states=..., after=...)` for the newest-first
+landing history. Use `open_pull_requests_by_base(base, after=...)` and
+`open_pull_requests_for_ref(qualified_ref, after=...)` for protection checks.
+Set `include_reviews=False` for queue-only checks. Each result is one page of
+typed records with its own continuation cursor. A missing associated ref returns
+None, while an error attributed to that alias fails the node. A next page
+without a cursor is a response error.
+
+These nodes can share a request with each other and with `repository_id()`
+and `default_branch()` when using one client. The caller owns repeated-cursor
+checks, landing selection, and protection decisions.

@@ -158,3 +158,107 @@ def test_invalid_pull_request_number_leaves_other_queries_usable(repo: Git, numb
     assert good.get() == "main"
     assert len(request.calls) == 1
     assert request.calls[0][1] == {"owner": "owner", "name": "repo"}
+
+
+def test_connection_pages_share_a_batch_and_keep_independent_cursors(repo: Git) -> None:
+    calls: list[Mapping[str, object]] = []
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        calls.append(variables)
+        assert "headRefName: $q0" in query
+        assert "orderBy: {field: CREATED_AT, direction: DESC}" in query
+        assert "baseRefName: $q1" in query
+        assert "associatedPullRequests(" in query
+        assert "q3: id" in query
+        landing = {
+            "number": 7,
+            "state": "MERGED",
+            "isDraft": False,
+            "isCrossRepository": False,
+            "headRefOid": "head-oid",
+            "baseRefName": "main",
+            "mergeCommit": {"oid": "merge-oid"},
+        }
+        protection = {
+            "number": 8,
+            "state": "OPEN",
+            "isInMergeQueue": True,
+            "isDraft": False,
+            "baseRefName": "main",
+            "reviewDecision": "APPROVED",
+            "mergeStateStatus": "CLEAN",
+            "latestOpinionatedReviews": {
+                "nodes": [{"state": "APPROVED"}],
+                "pageInfo": {"hasNextPage": True},
+            },
+            "repository": {"nameWithOwner": "owner/repo"},
+        }
+        return {
+            "data": {
+                "repository": {
+                    "q0": {
+                        "nodes": [landing],
+                        "pageInfo": {"hasNextPage": True, "endCursor": "next"},
+                    },
+                    "q1": {
+                        "nodes": [protection],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    },
+                    "q2": None,
+                    "q3": "repository-id",
+                }
+            }
+        }
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    head = plan.add(github.pull_requests_by_head("topic", states=("MERGED",), after="head-page"))
+    base = plan.add(github.open_pull_requests_by_base("main", after="base-page"))
+    ref = plan.add(github.open_pull_requests_for_ref("refs/heads/topic", after="ref-page"))
+    repository = plan.add(github.repository_id())
+
+    plan.execute()
+
+    assert calls == [
+        {
+            "owner": "owner",
+            "name": "repo",
+            "q0": "topic",
+            "q0_after": "head-page",
+            "q0_states": ("MERGED",),
+            "q1": "main",
+            "q1_after": "base-page",
+            "q2": "refs/heads/topic",
+            "q2_after": "ref-page",
+        }
+    ]
+    assert head.get().has_next_page and head.get().end_cursor == "next"
+    assert head.get().nodes[0].merge_commit_oid == "merge-oid"
+    assert not base.get().has_next_page
+    assert base.get().nodes[0].in_merge_queue
+    review = base.get().nodes[0].review
+    assert review is not None and review.states == ("APPROVED",) and review.has_next_page
+    assert ref.get() is None
+    assert repository.get() == "repository-id"
+
+
+def test_ref_connection_error_is_distinct_from_an_absent_ref(repo: Git) -> None:
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        assert "latestOpinionatedReviews" not in query
+        return {
+            "data": {"repository": {"q0": None, "q1": None}},
+            "errors": [
+                {"path": ["repository", "q1", "associatedPullRequests"], "message": "denied"}
+            ],
+        }
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    absent = plan.add(github.open_pull_requests_for_ref("refs/heads/absent", include_reviews=False))
+    denied = plan.add(github.open_pull_requests_for_ref("refs/heads/denied", include_reviews=False))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert absent.get() is None
+    assert str(denied.error) == "denied"
