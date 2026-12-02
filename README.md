@@ -1826,7 +1826,7 @@ for event in recording.events:
 ```
 
 Each snapshot is ordered by start time. Timestamps are in monotonic seconds on the same
-clock as `time.monotonic()`. Events cover three kinds of work:
+clock as `time.monotonic()`. Events include the recording thread ID. The default timeline covers:
 
 - `read` records a public typed read that consults Git or pygit2. Cache hits and
   other answers computed entirely in memory produce no events. A read that invokes Git also
@@ -1837,6 +1837,18 @@ clock as `time.monotonic()`. Events cover three kinds of work:
 - `process_work` records CatFile's request, content transfer and shutdown intervals. Use
   these intervals for CatFile wall time, since its persistent process can wait idle between
   requests.
+
+Use `PerformanceRecorder(detailed=True)` to include these additional spans:
+
+- `plan` records inclusive execution, graph ordering and client binding, expansion,
+  validation, actual round selection, schedule prediction, and report calculation.
+- `callback` measures the Map callback, before any returned nodes are expanded.
+- `native` measures libgit2 attempts, including attempts that fall back to Git.
+  A native attempt can contain a subprocess probe.
+
+To compare categories, subtract the union of nested work intervals from the enclosing
+category on the same thread. When reporting wall time across threads, use the union
+of occupied intervals or report overlapping time separately.
 
 Count process events with a PID to count Git launches. When totaling elapsed time, take the
 union of intervals so overlapping processes or a read and its subprocess count the shared

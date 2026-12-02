@@ -9,9 +9,9 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import wraps
-from threading import Lock
+from threading import Lock, get_ident
 from time import monotonic
-from typing import IO, Literal, Protocol, TypedDict, Unpack, cast
+from typing import IO, Concatenate, Literal, Protocol, TypedDict, Unpack, cast
 
 from git_client.errors import ArgumentListTooLongError
 
@@ -25,7 +25,7 @@ def windows_command_units(command: Sequence[str | bytes]) -> int:
     return len(quoted.encode("utf-16-le", "surrogatepass")) // 2 + 1
 
 
-type EventKind = Literal["read", "process", "process_work"]
+type EventKind = Literal["read", "process", "process_work", "plan", "callback", "native"]
 
 
 @dataclass(frozen=True)
@@ -45,12 +45,14 @@ class PerformanceEvent:
     pid: int | None = None
     returncode: int | None = None
     persistent: bool = False
+    thread_id: int | None = None
 
 
 class PerformanceRecorder:
     """A caller-owned recorder that can be shared across clients and threads."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, detailed: bool = False) -> None:
+        self.detailed = detailed
         self._lock = Lock()
         self._events: list[PerformanceEvent] = []
 
@@ -67,7 +69,7 @@ class PerformanceRecorder:
             yield
         finally:
             if backend is None or backend.consulted:
-                event = PerformanceEvent(kind, name, start, monotonic())
+                event = PerformanceEvent(kind, name, start, monotonic(), thread_id=get_ident())
                 with self._lock:
                     self._events.append(event)
 
@@ -80,6 +82,7 @@ class PerformanceRecorder:
             process.git_args,
             pid=process.pid,
             persistent=process.persistent,
+            thread_id=process.thread_id,
         )
         with self._lock:
             index = len(self._events)
@@ -101,6 +104,7 @@ class PerformanceRecorder:
                         end,
                         process.git_args,
                         persistent=process.persistent,
+                        thread_id=process.thread_id,
                     )
                 )
             elif self._events[index].end is None:
@@ -124,6 +128,39 @@ def measure(
 class _Measured(Protocol):
     @property
     def performance(self) -> PerformanceRecorder | None: ...
+
+
+def measure_detail(
+    recorder: PerformanceRecorder | None, kind: EventKind, name: str
+) -> AbstractContextManager[None]:
+    """Time a detailed span when the caller requested one."""
+    if recorder is None or not recorder.detailed:
+        return nullcontext()
+    return measure(recorder, kind, name)
+
+
+class _PlanMeasured(Protocol):
+    @property
+    def git(self) -> _Measured: ...
+
+
+def record_plan_phase[T: _PlanMeasured, **P, R](
+    name: str,
+) -> Callable[[Callable[Concatenate[T, P], R]], Callable[Concatenate[T, P], R]]:
+    """Time a Plan phase against its client's detailed recorder."""
+
+    def decorate(function: Callable[Concatenate[T, P], R]) -> Callable[Concatenate[T, P], R]:
+        @wraps(function)
+        def recorded(plan: T, /, *args: P.args, **kwargs: P.kwargs) -> R:
+            recorder = plan.git.performance
+            if recorder is None or not recorder.detailed:
+                return function(plan, *args, **kwargs)
+            with measure(recorder, "plan", name):
+                return function(plan, *args, **kwargs)
+
+        return recorded
+
+    return decorate
 
 
 @dataclass
@@ -215,6 +252,7 @@ class _RecordedProcess(subprocess.Popen[bytes]):
         self.persistent = persistent
         self.recorded = False
         self.event_index: int | None = None
+        self.thread_id = get_ident()
         self.started_at = monotonic()
         try:
             super().__init__(command, **options)

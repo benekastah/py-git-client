@@ -14,6 +14,7 @@ from typing import Self, cast, override
 
 from git_client.batch import Ref
 from git_client.client import Git
+from git_client.performance import measure_detail, record_plan_phase
 from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import (
     Effect,
@@ -355,6 +356,7 @@ class Plan:
         self._root_clients.update(pending)
         self._ops.extend(node for node, _ in pending)
 
+    @record_plan_phase("Plan.bind_clients")
     def _bind_clients(self) -> None:
         """Bind explicit roots first. Implicit dependencies and expansions inherit a client."""
         if not self._root_clients and not self._enclosing_clients:
@@ -413,6 +415,7 @@ class Plan:
             self.add(op)
         return ops
 
+    @record_plan_phase("Plan.order")
     def order(self) -> list[Node[object]]:
         """Every node the ops reach, once each, in program order: the ops in the order they
         were added, each after the nodes it reads (`inputs`, in their order), then the nodes
@@ -444,6 +447,7 @@ class Plan:
                     reading.add(input)
         return order
 
+    @record_plan_phase("Plan.execute")
     def execute(self, *, dry_run: bool = False) -> None:
         """Run every node not done yet, in program order among themselves (see Plan). Raises
         graphlib.CycleError, running nothing, if nodes read each other.
@@ -587,7 +591,8 @@ class Plan:
             while left:
                 ran = _Round([], [])
                 self._ran.append(ran)  # first: a Ctrl-C as a node settles leaves it recorded
-                groups = self._round(left, settled=ran.settled)
+                with measure_detail(self.git.performance, "plan", "Plan.round"):
+                    groups = self._round(left, settled=ran.settled)
                 if dry_run:  # what it doesn't make, it records as what would run
                     ran.skipped = [s for g in groups if (s := [n for n in g if self._skips(n)])]
                     groups = [r for g in groups if (r := [n for n in g if not self._skips(n)])]
@@ -597,7 +602,8 @@ class Plan:
                             self._unmade[node] = self._access.get(node)
                 for group in groups:
                     groups_of.update((node, group) for node in group)
-                scheduled = self._runs(groups)
+                with measure_detail(self.git.performance, "plan", "Plan.schedule"):
+                    scheduled = self._runs(groups)
                 ran.runs, ran.workers = scheduled.runs, scheduled.workers
                 self._run(ran)
                 if dry_run:
@@ -655,6 +661,7 @@ class Plan:
         self._dry_answered -= redo
         self._dry_made.clear()
 
+    @record_plan_phase("Plan.grow")
     def _grow(self, left: list[Node[object]]) -> list[Node[object]]:
         """Place the nodes the round's nodes added (see expand), and those they read, in
         program order, and give back `left` with those not done among them: each asked
@@ -1058,6 +1065,7 @@ class Plan:
         hooked = not self.safe_hooks and type(node).runs_hooks
         return access is not None and not access.writes and node.adds != "nodes" and not hooked
 
+    @record_plan_phase("Plan.predict")
     def _predict(self) -> tuple[list[_Round], _Simulation]:
         """The rounds the plan would run now (see Plan), each of its groups and which run in
         threads, as `_round` and `_runs` choose them when the plan runs, changing nothing:
@@ -1178,6 +1186,7 @@ class Plan:
                 left += self._group_cost(group) if group else 0
         return self._cost + left
 
+    @record_plan_phase("Plan.report")
     def report(self) -> CostReport:
         """The plan's costs (see CostReport)."""
         return CostReport(self.initial_cost, self.optimized_cost, self._probes, self._batchable())
@@ -1391,6 +1400,7 @@ class Plan:
         if any(node in self._boundary_inputs and not node.done for node in nodes):
             raise PlanError("Error boundary inputs must have completed before it runs")
 
+    @record_plan_phase("Plan.check")
     def _check(self, left: list[Node[object]]) -> None:
         """Ask each node whose inputs are done whether the plan is wrong (Node.check),
         before anything runs."""
@@ -1450,6 +1460,7 @@ class Plan:
         commute = kinds[0].commute_class is not None and len({k.commute_class for k in kinds}) == 1
         return hooked and not commute
 
+    @record_plan_phase("Plan.expand")
     def expand(self, node: Node[object], added: Node[object] | Sequence[Node[object]]) -> None:
         """Give the node (one that may add nodes: Node.adds), from its class's execute_group,
         the nodes `added` (a node, or a list or tuple of them) in place of a result: they're

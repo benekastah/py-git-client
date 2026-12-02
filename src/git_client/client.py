@@ -48,6 +48,7 @@ from git_client.native import (
 from git_client.performance import (
     WINDOWS_COMMAND_LIMIT,
     PerformanceRecorder,
+    measure_detail,
     note_backend_read,
     open_git_process,
     record_read,
@@ -1037,7 +1038,8 @@ def libgit2_read[T](
         return GIT_NEEDED
     refuse_if_stopping(git, args)
     try:
-        found = read()
+        with measure_detail(git.performance, "native", "libgit2"):
+            found = read()
     except Unanswerable as why:
         if git.backend is Backend.LIBGIT2:
             raise NeedsGitError(why.reason) from None

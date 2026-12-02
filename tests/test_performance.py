@@ -20,6 +20,8 @@ from git_client import (
     rev_parse,
 )
 from git_client.client import git_popen, git_run
+from git_client.native import Unanswerable
+from git_client.plan import ConfigValue, Map, Plan, Value
 from git_client.testing import FakeGit
 
 
@@ -164,3 +166,62 @@ def test_fully_cached_paths_do_not_count_but_partial_cache_misses_do(repo: Git) 
 
     assert [event.name for event in recorder.events if event.kind == "read"] == ["rev_parse"] * 3
     assert sum(event.kind == "process" for event in recorder.events) == 3
+
+
+def test_detailed_plan_timing_distinguishes_callbacks_expansion_and_reads(repo: Git) -> None:
+    recorder = PerformanceRecorder(detailed=True)
+    git = Git(repo.directory, performance=recorder, config={"example.value": "expected"})
+    plan = Plan(git)
+    derived = plan.add(Map(ConfigValue, Value("example.value")))
+    str(plan)  # predicts without executing the callback or Git reads
+    assert {event.kind for event in recorder.events} == {"plan"}
+
+    plan.execute()
+
+    assert derived.get() == "expected"
+    names = {(event.kind, event.name) for event in recorder.events}
+    assert {
+        ("plan", "Plan.order"),
+        ("plan", "Plan.round"),
+        ("plan", "Plan.schedule"),
+        ("plan", "Plan.predict"),
+        ("plan", "Plan.expand"),
+        ("plan", "Plan.grow"),
+        ("callback", "Map.callback"),
+        ("native", "libgit2"),
+    } <= names
+    (callback,) = [event for event in recorder.events if event.kind == "callback"]
+    (expansion,) = [event for event in recorder.events if event.name == "Plan.expand"]
+    (body,) = [event for event in recorder.events if event.name == "config_list"]
+    (native,) = [event for event in recorder.events if event.kind == "native"]
+    assert callback.end is not None and callback.end <= expansion.start
+    assert native.end is not None and body.end is not None
+    assert body.start <= native.start <= native.end <= body.end
+    assert callback.thread_id == expansion.thread_id == native.thread_id
+
+
+def test_plan_details_are_opt_in(repo: Git) -> None:
+    recorder = PerformanceRecorder()
+    plan = Plan(Git(repo.directory, performance=recorder))
+    plan.add(Map(ConfigValue, Value("example.value")))
+    plan.execute()
+    assert {event.kind for event in recorder.events} == {"read"}
+
+
+def test_detailed_native_fallback_is_separate_from_git_process(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(*_args: object) -> None:
+        raise Unanswerable("probe must fall back")
+
+    monkeypatch.setattr("git_client.batch._libgit2_config", unavailable)
+    recorder = PerformanceRecorder(detailed=True)
+    git = Git(repo.directory, performance=recorder)
+
+    config_list(git)
+
+    read, native, process = recorder.events
+    assert [event.kind for event in (read, native, process)] == ["read", "native", "process"]
+    assert native.end is not None and native.end <= process.start
+    assert process.end is not None and read.end is not None and process.end <= read.end
+    assert read.thread_id == process.thread_id == native.thread_id

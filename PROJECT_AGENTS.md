@@ -46,7 +46,8 @@ the shape of the code or a rule here changes.
   sets and unsets of the repository's own config, the differences from git's documented
   there).
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
-  and active CatFile work. Uses one monotonic clock so callers can combine intervals.
+  and active CatFile work. Detailed recordings include Plan phases, Map callbacks and native
+  attempts. The monotonic clock and thread IDs let callers combine inclusive intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: the reads and writes that answer many questions, or make many
   changes, in one git process: `config_list`, `config_get` (finding keys as git does, through
