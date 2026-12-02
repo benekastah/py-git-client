@@ -139,9 +139,9 @@ def test_the_reads_after_a_dry_run_fetch_answer_as_after_it(
     assert rev(remotes, "refs/heads/a") == made
 
 
-@pytest.mark.parametrize("reorder", [False, True])
-def test_real_run_discards_writes_expanded_from_preview_reads(remotes: Git, reorder: bool) -> None:
-    plan = Plan(remotes, reorder=reorder)
+@pytest.mark.parametrize("optimize", [False, True])
+def test_real_run_discards_writes_expanded_from_preview_reads(remotes: Git, optimize: bool) -> None:
+    plan = Plan(remotes, optimize=optimize)
     plan.add(Switch("a"))
     head = plan.add(RevParse(Head()))
     writes: list[UpdateRef] = []

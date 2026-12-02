@@ -1958,7 +1958,7 @@ class Plan:
 class ErrorBoundary(Effect[PlanState]):
     """Run a fail-fast body, containing ordinary failures within it.
 
-    The body follows the enclosing plan's reorder setting. Its groups cannot
+    The body follows the enclosing plan's optimization setting. Its groups cannot
     share a round with work outside the boundary.
 
     The result describes the body's execution, including failures and skipped nodes.
