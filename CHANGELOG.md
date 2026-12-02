@@ -8,6 +8,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+Use `Plan(git, optimize=False)` for sequential execution without batching. The
+keyword was previously `reorder`.
+
 What git takes implicitly is now explicit: the current branch is given (`CurrentBranch()`),
 and a call that left it out raises (TypeError, or ValueError naming what to give) rather than
 let git choose; HEAD's commit is `Head()`, the default where git takes it (`reset(git)`,

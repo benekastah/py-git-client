@@ -275,12 +275,12 @@ def tag_only_another_remote_follows(git: Git) -> None:
 
 
 @pytest.mark.parametrize("options", ["alike", "unlike"])
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_fetches_that_follow_tags_keep_program_order(
-    remotes: Git, options: str, reorder: bool
+    remotes: Git, options: str, optimize: bool
 ) -> None:
     tag_only_another_remote_follows(remotes)
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     # A write origin's fetch waits for, and mirror's doesn't: so mirror's may run first.
     plan.add(MoveRef("refs/remotes/origin/a", "HEAD~1"))
     plan.add(Fetch("origin"))
@@ -308,13 +308,13 @@ def test_fetches_alike_that_follow_tags_still_share_a_git(
     assert tag.get() is not None
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_remote_fetched_again_after_another_is_fetched_again(
-    remotes: Git, git_calls: list[GitCall], reorder: bool
+    remotes: Git, git_calls: list[GitCall], optimize: bool
 ) -> None:
     tag_only_another_remote_follows(remotes)
     git_calls.clear()
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     plan.add(Fetch("mirror"))
     plan.add(Fetch("mirror"))  # right after: nothing new to fetch
     plan.add(Fetch("origin"))
@@ -326,7 +326,7 @@ def test_a_remote_fetched_again_after_another_is_fetched_again(
     # A git for each run of remotes none of which repeats one an earlier fetched.
     expected = (
         [["mirror", "origin"], ["mirror"]]
-        if reorder
+        if optimize
         else [["mirror"]] * 2
         + [
             ["origin"],
@@ -586,11 +586,11 @@ def test_reordering_fetches_gives_what_program_order_gives(
     compared = together = 0
     for seed in seeds:
         results: list[tuple[list[str], list[tuple[str, str]]]] = []
-        for reorder in (False, True):
-            copy = repo_templates.copy("plan-fetch-remotes", tmp_path / f"{seed}-{reorder}")
+        for optimize in (False, True):
+            copy = repo_templates.copy("plan-fetch-remotes", tmp_path / f"{seed}-{optimize}")
             git = Git(copy / "repo", backend=backend)
             rng = random.Random(seed)
-            plan = Plan(git, reorder=reorder)
+            plan = Plan(git, optimize=optimize)
             git_calls.clear()
             nodes: list[Node[object]] = []
             for _ in range(14):
@@ -602,7 +602,7 @@ def test_reordering_fetches_gives_what_program_order_gives(
                 failed = True
             results.append(([outcome(node) for node in nodes], local_refs(git)))
             assert plan.optimized_cost <= plan.initial_cost, seed
-            if reorder and not failed:
+            if optimize and not failed:
                 together += any("--multiple" in call for call in git_calls)
             if failed:
                 break

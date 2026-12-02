@@ -80,7 +80,7 @@ class ApplyPatches(HistoryRead[AppliedPatches]):
     `<index>.lock`, beside it: lockfile.c), and objects, which git writes each to a temporary
     file it then links or renames into place, an object that exists already being no error
     (object-file.c's `finalize_object_file`); so two at once, or another git reading objects,
-    see what each alone would (`tests/test_plan_index.py` compares them with `reorder=False`).
+    see what each alone would (`tests/test_plan_index.py` compares them with `optimize=False`).
 
     What it declares doesn't depend on its patches (`asked_after`: its tree alone), so it
     keeps no node after it from a round while they run: every branch's DiffTrees of a round

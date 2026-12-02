@@ -489,29 +489,29 @@ def random_node(
 type RandomRuns = tuple[list[str], dict[str, int], list[str], dict[str, int]]
 
 
-def run_random_plan(seed: int, git: Git, reorder: bool, *, expanding: bool = False) -> RandomRuns:
+def run_random_plan(seed: int, git: Git, optimize: bool, *, expanding: bool = False) -> RandomRuns:
     """A plan of random nodes (with `expanding`, Maps that add some among them: see
     random_node), added in a random order, run, then given more and run again (which runs
     again what failed): each node's outcome and the cells after each run."""
-    return _random_plan_runs(seed, git, reorder=reorder, dry_first=False, expanding=expanding)[0]
+    return _random_plan_runs(seed, git, optimize=optimize, dry_first=False, expanding=expanding)[0]
 
 
 def dry_run_random_plan(seed: int, git: Git, *, expanding: bool = False) -> RandomRuns | None:
     """run_random_plan's (reordered), each run a dry run first, which must change no cell:
     None if a node that fails once failed as the dry run ran or asked it (it then succeeds
     in the real run, where a run without the dry run fails it)."""
-    runs, failed = _random_plan_runs(seed, git, reorder=True, dry_first=True, expanding=expanding)
+    runs, failed = _random_plan_runs(seed, git, optimize=True, dry_first=True, expanding=expanding)
     return None if failed else runs
 
 
 def _random_plan_runs(
-    seed: int, git: Git, *, reorder: bool, dry_first: bool, expanding: bool
+    seed: int, git: Git, *, optimize: bool, dry_first: bool, expanding: bool
 ) -> tuple[RandomRuns, bool]:
     rng = random.Random(seed)
     cells: dict[str, int] = {}
     nodes: list[Node[object]] = []
     numbers: list[Node[int]] = []
-    plan = Plan(git, reorder=reorder)
+    plan = Plan(git, optimize=optimize)
     runs: list[tuple[list[str], dict[str, int]]] = []
     dry_failed = False
     for count in (12, 4):
@@ -813,12 +813,12 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
 
 
 def run_random_git_plan(
-    seed: int, git: Git, reorder: bool
+    seed: int, git: Git, optimize: bool
 ) -> tuple[list[str | None], list[str], list[list[tuple[str, str]]], list[Node[object]]]:
     """A random plan of random_git_node, run, then given more nodes and run again: what
     each run raised, each node's outcome, the remotes' refs, and the nodes."""
     rng = random.Random(seed)
-    plan = Plan(git, reorder=reorder)
+    plan = Plan(git, optimize=optimize)
     nodes: list[Node[object]] = []
     raised: list[str | None] = []
     for count in (7, 3):
@@ -858,14 +858,14 @@ def never_checks(node: Node[object], plan: Plan, before: Sequence[Node[object]])
     pass
 
 
-def known_inputs_plan(seed: int, git: Git, reorder: bool) -> Plan:
+def known_inputs_plan(seed: int, git: Git, optimize: bool) -> Plan:
     """A plan of 12 random puts, takes (some in-process) and barriers, after earlier nodes at
     times, whose every input is a Value, and none of which settles: the plan can tell up
     front how it will run it."""
     rng = random.Random(seed)
     cells: dict[str, int] = {}
     nodes: list[Node[object]] = []
-    plan = Plan(git, reorder=reorder)
+    plan = Plan(git, optimize=optimize)
     for _ in range(12):
         after = [node for node in nodes if rng.random() < 0.2]
         kind, name = rng.random(), rng.choice("xy")

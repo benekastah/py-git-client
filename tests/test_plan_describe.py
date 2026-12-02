@@ -241,13 +241,13 @@ def test_a_settled_node_says_it_didnt_run(remotes: Git) -> None:
     assert str(plan).endswith("\n  Push x to origin: ok (without running)")
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 @pytest.mark.parametrize("seed", range(20))
 def test_a_plan_runs_what_it_predicted_where_the_inputs_are_known(
-    repo: Git, seed: int, reorder: bool
+    repo: Git, seed: int, optimize: bool
 ) -> None:
     # The prediction is the plan's own choice of rounds, groups and threads, made ahead.
-    plan = known_inputs_plan(seed, repo, reorder)
+    plan = known_inputs_plan(seed, repo, optimize)
     before = str(plan)
 
     plan.execute()
@@ -402,7 +402,7 @@ def test_a_description_follows_the_plans_settings(remotes: Git) -> None:
     plan = pushes_plan(remotes)
     batched, cost = str(plan), plan.optimized_cost
 
-    plan.reorder = False
+    plan.optimize = False
 
     assert str(plan) != batched
     assert "Batch" not in str(plan)

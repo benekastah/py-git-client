@@ -36,10 +36,10 @@ def test_reordering_gives_what_program_order_gives(
     fewer = halted = threaded = 0
     for seed in SEEDS:
         groups.clear()
-        in_order = run_random_plan(seed, repo, reorder=False)
+        in_order = run_random_plan(seed, repo, optimize=False)
         in_order_groups = len(groups)
         groups.clear()
-        reordered = run_random_plan(seed, repo, reorder=True)
+        reordered = run_random_plan(seed, repo, optimize=True)
 
         assert reordered == in_order, seed
         threaded += any(ident != threading.get_ident() for ident in groups)
@@ -52,8 +52,8 @@ def test_reordering_gives_what_program_order_gives(
 
 def test_maps_that_add_nodes_give_what_program_order_gives(repo: Git) -> None:
     for seed in SEEDS:
-        in_order = run_random_plan(seed, repo, reorder=False, expanding=True)
-        reordered = run_random_plan(seed, repo, reorder=True, expanding=True)
+        in_order = run_random_plan(seed, repo, optimize=False, expanding=True)
+        reordered = run_random_plan(seed, repo, optimize=True, expanding=True)
 
         assert reordered == in_order, seed
 
@@ -67,7 +67,7 @@ def test_a_dry_run_then_a_run_gives_what_a_run_gives(repo: Git, expanding: bool)
         dried = dry_run_random_plan(seed, repo, expanding=expanding)
         if dried is None:
             continue
-        plain = run_random_plan(seed, repo, reorder=True, expanding=expanding)
+        plain = run_random_plan(seed, repo, optimize=True, expanding=expanding)
         assert (dried[1], dried[3]) == (plain[1], plain[3]), seed  # the cells
         for ran, expected in ((dried[0], plain[0]), (dried[2], plain[2])):
             # But a read the run didn't reach, as a failure halted it first, which the dry
@@ -86,4 +86,4 @@ def test_reordering_costs_no_more_than_program_order(
 ) -> None:
     use_profile(monkeypatch, profile)
     for seed in SEEDS:
-        run_random_plan(seed, repo, reorder=True)  # it checks optimized <= initial
+        run_random_plan(seed, repo, optimize=True)  # it checks optimized <= initial

@@ -43,7 +43,7 @@ def test_the_optimizer_keeps_its_cost_reductions(
 
 def test_a_plan_that_could_batch_but_didnt_is_flagged(repo: Git) -> None:
     cells: dict[str, int] = {}
-    batched, in_order = Plan(repo), Plan(repo, reorder=False)
+    batched, in_order = Plan(repo), Plan(repo, optimize=False)
     for plan in (batched, in_order):
         for cell in "ab":
             plan.add(Take(cells, cell))
@@ -56,7 +56,7 @@ def test_a_plan_that_could_batch_but_didnt_is_flagged(repo: Git) -> None:
 def test_in_process_reads_that_could_batch_but_didnt_arent_flagged(repo: Git) -> None:
     # They start no process: nothing much to save.
     cells: dict[str, int] = {}
-    plan = Plan(repo, reorder=False)
+    plan = Plan(repo, optimize=False)
     for cell in "ab":
         plan.add(Peek(cells, cell))
     plan.add(Put(cells, Value("x"), Value(1)))
@@ -66,14 +66,14 @@ def test_in_process_reads_that_could_batch_but_didnt_arent_flagged(repo: Git) ->
     assert not plan.report().suspicious
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 @pytest.mark.parametrize("seed", range(20))
 def test_the_estimate_is_what_runs_where_the_inputs_are_known(
-    repo: Git, seed: int, reorder: bool
+    repo: Git, seed: int, optimize: bool
 ) -> None:
     # The estimate is the plan's own choice of rounds and groups, made ahead: where every
     # node's inputs are known up front, and none settles, it's what the plan then runs.
-    plan = known_inputs_plan(seed, repo, reorder)
+    plan = known_inputs_plan(seed, repo, optimize)
     estimate = plan.report().optimized
 
     plan.execute()

@@ -155,13 +155,13 @@ def test_an_upstream_is_read_from_the_config_written_before_it(remotes: Git) -> 
     assert (upstream.get(), tip.get()) == ("refs/remotes/origin/a", rev(remotes, "origin/a"))
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_read_sees_the_ref_writes_before_it_and_none_after(
-    client: Git, git_calls: list[GitCall], reorder: bool
+    client: Git, git_calls: list[GitCall], optimize: bool
 ) -> None:
     second, first = rev(client, "HEAD"), rev(client, "HEAD~1")
     git_calls.clear()
-    plan = Plan(client, reorder=reorder)
+    plan = Plan(client, optimize=optimize)
     before = plan.add(RevParse("a"))
     plan.add(MoveRef("refs/heads/a", first))
     short = plan.add(RevParse("a"))  # found as refs/heads/a
@@ -277,11 +277,11 @@ def test_ref_lists_alike_are_one_for_each_ref(remotes: Git, git_calls: list[GitC
     assert (merged.get(), again.get()) == (expected, expected)
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_list_of_short_names_sees_a_write_that_makes_one_ambiguous(
-    remotes: Git, reorder: bool
+    remotes: Git, optimize: bool
 ) -> None:
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(ForEachRef("refs/heads/a", short_names=True))
     plan.add(MoveRef("refs/tags/a", "HEAD"))
     after = plan.add(ForEachRef("refs/heads/a", short_names=True))
@@ -314,16 +314,16 @@ def test_what_a_ref_list_reads() -> None:
         assert reads(node, replaced), node
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_ref_list_sees_the_writes_under_its_patterns(
-    remotes: Git, git_calls: list[GitCall], reorder: bool
+    remotes: Git, git_calls: list[GitCall], optimize: bool
 ) -> None:
     first = rev(remotes, "HEAD~1")
     remotes.write_configs(
         ConfigSet("branch.b.remote", "origin"), ConfigSet("branch.b.merge", "refs/heads/b")
     )
     git_calls.clear()
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     tags = [plan.add(ForEachRef("refs/tags/"))]
     plan.add(MoveRef("refs/heads/a", first))
     heads = plan.add(ForEachRef("refs/heads/a"))
@@ -341,7 +341,7 @@ def test_a_ref_list_sees_the_writes_under_its_patterns(
     assert track is not None and (track.ahead, track.behind) == (1, 0)
     assert upstream.get()["refs/heads/b"].upstream == "refs/remotes/origin/a"
     # The tags' reads hoisted into one.
-    assert counted(git_calls, FOR_EACH_REF) == (4 if reorder else 5)
+    assert counted(git_calls, FOR_EACH_REF) == (4 if optimize else 5)
 
 
 @pytest.mark.parametrize("short", [False, True])
@@ -366,9 +366,9 @@ def test_a_symbolic_ref_is_read_as_git_reads_it_once_a_ref(
     assert nodes[1].get() == ("mirror/gone" if short else "refs/remotes/mirror/gone")
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_symbolic_ref_read_sees_the_writes_before_it(remotes: Git, reorder: bool) -> None:
-    plan = Plan(remotes, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_symbolic_ref_read_sees_the_writes_before_it(remotes: Git, optimize: bool) -> None:
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))
     plan.add(MakeSymbolic("refs/remotes/origin/HEAD", "refs/remotes/origin/a"))
     after = plan.add(SymbolicRef("refs/remotes/origin/HEAD"))
@@ -394,12 +394,12 @@ def test_branch_names_are_checked_a_process_each_name(repo: Git, git_calls: list
     assert counted(git_calls, "check-ref-format") == 4
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_variable_is_read_once_a_round_after_the_config_before_it(
-    repo: Git, git_calls: list[GitCall], reorder: bool
+    repo: Git, git_calls: list[GitCall], optimize: bool
 ) -> None:
     git_calls.clear()
-    plan = Plan(repo, reorder=reorder)
+    plan = Plan(repo, optimize=optimize)
     first = [plan.add(Var("GIT_AUTHOR_IDENT")) for _ in range(2)]
     plan.add(WriteConfig(ConfigSet("user.name", "Someone Else")))
     after = plan.add(Var("GIT_AUTHOR_IDENT"))
@@ -410,7 +410,7 @@ def test_a_variable_is_read_once_a_round_after_the_config_before_it(
     who = [(node.get() or "").rsplit(" ", 2)[0] for node in first]
     assert who[0] == who[1] == "Test <test@example.com>"
     assert (after.get() or "").startswith("Someone Else <")
-    assert counted(git_calls, "var") == (2 if reorder else 3)
+    assert counted(git_calls, "var") == (2 if optimize else 3)
 
 
 def test_the_repositorys_paths_are_read_once_each(client: Git, git_calls: list[GitCall]) -> None:
@@ -557,12 +557,12 @@ def random_ref_node(rng: random.Random, commits: list[str]) -> Node[object]:
     return SymbolicRef("refs/remotes/origin/HEAD", short=rng.random() < 0.5)
 
 
-def run_random_ref_plan(seed: int, git: Git, reorder: bool) -> list[str]:
+def run_random_ref_plan(seed: int, git: Git, optimize: bool) -> list[str]:
     """A random plan of random_ref_node, run, then given more and run again: each node's
     outcome."""
     rng = random.Random(seed)
     commits = [rev(git, "HEAD"), rev(git, "HEAD~1")]
-    plan = Plan(git, reorder=reorder)
+    plan = Plan(git, optimize=optimize)
     nodes: list[Node[object]] = []
     for count in (12, 4):
         nodes += [plan.add(random_ref_node(rng, commits)) for _ in range(count)]
@@ -586,11 +586,11 @@ def test_reordering_ref_reads_gives_what_program_order_gives(
     repo_templates.build("plan-refs", make)
     for seed in seeds:
         copies = [
-            Git(repo_templates.copy("plan-refs", tmp_path / f"{seed}-{reorder}") / "repo")
-            for reorder in (True, False)
+            Git(repo_templates.copy("plan-refs", tmp_path / f"{seed}-{optimize}") / "repo")
+            for optimize in (True, False)
         ]
-        reordered = run_random_ref_plan(seed, copies[0], reorder=True)
-        in_order = run_random_ref_plan(seed, copies[1], reorder=False)
+        reordered = run_random_ref_plan(seed, copies[0], optimize=True)
+        in_order = run_random_ref_plan(seed, copies[1], optimize=False)
         assert reordered == in_order, seed
 
 

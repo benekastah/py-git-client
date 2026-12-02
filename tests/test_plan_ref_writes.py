@@ -227,14 +227,14 @@ def test_an_update_git_wouldnt_read_fails_alone_before_git_runs(
     assert rev_parse(remotes, "refs/heads/c") == [None]
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_ref_write_waits_for_a_write_of_a_ref_its_name_is_under(
-    remotes: Git, reorder: bool
+    remotes: Git, optimize: bool
 ) -> None:
     # git can't make refs/heads/a/b while refs/heads/a exists: so the delete of a after it
     # mustn't run first, nor in its transaction.
     second = rev(remotes, "HEAD")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     create = plan.add(UpdateRef(RefUpdate("refs/heads/a/b", second)))
     delete = plan.add(UpdateRef(RefUpdate("refs/heads/a", None)))
 
@@ -259,10 +259,10 @@ def test_a_write_of_head_writes_its_branch(remotes: Git) -> None:
     assert symbolic_ref(remotes, "HEAD") == "refs/heads/main"
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_reflog_read_sees_the_updates_before_it(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_reflog_read_sees_the_updates_before_it(remotes: Git, optimize: bool) -> None:
     first = rev(remotes, "HEAD~1")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(Reflog("refs/heads/a"))
     plan.add(UpdateRef(RefUpdate("refs/heads/a", first), message="moved"))
     after = plan.add(Reflog("refs/heads/a"))
@@ -382,12 +382,12 @@ def test_deletes_without_force_each_wait_for_the_one_before(
     assert [node.get() for node in deletes] == [rev(remotes, "HEAD~1")] * 2
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_branch_delete_removes_its_config_after_the_reads_before_it(
-    remotes: Git, reorder: bool
+    remotes: Git, optimize: bool
 ) -> None:
     remotes.write_configs(ConfigSet("branch.a.remote", "origin"))
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(ConfigValue("branch.a.remote"))
     plan.add(BranchDelete("a", force=True))
     after = plan.add(ConfigValue("branch.a.remote"))
@@ -397,9 +397,11 @@ def test_a_branch_delete_removes_its_config_after_the_reads_before_it(
     assert (before.get(), after.get()) == ("origin", None)
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_branch_creates_moves_and_upstreams_are_read_after_them(client: Git, reorder: bool) -> None:
-    plan = Plan(client, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_branch_creates_moves_and_upstreams_are_read_after_them(
+    client: Git, optimize: bool
+) -> None:
+    plan = Plan(client, optimize=optimize)
     plan.add(BranchCreate(CreateBranch("c", "a", track=False)))
     no_upstream = plan.add(RevParse(Upstream("c"), symbolic_full_name=True))
     plan.add(BranchSetUpstream(SetUpstream("c", "origin/a")))
@@ -421,13 +423,13 @@ def test_branch_creates_moves_and_upstreams_are_read_after_them(client: Git, reo
     assert created.get() == rev(client, "trunk")
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_move_of_heads_branch_orders_the_config_reads_that_depend_on_it(
-    client: Git, reorder: bool
+    client: Git, optimize: bool
 ) -> None:
     (Path(client.directory) / ".git" / "trunk.inc").write_text("[x]\n\ty = on trunk\n")
     client.write_configs(ConfigSet("includeIf.onbranch:trunk.path", "trunk.inc"))
-    plan = Plan(client, reorder=reorder)
+    plan = Plan(client, optimize=optimize)
     before = plan.add(ConfigValue("x.y"))
     plan.add(BranchMove(MoveBranch("main", "trunk")))
     after = plan.add(ConfigValue("x.y"))
@@ -437,10 +439,10 @@ def test_a_move_of_heads_branch_orders_the_config_reads_that_depend_on_it(
     assert (before.get(), after.get()) == (None, "on trunk")
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_symbolic_ref_write_orders_the_reads_through_it(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_symbolic_ref_write_orders_the_reads_through_it(remotes: Git, optimize: bool) -> None:
     symbolic_ref(remotes, "refs/remotes/origin/HEAD", "refs/remotes/origin/a")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(RevParse("origin", symbolic_full_name=True))
     plan.add(SymbolicRefWrite("refs/remotes/origin/HEAD", "refs/remotes/origin/b"))
     after = plan.add(RevParse("origin", symbolic_full_name=True))
@@ -527,10 +529,10 @@ def test_a_ref_check_that_fails_fails_alone_and_holds_back_what_waits_for_it(
     assert rev_parse(remotes, "refs/heads/c") == [None]
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_ref_check_sees_the_writes_before_it(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_ref_check_sees_the_writes_before_it(remotes: Git, optimize: bool) -> None:
     first = rev(remotes, "HEAD~1")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     plan.add(UpdateRef(RefUpdate("refs/heads/a", first)))
     plan.add(BranchDelete("b", force=True))
     plan.add(VerifyRefs({"refs/heads/a": first, "refs/heads/b": None}))
@@ -737,7 +739,7 @@ def test_the_reference_transaction_hook_runs_as_program_order_runs_it(
     # still leaves the delete before it in program order to run.
     monkeypatch.setattr(git_client.plan.running, "_WRITING_CONFIG_STOPS_READS", taking_turns)
     in_order, in_order_outcomes, in_order_why = run_hooked(
-        remotes, tmp_path, "in-order", reorder=False
+        remotes, tmp_path, "in-order", optimize=False
     )
     hooked, hooked_outcomes, hooked_why = run_hooked(remotes, tmp_path, "hooked", safe_hooks=False)
     batched, batched_outcomes, batched_why = run_hooked(remotes, tmp_path, "batched")
@@ -785,12 +787,12 @@ def test_branch_writes_git_refuses_for_another_worktree_read_the_worktrees(remot
     assert WORKTREES not in set(BranchCreate(CreateBranch("a", "main")).reads(plan) or ())
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_branch_checked_out_in_another_worktree_isnt_deleted(
-    remotes: Git, tmp_path: Path, reorder: bool
+    remotes: Git, tmp_path: Path, optimize: bool
 ) -> None:
     git_branch(remotes, "c")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     plan.add(WorktreeAdd(tmp_path / "other", "c"))
     refused = plan.add(BranchDelete("c", force=True))
 
@@ -946,13 +948,13 @@ def test_reordering_ref_writes_gives_what_program_order_gives(
     merged = 0
     for seed in seeds:
         results: list[tuple[list[str], tuple[object, ...]]] = []
-        for reorder in (False, True):
-            copy = tmp_path / f"{seed}-{reorder}"
+        for optimize in (False, True):
+            copy = tmp_path / f"{seed}-{optimize}"
             shutil.copytree(remotes.directory, copy)
             git = Git(copy, backend=backend)
             model = Model(dict(branches))
             rng = random.Random(seed)
-            plan = Plan(git, reorder=reorder)
+            plan = Plan(git, optimize=optimize)
             nodes = [plan.add(random_write_node(rng, model, commits)) for _ in range(16)]
             with contextlib.suppress(ExecutionException):
                 plan.execute()

@@ -482,7 +482,7 @@ class RemoteRefspecs(Node[Refspecs]):
         program order (one each run of a key) than known apart (one each key), by more
         process starts than the read weighs. A heuristic: it counts every such push, a push
         by URL too (whose tracking refs stay unknown), and no node between them."""
-        if not plan.reorder:
+        if not plan.optimize:
             return False  # one node at a time: nothing runs together
         return plan.kept((RemoteRefspecs, "pays", id(plan.git)), lambda: cls._pays_now(plan))
 

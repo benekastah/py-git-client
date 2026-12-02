@@ -101,7 +101,7 @@ class Plan:
     """Nodes to run with `git`, as if one at a time in program order (see `order`), in as
     few git processes as git's batch forms allow.
 
-    With `reorder` (the default), a node runs earlier than program order says where that
+    With `optimize` (the default), a node runs earlier than program order says where that
     can't change a result: once its inputs are done, if no node before it that hasn't run
     may conflict with it (writes what it reads or writes, or reads what it writes). A node
     whose resources aren't known (it declares none, or its inputs haven't run) may conflict
@@ -121,7 +121,7 @@ class Plan:
     each of its groups runs in the calling thread, one after another, so that git alone has
     the terminal, and Ctrl-C reaches it and the calling thread as from a shell.
     Either way the round ends with its groups, leaving no process running. Without
-    `reorder`, nodes run one at a time, in program order. In both, a node may settle its
+    `optimize`, nodes run one at a time, in program order. In both, a node may settle its
     outcome from what came before it without running (Node.settle), and say before
     anything runs that the plan is wrong (Node.check).
 
@@ -181,7 +181,7 @@ class Plan:
         self,
         git: Git,
         *,
-        reorder: bool = True,
+        optimize: bool = True,
         safe_hooks: bool = True,
         restore_checkout: bool = False,
     ) -> None:
@@ -189,7 +189,7 @@ class Plan:
         self._root_clients: dict[Node[object], Git] = {}
         self._clients: dict[Node[object], Git] = {}
         self._enclosing_clients: dict[Node[object], Git] = {}
-        self.reorder = reorder
+        self.optimize = optimize
         self.safe_hooks = safe_hooks
         self.restore_checkout = restore_checkout
         self._cost = 0.0
@@ -381,7 +381,7 @@ class Plan:
         self._clients = clients
 
     def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
-        body = Plan(self.git, reorder=False, safe_hooks=self.safe_hooks)
+        body = Plan(self.git, optimize=False, safe_hooks=self.safe_hooks)
         body._fail_fast = True
         for op in boundary.body:
             body.add(op)
@@ -756,7 +756,7 @@ class Plan:
         self._failed = self._failed or bool(state.failed)
         # After a dry run, the next run runs what's left of the plan, costs adding up.
         adds_up = self._failed or self._dried
-        if self.reorder and not adds_up and state.optimized_cost > state.initial_cost:
+        if self.optimize and not adds_up and state.optimized_cost > state.initial_cost:
             # An optimization that costs more than none is the plan's bug, not the caller's.
             warnings.warn(
                 f"the plan optimized to {state.optimized_cost}, more than its initial"
@@ -881,7 +881,7 @@ class Plan:
             before.append(node)
             if self._fail_fast or has_handler or self._bars(node, running, sim):
                 break  # nothing after it may be chosen: asking them would change nothing
-        if not self.reorder:
+        if not self.optimize:
             may_run = may_run[:1]
         reads = [
             node
@@ -1084,7 +1084,7 @@ class Plan:
         self._bind_clients()
         version = (
             self._version,
-            (self.git, self.reorder, self.safe_hooks),
+            (self.git, self.optimize, self.safe_hooks),
             tuple(order),
             # A node's inputs change as it's ordered after another (Plan.sequence, `after`),
             # in any plan it's in; its outcome, as any plan runs it.

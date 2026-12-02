@@ -671,12 +671,12 @@ def test_reordering_history_reads_gives_what_program_order_gives(
     merged = 0
     for seed in seeds:
         results: list[list[str]] = []
-        for reorder in (False, True):
-            copy = tmp_path / f"{seed}-{reorder}"
+        for optimize in (False, True):
+            copy = tmp_path / f"{seed}-{optimize}"
             shutil.copytree(history.directory, copy)
             git = Git(copy, backend=backend)
             rng = random.Random(seed)
-            plan = Plan(git, reorder=reorder)
+            plan = Plan(git, optimize=optimize)
             nodes = [plan.add(random_history_node(rng, ids, blobs)) for _ in range(12)]
             with contextlib.suppress(ExecutionException):
                 plan.execute()

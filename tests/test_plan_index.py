@@ -202,9 +202,9 @@ def test_comparison_reports_matches_and_replays_that_cannot_apply(client: Git) -
     assert unapplicable.get() is False
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_comparison_reads_a_head_in_its_pairs_where_its_given(client: Git, reorder: bool) -> None:
-    plan = Plan(client, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_comparison_reads_a_head_in_its_pairs_where_its_given(client: Git, optimize: bool) -> None:
+    plan = Plan(client, optimize=optimize)
     plan.add(Reset(r("copy"), mode="hard"))
     # HEAD's commit after the reset, the copy, not main's before it (no implicit arguments).
     comparison = plan.add(
@@ -252,8 +252,8 @@ def test_git_stacks_rebased_copies_of_three_branches(
 
 
 def test_replays_in_threads_give_what_they_give_one_at_a_time(replays: Git) -> None:
-    def run(reorder: bool) -> list[str]:
-        plan = Plan(replays, reorder=reorder)
+    def run(optimize: bool) -> list[str]:
+        plan = Plan(replays, optimize=optimize)
         nodes = [
             plan.add(ApplyPatches(r(base), [patch_of(r("topic~1")), patch_of(r("topic"))]))
             for base in ("onto", "clashing", "theirs", "onto")
@@ -261,7 +261,7 @@ def test_replays_in_threads_give_what_they_give_one_at_a_time(replays: Git) -> N
         plan.execute()
         return [outcome(node) for node in nodes]
 
-    assert run(reorder=True) == run(reorder=False)
+    assert run(optimize=True) == run(optimize=False)
 
 
 def test_a_patch_that_doesnt_apply_is_the_result(replays: Git, git_calls: list[GitCall]) -> None:

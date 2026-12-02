@@ -227,13 +227,13 @@ def test_typed_config_reads_the_last_value_of_a_key(repo: Git) -> None:
     assert flag.get() is True
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_read_sees_the_writes_added_before_it_and_none_after(
-    client: Git, git_calls: list[GitCall], reorder: bool
+    client: Git, git_calls: list[GitCall], optimize: bool
 ) -> None:
     client.write_configs(ConfigSet("example.k", "old"))
     git_calls.clear()
-    plan = Plan(client, reorder=reorder)
+    plan = Plan(client, optimize=optimize)
     before = plan.add(ConfigValue("example.k"))
     typed = plan.add(ConfigValue("example.k").as_type("bool-or-str"))
     wrote = plan.add(WriteConfig(ConfigSet("example.k", "new")))
@@ -306,16 +306,16 @@ def test_a_write_to_another_scope_is_read_too(repo: Git) -> None:
     assert git_client.config_get(repo, "example.global")["example.global"] == "g"
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_read_after_the_plans_own_write_asks_git(
-    client: Git, tmp_path: Path, git_calls: list[GitCall], reorder: bool
+    client: Git, tmp_path: Path, git_calls: list[GitCall], optimize: bool
 ) -> None:
     # The key the plan sets is set again by a file the plan then includes: git reads that,
     # and so does libgit2's backend, which leaves a config with includes to git.
     included = tmp_path / "included"
     included.write_text("[x]\n\ty = included\n", encoding="utf-8")
     git_calls.clear()
-    plan = Plan(client, reorder=reorder)
+    plan = Plan(client, optimize=optimize)
     plan.add(WriteConfig(ConfigSet("x.y", "set")))
     plan.add(WriteConfig(ConfigSet("include.path", included.as_posix())))
     read = plan.add(ConfigValue("x.y"))
@@ -341,9 +341,9 @@ def test_a_write_under_an_include_is_read_as_git_reads_it(repo: Git, tmp_path: P
     assert read.get() == "included"
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
-    client: Git, tmp_path: Path, reorder: bool
+    client: Git, tmp_path: Path, optimize: bool
 ) -> None:
     included = tmp_path / "on-other"
     included.write_text("[x]\n\ty = other\n", encoding="utf-8")
@@ -351,7 +351,7 @@ def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
         ConfigSet("x.y", "main"), ConfigSet("includeIf.onbranch:other.path", included.as_posix())
     )
     branch(client, create=CreateBranch("other", Head()))
-    plan = Plan(client, reorder=reorder)
+    plan = Plan(client, optimize=optimize)
     plan.add(SwitchHead("other"))
     read = plan.add(ConfigValue("x.y"))
     flag = plan.add(ConfigValue("x.y").as_type("bool-or-str"))
@@ -362,7 +362,7 @@ def test_a_config_read_after_head_moves_reads_the_new_branchs_includes(
 
 
 def test_a_value_git_cant_type_fails_its_group(repo: Git) -> None:
-    # By design: a batched group fails as a whole, where reads one at a time (reorder=False)
+    # By design: a batched group fails as a whole, where reads one at a time (optimize=False)
     # would fail the bad one alone.
     repo.write_configs(ConfigSet("example.bad", "maybe"), ConfigSet("example.good", "yes"))
     plan = Plan(repo)

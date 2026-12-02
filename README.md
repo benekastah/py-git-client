@@ -1937,7 +1937,7 @@ they can, and a round's nodes of one kind that git can batch run as one git (a r
 remote as one `git push`), or in-process where libgit2 answers (see "Backends"). Writes that
 git can't batch, the porcelain's, run one git each, in order, with their hooks. A write that
 must wait for a node it doesn't read takes `after=[node]`; `plan.sequence(a, b, c)` adds
-writes each after the one before. `Plan(git, reorder=False)` runs every node alone, in
+writes each after the one before. `Plan(git, optimize=False)` runs every node alone, in
 order: the same results, in more processes.
 
 `Plan(git, restore_checkout=True)` attempts to restore the checkout of the plan's Git

@@ -39,7 +39,7 @@ are private), and never `env=`.
   request: its merge checks of many branches lost every branch's answer where one branch's
   read failed): what needs its result is left, and the rest runs. A write that fails halts
   the plan. See Failures in the rules.
-- `Plan(git, reorder=False)` runs one node at a time, in program order. The rules that
+- `Plan(git, optimize=False)` runs one node at a time, in program order. The rules that
   change the program itself (`Node.settle`, `Node.check`) hold in both modes.
 
 ## Resources and conflicts
@@ -200,7 +200,7 @@ its patches; it still runs only once every input has).
   directory of its own, locked as `<index>.lock` beside it: git's lockfile.c) and objects,
   each written to a temporary file then linked or renamed into place, an existing object no
   error (object-file.c's `finalize_object_file`); `tests/test_plan_index.py` checks threads
-  give what `reorder=False` gives. What `ApplyPatches` declares doesn't depend on its patches
+  give what `optimize=False` gives. What `ApplyPatches` declares doesn't depend on its patches
   (`asked_after` is its tree), so while they're read it keeps nothing after it from a round:
   every branch's `DiffTree`s of a round are one `git diff-tree --stdin`.
 - **Costs:** a `git read-tree`, for each patch a `git apply` and a `git write-tree`, and one
@@ -924,7 +924,7 @@ a round stops scanning the nodes left at the first that keeps all after it from 
 (one whose resources aren't known: `_bars`), in the run too, which asks a node no sooner than
 it did; `order()` stays the plan's while it predicts, and a node class's question that reads
 the whole plan (the push probe's `_pays`) is asked once (`Plan.kept`); and the prediction is
-kept while the plan stays as it was (its client, `reorder` and `safe_hooks`, its ops, a
+kept while the plan stays as it was (its client, `optimize` and `safe_hooks`, its ops, a
 run, its nodes' inputs and outcomes), as `report()`, `optimized_cost` and `str(plan)` each
 ask for it. 600 such nodes take about 0.03 s.
 
@@ -1088,13 +1088,13 @@ measuring the per-check cost.
 
 ## Testing
 
-The randomized tests compare `reorder=True` with `reorder=False` on random plans (of fake
+The randomized tests compare `optimize=True` with `optimize=False` on random plans (of fake
 nodes, and of real pushes, config reads and writes and ref moves against real remotes, with
 `Push.settle` and `check` off for program order, so git answers each push), run and then
 retried with more nodes: among them a barrier that declares nothing but reads and writes
 cells, and reads and writes whose questions (or `settle`) fail once, so a read failing alone
 (and what needs it left), a write's halt, and their retries are compared too (the oracle,
-`reorder=False`, follows the same rule: a failed read fails alone in both; a failure found as
+`optimize=False`, follows the same rule: a failed read fails alone in both; a failure found as
 a round is chosen; groups never fail there, since a failed group differs from program order
 by design), and of history and tree reads, by name and by
 id, among branch moves, merges and writes of objects some of them read by id, under each

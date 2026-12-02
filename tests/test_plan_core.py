@@ -145,13 +145,13 @@ def test_a_tools_test_builds_an_execution_exception_as_a_plan_raises_it(repo: Gi
         ExecutionException(node, [node], PlanState(ran=(), failed={}, not_run=()))
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_failed_read_fails_alone_leaving_what_needs_it(repo: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_failed_read_fails_alone_leaving_what_needs_it(repo: Git, optimize: bool) -> None:
     # The failing Map is a read: the nodes that don't need its result run, a write too, as
     # they would without it; those that need it, directly, through a Map or as `after`, are
     # left. execute() still raises, for the failure.
     cells: dict[str, int] = {}
-    plan = Plan(repo, reorder=reorder)
+    plan = Plan(repo, optimize=optimize)
     failing = plan.add(Map(fail))
     read = plan.add(Take(cells, "x"))
     written = plan.add(Put(cells, Value("y"), Value(1)))
@@ -622,15 +622,15 @@ def test_a_write_whose_question_fails_lets_the_writes_before_it_run(repo: Git, h
     assert cells == {"x": 2}
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 @pytest.mark.parametrize("hook", ["batch_key", "reads", "writes", "settle"])
 def test_a_write_whose_question_fails_waits_for_every_node_before_it(
-    repo: Git, hook: str, reorder: bool
+    repo: Git, hook: str, optimize: bool
 ) -> None:
     # The read waits for the first write: in program order it runs, as do both writes,
     # before the broken node fails, though it's asked (or settles) before anything runs.
     cells: dict[str, int] = {}
-    plan = Plan(repo, reorder=reorder)
+    plan = Plan(repo, optimize=optimize)
     written = plan.add(Put(cells, Value("x"), Value(1)))
     other = plan.add(Put(cells, Value("y"), Value(1)))
     read = plan.add(Take(cells, "x"))

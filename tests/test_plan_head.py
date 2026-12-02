@@ -65,9 +65,9 @@ def branched(repo_from: Callable[[str, Callable[[Git], None]], Git]) -> Git:
     return repo_from("plan-head", _branched)
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_switch_before_is_seen_and_one_after_isnt(branched: Git, reorder: bool) -> None:
-    plan = Plan(branched, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_switch_before_is_seen_and_one_after_isnt(branched: Git, optimize: bool) -> None:
+    plan = Plan(branched, optimize=optimize)
     plan.add(Switch("feat"))
     branch = plan.add(RevParse(CurrentBranch(), symbolic_full_name=True))
     head = plan.add(RevParse(Head()))
@@ -112,9 +112,9 @@ def test_each_is_resolved_as_git_reads_it(branched: Git) -> None:
     assert short.get() == "feat"
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_detached_head_fails_the_current_branchs_read_alone(repo: Git, reorder: bool) -> None:
-    plan = Plan(repo, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_detached_head_fails_the_current_branchs_read_alone(repo: Git, optimize: bool) -> None:
+    plan = Plan(repo, optimize=optimize)
     plan.add(Switch("main", detach=True))
     branch = plan.add(RevParse(CurrentBranch()))
     head = plan.add(RevParse(Head()))
@@ -326,9 +326,9 @@ def test_a_read_of_another_worktrees_head_weighs_by_its_backend(branched: Git) -
     assert scoped.initial_cost > smart.initial_cost
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_each_branch_at_head_starts_where_head_is_then(branched: Git, reorder: bool) -> None:
-    plan = Plan(branched, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_each_branch_at_head_starts_where_head_is_then(branched: Git, optimize: bool) -> None:
+    plan = Plan(branched, optimize=optimize)
     plan.add(BranchCreate("a"))
     plan.add(Switch("feat"))
     plan.add(BranchCreate("b"))
@@ -378,7 +378,7 @@ def test_restoration_uses_the_starting_branchs_new_tip(branched: Git) -> None:
 
 @pytest.mark.parametrize("delete_original", [False, True])
 def test_plan_restores_checkout_after_failure(branched: Git, delete_original: bool) -> None:
-    plan = Plan(branched, restore_checkout=True, reorder=False)
+    plan = Plan(branched, restore_checkout=True, optimize=False)
     plan.add(Switch("feat"))
     if delete_original:
         plan.add(BranchDelete("main", force=True))

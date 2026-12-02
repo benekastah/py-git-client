@@ -199,12 +199,12 @@ def test_a_push_with_a_lease_fails_if_the_remote_moved(remotes: Git) -> None:
     assert statuses(leased) == [PushStatus.UP_TO_DATE]
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_identical_pushes_are_one(remotes: Git, git_calls: list[GitCall], reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_identical_pushes_are_one(remotes: Git, git_calls: list[GitCall], optimize: bool) -> None:
     # The second reports the first's report (it created the branch), in program order too.
     git_branch(remotes, "c")
     git_calls.clear()
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     first, again = plan.add(Push("origin", "c")), plan.add(Push("origin", "c"))
 
     plan.execute()
@@ -373,9 +373,9 @@ def test_a_push_that_succeeded_reports_the_whole_push(remotes: Git) -> None:
     ]
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_a_push_takes_any_revision_to_any_ref(
-    remotes: Git, git_calls: list[GitCall], reorder: bool
+    remotes: Git, git_calls: list[GitCall], optimize: bool
 ) -> None:
     # As push's PushUpdate: an id forced onto a, and c to a new ref t, read before c moves;
     # a's tracking ref read after its push. Pushes of ids and full ref names share a git (a
@@ -383,7 +383,7 @@ def test_a_push_takes_any_revision_to_any_ref(
     git_branch(remotes, "c")
     behind = rev(remotes, "HEAD~1")
     git_calls.clear()
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     forced = plan.add(Push("origin", PushUpdate("refs/heads/a", behind, force=True)))
     created = plan.add(Push("origin", PushUpdate("refs/heads/t", "refs/heads/c")))
     plan.add(MoveRef("refs/heads/c", behind))
@@ -392,14 +392,14 @@ def test_a_push_takes_any_revision_to_any_ref(
     plan.execute()
 
     assert statuses(forced, created) == [PushStatus.FORCED, PushStatus.CREATED]
-    assert len(pushes(git_calls)) == (1 if reorder else 2)
+    assert len(pushes(git_calls)) == (1 if optimize else 2)
     assert remote_tip(remotes, "origin", "a") == behind == tracking.get()
     assert remote_tip(remotes, "origin", "t") == rev(remotes, "HEAD")
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_push_deletes_a_remote_ref_and_its_tracking_ref(remotes: Git, reorder: bool) -> None:
-    plan = Plan(remotes, reorder=reorder)
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_push_deletes_a_remote_ref_and_its_tracking_ref(remotes: Git, optimize: bool) -> None:
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(ReadRef("refs/remotes/origin/a"))
     deleted = plan.add(Push("origin", PushUpdate("refs/heads/a", None)))
     after = plan.add(ReadRef("refs/remotes/origin/a"))
@@ -489,10 +489,10 @@ def test_only_pushes_whose_options_agree_share_a_git(
     assert "git push origin --no-verify" in schedule
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_push_sets_the_upstream_of_each_branch_it_pushes(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_push_sets_the_upstream_of_each_branch_it_pushes(remotes: Git, optimize: bool) -> None:
     git_branch(remotes, "c")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     before = plan.add(ConfigValue("branch.c.merge"))
     plan.add(Push("origin", "c", set_upstream=True))
     plan.add(Push("mirror", PushUpdate("refs/heads/t", "refs/heads/a"), set_upstream=True))
@@ -565,10 +565,10 @@ def test_a_push_update_names_its_target_in_full(remotes: Git) -> None:
     assert isinstance(raised.value.__cause__, ValueError)
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_push_to_this_repository_writes_its_ref(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_push_to_this_repository_writes_its_ref(remotes: Git, optimize: bool) -> None:
     behind = rev(remotes, "HEAD~1")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     plan.add(Push(".", PushUpdate("refs/heads/x", behind)))
     plan.add(Push(".", PushUpdate("refs/heads/y", "refs/heads/a"), set_upstream=True))
     read = plan.add(ReadRef("refs/heads/x"))
@@ -678,10 +678,10 @@ def test_tracking_prefixes_are_the_fetch_refspecs_destinations_starts() -> None:
     }
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_push_after_its_remote_changes_is_pushed_again(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_push_after_its_remote_changes_is_pushed_again(remotes: Git, optimize: bool) -> None:
     git_branch(remotes, "c")
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     first = plan.add(Push("origin", "c"))
     plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
     again = plan.add(Push("origin", "c", force=True))  # no ConflictingPushes: elsewhere
@@ -726,7 +726,7 @@ def test_a_push_added_after_a_run_that_moved_its_remote_is_pushed_there(
 
 @pytest.mark.parametrize("bad", ["missing", "refused"])
 def test_a_branch_that_fails_a_push_whole_fails_its_group(remotes: Git, bad: str) -> None:
-    # By design: the batched push fails as a whole, where a push each (reorder=False)
+    # By design: the batched push fails as a whole, where a push each (optimize=False)
     # would push c and fail the bad branch alone.
     git_branch(remotes, "c")
     git_branch(remotes, "d")
@@ -816,16 +816,16 @@ def test_a_push_added_after_a_run_pushes_what_the_branch_is_now(remotes: Git, fo
     assert remote_tip(remotes, "origin", "c") == rev(remotes, "HEAD")
 
 
-@pytest.mark.parametrize("reorder", [True, False])
+@pytest.mark.parametrize("optimize", [True, False])
 def test_whether_a_push_repeats_doesnt_depend_on_what_the_plan_read(
-    remotes: Git, reorder: bool
+    remotes: Git, optimize: bool
 ) -> None:
     # Pushes to mirror between two pushes of c: their remote-tracking refs don't change
     # what c's push pushes, whether the plan read them (reordering, which reads the remotes'
     # refspecs here) or not.
     for branch in "cdxyb":
         git_branch(remotes, branch)
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     first = plan.add(Push("origin", "c"))
     for remote, branch in zip("mom", "xdy", strict=True):
         plan.add(Push("origin" if remote == "o" else "mirror", branch))
@@ -837,11 +837,11 @@ def test_whether_a_push_repeats_doesnt_depend_on_what_the_plan_read(
     assert again.get() == first.get()  # a repeat in both modes
 
 
-@pytest.mark.parametrize("reorder", [True, False])
-def test_a_push_after_its_tracking_ref_moved_sets_it_again(remotes: Git, reorder: bool) -> None:
+@pytest.mark.parametrize("optimize", [True, False])
+def test_a_push_after_its_tracking_ref_moved_sets_it_again(remotes: Git, optimize: bool) -> None:
     # git updates a push's remote-tracking ref even when the remote is up to date: so the
     # second push isn't a repeat of the first, once its tracking ref has moved between them.
-    plan = Plan(remotes, reorder=reorder)
+    plan = Plan(remotes, optimize=optimize)
     plan.add(Push("origin", "a"))
     plan.add(MoveRef("refs/remotes/origin/a", "HEAD~1"))
     plan.add(Push("origin", "a"))
@@ -979,11 +979,11 @@ def test_pushes_to_remotes_that_share_tracking_refs_stay_in_turn(
     assert_cost_reduced(plan, 0)
 
 
-def a_read_of_a_tracking_ref_after_a_push(git: Git, reorder: bool, setup: str) -> list[str]:
+def a_read_of_a_tracking_ref_after_a_push(git: Git, optimize: bool, setup: str) -> list[str]:
     """What each node of a plan that pushes, then reads a remote-tracking ref, became."""
     for branch in "cdexyz":
         git_branch(git, branch)
-    plan = Plan(git, reorder=reorder)
+    plan = Plan(git, optimize=optimize)
     nodes: list[Node[object]] = []
     if setup == "a config write forgets":
         nodes += interleaved_pushes_nodes()  # reads the refspecs, when reordering
@@ -1133,11 +1133,11 @@ def test_reordering_gives_what_program_order_gives_with_git(
     untouched = remote_refs(copy("untouched"))
     compared = 0
     for seed in seeds:
-        reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), reorder=True)
+        reordered = run_random_git_plan(seed, copy(f"{seed}-reordered"), optimize=True)
         with monkeypatch.context() as unsettled:  # program order, as git answers each push
             unsettled.setattr(Push, "settle", never_settles)
             unsettled.setattr(Push, "check", never_checks)
-            raw = run_random_git_plan(seed, copy(f"{seed}-raw"), reorder=False)
+            raw = run_random_git_plan(seed, copy(f"{seed}-raw"), optimize=False)
 
         if reordered[0][0] == "ConflictingPushes":  # raised before anything ran
             assert reordered[2] == untouched, seed
@@ -1176,8 +1176,8 @@ def test_a_repeated_push_is_the_first_where_program_order_pushes_again(
     git_calls: list[GitCall],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def run(git: Git, reorder: bool) -> list[Push]:
-        plan = Plan(git, reorder=reorder)
+    def run(git: Git, optimize: bool) -> list[Push]:
+        plan = Plan(git, optimize=optimize)
         first = plan.add(Push("origin", "c"))
         other = plan.add(Push("mirror", "x"))  # nothing between changes what c pushes
         plan.add(MoveRef("refs/heads/d", rev(git, "HEAD~1")))  # nor a move of another branch
@@ -1189,13 +1189,13 @@ def test_a_repeated_push_is_the_first_where_program_order_pushes_again(
     for git in (reordered_git, in_order_git):
         git_branch(git, "x")
     git_calls.clear()
-    reordered = run(reordered_git, reorder=True)
+    reordered = run(reordered_git, optimize=True)
     reordered_pushes = len(pushes(git_calls))
     git_calls.clear()
     with monkeypatch.context() as unsettled:  # program order, as git answers each push
         unsettled.setattr(Push, "settle", never_settles)
         unsettled.setattr(Push, "check", never_checks)
-        in_order = run(in_order_git, reorder=False)
+        in_order = run(in_order_git, optimize=False)
 
     assert remote_refs(reordered_git) == remote_refs(in_order_git)
     assert statuses(*reordered) == [PushStatus.CREATED] * 3  # the first's report

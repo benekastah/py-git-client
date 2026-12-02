@@ -466,11 +466,11 @@ def test_with_git_runs_worktree_nodes_in_program_order(repo: Git, tmp_path: Path
 def test_hooks_run_in_program_order_among_reads(repo: Git, tmp_path: Path) -> None:
     logs: list[list[str]] = []
     results: list[list[str]] = []
-    for reorder in (False, True):
-        git = copy_of(repo, tmp_path / str(reorder))
+    for optimize in (False, True):
+        git = copy_of(repo, tmp_path / str(optimize))
         for name in ("post-checkout", "post-commit", "post-merge", "post-rewrite"):
             hook(git, name)
-        plan = Plan(git, reorder=reorder)
+        plan = Plan(git, optimize=optimize)
         nodes: list[Node[object]] = [
             RevParse("c"),
             Switch(create=CreateBranch("topic", Head())),
@@ -563,13 +563,13 @@ def test_reordering_porcelain_among_reads_gives_what_program_order_gives(
     for seed in seeds:
         results: list[tuple[list[str], list[str], dict[str, str]]] = []
         reads: list[bool] = []  # whether each node declared no writes
-        for reorder in (False, True):
-            git = copy_of(repo, tmp_path / f"{seed}-{reorder}")
+        for optimize in (False, True):
+            git = copy_of(repo, tmp_path / f"{seed}-{optimize}")
             for name in ("post-checkout", "post-commit", "post-merge", "post-rewrite"):
                 hook(git, name)
             ids = {name: rev(git, name) for name in ("main", "b", "c")}
             rng = random.Random(seed)
-            plan = Plan(git, reorder=reorder)
+            plan = Plan(git, optimize=optimize)
             nodes = [plan.add(random_porcelain_node(rng, ids)) for _ in range(12)]
             with contextlib.suppress(ExecutionException):
                 plan.execute()
@@ -577,7 +577,7 @@ def test_reordering_porcelain_among_reads_gives_what_program_order_gives(
             results.append(([porcelain_outcome(n) for n in nodes], hook_log(git), refs))
             reads = [(a := plan.access(n)) is not None and not a.writes for n in nodes]
             assert plan.optimized_cost <= plan.initial_cost, seed
-            merged += reorder and plan.optimized_cost < plan.initial_cost
+            merged += optimize and plan.optimized_cost < plan.initial_cost
         (in_order, in_order_hooks, in_order_refs), (reordered, hooks, refs) = results
         assert (hooks, refs) == (in_order_hooks, in_order_refs), seed
         # Each node gives what it gave in program order; but after a failure, which halts the
