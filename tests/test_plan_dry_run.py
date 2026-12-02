@@ -377,6 +377,23 @@ def test_a_map_left_by_a_failed_read_keeps_no_fetch_from_its_dry_run(remotes: Gi
     assert fetched.done
 
 
+@pytest.mark.needs_git(2, 41, reason="for fetch --porcelain")
+def test_a_read_added_after_a_dry_run_fetch_stays_unknown_in_the_next(remotes: Git) -> None:
+    # The fetch is done, as its own dry run: the next dry run still hasn't fetched.
+    remote_only_commit(remotes)
+    plan = Plan(remotes)
+    plan.add(Fetch("mirror"))
+    plan.execute(dry_run=True)
+    tip = plan.add(RevParse("refs/remotes/mirror/a"))
+
+    plan.execute(dry_run=True)
+
+    assert tip in plan.state().not_run
+    assert str(plan).splitlines()[-1] == (
+        "  RevParse refs/remotes/mirror/a: not run, after Fetch mirror"
+    )
+
+
 def test_a_fetch_git_cant_report_would_run(
     remotes: Git, monkeypatch: pytest.MonkeyPatch, git_version: tuple[int, int, int]
 ) -> None:

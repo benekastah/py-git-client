@@ -961,7 +961,8 @@ any operation that would mutate is not run, but instead skipped".
   writes stays unknown (its report isn't made into ref values), and one before it that it
   conflicts with waits for it no more than for any write the dry run doesn't make. A node
   needing its result runs; the next run that isn't dry takes both back and runs them for
-  real (`_redo_dry_made`). Where its git can't report (an old git), its execute_group gives
+  real (`_redo_dry_made`). A dry run after it takes it as not made either, as it isn't: a read
+  added since that it may change stays unknown too. Where its git can't report (an old git), its execute_group gives
   it no outcome (`Plan.skip`), and it would run. Today `Fetch`'s (see Remotes); the others are
   in `roadmap.md`.
 - **Describing.** After a dry run `str(plan)` is `Plan (dry run)`: the rounds that ran, each

@@ -571,6 +571,8 @@ class Plan:
         self._unknown.clear()
         self._needs_failed.clear()
         self._unmade.clear()
+        if dry_run:  # what an earlier dry run made as its git's dry run, it still didn't make
+            self._unmade.update((node, self._access.get(node)) for node in self._dry_made)
         self._check_boundary_inputs(left)
         for node in left:
             set_outcome(node, done=False)
