@@ -28,6 +28,8 @@ from collections.abc import Hashable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal, Self, cast, override
 
+from git_client.ancestry import IsAncestor as _IsAncestor
+from git_client.ancestry import merge_base
 from git_client.bisect import Bisect
 from git_client.branches import CreateBranch, new_branch
 from git_client.client import Backend, Git, check_sequence
@@ -488,7 +490,38 @@ class Merge(_Moving[MergeResult]):
 
     @override
     def would_be(self, plan: Plan, state: State) -> WouldBe:
-        return _keeping_head()
+        if self.ff != "only":
+            return _keeping_head()
+        head = state.head
+        if head is None:
+            return _keeping_head()
+        current = state.resolve(plan.git, "HEAD", rev_reads, peel_to_commit=True)
+        target = state.resolve(plan.git, self.commit.get(), rev_reads, peel_to_commit=True)
+        if not isinstance(current, str) or not isinstance(target, str):
+            return _keeping_head()
+        reads = history_reads(current, target)
+        if reads is None or state.conflicts(reads, handles_refs=False, head_for_config_only=True):
+            return _keeping_head()
+        if current != target and not merge_base(plan.git, is_ancestor=_IsAncestor(current, target)):
+            # git also accepts a target HEAD already contains, without moving HEAD.
+            if not merge_base(plan.git, is_ancestor=_IsAncestor(target, current)):
+                return _keeping_head()
+            target = current
+        besides = frozenset(
+            {
+                WORKTREE,
+                LocalRef("ORIG_HEAD"),
+                LocalRef("MERGE_HEAD"),
+                LocalRef("MERGE_AUTOSTASH"),
+                LocalRef("AUTO_MERGE"),
+                LocalRef("refs/stash"),
+            }
+        )
+        if target == current:
+            return WouldBe(besides=besides)
+        if isinstance(head, Branch):
+            return WouldBe({head.ref: target}, besides=besides)
+        return WouldBe(head=Detached(target), besides=besides)
 
     @override
     def __repr__(self) -> str:

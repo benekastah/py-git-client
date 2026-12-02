@@ -58,7 +58,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 ### Added
 
 - A Plan's dry run answers the reads after a `Fetch`, `Switch`, `Reset` and the commits'
-  writes as if they had run, where it can say exactly how (docs/plan.md, Dry runs).
+  writes as if they had run, where it can say exactly how (docs/plan.md, Dry runs). This
+  includes the tip after a predictable fast-forward-only merge.
 
 - `PerformanceRecorder(detailed=True)` adds Plan scheduling, Map callback, and libgit2 spans.
   Events identify the thread that recorded or launched the work.

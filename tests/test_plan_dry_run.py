@@ -13,6 +13,7 @@ from git_client import (
     FetchRef,
     FetchStatus,
     Git,
+    Head,
     RefUpdate,
     commit_tree,
     config_list,
@@ -29,6 +30,7 @@ from git_client.plan import (
     ExecutionException,
     Fetch,
     Map,
+    Merge,
     Plan,
     Push,
     RefTransaction,
@@ -69,6 +71,44 @@ def command(call: GitCall) -> list[str]:
 
 def shout(value: str | None) -> str:
     return str(value).upper()
+
+
+@pytest.mark.parametrize("case", ["advance", "already_merged", "diverged", "missing"])
+@pytest.mark.parametrize("detached", [False, True])
+def test_fast_forward_merge_predicts_head(
+    repo: Git, case: str, detached: bool, git_calls: list[GitCall]
+) -> None:
+    start = rev(repo, "HEAD")
+    tree = rev(repo, "HEAD^{tree}")
+    other = commit_tree(repo, tree, [start], "other")
+    main = commit_tree(repo, tree, [start], "main") if case == "diverged" else start
+    target = {"advance": other, "already_merged": start, "diverged": other, "missing": "missing"}[
+        case
+    ]
+    if case == "already_merged":
+        main = other
+
+    update_ref(repo, [RefUpdate("refs/heads/main", main)])
+    before = for_each_ref(repo)
+    plan = Plan(repo)
+    if detached:
+        plan.add(Switch(main, detach=True))
+    node = plan.add(Merge(target, ff="only"))
+    head = plan.add(RevParse(Head()))
+    branch = plan.add(RevParse("refs/heads/main"))
+    git_calls.clear()
+
+    plan.execute(dry_run=True)
+
+    assert node in plan.state().would_run
+    if case in {"advance", "already_merged"}:
+        assert head.get() == other
+        assert branch.get() == (main if detached else other)
+    else:
+        assert not head.done
+    assert all(command(call)[0] != "merge" for call in git_calls)
+    assert rev(repo, "HEAD") == main
+    assert for_each_ref(repo) == before
 
 
 def test_reads_decide_what_a_plan_writes_and_a_dry_run_prints_it(

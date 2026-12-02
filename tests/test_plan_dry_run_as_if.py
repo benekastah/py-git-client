@@ -34,6 +34,7 @@ from git_client.plan import (
     ForEachRef,
     IsAncestor,
     Map,
+    Merge,
     MergeTree,
     Node,
     PatchId,
@@ -272,6 +273,21 @@ def test_dry_run_cannot_predict_a_tree_as_the_head(
     plan.execute(dry_run=True)
 
     assert not head.done
+
+
+def test_fast_forward_merge_predicts_a_fetched_tip(remotes: Git) -> None:
+    target = remote_commit(remotes, "origin", "a")
+    before = repository(remotes)
+    plan = Plan(remotes)
+    plan.add(Fetch("origin"))
+    plan.add(Merge("refs/remotes/origin/a", ff="only"))
+    tip = plan.add(RevParse("refs/heads/main"))
+    head = plan.add(RevParse(Head()))
+
+    plan.execute(dry_run=True)
+
+    assert tip.get() == head.get() == target
+    assert repository(remotes) == before
 
 
 def test_head_after_a_dry_run_switch_and_reset_uses_the_last_tip(remotes: Git) -> None:

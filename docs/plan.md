@@ -978,7 +978,11 @@ any operation that would mutate is not run, but instead skipped".
   - `Reset`: HEAD's branch (or HEAD itself, where detached) at the commit; ORIG_HEAD and the
     worktree besides. For a create, detach or reset, the start point or target must
     resolve to a commit before the dry run can predict the new HEAD.
-  - `Commit`, `Merge`, `CherryPick`, `Revert`: HEAD where it was (`KEEP`), at a commit no dry
+  - `Merge(ff="only")`: HEAD's branch (or detached HEAD) at the target commit if it is a
+    fast-forward, or at its current commit if it already contains the target. The worktree
+    and merge bookkeeping remain unknown. If either tip or their ancestry cannot be used
+    to predict a successful merge, the tip stays unknown.
+  - `Commit`, other `Merge`, `CherryPick`, `Revert`: HEAD where it was (`KEEP`), at a commit no dry
     run can know; `Rebase`: HEAD on its branch, where that is a branch, at such a commit. Every
     ref under refs/ besides (the branches they move, `update_refs`' too, and the pseudo-refs,
     ORIG_HEAD, ..., which a read by such a name reads under refs/ too, as gitrevisions' rules
