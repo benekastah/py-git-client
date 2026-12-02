@@ -139,6 +139,31 @@ def test_the_reads_after_a_dry_run_fetch_answer_as_after_it(
     assert rev(remotes, "refs/heads/a") == made
 
 
+@pytest.mark.parametrize("reorder", [False, True])
+def test_real_run_discards_writes_expanded_from_preview_reads(remotes: Git, reorder: bool) -> None:
+    plan = Plan(remotes, reorder=reorder)
+    plan.add(Switch("a"))
+    head = plan.add(RevParse(Head()))
+    writes: list[UpdateRef] = []
+
+    def expand(tip: str) -> UpdateRef:
+        write = UpdateRef(RefUpdate(f"refs/heads/expansion-{len(writes)}", tip))
+        writes.append(write)
+        return write
+
+    plan.add(Map(expand, head, adds_writes=True))
+    plan.execute(dry_run=True)
+    assert len(writes) == 1
+
+    plan.execute()
+
+    preview, real = writes
+    assert not preview.done
+    assert real.done
+    assert for_each_ref(remotes, "refs/heads/expansion-0") == {}
+    assert rev(remotes, "refs/heads/expansion-1") == head.get()
+
+
 def stripped(lines: list[str]) -> list[str]:
     return [line.strip() for line in lines]
 

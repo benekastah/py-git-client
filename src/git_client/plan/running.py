@@ -562,11 +562,11 @@ class Plan:
 
     def _execute(self, *, dry_run: bool) -> None:
         order = self.order()
+        if not dry_run and self._redo_dry_made(order):
+            order = self.order()
         self._bind_clients()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
-        if not dry_run:
-            self._redo_dry_made(order)
         left = [node for node in order if not node.done and node not in self._handled]
         # What ran in earlier runs (not a Value, done from the start), probes too, but what a
         # dry run since the last real one answered: the state it read is the run's.
@@ -669,11 +669,12 @@ class Plan:
                 ran.outcomes = {node: self._outcome(node) for node in ran.nodes()}
         self._finish(groups_of)
 
-    def _redo_dry_made(self, order: list[Node[object]]) -> None:
+    def _redo_dry_made(self, order: list[Node[object]]) -> bool:
         """Before a run that isn't dry: take back what dry runs ran as their git's dry run
         (Node.dry_runs), and the reads they answered as if writes had run (see
         _as_if_answers), and what needed their results (a Map that added nodes from them
-        adds again), for the run to run them for real."""
+        adds again), for the run to run them for real. Return whether the graph changed."""
+        graph_changed = False
         redo = set(self._dry_made) | set(self._as_if_answered)
         for node in order:
             if node in redo or any(input in redo for input in node.inputs()):
@@ -681,12 +682,14 @@ class Plan:
                 set_outcome(node, done=False)
                 if node.added is not None:
                     self._unexpand(node)
+                    graph_changed = True
             elif any(added in redo for added in node.added or ()):
                 redo.add(node)  # its result is theirs: it takes it again
                 set_outcome(node, done=False)
         self._dry_answered -= redo
         self._dry_made.clear()
         self._as_if_answered.clear()
+        return graph_changed
 
     def _unexpand(self, node: Node[object]) -> None:
         """Take back the nodes `node` added (see expand), for it to run again."""
