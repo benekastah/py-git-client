@@ -2116,6 +2116,11 @@ node runs.
 nodes. Put operations that should still run, such as restoring a checkout, after
 the boundary. A dry run displays the body and skips running it.
 
+**Plugin reads.** External read nodes can subclass `Node` and declare the `Resource`s
+they access. The [plugin node plan](docs/plugin-plan-nodes.md) describes the supported
+hooks and the GitHub pilot, which batches pull-request and default-branch lookups
+through a transport supplied by the caller.
+
 **Seeing the schedule.** `str(plan)` (`print(plan)`) shows, before `execute()`, what the plan
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose

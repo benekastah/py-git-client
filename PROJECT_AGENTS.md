@@ -45,6 +45,10 @@ the shape of the code or a rule here changes.
   (`repository_state`'s); and the one libgit2 write, `write_config` (`Git.write_configs`'
   sets and unsets of the repository's own config, the differences from git's documented
   there).
+- `src/git_client/plan/github.py`: the read-node plugin pilot. One internal node class
+  batches pull-request and default-branch selections through a caller-supplied
+  GraphQL transport. Resource overlap uses host and repository identity, while batch
+  compatibility uses the configured client instance.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Detailed recordings include Plan phases, Map callbacks and native
   attempts. The monotonic clock and thread IDs let callers combine inclusive intervals.

@@ -8,12 +8,11 @@ else: `ConfigValue`, `Push`, `Reflog`, `IsAncestor`, `ForkPoint`, `Merge`, `Comm
 `InProgress`, `RepositoryState`; import them from here). A caller adds nodes, passes nodes as
 other nodes' arguments, reads `get()`, `done`, `error` and `irreversible`, orders effects
 with `after=` or `Plan.sequence`, and prints a plan (`str(plan)`, its schedule) or a node
-(`str(node)`, what it does in git's terms). Node classes outside the library aren't supported yet: the
-hooks a node class implements (`batch_key`, `reads`, `writes`, `check`, `settle`, `probes`,
-`execute_group`, `group_cost`, `describe`, `describe_group`, ...), the Plan methods they call (`set_result`, `fail`,
-`leave`, `copy_outcome`, `access`, `conflicts`, `ran_before`, `aborting`, `kept`), the base classes
-and the resources (`git_client.plan.resources`) are the library's own, and may change in any
-release.
+(`str(node)`, what it does in git's terms).
+External read nodes can subclass Node, declare Resource reads and writes, and implement
+`inputs`, `batch_key`, `execute_group` and `describe`. Executors deliver per-node outcomes
+with `Plan.set_result` or `Plan.fail`. See docs/plugin-plan-nodes.md for the supported
+extension contract and the GitHub example.
 
 Each node's fields are nodes too (`lift` wraps a plain value in a `Value`), and a node reads
 them only through `get()` once they've run. A group of nodes (of one class and
@@ -103,6 +102,7 @@ from git_client.plan.refs import (
     Var,
 )
 from git_client.plan.remotes import Fetch, LsRemote, Remote
+from git_client.plan.resources import Resource
 from git_client.plan.running import CostReport, ErrorBoundary, Plan, PlanCostWarning, WithGit
 from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
@@ -160,6 +160,7 @@ __all__ = [
     "RepositoryPath",
     "RepositoryState",
     "Reset",
+    "Resource",
     "RevCount",
     "RevList",
     "RevParse",

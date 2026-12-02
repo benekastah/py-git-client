@@ -35,3 +35,18 @@ If more typed node classes need to share batches directly, consider a shared bat
 executor keyed by executor and client identity. Keep GraphQL selection building,
 service limits and error decoding in the plugin. HTTP concurrency needs its own
 timeout and cancellation contract before these requests can run in worker threads.
+
+
+## Supported read-node hooks
+
+Subclass `Node[T]` and return dependencies from `inputs()`. Return resource sets
+from `reads()` and `writes()` (empty writes for a read). Resources are hashable, and
+either resource may report overlap. A batch key promises that any scheduler-selected
+group of the same class and key can be executed together. `execute_group()` may emit
+each outcome with `Plan.set_result()` or `Plan.fail()`. Use `starts_process() == False`
+for the synchronous external read pilot. Other scheduler internals can still change.
+
+`git_client.plan.github.GitHubQueries` accepts a synchronous transport that receives
+the GraphQL document and variables and returns the decoded response envelope. Reuse
+a client instance to batch its reads. Lookups from separate clients stay in separate
+requests, but resource conflicts still use host and repository rather than credentials.
