@@ -72,6 +72,15 @@ conflicting write between same-client scopes. Check that Map expansions inherit 
 client, distinct clients never batch, and a ref update in one worktree is visible to a
 read in another without mixing up their HEADs.
 
+## Implicit arguments in plans
+
+Follow the maintainer's decisions in PROJECT_AGENTS.md. Add resolving nodes for
+`Upstream(b)`, `Push(b)`, `PreviousBranch()` and `Reflog(b, n)` like `ReadHead`. Refuse
+a literal `"HEAD"` revision in plan nodes, require `CreateBranch.track`, pass
+`--no-prune` for `Fetch(prune=False)` and `--no-guess` for `Switch` and `WorktreeAdd`,
+and check required arguments when nodes are made. Config defaults otherwise stay
+implicit. `Fetch(remote)` uses the remote's configured mapping.
+
 ## Picking this up
 
 **On git 2.55.0 and 2.55.1, one assertion is skipped** (`paths` with
