@@ -16,6 +16,7 @@ from git_client import (
     FilePatch,
     Git,
     GitCache,
+    Head,
     IndexEntry,
     Patch,
     PatchFailedError,
@@ -43,11 +44,13 @@ from git_client.plan import (
     Map,
     Node,
     Plan,
+    Reset,
     RevList,
     RevParse,
     Value,
 )
 from git_client.plan import cost as plan_cost
+from git_client.plan.head import ReadHead
 from git_client.plan.resources import CONFIG, OBJECTS, WORKTREE, LocalRef
 from git_client.testing import GitCall
 from tests.plan_helpers import outcome
@@ -197,6 +200,23 @@ def test_comparison_reports_matches_and_replays_that_cannot_apply(client: Git) -
 
     assert matching.get() is True
     assert unapplicable.get() is False
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_comparison_reads_a_head_in_its_pairs_where_its_given(client: Git, reorder: bool) -> None:
+    plan = Plan(client, reorder=reorder)
+    plan.add(Reset(r("copy"), mode="hard"))
+    # HEAD's commit after the reset, the copy, not main's before it (no implicit arguments).
+    comparison = plan.add(
+        CompareReplayedTrees(r("onto"), [(r("topic~1"), r("copy~1")), (r("topic"), Head())])
+    )
+
+    # A read of HEAD in the plan's graph, as for any node's Head() (see plan.head).
+    assert any(isinstance(read, ReadHead) for read in comparison.inputs())
+
+    plan.execute()
+
+    assert comparison.get() is True
 
 
 def test_comparison_propagates_a_three_way_conflict(client: Git) -> None:

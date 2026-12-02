@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from conftest import rev
+from conftest import git_version_of_tests, rev
 
 import git_client
 import git_client.plan
@@ -606,10 +606,9 @@ def test_a_verify_only_ref_transaction_aborts_and_runs_alone(
     plan.execute()
 
     assert counted(git_calls, "update-ref") == 2
-    assert {line.split()[0] for line in log.read_text(encoding="utf-8").splitlines()} == {
-        "prepared",
-        "aborted",
-    }
+    states = {line.split()[0] for line in log.read_text(encoding="utf-8").splitlines()}
+    # Git 2.54 and newer also run the hook as "preparing", before taking the locks.
+    assert states - {"preparing"} == {"prepared", "aborted"}
     assert reflog(remotes, "refs/heads/a") == before
 
 
@@ -627,21 +626,31 @@ def test_a_ref_transaction_updates_the_named_symbolic_ref(remotes: Git) -> None:
     assert rev_parse(remotes, alias, target) == [first, second]
 
 
-def test_a_ref_transaction_accepts_a_dangling_symref_as_a_zero_lease(remotes: Git) -> None:
+def test_a_ref_transaction_takes_a_dangling_symref_as_git_does(remotes: Git) -> None:
     second = rev(remotes, "HEAD")
     alias = "refs/remotes/origin/HEAD"
     target = "refs/remotes/origin/missing"
     symbolic_ref(remotes, alias, target)
-    plan = Plan(remotes)
-    plan.add(RefTransaction({alias: None}))
+    verify, update = Plan(remotes), Plan(remotes)
+    verified = verify.add(RefTransaction({alias: None}))
+    updated = update.add(RefTransaction({}, update=RefUpdate(alias, second, ABSENT)))
 
-    plan.execute()
-
-    assert symbolic_ref(remotes, alias) == target
-    plan.add(RefTransaction({}, update=RefUpdate(alias, second, ABSENT)))
-    plan.execute()
-
-    assert rev_parse(remotes, alias, target) == [second, None]
+    if git_version_of_tests() >= (2, 52):
+        # Git 2.52 refuses a zero lease on a dangling symbolic ref that isn't dereferenced:
+        # the symbolic ref itself exists, and an update would clobber it (git's 450fc2bace).
+        for plan, node in ((verify, verified), (update, updated)):
+            with pytest.raises(ExecutionException) as raised:
+                plan.execute()
+            error = raised.value.state.failed[node]
+            assert isinstance(error, GitError)
+            assert "dangling symref already exists" in str(error)
+        assert symbolic_ref(remotes, alias) == target
+    else:
+        # Older git resolves it to no object ID, which the zero lease expects.
+        verify.execute()
+        assert symbolic_ref(remotes, alias) == target
+        update.execute()
+        assert rev_parse(remotes, alias, target) == [second, None]
 
 
 @pytest.mark.parametrize("also_verified", [True, False], ids=["duplicate", "unleased"])

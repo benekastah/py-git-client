@@ -348,6 +348,13 @@ the shape of the code or a rule here changes.
   unguarded whichever way it's classified.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
+- **No implicit arguments in a plan** (the maintainer, 2026-12-02). Every value git would otherwise
+  fill in from the repository's state (the current branch, HEAD's commit, a branch's configured
+  upstream or remote, ...) is an argument of the node, a node in the plan's graph, never left for
+  git to choose: that is what orders it after the writes before it (a Switch) and lets a dry run
+  report it as it would be. A default is allowed only where the library puts that node in
+  automatically (as `Head()` and `CurrentBranch()` become `ReadHead` nodes); otherwise the argument
+  is required.
 - **A node is batchable or retryable only when it really is** (the maintainer, 2026-12-01, as tools
   start asking for nodes). Batchable: nodes share a git process (a batch key, a join) only where
   git's batch form preserves each node's requested operation and its side effects, and

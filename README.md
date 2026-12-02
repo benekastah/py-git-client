@@ -2107,9 +2107,11 @@ node, including one inside a boundary. The callback receives the exception. Retu
 `plan.state().handled`, and nodes that need the failed result stay blocked. Use
 callbacks for decisions or reporting and express Git operations as nodes.
 
-Use `ErrorBoundary(nodes).on_failure(callback)` to stop a sequence at its first
-unhandled error while letting the enclosing Plan proceed. The optional callback
-receives the body's `ExecutionException` before the next outer node runs.
+Use `ErrorBoundary(nodes).on_failure(callback)` to contain failures while letting the
+enclosing Plan proceed. Reordering and batching follow the enclosing Plan's settings
+within the body. The boundary runs between the work before it and the work after it.
+The optional callback receives the body's `ExecutionException` before the next outer
+node runs.
 `boundary.get()` returns the body's `PlanState`, including failures and skipped
 nodes. Put operations that should still run, such as restoring a checkout, after
 the boundary. A dry run displays the body and skips running it.
@@ -2216,6 +2218,7 @@ fallback isn't foreseen.
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
+| `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
@@ -2348,8 +2351,10 @@ with Plan(Git("path/to/repo")) as plan:
 Use `RefTransaction(refs, update=RefUpdate(target, new, old))` from `git_client.plan`
 when the verified refs must stay locked through the update. `refs` maps full refnames
 to their expected revisions. Give the target's expectation in `old` alone. None in
-`refs` or an all-zero `old` requires the ref to resolve to no object ID, which includes
-a dangling symbolic ref. Without an update, the transaction prepares and aborts.
+`refs` or an all-zero `old` requires the ref to resolve to no object ID. A dangling
+symbolic ref does for git older than 2.52; git 2.52 and newer refuse it ("dangling symref
+already exists"), as the symbolic ref itself exists. Without an update, the transaction
+prepares and aborts.
 
 ```python
 from git_client import Git

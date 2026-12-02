@@ -956,7 +956,7 @@ def test_error_boundary_contains_failure_and_runs_the_next_outer_node(repo: Git)
     plan = Plan(repo)
     first = Put(cells, Value("first"), Value(1))
     failed = FailingWrite()
-    skipped = Put(cells, Value("skipped"), Value(1))
+    skipped = Put(cells, Value("skipped"), Value(1), after=[failed])
     seen: list[ExecutionException] = []
 
     def on_failure(error: Exception) -> None:
@@ -1075,6 +1075,33 @@ def test_nested_boundary_can_read_a_completed_grandparent_input(repo: Git) -> No
     plan.execute()
 
     assert cells == {"saved": 2, "used": 3}
+
+
+@pytest.mark.parametrize("reorder", [True, False])
+def test_boundary_optimizes_only_within_its_body(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, reorder: bool
+) -> None:
+    cells: dict[str, int] = {}
+    batches: list[tuple[list[Take], bool]] = []
+    take = Take.execute_group
+
+    def record(nodes: Sequence[Take], plan: Plan) -> None:
+        batches.append((list(nodes), "written" in cells))
+        take(nodes, plan)
+
+    monkeypatch.setattr(Take, "execute_group", staticmethod(record))
+    plan = Plan(repo, reorder=reorder)
+    before = plan.add(Take(cells, "before"))
+    first = Take(cells, "first")
+    write = Put(cells, Value("written"), Value(1))
+    second = Take(cells, "second")
+    plan.add(ErrorBoundary([first, write, second]))
+    after = plan.add(Take(cells, "after"))
+
+    plan.execute()
+
+    inside = [([first, second], False)] if reorder else [([first], False), ([second], True)]
+    assert batches == [([before], False), *inside, ([after], True)]
 
 
 def test_with_git_batches_only_identical_clients(

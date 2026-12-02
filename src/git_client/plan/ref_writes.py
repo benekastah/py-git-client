@@ -635,7 +635,9 @@ class RefTransaction(RefWrite[None]):
 
     The update's ref must be omitted from `refs`: its expected value is `update.old`
     (required). None in `refs` or an all-zero `update.old` requires the ref to resolve to
-    no object ID, which includes a dangling symbolic ref. The transaction prepares and
+    no object ID. A dangling symbolic ref does for git older than 2.52; git 2.52 and newer
+    refuse it ("dangling symref already exists"), as the symbolic ref itself exists and an
+    update would clobber it. The transaction prepares and
     commits the update, or prepares and aborts if there is no update. With `--no-deref`,
     Git compares a symbolic ref's resolved object ID and locks the named ref. An update
     replaces or deletes the named ref. Git may reject a transaction that verifies

@@ -167,7 +167,9 @@ its patches; it still runs only once every input has).
   to this node. The node reads a full binary diff, applies it three-way to its temporary index,
   and checks the expected commit's tree before reading the next diff. It returns False for a
   mismatch or `PatchFailedError`. A `ConflictError` or other Git error fails the node. Each
-  replay runs in its own group so a later diff's error cannot mask an earlier mismatch.
+  replay runs in its own group so a later diff's error cannot mask an earlier mismatch. A
+  `Head()` or `CurrentBranch()` in the pairs is a `ReadHead` input, read where it's given,
+  like the tree's (no implicit arguments).
 - **One node for the `with` block, not a node a typed function** (the maintainer's rule is one
   node a typed function; this is the justified exception). With a node each (a TemporaryIndex
   handle, `ReadTree`, `Apply`, `WriteTree`, the index a resource), the index would outlive the
@@ -579,7 +581,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `RefUpdate` in a single no-deref transaction. `refs` maps each full refname to its
   expected revision. The update has its own lease in `old` and its ref must be omitted
   from `refs`. None in `refs` or an all-zero `old` requires the ref to resolve to no
-  object ID, which includes a dangling symbolic ref. Git prepares and
+  object ID: a dangling symbolic ref does for git older than 2.52, and git 2.52 and newer
+  refuse it, as the symbolic ref itself exists. Git prepares and
   commits the update. Without an update it prepares and aborts. Each node uses a separate
   transaction and declares the refs locked as writes for scheduling, so their locks cannot
   contend within the plan. It declares the resolution of each compared value as a read,
@@ -659,8 +662,10 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   usual failure policy. If the callback raises, both exceptions are reported. Plan errors
   and dry-run failures bypass callbacks.
 - **Error boundaries.** `plan.add(ErrorBoundary(body).on_failure(callback))` runs the
-  body in program order without batching. An unhandled error stops the body and the
-  enclosing Plan proceeds. The optional callback receives the body's
+  body with the enclosing plan's reordering and batching settings. No work may
+  reorder or batch across a boundary. An unhandled error stops the body under the
+  scheduler's failure rules for writes, including when the failing node is a read.
+  The enclosing Plan then proceeds. The optional callback receives the body's
   `ExecutionException` before the next outer node runs. If that callback raises,
   its error and the original error are reported together. Invalid plans and interrupts
   propagate. A boundary returns the body's `PlanState`, so failures and skipped nodes
@@ -847,6 +852,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
+| `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |

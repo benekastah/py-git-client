@@ -45,6 +45,7 @@ from git_client import (
     Diff,
     DiffPatch,
     EmptyCherryPickError,
+    ErrorBoundary,
     FetchRefspec,
     FetchRejectedError,
     Git,
@@ -106,6 +107,7 @@ from git_client.plan import (
     BranchSetUpstream,
     CherryPick,
     Commit,
+    CompareReplayedTrees,
     DiffTree,
     ExecutionException,
     Fetch,
@@ -371,12 +373,18 @@ CASES: dict[str, Case] = {
     **{f"{error.__name__}.args": _error_case(error) for error in ERRORS},
     **{f"plan.{name}.after": _effect_case(make) for name, make in EFFECTS.items()},
     "Plan.expand.added": Case(_expanded, [EARLIER]),
+    # Both copied as it's made: the body to a tuple, `after` as every effect's is.
+    "ErrorBoundary.body": Case(lambda fake, items: ErrorBoundary(items).body, [EARLIER]),
+    "ErrorBoundary.after": _effect_case(lambda after: ErrorBoundary([], after=after)),
     "ExecutionException.group": Case(
         lambda fake, items: ExecutionException(EARLIER, items, _failed_state()).group, [EARLIER]
     ),
     "plan.WithGit.nodes": Case(lambda fake, items: WithGit(fake, items).nodes, [EARLIER]),
     "plan.ApplyPatches.patches": Case(
         lambda fake, items: [p.get() for p in ApplyPatches(None, items).patches], [b"patch"]
+    ),
+    "plan.CompareReplayedTrees.pairs": Case(
+        lambda fake, items: CompareReplayedTrees(ZEROS, items).pairs.get(), [(ZEROS, ZEROS)]
     ),
     "plan.DiffTree.paths": Case(
         lambda fake, items: DiffTree((ZEROS, ZEROS), paths=items).paths, ["src"]
