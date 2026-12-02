@@ -98,12 +98,16 @@ class _Query[T](Node[T]):
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource]:
+        number = None if self.number is None else self.number.get()
+        if self.number is not None and (type(number) is not int or not 1 <= number < 2**31):
+            # Reject invalid GraphQL variables before they can invalidate other selections.
+            raise ValueError("A pull request number must be a positive GraphQL Int")
         yield RepositoryResource(
             self.github.host,
             self.github.owner,
             self.github.repository,
             self.field,
-            None if self.number is None else self.number.get(),
+            number,
         )
 
     @override

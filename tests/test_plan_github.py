@@ -141,3 +141,20 @@ def test_a_read_hoists_only_past_disjoint_writes(repo: Git) -> None:
     assert commits == [1]
     assert [variables["q0"] for _, variables in request.calls] == [43, 42]
     assert same.done and disjoint.done
+
+
+@pytest.mark.parametrize("number", [0, -1, 2**31, True])
+def test_invalid_pull_request_number_leaves_other_queries_usable(repo: Git, number: int) -> None:
+    request = Transport()
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    bad = plan.add(github.pull_request(number))
+    good = plan.add(github.default_branch())
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert isinstance(bad.error, ValueError)
+    assert good.get() == "main"
+    assert len(request.calls) == 1
+    assert request.calls[0][1] == {"owner": "owner", "name": "repo"}
