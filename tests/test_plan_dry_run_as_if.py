@@ -223,6 +223,20 @@ def test_head_after_a_dry_run_switch_is_the_branchs(remotes: Git) -> None:
     assert repository(remotes) == before
 
 
+def test_dry_run_head_waits_for_a_map_to_add_its_switch(remotes: Git) -> None:
+    original = rev(remotes, "HEAD")
+    before = repository(remotes)
+    plan = Plan(remotes, optimize=False)
+    plan.add(Switch(rev(remotes, "HEAD~1"), detach=True))
+    plan.add(Map(lambda: Switch(original, detach=True), adds_writes=True))
+    head = plan.add(RevParse(Head()))
+
+    plan.execute(dry_run=True)
+
+    assert head.get() == original
+    assert repository(remotes) == before
+
+
 def test_head_after_a_dry_run_switch_to_a_new_branch_is_its_start(remotes: Git) -> None:
     plan = Plan(remotes)
     plan.add(Switch(create=CreateBranch("new", "b")))

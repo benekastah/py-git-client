@@ -883,12 +883,13 @@ class Plan:
                 and self._dry
                 and not skips
                 and not any(
-                    isinstance(earlier, Effect) and self._conflict(earlier, node, sim)
+                    (isinstance(earlier, Effect) or self._may_add(earlier))
+                    and self._conflict(earlier, node, sim)
                     for earlier in before
                 )
             ):
-                # A preceding conflicting write must enter the overlay before we decide
-                # whether and how this read can run.
+                # Wait for earlier conflicting writes and possible expansions before
+                # deciding whether and how this read can run.
                 why = self._unknowable(node)
                 if why is not None:  # never runs, nor keeps another from running
                     if node.pure:
