@@ -28,6 +28,7 @@ from git_client import (
     ls_remote,
     remote_add,
     rev_list,
+    rev_parse,
     switch,
 )
 from git_client.plan import (
@@ -176,7 +177,7 @@ def test_the_plan_shows_each_read(branched: Git) -> None:
     )
 
 
-def test_a_dry_run_reads_head_unless_a_write_of_it_comes_first(branched: Git) -> None:
+def test_a_dry_run_reads_head_as_a_switch_before_it_would_leave_it(branched: Git) -> None:
     plan = Plan(branched)
     before = plan.add(RevParse(CurrentBranch(), symbolic_full_name=True))
     plan.add(Switch("feat"))
@@ -185,14 +186,12 @@ def test_a_dry_run_reads_head_unless_a_write_of_it_comes_first(branched: Git) ->
     plan.execute(dry_run=True)
 
     assert before.get() == "refs/heads/main"
-    assert not after.done
+    assert after.get() == "refs/heads/feat"
     assert str(plan).splitlines()[-2:] == [
-        "  ReadHead CurrentBranch(): not run, after Switch feat",
-        (
-            "  RevParse <ReadHead CurrentBranch()> --symbolic-full-name: not run, needs ReadHead"
-            " CurrentBranch()"
-        ),
+        "  ReadHead CurrentBranch(): ok (as after Switch feat)",
+        "  RevParse refs/heads/feat --symbolic-full-name: ok (as after Switch feat)",
     ]
+    assert rev_parse(branched, "HEAD", symbolic_full_name=True) == ["refs/heads/main"]
 
 
 def test_a_push_of_the_current_branch_pushes_the_one_switched_to(

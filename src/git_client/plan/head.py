@@ -31,9 +31,10 @@ every ReadHead after it, which then waits for it, and every ReadHead before it, 
 waits for; so they read what each would alone.
 """
 
+import enum
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import fields, is_dataclass, replace
-from typing import TYPE_CHECKING, Self, cast, override
+from typing import TYPE_CHECKING, Final, Self, cast, override
 
 from git_client.batch import rev_parse
 from git_client.branches import CreateBranch
@@ -41,8 +42,9 @@ from git_client.client import Backend
 from git_client.current import detached, head_branch
 from git_client.errors import DetachedHeadError, UnknownRevisionError
 from git_client.plan.nodes import Node, shown
-from git_client.plan.refs import rev_reads
+from git_client.plan.refs import ref_reads, rev_reads
 from git_client.plan.resources import Resource
+from git_client.plan.would_be import UNKNOWN, Branch, Detached, State
 from git_client.revisions import CurrentBranch, Head, Name, Push, Reflog, Upstream, held
 
 if TYPE_CHECKING:
@@ -107,12 +109,89 @@ class ReadHead[T](Node[T]):
                 plan.set_result(node, resolved)
 
     @override
+    def as_if(self, plan: Plan, state: State) -> Node[T] | None:
+        # HEAD as the writes before it would leave it: its branch where HEAD would point at
+        # one (detached: a CurrentBranch() fails), and its commit the id they'd leave the
+        # branch at, or the branch's now (read as it runs) where they'd leave it as it is.
+        wanted = {type(value) for value in held(self.template)}
+        branch: str | None = None
+        commit: str | None | _Read = None
+        match state.head:
+            case None:
+                return None
+            case Branch(ref):
+                branch = ref
+                if Head in wanted:
+                    value = state.refs.get(ref, _READ)
+                    if value is UNKNOWN:
+                        return None
+                    commit = value
+            case Detached(found):
+                if found is UNKNOWN and Head in wanted:
+                    return None
+                commit = None if found is UNKNOWN else found
+        return _HeadAsIf(self.template, branch, commit, short_branch=self.short_branch)
+
+    @override
     def describe(self) -> str:
         return f"ReadHead {_text(self.template)}"
 
     @override
     def __repr__(self) -> str:
         return f"ReadHead({self.template!r})"
+
+
+class _Read(enum.Enum):
+    """A branch's commit to read as a _HeadAsIf runs."""
+
+    READ = enum.auto()
+
+
+_READ: Final = _Read.READ
+
+
+class _HeadAsIf[T](Node[T]):
+    """A ReadHead as it would answer once the writes before it a dry run doesn't make had run
+    (see ReadHead.as_if, and plan.would_be): `branch` HEAD's branch (None: detached), and
+    `commit` its commit, or _READ, the branch's commit as it runs. It reads that branch alone
+    (nothing where it needn't), and is alone in its group."""
+
+    handles_refs = True
+
+    def __init__(
+        self, template: T, branch: str | None, commit: str | None | _Read, *, short_branch: bool
+    ) -> None:
+        self.template = template
+        self.short_branch = short_branch
+        self.branch = branch
+        self.commit = commit
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return id(self)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
+        return () if self.commit is not _READ or self.branch is None else ref_reads(self.branch)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            commit = node.commit
+            if commit is _READ and node.branch is not None:
+                [commit] = rev_parse(plan.git, node.branch)
+            try:
+                found = None if commit is _READ else commit
+                resolved = _resolve(node.template, node.branch, found, short=node.short_branch)
+            except (DetachedHeadError, UnknownRevisionError) as error:
+                plan.fail(node, error)
+            else:
+                plan.set_result(node, resolved)
 
 
 def _symbolic_head(value: object) -> bool:
