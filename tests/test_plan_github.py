@@ -262,3 +262,23 @@ def test_ref_connection_error_is_distinct_from_an_absent_ref(repo: Git) -> None:
 
     assert absent.get() is None
     assert str(denied.error) == "denied"
+
+
+def test_alias_error_survives_null_repository_data(repo: Git) -> None:
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        return {
+            "data": {"repository": None},
+            "errors": [{"path": ["repository", "q0", "nodes", 0], "message": "denied"}],
+        }
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    denied = plan.add(github.open_pull_requests_by_base("main"))
+    other = plan.add(github.repository_id())
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert str(denied.error) == "denied"
+    assert other.error is not None
+    assert str(other.error) != "denied"

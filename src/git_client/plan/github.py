@@ -327,13 +327,15 @@ def _request(
             raise GitHubQueryError(message)
         errors.setdefault(str(path[1]), GitHubQueryError(message))
 
-    repository = _object(_object(response.get("data")).get("repository"))
     results: list[tuple[object, Exception | None]] = []
     for alias, node in aliases.items():
         if (error := errors.get(alias)) is not None:
             results.append((None, error))
         else:
             try:
+                # A non-null field error can null the enclosing repository. Keep any
+                # alias-specific error even when the rest of the results are unavailable.
+                repository = _object(_object(response.get("data")).get("repository"))
                 if alias not in repository:
                     raise GitHubQueryError(f"GitHub omitted selection {alias}")
                 result = node.decode(repository[alias])
