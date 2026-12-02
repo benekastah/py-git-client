@@ -12,8 +12,10 @@ from dataclasses import dataclass, field
 from threading import Thread
 from typing import Self, cast, override
 
-from git_client.batch import Ref
+from git_client.batch import Ref, config_list, rev_parse
+from git_client.branches import symbolic_ref
 from git_client.client import Git
+from git_client.current import head_branch
 from git_client.performance import measure_detail, record_plan_phase
 from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import (
@@ -30,6 +32,7 @@ from git_client.plan.nodes import (
 from git_client.plan.porcelain import Switch
 from git_client.plan.refs import ForEachRef, RevParse, SymbolicRef
 from git_client.plan.resources import CONFIG, Access
+from git_client.plan.would_be import Branch, Detached, HeadState, State, WouldBe
 
 _log = logging.getLogger(__name__)
 
@@ -255,6 +258,15 @@ class Plan:
         # git's dry run (Node.dry_runs), which the next run that isn't dry runs for real.
         self._dry_running = False
         self._dry_made: set[Node[object]] = set()
+        # In a dry run, what each write it doesn't make would do (see Node.would_be; asked as
+        # it's first needed), HEAD as each client's is now (see _head_now), and the reads it
+        # answers as if those writes had run, each with its twin and those writes (see
+        # _as_if_answers); and the reads dry runs since the last real run answered so, with
+        # those writes, which the next real run runs again (see _redo_dry_made).
+        self._would_be: dict[Node[object], WouldBe | None] = {}
+        self._heads: dict[Git, HeadState | None] = {}
+        self._as_if: dict[Node[object], tuple[Node[object], list[Node[object]]]] = {}
+        self._as_if_answered: dict[Node[object], list[Node[object]]] = {}
 
     def __enter__(self) -> Self:
         """The plan itself: `with Plan(git) as plan` logs, as the block ends, the reads
@@ -458,7 +470,9 @@ class Plan:
         (`ConfigRead(pure=False)`), would run (PlanState.would_run). A read after a write it
         doesn't make that may change what it reads (they conflict), or that needs the result
         of a node it doesn't run, would answer for the repository as it was before the write,
-        or can't run: it's left unknown, not run, never shown with a wrong answer. A read
+        or can't run: it's left unknown, not run, never shown with a wrong answer; but where
+        the writes say exactly what they'd do (Node.would_be), it answers as if they had run
+        (Node.as_if, see _as_if_answers), and the next real run asks it again. A read
         nothing in the plan consumes still runs: the caller may `get()` it, to decide what to
         add. So once it has run, `str(plan)` shows the reads' answers and the writes with the
         values they'd be given, where their inputs are known (see __str__). The caller may
@@ -548,11 +562,11 @@ class Plan:
 
     def _execute(self, *, dry_run: bool) -> None:
         order = self.order()
+        if not dry_run and self._redo_dry_made(order):
+            order = self.order()
         self._bind_clients()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
-        if not dry_run:
-            self._redo_dry_made(order)
         left = [node for node in order if not node.done and node not in self._handled]
         # What ran in earlier runs (not a Value, done from the start), probes too, but what a
         # dry run since the last real one answered: the state it read is the run's.
@@ -571,6 +585,11 @@ class Plan:
         self._unknown.clear()
         self._needs_failed.clear()
         self._unmade.clear()
+        self._would_be.clear()
+        self._heads.clear()
+        self._as_if.clear()
+        if dry_run:  # what an earlier dry run made as its git's dry run, it still didn't make
+            self._unmade.update((node, self._access.get(node)) for node in self._dry_made)
         self._check_boundary_inputs(left)
         for node in left:
             set_outcome(node, done=False)
@@ -650,16 +669,34 @@ class Plan:
                 ran.outcomes = {node: self._outcome(node) for node in ran.nodes()}
         self._finish(groups_of)
 
-    def _redo_dry_made(self, order: list[Node[object]]) -> None:
+    def _redo_dry_made(self, order: list[Node[object]]) -> bool:
         """Before a run that isn't dry: take back what dry runs ran as their git's dry run
-        (Node.dry_runs), and what needed their results, for the run to run them for real."""
-        redo = set(self._dry_made)
+        (Node.dry_runs), and the reads they answered as if writes had run (see
+        _as_if_answers), and what needed their results (a Map that added nodes from them
+        adds again), for the run to run them for real. Return whether the graph changed."""
+        graph_changed = False
+        redo = set(self._dry_made) | set(self._as_if_answered)
         for node in order:
             if node in redo or any(input in redo for input in node.inputs()):
                 redo.add(node)
                 set_outcome(node, done=False)
+                if node.added is not None:
+                    self._unexpand(node)
+                    graph_changed = True
+            elif any(added in redo for added in node.added or ()):
+                redo.add(node)  # its result is theirs: it takes it again
+                set_outcome(node, done=False)
         self._dry_answered -= redo
         self._dry_made.clear()
+        self._as_if_answered.clear()
+        return graph_changed
+
+    def _unexpand(self, node: Node[object]) -> None:
+        """Take back the nodes `node` added (see expand), for it to run again."""
+        object.__setattr__(node, "_added", None)
+        self._returned_placed.pop(node, None)
+        for each in [each for each, adder in self._reads_only.items() if adder is node]:
+            del self._reads_only[each]
 
     @record_plan_phase("Plan.grow")
     def _grow(self, left: list[Node[object]]) -> list[Node[object]]:
@@ -999,8 +1036,9 @@ class Plan:
         as `conflicts` judges them, a node whose resources aren't known conflicting with
         every other), or so may what a node before it that may add nodes adds, which the run
         doesn't run, as its inputs aren't known (also "after" it: see _may_affect). Its
-        answer would be the repository's before that write: so it's left unknown. None while
-        its inputs haven't run, as what it reads isn't known yet."""
+        answer would be the repository's before that write: so it's left unknown, unless it
+        answers as if the writes had run (see _as_if_answers). None while its inputs haven't
+        run, as what it reads isn't known yet."""
         for input in node.inputs():
             if self._unran(input):
                 return "needs", input
@@ -1009,15 +1047,20 @@ class Plan:
         known = self._known(node, None)
         access = None if known is None else known[1]
         position = self._position[node]
-        for write, declared in self._unmade.items():
-            if self._position[write] < position and (
+        blocking = [
+            write
+            for write, declared in self._unmade.items()
+            if self._position[write] < position
+            and (
                 self.client_for(write) is not self.client_for(node)
                 or declared is None
                 or access is None
                 or self._hooked(write, node)
                 or declared.conflicts(access)
-            ):
-                return "after", write
+            )
+        ]
+        if blocking and not self._as_if_answers(node, access, blocking):
+            return "after", min(blocking, key=self._position.__getitem__)
         for adder in self._unknown:  # what it may add would be such a write
             if adder in self._needs_failed:
                 continue  # a real run leaves it too, as it needs a read that failed
@@ -1025,6 +1068,106 @@ class Plan:
             if earlier and self._may_add(adder) and self._may_affect(adder, node, None):
                 return "after", adder
         return None
+
+    def _as_if_answers(
+        self, node: Node[object], access: Access | None, blocking: list[Node[object]]
+    ) -> bool:
+        """Whether the dry run answers the read `node`, which declared `access`, as if the
+        writes before it that it doesn't make, of which `blocking` may change what it reads,
+        had run (see plan.would_be): by the twin it gives (Node.as_if), given the state they'd
+        leave, which runs in its place (its group key the node's: see _run_group_now), where
+        what that twin reads doesn't conflict with what the state can't say. Not where one
+        of them can't say what it would do (Node.would_be), or `blocking` holds a write of
+        another client or one whose hooks may do anything (without safe_hooks)."""
+        if node in self._as_if:
+            return True
+        client = self.client_for(node)
+        if not node.pure or isinstance(node, Effect) or access is None:
+            return False
+        if any(self.client_for(w) is not client or self._hooked(w, node) for w in blocking):
+            return False
+        state = self._state_before(node, access)
+        if state is None:
+            return False
+        try:
+            with self._using_client(node):
+                twin = node.as_if(self, state)
+            if twin is None:
+                return False
+            self._clients[twin] = client
+            key, declared = self._declared(twin)
+        # Whatever asking raises, the read is left unknown: a real run asks the read itself.
+        except Exception:  # noqa: BLE001
+            return False
+        if declared is None or state.conflicts(
+            declared.reads | declared.writes,
+            handles_refs=type(twin).handles_refs,
+            head_for_config_only=twin.reads_head_for_config_only(),
+        ):
+            return False
+        self._as_if[node] = (twin, sorted(blocking, key=self._position.__getitem__))
+        self._key[node] = key
+        return True
+
+    def _state_before(self, node: Node[object], access: Access) -> State | None:
+        """What the writes before `node` a dry run doesn't make would leave (see
+        plan.would_be), in program order; None where one that may change what `node`
+        (declaring `access`) reads can't say what it would do (Node.would_be), or one is
+        another client's."""
+        client = self.client_for(node)
+        position = self._position[node]
+        found: list[WouldBe] = []
+        for write in sorted(self._unmade, key=self._position.__getitem__):
+            if self._position[write] >= position:
+                break
+            declared = self._unmade[write]
+            if self.client_for(write) is not client:
+                return None  # another client's: it may write what this one reads (refs)
+            would_be = self._would_be_of(write)
+            if would_be is not None:
+                found.append(would_be)
+            elif declared is None or declared.conflicts(access):
+                return None
+        state = State(lambda: self._head_now(client), lambda: _config_follows_branch(client))
+        for would_be in found:
+            state.then(would_be)
+        return state
+
+    def _would_be_of(self, write: Node[object]) -> WouldBe | None:
+        """What the write, which the dry run doesn't make, would do (Node.would_be, asked
+        once its inputs are done, given what the writes before it would leave), kept for the
+        run; None where it can't say."""
+        if write not in self._would_be:
+            self._would_be[write] = None  # asked once, as asking may ask this again
+            declared = self._unmade.get(write)
+            # Only a class that says: else asking would read HEAD for nothing.
+            says = getattr(type(write), "would_be") is not vars(Node)["would_be"]  # noqa: B009
+            # An Effect's `after` only orders it: what it would do reads its own inputs.
+            values = write._reads() if isinstance(write, Effect) else write.inputs()  # pyright: ignore[reportPrivateUsage]
+            if says and declared is not None and all(input.done for input in values):
+                state = self._state_before(write, declared)
+                if state is not None:
+                    try:
+                        with self._using_client(write):
+                            found = write.would_be(self, state)
+                    # A read it makes failing: the write would fail too (see Node.would_be).
+                    except Exception:  # noqa: BLE001
+                        found = None
+                    self._would_be[write] = found
+        return self._would_be[write]
+
+    def _head_now(self, git: Git) -> HeadState | None:
+        """HEAD as `git`'s is now, read once a run (a dry run makes no write of it): on a
+        branch, or detached at a commit; None where it points at a ref that's no branch."""
+        if git not in self._heads:
+            branch = head_branch(git)
+            if branch is not None:
+                self._heads[git] = Branch(branch)
+            elif symbolic_ref(git, "HEAD") is None:
+                self._heads[git] = Detached(rev_parse(git, "HEAD")[0])
+            else:
+                self._heads[git] = None
+        return self._heads[git]
 
     def _peek(self, node: Node[object]) -> tuple[Hashable, Access | None] | None:
         """What _ask would keep of the node, without keeping it: None if the inputs it reads
@@ -1317,10 +1460,12 @@ class Plan:
                 result = resolved(node)
                 if isinstance(result, PlanState) and result.failed:
                     return "contained failure"
+            if node in self._as_if_answered:
+                return f"ok{self._as_after(node)}"
             return node.describe_dry_run() if node in self._dry_made else "ok"
         if node.error is not None:
             status = "handled" if node in self._handled else "failed"
-            return f"{status}: {type(node.error).__name__}"
+            return f"{status}: {type(node.error).__name__}{self._as_after(node)}"
         if node in self._would_run:
             return "would run"
         if node in self._unknown:
@@ -1329,6 +1474,14 @@ class Plan:
             note = "" if node in self._needs_failed else self._adds_note(node)
             return f"not run, {why} {other.describe()}{note}"
         return "interrupted" if node in self._interrupted else "not run"
+
+    def _as_after(self, node: Node[object]) -> str:
+        """What __str__ says after a read a dry run answered as if writes had run (see
+        _as_if_answers): which."""
+        writes = self._as_if_answered.get(node)
+        if not writes:
+            return ""
+        return f" (as after {', '.join(write.describe() for write in writes)})"
 
     def _batchable(self) -> bool:
         """Whether two of the plan's nodes could share a group (one class and batch key)
@@ -1740,12 +1893,15 @@ class Plan:
         group = run.group
         with self._lock:
             self._left.difference_update(group)
-        self._giving = set(group)
+        # A read answered as if writes had run, its twin in its place (see _as_if_answers).
+        twins = {self._as_if[n][0]: n for n in group if n in self._as_if and self._dry_running}
+        members = [self._as_if[n][0] if n in self._as_if and twins else n for n in group]
+        self._giving = set(members)
         self._threads.run = run
         failure: Exception | None = None
         try:
             with self._using_client(group[0]):
-                type(group[0]).execute_group(group, self)
+                type(members[0]).execute_group(members, self)
         # Whatever it raises is its members' failure.
         except Exception as error:  # noqa: BLE001
             failure = error
@@ -1758,6 +1914,12 @@ class Plan:
         with self._lock:
             if run.abandoned:
                 return
+            for twin, node in twins.items():
+                if twin in self._left:
+                    self._left.add(node)
+                elif twin.done or twin.error is not None:
+                    self._as_if_answered[node] = self._as_if[node][1]
+                    set_outcome(node, done=twin.done, result=resolved(twin), error=twin.error)
             for node in _without_outcome(group):
                 if node in self._left or node in self._would_run:
                     continue  # left, as a halt would leave it, whatever failed (see leave)
@@ -1939,6 +2101,12 @@ def _fails_alone(node: Node[object], error: Exception) -> bool:
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:
     return [node for node in group if not node.done and node.error is None]
+
+
+def _config_follows_branch(git: Git) -> bool:
+    """Whether git's config, as `config_list` reads it, may depend on HEAD's branch: it has
+    an `includeIf "onbranch:..."` (any case: a superset of what git takes as one)."""
+    return any(key.lower().startswith("includeif.onbranch:") for key in config_list(git))
 
 
 def _join(threads: list[Thread], timeout: float | None = None) -> None:

@@ -448,8 +448,9 @@ give it: a write of HEAD after it changes nothing it resolved.
   whose inputs haven't run conflicts with everything, so the ReadHeads of nodes one after
   another run each in turn; those of one node share a round.
 - ReadHead inherits its node's Git client, so a node in a WithGit scope reads that client's
-  HEAD. In a dry run, a ReadHead after a skipped write that could affect it is unknown
-  ("not run, after Switch ...").
+  HEAD. In a dry run, a ReadHead after a skipped write that could affect it answers as if that
+  write had run, where it says how (`Switch`, `Reset`, the commits' branch: see Dry runs), and
+  is unknown otherwise ("not run, after ...").
 
 Outside a plan, the typed functions take them as revisions, written as git's syntax after one
 check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
@@ -952,9 +953,83 @@ any operation that would mutate is not run, but instead skipped".
   as `Plan.conflicts` judges them: a write whose resources aren't known, its inputs unrun,
   conflicts with every node after it), would answer for the repository before the write: it's
   left unknown (`Plan._unknowable`), not run, `not run, after <the write>` or `not run, needs
-  <the node>` in `str(plan)`, in `not_run`. So every answer a dry run gives is the one the real
-  run would give: such a read waits for no write in a real run either, and could have run
-  first.
+  <the node>` in `str(plan)`, in `not_run`, unless it can answer as if the write had run
+  (below). So every answer a dry run gives is the one the real run would give, where its
+  writes succeed: such a read waits for no write in a real run either, and could have run
+  first, or reads what the writes would leave.
+- **As if the writes had run** (`plan/would_be.py`; the maintainer's decision, 2026-12-02, for
+  git-stack's `sync`, one plan whose dry run reaches its decision and lists its writes). A
+  write the run doesn't make, or makes only as its git's dry run, may say exactly what it
+  would do (`Node.would_be`, a `WouldBe`): the refs it would leave at an id, or delete; where
+  HEAD would point (a branch, or detached at a commit; or where it did, at another commit:
+  `KEEP`); and what else it would write that the dry run can't say (`besides`). Asked lazily,
+  once a read needs it, given what the writes before it would leave (`State`); taking the
+  write to succeed (where it would fail, a real run halts there, and nothing after it runs):
+  - `Fetch`: its dry run's report, each local ref it names (the tags it follows, the refs it
+    prunes) at its new id, or gone; besides, every configured remote's
+    `refs/remotes/<remote>/HEAD`, which a fetch may set (`followRemoteHEAD`, git 2.48) and
+    its dry run doesn't (see Remotes), and FETCH_HEAD with `write_fetch_head`. The objects
+    are there already. Before git 2.41, no report: nothing said.
+  - `Switch`: HEAD on the branch it names, where that branch exists (else git would make it
+    of a remote's, `checkout.guess`, or fail: nothing said); `create`: that branch at its start
+    point's commit, where it doesn't exist (or `force`), HEAD on it, the config besides (the
+    upstream git may set); `detach`: HEAD detached at the target's commit; an orphan: nothing
+    said. The worktree besides, as the dry run doesn't switch it.
+  - `Reset`: HEAD's branch (or HEAD itself, where detached) at the commit; ORIG_HEAD and the
+    worktree besides. For a create, detach or reset, the start point or target must
+    resolve to a commit before the dry run can predict the new HEAD.
+  - `Commit`, `Merge`, `CherryPick`, `Revert`: HEAD where it was (`KEEP`), at a commit no dry
+    run can know; `Rebase`: HEAD on its branch, where that is a branch, at such a commit. Every
+    ref under refs/ besides (the branches they move, `update_refs`' too, and the pseudo-refs,
+    ORIG_HEAD, ..., which a read by such a name reads under refs/ too, as gitrevisions' rules
+    look there), the objects and the worktree.
+
+  Other writes say nothing yet (`roadmap.md`).
+  A pure read after writes, each of the plan's client, that may change what it reads, all of
+  which say what they'd do (a write that says nothing, and conflicts with it, leaves it
+  unknown), answers as if they had run (`Node.as_if`), through a twin run in its place (in its
+  group: `Plan._as_if_answers`, `_run_group_now`), its outcome copied to it:
+  - The reads of history and objects (`IsAncestor`, `MergeBases`, `Independent`, `RevList`,
+    `RevCount`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`) and `RevParse` read
+    by ids (`by_ids`): a copy whose inputs are Values with each name in a revision that is the
+    full name of a ref the writes would leave at an id replaced by that id, and "HEAD" by its
+    branch's name, or commit if detached (`State.name`, `substitute`). That's what git reads:
+    a ref's full name is the first of gitrevisions' rules, so where the ref exists git reads
+    it as that ref; their answers are of the objects, not of the names (merge-tree and
+    diff-tree are given ids anyway: a CatFile resolves names first). A name the writes would
+    delete or move to an unknown id leaves it unknown (git would look for a deleted name under
+    its other names); a short name (`origin/main`) stays as it is, and as its rules may find
+    it as such a ref, the twin conflicts (below): unknown. `RevParse(symbolic_full_name=True)`
+    answers with the name itself where the writes would leave its ref (HEAD's branch is
+    `CurrentBranch()`'s to say). `ForkPoint` and `Reflog` read reflogs, which a write adds
+    to: unknown.
+  - `ForEachRef` runs as it is (a copy), where its patterns can't keep a ref the writes would
+    write (judged by `RefPattern`'s prefix overlap, as every conflict is), nor HEAD where they
+    move it (its HEAD marker): else it's unknown. Which refs its patterns keep is git's to say
+    (porting its pattern rule was rejected in the review of the ref reads, 2026-11-30), so
+    the writes' refs aren't put in its answer.
+  - `ReadHead` (`CurrentBranch()`, `Head()`): the branch HEAD would be on (detached:
+    `DetachedHeadError`, failing alone, as for real), and its commit, the id the writes would
+    leave the branch at, else the branch's now (read as it runs), or the detached commit.
+    HEAD where no write moves it is read once a dry run (`Plan._head_now`).
+
+  The twin declares what it reads, which must not conflict with what the writes would write
+  besides, nor, but for a twin that puts their refs and HEAD in its answer itself
+  (`Node.handles_refs`: `ReadHead`'s), read a ref they'd write or HEAD where they'd move it
+  (`State.conflicts`): else the read is unknown as before. A read of history declares HEAD for
+  git's config, which `includeIf "onbranch:"` makes HEAD's branch's: where it reads HEAD only
+  so (`Node.reads_head_for_config_only`: no revision of it reads HEAD), and the config, as
+  `config_list` reads it, has no `includeif.onbranch:` key (in any case), HEAD moving changes
+  nothing it reads, and it's answered; else it's unknown (the maintainer's decision,
+  2026-12-02). So a read after a `Switch` that reads the worktree (a status, a diff's or
+  merge's attributes) is unknown, and a list of `refs/remotes/<remote>/` after a fetch is
+  unknown, as the remote's HEAD may change (the dry run doesn't act on `followRemoteHEAD`'s
+  meaning: the maintainer's decision, 2026-12-02). It shows `ok (as after <the writes>)`
+  (or `failed: ... (as after ...)`), and the next run that isn't dry runs it again, and what
+  needed its result (a Map that added nodes from it adds them again: `_redo_dry_made`), as it
+  describes a repository that doesn't exist yet. A write after it shows the values it would be
+  given; one whose own would-be asks a read (`Reset`'s commit, `Switch`'s branch) asks it with
+  `rev_parse`, in-process where libgit2 answers, outside the plan's rounds and costs.
 - **Reads nothing consumes still run.** The plan can't know which results the caller will
   `get()` to decide what to add (see "Reads nothing used are logged"), and the maintainer asked
   to skip a read only where it's sure it won't be used, which it never is.
@@ -964,12 +1039,14 @@ any operation that would mutate is not run, but instead skipped".
   whose git has one runs it in a dry run, in the groups a real run would, its result what it
   would do (`Plan.dry_run` tells its `execute_group`), shown after it
   (`Node.describe_dry_run`). It's a write all the same: a read after it that may read what it
-  writes stays unknown (its report isn't made into ref values), and one before it that it
+  writes stays unknown but where its report says what it would leave (see "As if the writes
+  had run"), and one before it that it
   conflicts with waits for it no more than for any write the dry run doesn't make. A node
   needing its result runs; the next run that isn't dry takes both back and runs them for
-  real (`_redo_dry_made`). Where its git can't report (an old git), its execute_group gives
+  real (`_redo_dry_made`). A dry run after it takes it as not made either, as it isn't: a read
+  added since that it may change stays unknown too. Where its git can't report (an old git), its execute_group gives
   it no outcome (`Plan.skip`), and it would run. Today `Fetch`'s (see Remotes); the others are
-  in `roadmap.md`.
+  in `roadmap.md`. The reads after it that its report covers answer as if it had run (below).
 - **Describing.** After a dry run `str(plan)` is `Plan (dry run)`: the rounds that ran, each
   node `ok` or `failed`, the writes that `would run` where the run chose them, then the
   unknown nodes. A node's description shows an argument that's another node's result as that

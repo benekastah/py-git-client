@@ -45,6 +45,7 @@ from git_client.plan.nodes import (
     says_something,
     shown,
 )
+from git_client.plan.refs import rev_reads
 from git_client.plan.resources import (
     CONFIG,
     OBJECTS,
@@ -54,6 +55,7 @@ from git_client.plan.resources import (
     RefPattern,
     Resource,
 )
+from git_client.plan.would_be import KEEP, UNKNOWN, Branch, Detached, State, Unknown, WouldBe
 from git_client.porcelain import (
     Amend,
     MergeResult,
@@ -193,6 +195,25 @@ class WorktreeWrite[T](Effect[T]):
             raise error from other
 
 
+_KEEPING_HEAD = frozenset({RefPattern("refs/"), OBJECTS, WORKTREE})
+"""What a commit, merge, cherry-pick, revert or rebase would write besides HEAD (see
+_keeping_head): the branches it moves (HEAD's, and `update_refs`'), the objects it makes, the
+worktree, and the pseudo-refs it may write (ORIG_HEAD, MERGE_HEAD, ...), which a read by such
+a name reads under refs/ too, as gitrevisions' rules look for it there."""
+
+
+def _keeping_head() -> WouldBe:
+    """What a dry run can say of a write that makes commits on HEAD: HEAD still points where
+    it did (KEEP), its branch at an id a dry run can't know (see plan.would_be)."""
+    return WouldBe(head=KEEP, besides=_KEEPING_HEAD)
+
+
+def _branch_tip(plan: Plan, state: State, name: str) -> str | None | Unknown:
+    """The commit of the branch `name` (its bare name) once the writes a dry run doesn't make
+    had run: None where it wouldn't exist, UNKNOWN where that can't be told."""
+    return state.resolve(plan.git, f"refs/heads/{name}", rev_reads)
+
+
 def _with_head(*revs: object) -> frozenset[Resource] | None:
     """What reading `revs` and HEAD reads (history_reads: config, HEAD and the ref it points
     at, replace refs, and each revision's refs), with the worktree; None where a revision is
@@ -308,6 +329,33 @@ class Switch(WorktreeWrite[str | None]):
         return " ".join([super().describe(), *flags])
 
     @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe | None:
+        # HEAD at the branch, or detached at the commit, as `switch` leaves it where it
+        # succeeds; the worktree as it is, the dry run not switching it. Not where git would
+        # make the branch (of a remote's, `checkout.guess`), nor an orphan.
+        new, target = self._new(), self.target.get()
+        if new is not None:
+            start = "HEAD" if isinstance(new.start_point, Head) else new.start_point
+            commit = state.resolve(plan.git, start, rev_reads, peel_to_commit=True)
+            ref = f"refs/heads/{new.name}"
+            tip = _branch_tip(plan, state, new.name)
+            if not isinstance(commit, str) or tip is UNKNOWN or (tip and not new.force):
+                return None
+            # Its upstream, where git sets one, is config.
+            return WouldBe({ref: commit}, head=Branch(ref), besides=frozenset({WORKTREE, CONFIG}))
+        if self.detach and target is not None:
+            commit = state.resolve(plan.git, target, rev_reads, peel_to_commit=True)
+            if not isinstance(commit, str):
+                return None
+            return WouldBe(head=Detached(commit), besides=frozenset({WORKTREE}))
+        if not isinstance(target, str) or target.startswith("refs/"):
+            return None  # an orphan, or a target that's no branch's name
+        if not isinstance(_branch_tip(plan, state, target), str):
+            return None  # git would make the branch, of a remote's, or fail
+        ref = f"refs/heads/{target}"
+        return WouldBe(head=Branch(ref), besides=frozenset({WORKTREE}))
+
+    @override
     def __repr__(self) -> str:
         return f"Switch({self.target!r})"
 
@@ -363,6 +411,22 @@ class Reset(_Moving[str | None]):
     @override
     def describe(self) -> str:
         return f"{super().describe()} --{self.mode}"
+
+    @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe | None:
+        # HEAD's branch at the commit, or HEAD itself where detached; and ORIG_HEAD, the
+        # index and the worktree.
+        commit = state.resolve(plan.git, self.commit.get(), rev_reads, peel_to_commit=True)
+        if not isinstance(commit, str):
+            return None
+        besides = frozenset({WORKTREE, LocalRef("ORIG_HEAD")})
+        match state.head:
+            case Branch(ref):
+                return WouldBe({ref: commit}, besides=besides)
+            case Detached():
+                return WouldBe(head=Detached(commit), besides=besides)
+            case None:
+                return None
 
     @override
     def __repr__(self) -> str:
@@ -423,6 +487,10 @@ class Merge(_Moving[MergeResult]):
         return merge_in_progress(git)
 
     @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe:
+        return _keeping_head()
+
+    @override
     def __repr__(self) -> str:
         return f"Merge({self.commit!r})"
 
@@ -479,6 +547,10 @@ class CherryPick(_Moving[list[str]]):
         return cherry_pick_in_progress(git)
 
     @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe:
+        return _keeping_head()
+
+    @override
     def __repr__(self) -> str:
         return f"CherryPick{self.commits!r}"
 
@@ -522,6 +594,10 @@ class Revert(_Moving[list[str]]):
     @override
     def _stopped(self, git: Git) -> Stopped | None:
         return revert_in_progress(git)
+
+    @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe:
+        return _keeping_head()
 
     @override
     def __repr__(self) -> str:
@@ -627,6 +703,16 @@ class Rebase(_Moving[RebaseResult]):
         return " ".join(found)
 
     @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe | None:
+        # It checks the branch out first (given a branch's bare name: else git detaches at
+        # what it names), then moves it; and `update_refs` the branches between.
+        branch = self.branch.get()
+        if not isinstance(branch, str) or not isinstance(_branch_tip(plan, state, branch), str):
+            return None
+        ref = f"refs/heads/{branch}"
+        return WouldBe({ref: UNKNOWN}, head=Branch(ref), besides=_KEEPING_HEAD)
+
+    @override
     def __repr__(self) -> str:
         return f"Rebase({self.upstream!r}, {self.branch!r})"
 
@@ -684,6 +770,10 @@ class Commit(_Moving[str]):
             "--no-verify": self.no_verify,
         }
         return " ".join(["Commit", *(flag for flag, given in flags.items() if given)])
+
+    @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe:
+        return _keeping_head()
 
     @override
     def __repr__(self) -> str:

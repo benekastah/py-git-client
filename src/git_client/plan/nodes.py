@@ -13,6 +13,7 @@ from git_client.revisions import AllParents, Rev, SymmetricDifference, revision_
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
+    from git_client.plan.would_be import State, WouldBe
 
 
 class PlanError(Exception):
@@ -130,7 +131,8 @@ class Node[T]:
     and whose result is what it would do (Fetch's `fetch --dry-run`): where git can't say,
     its execute_group gives the node no outcome (`Plan.skip`), and it would run, as an Effect
     with no dry run of its own does. A read after it that may read what it writes, or a node
-    needing it after `skip`, is left unknown, as after any write a dry run doesn't make; one
+    needing it after `skip`, is left unknown, as after any write a dry run doesn't make (but
+    as `would_be` says: see `as_if`); one
     needing its result runs, and runs again in the next run that isn't dry, where the node
     runs for real."""
 
@@ -298,6 +300,41 @@ class Node[T]:
         its first GitError, or, if it goes on to start another git, checks `plan.aborting`
         before each and gives up once it says so (see Plan)."""
         raise NotImplementedError
+
+    def would_be(self, plan: Plan, state: State) -> WouldBe | None:
+        """In a dry run that doesn't make the node (a write), or makes it only as its git's
+        dry run (`dry_runs`), what it would do, exactly, to refs and HEAD, and what else it
+        would write (see plan.would_be), asked once its inputs are done, given `state`, what
+        the writes before it the dry run doesn't make would leave (against which it may
+        resolve a revision, `State.resolve`, a read with `plan.git`). It takes the write to
+        succeed: where it would fail, a real run halts there, and nothing after it runs. None,
+        the default: it can't say, and a read after it that it may change stays unknown."""
+        del plan, state
+        return None
+
+    def reads_head_for_config_only(self) -> bool:
+        """Whether the node reads HEAD (LocalRef("HEAD")) only through git's config (its
+        `includeIf "onbranch:"`), not for what HEAD names: a read of history by names that
+        don't name HEAD (see plan.would_be). False by default."""
+        return False
+
+    handles_refs: ClassVar[bool] = False
+    """Whether a node `as_if` gives (of the class) puts the refs and HEAD the writes before it
+    would leave in its answer itself (`ReadHead`'s): else it reads none of
+    them (see plan.would_be)."""
+
+    def as_if(self, plan: Plan, state: State) -> Node[T] | None:
+        """In a dry run, a node (a twin) that answers as this read would once the writes
+        before it the dry run doesn't make had run, as `state` says they'd leave the
+        repository: asked once its inputs are done, where those writes would change what it
+        reads. It reads by the ids they'd leave in place of names (`would_be.by_ids`), or puts
+        their refs in its answer (`handles_refs`), or reads as the read does, where the writes
+        change nothing it reads (`ForEachRef`). The plan runs it in the read's place,
+        where what it reads doesn't conflict with what `state` can't say (see plan.would_be),
+        and runs the read itself in the next run that isn't dry. None, the default: it stays
+        unknown."""
+        del plan, state
+        return None
 
     def describe(self) -> str:
         """The node in a few words, in git's terms, for a plan's description (see

@@ -16,6 +16,7 @@ from git_client.plan.resources import (
     RemoteRepository,
     Resource,
 )
+from git_client.plan.would_be import UNKNOWN, RefValue, State, WouldBe
 from git_client.remotes import (
     FetchRef,
     FetchRefspec,
@@ -97,7 +98,8 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
     the group's run, as git names the local refs, not the remote each came from), and the
     plan shows it (`would update <ref> <old> -> <new>`, ...). The next run that isn't dry
     fetches for real (its result None), and runs again what needed the report. A read after
-    it that may read what it writes stays unknown. On git before 2.41, which can't report it
+    it that may read what it writes answers as if it had run where the report says what it
+    reads (see would_be), and stays unknown otherwise. On git before 2.41, which can't report it
     for a program, it would run, as a write with no dry run does.
 
     It reads the config (and HEAD), what the remote has (RemoteRepository, which a push to
@@ -206,6 +208,29 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
                 for node in (node for later in runs[i + 1 :] for node in later):
                     plan.leave(node)
                 return
+
+    @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe | None:
+        # Its dry run's report (its run's: every remote fetched with it, as git names the
+        # local refs, not the remote each came from) names each local ref it would write,
+        # the tags it follows and the refs it prunes too; it brought the objects already.
+        # Not a remote's HEAD, which its dry run leaves as it is (see `fetch`), and which a
+        # fetch may set (`remote.<name>.followRemoteHEAD`, git 2.48): any remote's, as a name
+        # may be a group's, which `remote` lists among them; nor FETCH_HEAD, which it writes.
+        if not self.done or self.error is not None:
+            return None  # an old git's, which didn't report
+        refs: dict[str, RefValue] = {}
+        for ref in cast(tuple[FetchRef, ...], self._result):
+            if ref.ref == "FETCH_HEAD":
+                continue
+            value = None if ref.status is FetchStatus.PRUNED else ref.new_oid
+            # git's dry run reports a tag it follows twice; never, it seems, two ids.
+            refs[ref.ref] = value if refs.get(ref.ref, value) == value else UNKNOWN
+        names = remote(plan.git, fetch_urls=False, push_urls=False)
+        besides: set[Resource] = {LocalRef(f"refs/remotes/{name}/HEAD") for name in names}
+        if self.write_fetch_head:
+            besides.add(LocalRef("FETCH_HEAD"))
+        return WouldBe(refs, besides=frozenset(besides))
 
     @override
     @classmethod

@@ -3,6 +3,7 @@
 (CheckRefFormat) and `git var` (Var), each a round's members in as few reads as the typed
 function allows; and `rev_reads`, what reading a revision reads."""
 
+import copy
 import re
 from collections.abc import Hashable, Iterable, Sequence
 from pathlib import Path
@@ -29,6 +30,7 @@ from git_client.plan.resources import (
     RefPattern,
     Resource,
 )
+from git_client.plan.would_be import Answer, State, by_ids
 from git_client.revisions import (
     Ancestor,
     CurrentBranch,
@@ -194,6 +196,20 @@ class RevParse(Node[str | None]):
             plan.set_result(node, by_name[node.name.get()])
 
     git_command = "rev-parse"
+
+    @override
+    def as_if(self, plan: Plan, state: State) -> Node[str | None] | None:
+        if not self.symbolic_full_name:
+            return by_ids(self, state)
+        # A ref's full name: a name the writes would leave at an id is that ref's (git reads
+        # the name as itself first); any other name's is git's now, as the writes don't write
+        # it (HEAD's is a ReadHead's to say, CurrentBranch()).
+        name = self.name.get()
+        if not isinstance(name, str) or name == "HEAD":
+            return None
+        if name in state.refs:
+            return Answer(name) if isinstance(state.refs[name], str) else None
+        return RevParse(name, symbolic_full_name=True)
 
     @override
     def describe(self) -> str:
@@ -475,6 +491,13 @@ class ForEachRef(Node[dict[str, Ref]]):
             plan.set_result(node, dict(found))
 
     git_command = "for-each-ref"
+
+    @override
+    def as_if(self, plan: Plan, state: State) -> ForEachRef:
+        # As it is, where it may keep no ref the writes would write (else its twin conflicts,
+        # and it's unknown): which refs its patterns keep is git's to say, so their refs
+        # aren't put in its answer.
+        return copy.copy(self)
 
     @override
     def describe(self) -> str:

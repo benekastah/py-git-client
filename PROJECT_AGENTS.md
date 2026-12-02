@@ -162,7 +162,9 @@ the shape of the code or a rule here changes.
   through `WithGit`, hoists reads and batches each round's nodes of one client, class and batch
   key into one `execute_group`. That method calls the library's typed functions. In a
   dry run (`execute(dry_run=True)`), only its pure nodes (`Node.pure`) and the writes' own
-  dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler; what every
+  dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler, the reads after the writes
+  it doesn't make answering as if they had run where those say exactly what they'd do
+  (`would_be`: `Node.would_be`, `Node.as_if`); what every
   node has, `Map` (whose function may add nodes: `Plan.expand`), `Value` and `Effect`
   (`nodes`); the resources nodes declare (`resources`);
   what a node weighs, by system and by the client's backend (`cost`); `ReadHead`, what

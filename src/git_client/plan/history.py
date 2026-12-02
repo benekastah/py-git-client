@@ -34,10 +34,13 @@ from git_client.plan.resources import (
     WORKTREE,
     LocalRef,
     Resource,
+    overlap,
 )
+from git_client.plan.would_be import by_ids
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
+    from git_client.plan.would_be import State
 
 IN_PROCESS_READS = CONFIG_FILES + 2
 """The small disk reads one in-process read of libgit2's makes, for the plan's costs: it opens
@@ -179,6 +182,19 @@ class HistoryRead[T](Node[T]):
         """What the node reads by, its inputs' values."""
         return (input.get() for input in self.inputs())
 
+    @override
+    def as_if(self, plan: Plan, state: State) -> Self | None:
+        # By ids: a history read's answer is of the objects it reads, not of their names.
+        return by_ids(self, state)
+
+    @override
+    def reads_head_for_config_only(self) -> bool:
+        # history_reads declares HEAD for the config: where no revision reads it besides.
+        found: set[Resource] = set()
+        if not all(_scan(given, found) for given in self._revisions()):
+            return False
+        return not overlap(found, [LocalRef("HEAD")])
+
 
 class InProcessRead[T](HistoryRead[T]):
     """A read libgit2 answers in-process under the client's Backend.SMART (or LIBGIT2), each
@@ -313,6 +329,10 @@ class ForkPoint(HistoryRead[str | None]):
     def _revisions(self) -> Iterable[object]:
         # upstream is a ref (its reflog is read).
         return (self.upstream.get(), self.commit.get())
+
+    @override
+    def as_if(self, plan: Plan, state: State) -> None:
+        return None  # it reads upstream's reflog, which a write would add to
 
     @override
     @classmethod
@@ -533,6 +553,10 @@ class Reflog(HistoryRead[list[ReflogEntry]]):
         run_isolated(nodes, plan, check, run)
 
     git_command = "log --walk-reflogs"
+
+    @override
+    def as_if(self, plan: Plan, state: State) -> None:
+        return None  # a write would add to the reflog what a dry run can't say
 
     @override
     def __repr__(self) -> str:

@@ -343,14 +343,17 @@ def test_a_fetch_runs_its_own_dry_run(remotes: Git, git_calls: list[GitCall]) ->
         "Plan (dry run)",
         f"  Fetch mirror: would update refs/remotes/mirror/a {old[:7]} -> {made[:7]}",
     ]
-    # The fetch would move what the read reads: it's unknown, not the old id.
-    assert lines[-1] == "  RevParse refs/remotes/mirror/a: not run, after Fetch mirror"
+    # The fetch would move what the read reads: it reads it as the fetch would leave it.
+    assert lines[-2] == "  RevParse refs/remotes/mirror/a: ok (as after Fetch mirror)"
+    assert tracked.get() == made
     assert refs.get() == ["refs/remotes/mirror/a"]
     assert fetched.get() == (
         FetchRef("refs/remotes/mirror/a", FetchStatus.FAST_FORWARD, old, made),
     )
     assert rev(remotes, "refs/remotes/mirror/a") == old
-    assert [command(call)[0] for call in git_calls] == ["remote", command(git_calls[1])[0]]
+    # Its `git remote`, its fetch, and a `git remote` for the remotes' HEADs it may set.
+    fetch = command(git_calls[1])[0]
+    assert [command(call)[0] for call in git_calls] == ["remote", fetch, "remote"]
     # A real run fetches, and runs again what read the dry run's report.
     git_calls.clear()
     plan.execute()
@@ -375,6 +378,26 @@ def test_a_map_left_by_a_failed_read_keeps_no_fetch_from_its_dry_run(remotes: Gi
 
     assert plan.state().not_run == (left,)
     assert fetched.done
+
+
+@pytest.mark.needs_git(2, 41, reason="for fetch --porcelain")
+def test_a_read_added_after_a_dry_run_fetch_reads_as_after_it_in_the_next(
+    remotes: Git,
+) -> None:
+    # The fetch is done, as its own dry run: the next dry run still hasn't fetched, so it
+    # answers as after the fetch too, not with the ref as it is.
+    made = remote_only_commit(remotes)
+    plan = Plan(remotes)
+    plan.add(Fetch("mirror"))
+    plan.execute(dry_run=True)
+    tip = plan.add(RevParse("refs/remotes/mirror/a"))
+
+    plan.execute(dry_run=True)
+
+    assert tip.get() == made
+    assert str(plan).splitlines()[-1] == (
+        "  RevParse refs/remotes/mirror/a: ok (as after Fetch mirror)"
+    )
 
 
 def test_a_fetch_git_cant_report_would_run(

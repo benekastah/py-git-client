@@ -2157,8 +2157,13 @@ print(plan)
 nothing (the reads, `Map`s), and none of the writes, nor any hook: each would run
 (`PlanState.would_run`), but a `Fetch`, which runs `fetch(dry_run=True)`: its result is
 then what it would do (git 2.41 or newer; before, it would run). A read after a write it may
-read, or needing what a write gives, isn't run (it would answer for the repository before
-the write): it's left unknown. A Map whose inputs it knows runs, and what it adds joins the
+read answers as if the write had run where the write says exactly what it would do: a
+`Fetch`'s dry run its refs' new ids (a pruned ref gone), a `Switch` or `Reset` where HEAD
+would point and at which commit, a `Commit`, `Merge`, `CherryPick`, `Revert` or `Rebase`
+which branch HEAD would be on (not its new commit); such a read shows `ok (as after <the
+write>)`, and a real run reads it again. Any other such read, or one needing what a write
+gives, isn't run (it would answer for the repository before the write): it's left unknown. A
+Map whose inputs it knows runs, and what it adds joins the
 dry run (its reads run, its writes would). So a tool
 can read what the plan's reads answered, add the writes they decide, dry-run again, and show
 its user the plan, each write with the values it would be given. Running it for real, or dry
