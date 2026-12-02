@@ -2107,9 +2107,11 @@ node, including one inside a boundary. The callback receives the exception. Retu
 `plan.state().handled`, and nodes that need the failed result stay blocked. Use
 callbacks for decisions or reporting and express Git operations as nodes.
 
-Use `ErrorBoundary(nodes).on_failure(callback)` to stop a sequence at its first
-unhandled error while letting the enclosing Plan proceed. The optional callback
-receives the body's `ExecutionException` before the next outer node runs.
+Use `ErrorBoundary(nodes).on_failure(callback)` to contain failures while letting the
+enclosing Plan proceed. Reordering and batching follow the enclosing Plan's settings
+within the body. The boundary runs between the work before it and the work after it.
+The optional callback receives the body's `ExecutionException` before the next outer
+node runs.
 `boundary.get()` returns the body's `PlanState`, including failures and skipped
 nodes. Put operations that should still run, such as restoring a checkout, after
 the boundary. A dry run displays the body and skips running it.
@@ -2211,7 +2213,7 @@ fallback isn't foreseen.
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
-| `ErrorBoundary` | its body's nodes, each as this table says, run in program order and never batched (a plan of their own); it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
+| `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |

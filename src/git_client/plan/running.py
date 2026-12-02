@@ -381,7 +381,7 @@ class Plan:
         self._clients = clients
 
     def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
-        body = Plan(self.git, optimize=False, safe_hooks=self.safe_hooks)
+        body = Plan(self.git, optimize=self.optimize, safe_hooks=self.safe_hooks)
         body._fail_fast = True
         for op in boundary.body:
             body.add(op)
@@ -879,7 +879,7 @@ class Plan:
                         continue  # it fails alone: it keeps nothing after it from running
                     break  # a write's failure halts the plan: nothing after it is chosen
             before.append(node)
-            if self._fail_fast or has_handler or self._bars(node, running, sim):
+            if has_handler or self._bars(node, running, sim):
                 break  # nothing after it may be chosen: asking them would change nothing
         if not self.optimize:
             may_run = may_run[:1]
@@ -1794,7 +1794,10 @@ class Plan:
 
 
 class ErrorBoundary(Effect[PlanState]):
-    """Run a fail-fast body in order, containing ordinary failures within it.
+    """Run a fail-fast body, containing ordinary failures within it.
+
+    The body follows the enclosing plan's reorder setting. Its groups cannot
+    share a round with work outside the boundary.
 
     The result describes the body's execution, including failures and skipped nodes.
     The enclosing plan continues after the boundary. The body may depend on completed

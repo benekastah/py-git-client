@@ -661,8 +661,10 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   usual failure policy. If the callback raises, both exceptions are reported. Plan errors
   and dry-run failures bypass callbacks.
 - **Error boundaries.** `plan.add(ErrorBoundary(body).on_failure(callback))` runs the
-  body in program order without batching. An unhandled error stops the body and the
-  enclosing Plan proceeds. The optional callback receives the body's
+  body with the enclosing plan's reordering and batching settings. No work may
+  reorder or batch across a boundary. An unhandled error stops the body under the
+  scheduler's failure rules for writes, including when the failing node is a read.
+  The enclosing Plan then proceeds. The optional callback receives the body's
   `ExecutionException` before the next outer node runs. If that callback raises,
   its error and the original error are reported together. Invalid plans and interrupts
   propagate. A boundary returns the body's `PlanState`, so failures and skipped nodes
@@ -849,7 +851,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
-| `ErrorBoundary` | its body's nodes, each as this table says, run in program order and never batched (a plan of their own); it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
+| `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
