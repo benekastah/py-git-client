@@ -72,6 +72,29 @@ conflicting write between same-client scopes. Check that Map expansions inherit 
 client, distinct clients never batch, and a ref update in one worktree is visible to a
 read in another without mixing up their HEADs.
 
+## Paused (2026-12-02): this branch, `dry-fetch-overlay`
+
+The maintainer's decision: in a dry run, reads after skipped writes are answered as if those
+writes had run (a dry Fetch's reported tracking refs; HEAD after a Switch or Reset), wherever
+certain; the rest stays unknown; a real run asks again. Built (3 commits); the builder's checks:
+static passes, the full suite fails only `main`'s own 4 tests (below). To finish:
+
+1. `main`'s CI is red since the 12-01 commits (node table missing `ErrorBoundary`,
+   test_sequences missing `ErrorBoundary`/`CompareReplayedTrees` cases, two RefTransaction tests
+   on git 2.56, and more on other systems: see main's latest CI run). Branch `main-ci-fixes` has
+   a WIP commit (unfinished, unreviewed): finish, test, PR, merge; then `git stack pull --latest
+   dry-fetch-overlay`.
+2. A fresh review of this branch (it was stopped before reporting): soundness first (can a
+   dry-run answer differ from the real run's?), nothing deciding in Python what git decides,
+   and whether ~1250 lines should split (shared mechanism + Fetch, then the HEAD writes).
+3. Then the maintainer's implicit-argument decisions (PROJECT_AGENTS.md, "No implicit arguments
+   in a plan"), one branch after this: `Upstream(b)`/`Push(b)`/`PreviousBranch()`/`Reflog(b, n)`
+   as resolving nodes like `ReadHead`; a str "HEAD" revision refused in plan nodes;
+   `CreateBranch.track` required; `Fetch(prune=False)` passes `--no-prune`; `Switch` and
+   `WorktreeAdd` pass `--no-guess`; `CompareReplayedTrees` lifts its pairs; required arguments
+   checked when a node is made. Config defaults otherwise stay implicit; `Fetch(remote)` uses
+   the remote's configured mapping, as its definition.
+
 ## Picking this up
 
 **On git 2.55.0 and 2.55.1, one assertion is skipped** (`paths` with
