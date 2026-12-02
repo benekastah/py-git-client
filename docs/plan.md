@@ -986,8 +986,8 @@ any operation that would mutate is not run, but instead skipped".
 
   Other writes say nothing yet (`roadmap.md`).
   A pure read after writes, each of the plan's client, that may change what it reads, all of
-  which say what they'd do (a write that says nothing, and conflicts with it, leaves it
-  unknown), answers as if they had run (`Node.as_if`), through a twin run in its place (in its
+  which have entered the dry-run schedule, answers as if they had run where its replacement
+  read avoids their unknown effects (`Node.as_if`), through a twin run in its place (in its
   group: `Plan._as_if_answers`, `_run_group_now`), its outcome copied to it:
   - The reads of history and objects (`IsAncestor`, `MergeBases`, `Independent`, `RevList`,
     `RevCount`, `PatchId`, `MergeTree`, `DiffTree`, `LsTree`, `ReadObject`) and `RevParse` read

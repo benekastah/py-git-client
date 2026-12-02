@@ -878,7 +878,17 @@ class Plan:
                 self._leave(node, failed)
                 continue
             skips = sim is None and self._skips(node)
-            if sim is None and self._dry and not skips:
+            if (
+                sim is None
+                and self._dry
+                and not skips
+                and not any(
+                    isinstance(earlier, Effect) and self._conflict(earlier, node, sim)
+                    for earlier in before
+                )
+            ):
+                # A preceding conflicting write must enter the overlay before we decide
+                # whether and how this read can run.
                 why = self._unknowable(node)
                 if why is not None:  # never runs, nor keeps another from running
                     if node.pure:
@@ -1086,7 +1096,7 @@ class Plan:
             return False
         if any(self.client_for(w) is not client or self._hooked(w, node) for w in blocking):
             return False
-        state = self._state_before(node, access)
+        state = self._state_before(node)
         if state is None:
             return False
         try:
@@ -1109,11 +1119,11 @@ class Plan:
         self._key[node] = key
         return True
 
-    def _state_before(self, node: Node[object], access: Access) -> State | None:
+    def _state_before(self, node: Node[object]) -> State | None:
         """What the writes before `node` a dry run doesn't make would leave (see
-        plan.would_be), in program order; None where one that may change what `node`
-        (declaring `access`) reads can't say what it would do (Node.would_be), or one is
-        another client's."""
+        plan.would_be), in program order. Where a write cannot predict what it does,
+        its declared writes stay unknown. None where a write has no declaration or uses
+        another client."""
         client = self.client_for(node)
         position = self._position[node]
         found: list[WouldBe] = []
@@ -1126,7 +1136,9 @@ class Plan:
             would_be = self._would_be_of(write)
             if would_be is not None:
                 found.append(would_be)
-            elif declared is None or declared.conflicts(access):
+            elif declared is not None:
+                found.append(WouldBe(besides=declared.writes))
+            else:
                 return None
         state = State(lambda: self._head_now(client), lambda: _config_follows_branch(client))
         for would_be in found:
@@ -1145,7 +1157,7 @@ class Plan:
             # An Effect's `after` only orders it: what it would do reads its own inputs.
             values = write._reads() if isinstance(write, Effect) else write.inputs()  # pyright: ignore[reportPrivateUsage]
             if says and declared is not None and all(input.done for input in values):
-                state = self._state_before(write, declared)
+                state = self._state_before(write)
                 if state is not None:
                     try:
                         with self._using_client(write):

@@ -274,6 +274,19 @@ def test_dry_run_cannot_predict_a_tree_as_the_head(
     assert not head.done
 
 
+def test_head_after_a_dry_run_switch_and_reset_uses_the_last_tip(remotes: Git) -> None:
+    start, target = rev(remotes, "main"), rev(remotes, "main~1")
+    plan = Plan(remotes)
+    plan.add(Switch(start, detach=True))
+    plan.add(Reset(target, mode="hard"))
+    head = plan.add(RevParse(Head()))
+
+    plan.execute(dry_run=True)
+
+    assert head.get() == target
+    assert rev(remotes, "HEAD") == start
+
+
 def test_head_after_a_dry_run_reset_is_its_commit(remotes: Git) -> None:
     first = rev(remotes, "main~1")
     plan = Plan(remotes)
