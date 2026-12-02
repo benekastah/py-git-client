@@ -57,6 +57,9 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- A Plan dry run predicts direct `UpdateRef` writes and resolves their leases against earlier
+  predicted writes, without moving any refs.
+
 - A Plan's dry run answers the reads after a `Fetch`, `Switch`, `Reset` and the commits'
   writes as if they had run, where it can say exactly how (docs/plan.md, Dry runs). This
   includes the tip after a predictable fast-forward-only merge.

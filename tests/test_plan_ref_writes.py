@@ -25,6 +25,7 @@ from git_client import (
     for_each_ref,
     reflog,
     rev_parse,
+    status,
     symbolic_ref,
 )
 from git_client.plan import (
@@ -244,6 +245,73 @@ def test_a_ref_write_waits_for_a_write_of_a_ref_its_name_is_under(
     assert raised.value.node is create
     assert not delete.done and delete.error is None
     assert rev_parse(remotes, "refs/heads/a", "refs/heads/a/b") == [second, None]
+
+
+@pytest.mark.parametrize("leased", [True, False])
+def test_dry_update_ref_predicts_tip_without_updating_the_ref(remotes: Git, leased: bool) -> None:
+    ref = "refs/heads/main"
+    before = rev(remotes, ref)
+    worktree = status(remotes).entries
+    target = rev(remotes, "HEAD~1")
+    plan = Plan(remotes)
+    write = plan.add(UpdateRef(RefUpdate(ref, target, before if leased else None)))
+    tip = plan.add(RevParse(ref))
+    head = plan.add(RevParse(Head()))
+    log = plan.add(Reflog(ref))
+
+    plan.execute(dry_run=True)
+
+    assert write in plan.state().would_run
+    assert (tip.get(), head.get()) == (target, target)
+    assert not log.done
+    assert rev(remotes, ref) == before
+    assert status(remotes).entries == worktree
+
+
+def test_dry_update_ref_resolves_leases_against_prior_updates(remotes: Git) -> None:
+    new_ref, old_ref = "refs/heads/dry", "refs/heads/a"
+    before = rev(remotes, old_ref)
+    target = rev(remotes, "HEAD~1")
+    plan = Plan(remotes)
+    plan.add(UpdateRef(RefUpdate(new_ref, before, ABSENT)))
+    plan.add(UpdateRef(RefUpdate(old_ref, target, new_ref)))
+    tip = plan.add(RevParse(old_ref))
+
+    plan.execute(dry_run=True)
+
+    assert tip.get() == target
+    assert rev_parse(remotes, new_ref, old_ref) == [None, before]
+
+
+def test_dry_update_ref_with_a_stale_lease_leaves_the_whole_transaction_unknown(
+    remotes: Git,
+) -> None:
+    a, b = "refs/heads/a", "refs/heads/b"
+    before = rev(remotes, a)
+    target = rev(remotes, "HEAD~1")
+    assert target != before
+    plan = Plan(remotes)
+    plan.add(UpdateRef(RefUpdate(a, target, target), RefUpdate(b, target)))
+    read_a, read_b = plan.add(RevParse(a)), plan.add(RevParse(b))
+
+    plan.execute(dry_run=True)
+
+    assert not read_a.done and not read_b.done
+    assert rev(remotes, a) == before
+
+
+def test_dry_update_ref_leaves_a_symbolic_destination_unknown(remotes: Git) -> None:
+    alias, target = "refs/heads/alias", "refs/heads/main"
+    symbolic_ref(remotes, alias, target)
+    before = rev(remotes, target)
+    plan = Plan(remotes)
+    plan.add(UpdateRef(RefUpdate(alias, rev(remotes, "HEAD~1"))))
+    tip = plan.add(RevParse(alias))
+
+    plan.execute(dry_run=True)
+
+    assert not tip.done
+    assert rev(remotes, target) == before
 
 
 def test_a_write_of_head_writes_its_branch(remotes: Git) -> None:

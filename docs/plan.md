@@ -978,6 +978,10 @@ any operation that would mutate is not run, but instead skipped".
   - `Reset`: HEAD's branch (or HEAD itself, where detached) at the commit; ORIG_HEAD and the
     worktree besides. For a create, detach or reset, the start point or target must
     resolve to a commit before the dry run can predict the new HEAD.
+  - `UpdateRef`: direct fully qualified refs at their new ids, or gone, once each target and
+    lease can be resolved against earlier predicted writes. A failed or unknown lease leaves
+    the whole transaction unknown. Symbolic destinations, pseudo-refs and replace refs stay
+    unknown. A checked-out branch's tip moves in the prediction, without moving the worktree.
   - `Merge(ff="only")`: HEAD's branch (or detached HEAD) at the target commit if it is a
     fast-forward, or at its current commit if it already contains the target. The worktree
     and merge bookkeeping remain unknown. If either tip or their ancestry cannot be used

@@ -7,7 +7,7 @@ refs are where a caller expects them (a `ref_transaction` prepared, then aborted
 from collections.abc import Hashable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Self, override
 
-from git_client.batch import RefUpdate, rev_parse, update_ref
+from git_client.batch import RefUpdate, for_each_ref, rev_parse, update_ref
 from git_client.branches import (
     CreateBranch,
     DeleteBranches,
@@ -18,7 +18,7 @@ from git_client.branches import (
     new_branch,
     symbolic_ref,
 )
-from git_client.client import limit_batch_arguments
+from git_client.client import limit_batch_arguments, read_process
 from git_client.errors import ArgumentListTooLongError, GitError
 from git_client.plan.arguments import run_argument_batches
 from git_client.plan.history import run_isolated
@@ -34,6 +34,7 @@ from git_client.plan.resources import (
     RefPattern,
     Resource,
 )
+from git_client.plan.would_be import UNKNOWN, State, WouldBe
 from git_client.revisions import Rev, revision_arg
 from git_client.transaction import ref_transaction
 
@@ -142,6 +143,68 @@ class UpdateRef(RefWrite[None]):
             return [None] * len(group)
 
         run_isolated(nodes, plan, check, run, halt=True)
+
+    @override
+    def would_be(self, plan: Plan, state: State) -> WouldBe | None:
+        """Predict an atomic update of direct refs, conditional on the write succeeding."""
+        git = plan.git
+        updates = self._updates()
+        if not updates:
+            return WouldBe()
+        names = [update.ref for update in updates]
+        # Pseudo-refs, symbolic aliases and replace refs can affect reads of other refs or objects.
+        if any(not ref.startswith("refs/") or ref.startswith("refs/replace/") for ref in names):
+            return None
+        if any(
+            LocalRef(ref).overlaps(LocalRef(other))
+            for i, ref in enumerate(names)
+            for other in names[:i]
+        ):
+            return None
+
+        present = for_each_ref(git, *names)
+        zero = "0" * git.object_id_length()
+        predicted: dict[str, str | None] = {}
+        for update in updates:
+            ref = update.ref
+            if state.conflicts((LocalRef(ref),), handles_refs=True):
+                return None
+            existing = present.get(ref)
+            if existing is None:
+                # A dangling symbolic ref isn't in for-each-ref's output.
+                if symbolic_ref(git, ref) is not None:
+                    return None
+                if (
+                    ref not in state.refs
+                    and read_process(git, "check-ref-format", ref, capture_output=True).returncode
+                ):
+                    return None
+            elif existing.symref:
+                return None
+            previous = state.refs.get(ref, existing.object if existing is not None else None)
+            if previous is UNKNOWN:
+                return None
+            if update.old is not None:
+                expected = None if update.old == zero else state.resolve(git, update.old, rev_reads)
+                if (
+                    (expected is None and update.old != zero)
+                    or expected is UNKNOWN
+                    or expected != previous
+                ):
+                    return None
+            if update.new is None or update.new == zero:
+                predicted[ref] = None
+                continue
+            tip = state.resolve(git, update.new, rev_reads)
+            if not isinstance(tip, str):
+                return None
+            if (
+                ref.startswith("refs/heads/")
+                and state.resolve(git, tip, rev_reads, peel_to_commit=True) != tip
+            ):
+                return None
+            predicted[ref] = tip
+        return WouldBe(predicted)
 
     git_command = "update-ref --stdin"
 

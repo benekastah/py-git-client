@@ -5,7 +5,7 @@ is done, remove it in the same change. What's wrong with what's built is in
 [issues.md](issues.md).
 
 - **More writes saying what a dry run's reads would see** (see `docs/plan.md`, Dry runs: "As
-  if the writes had run"): `UpdateRef`, the branch writes (`BranchCreate`, `BranchDelete`,
+  if the writes had run"): the branch writes (`BranchCreate`, `BranchDelete`,
   `BranchMove`), `RefTransaction` and `SymbolicRefWrite` say exactly what they'd leave, but
   give no `Node.would_be` yet, so the reads after them stay unknown.
 - **The writes' own dry runs, in a plan's dry run** (the maintainer, 2026-11-30): after the
