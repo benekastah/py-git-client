@@ -167,7 +167,9 @@ its patches; it still runs only once every input has).
   to this node. The node reads a full binary diff, applies it three-way to its temporary index,
   and checks the expected commit's tree before reading the next diff. It returns False for a
   mismatch or `PatchFailedError`. A `ConflictError` or other Git error fails the node. Each
-  replay runs in its own group so a later diff's error cannot mask an earlier mismatch.
+  replay runs in its own group so a later diff's error cannot mask an earlier mismatch. A
+  `Head()` or `CurrentBranch()` in the pairs is a `ReadHead` input, read where it's given,
+  like the tree's (no implicit arguments).
 - **One node for the `with` block, not a node a typed function** (the maintainer's rule is one
   node a typed function; this is the justified exception). With a node each (a TemporaryIndex
   handle, `ReadTree`, `Apply`, `WriteTree`, the index a resource), the index would outlive the
@@ -445,9 +447,9 @@ give it: a write of HEAD after it changes nothing it resolved.
   in one round only if no write of HEAD is between them (it would conflict with both). A node
   whose inputs haven't run conflicts with everything, so the ReadHeads of nodes one after
   another run each in turn; those of one node share a round.
-- A node run in another worktree (`git=`) reads that worktree's HEAD, declaring nothing, as
-  that node does. A dry run makes a ReadHead as any read: it runs unless a write of HEAD it
-  skipped comes first, and is then unknown ("not run, after Switch ...").
+- ReadHead inherits its node's Git client, so a node in a WithGit scope reads that client's
+  HEAD. In a dry run, a ReadHead after a skipped write that could affect it is unknown
+  ("not run, after Switch ...").
 
 Outside a plan, the typed functions take them as revisions, written as git's syntax after one
 check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
@@ -509,13 +511,10 @@ check of HEAD (`current.check_on_branch`, `DetachedHeadError` before git runs).
   declared as the writes that move HEAD's branch (and reading `WORKTREES`, as a rebase does).
   Going on can stop again, at the next commit: `OperationStopped` again.
 - **Not built**, as git-stack uses none of them: nodes for `am`, `bisect_*` and `pull`.
-- **Another worktree.** A node given `git=`, a client other than the plan's (a linked
-  worktree's, say), runs its typed function with it, and declares nothing: the plan's
-  resources are of its own client's worktree (`WORKTREE`, and `LocalRef("HEAD")` is its HEAD),
-  so such a node runs alone, in program order, a barrier (and in the calling thread, where
-  Ctrl-C stops its git, as the plan's `stop_running()` stops only its own client's). Reads of
-  refs and history in that worktree go in a plan of its client: the refs, config and objects
-  are the repository's, shared, but its HEAD is its own.
+- **Another worktree.** Use `WithGit` to run porcelain and other nodes with the client for
+  that worktree. Nodes using the same client declare that worktree's resources, including
+  its HEAD and index. Operations on different clients stay in program order, so a linked
+  worktree sees preceding writes to shared refs and objects.
 
 ## Ref writes
 
@@ -581,7 +580,8 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   `RefUpdate` in a single no-deref transaction. `refs` maps each full refname to its
   expected revision. The update has its own lease in `old` and its ref must be omitted
   from `refs`. None in `refs` or an all-zero `old` requires the ref to resolve to no
-  object ID, which includes a dangling symbolic ref. Git prepares and
+  object ID: a dangling symbolic ref does for git older than 2.52, and git 2.52 and newer
+  refuse it, as the symbolic ref itself exists. Git prepares and
   commits the update. Without an update it prepares and aborts. Each node uses a separate
   transaction and declares the refs locked as writes for scheduling, so their locks cannot
   contend within the plan. It declares the resolution of each compared value as a read,
@@ -672,6 +672,13 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   supply completed inputs from the enclosing Plan. Each body owns its nodes, including
   nested bodies. Reuse a completed enclosing input as a dependency of a body node. A dry run lists the body without
   running it. Put restoration or other unconditional work after the boundary.
+- **Oversized command lines.** Executors that can safely split a batch check the
+  launch budget against the encoded command. If the estimate or OS rejects it,
+  they bisect the group at node boundaries and execute smaller chunks in order.
+  An oversized singleton gives its launch error. Pure reads can continue, and a
+  failed write leaves later chunks pending. Git runs the normal hooks for each
+  invocation. Explicit atomic push groups stay intact, as does each node's own
+  transaction. A path-filtered history walk keeps its full filter set in one command.
 - **Independent groups overlap, in threads.** Each group is a call of a typed function, which
   starts its git process, waits for it and parses its answer as it would outside a plan. A
   round's groups never conflict, so where overlapping them pays, each group that starts a
@@ -844,6 +851,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
+| `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
@@ -1240,6 +1248,20 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
   `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
   **dead-write elimination** (a write has global side effects, so the plan may never drop one
   however little its result is read; git performs both writes anyway), and cancelling writes.
+
+## Git clients within a plan
+
+`plan.add(WithGit(git, nodes))` adds the body's nodes in program order. The scope
+selects the Git client for those nodes, implicit inputs and probes, and new nodes a
+Map adds. An explicitly added input keeps its own scope. A shared implicit input
+must have one unambiguous client. Use a nested scope to select a different client.
+
+Batch keys include Git object identity. Two scopes selecting the same object have
+no ordering barrier of their own. The scheduler orders work using distinct
+clients conservatively, even across linked worktrees or across clients that differ
+only in configuration. This preserves shared-ref ordering and lets every HEAD,
+index and worktree operation run in the right context. An error boundary still
+runs as its own schedule. A boundary inside a scope uses that scope as its default.
 
 ## Restoring the checkout
 

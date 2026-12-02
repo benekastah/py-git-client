@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -10,8 +11,10 @@ from oracle import git_bytes, git_output
 from git_client import (
     AllParents,
     Ancestor,
+    ArgumentListTooLongError,
     Backend,
     Commit,
+    CommitPatches,
     ConfigSet,
     CreateBranch,
     Git,
@@ -35,8 +38,10 @@ from git_client import (
     commit,
     commit_tree,
     diff_tree,
+    format_patch,
     hash_object,
     merge,
+    patch_id,
     reflog,
     replace,
     rev_list,
@@ -44,6 +49,7 @@ from git_client import (
     tag,
     update_ref,
 )
+from git_client.client import Arg, read_output
 from git_client.history import walk_arguments, walk_in_process
 from git_client.revisions import walk_arg
 from git_client.testing import FakeGit, GitCall
@@ -785,3 +791,73 @@ def test_a_walk_through_grafts_is_read_as_git_reads_it(
     strict = Git(tangle.directory, backend=Backend.LIBGIT2)
     assert walk_in_process(strict, walk) == _oracle_walk(tangle, walk)
     assert rev_list(strict, walk, count=True) == expected
+
+
+def test_large_literal_filters_stay_in_one_walk(
+    repo: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall]
+) -> None:
+    names = ["literal[abc]"]
+    if sys.platform != "win32":
+        names += ["line\nbreak", "end\r"]
+    for name in [*names, "unselected"]:
+        (Path(repo.directory) / name).write_text(name, encoding="utf-8")
+        add(repo, [name])
+        commit(repo, name, quiet=True)
+    given = Revisions("HEAD", paths=[*names, "missing"])
+    specs = [CommitPatches(given), CommitPatches(given, full_diff=True)]
+
+    expected = (
+        rev_list(repo, given),
+        diff_tree(repo, given),
+        patch_id(repo, specs),
+        format_patch(repo, given),
+    )
+
+    def oversized(*_args: object) -> bool:
+        return False
+
+    monkeypatch.setattr("git_client.history.read_arguments_fit", oversized)
+    git_calls.clear()
+
+    assert (
+        rev_list(repo, given),
+        diff_tree(repo, given),
+        patch_id(repo, specs),
+        format_patch(repo, given),
+    ) == expected
+    walks = [
+        call
+        for call in git_calls
+        if "--stdin" in call and any(name in call for name in ("rev-list", "log", "format-patch"))
+    ]
+    assert len(walks) == 5
+    assert all(":(top,literal)literal[abc]" not in call for call in walks)
+    if sys.platform != "win32":
+        assert any(
+            ":(top,literal)line\nbreak" in call and ":(top,literal)end\r" in call for call in walks
+        )
+
+
+@pytest.mark.parametrize("fails_again", [False, True])
+def test_filtered_walk_retries_once_after_a_launch_size_error(
+    history: Git, monkeypatch: pytest.MonkeyPatch, fails_again: bool
+) -> None:
+    given = Revisions("main", paths=["src/c"])
+    expected = rev_list(history, given)
+    commands: list[tuple[Arg, ...]] = []
+
+    def read(git: ReadOnlyGit, *args: Arg, **options: Any) -> bytes:
+        commands.append(args)
+        if len(commands) == 1 or fails_again:
+            raise ArgumentListTooLongError(args, None, "argument list too long")
+        return read_output(git, *args, **options)
+
+    monkeypatch.setattr("git_client.history.read_output", read)
+    if fails_again:
+        with pytest.raises(ArgumentListTooLongError):
+            rev_list(history, given)
+    else:
+        assert rev_list(history, given) == expected
+    assert len(commands) == 2
+    assert commands[0][-1] == ":(top,literal)src/c"
+    assert commands[1][-1] == "--"

@@ -19,6 +19,7 @@ from git_client.batch import (
 from git_client.branches import check_ref_format, symbolic_ref
 from git_client.client import OBJECT_ID, Backend
 from git_client.plan import cost as plan_cost
+from git_client.plan.arguments import run_argument_batches
 from git_client.plan.nodes import Node, described, lift, says_something, shown
 from git_client.plan.resources import (
     CONFIG,
@@ -306,7 +307,7 @@ class RepositoryPath(Node[Path | None]):
     def _execute_git_paths(cls, nodes: Sequence[Self], plan: Plan) -> None:
         """A round's git_paths, in one rev_parse; a name rev_parse refuses before git starts
         (`check_git_path`) fails alone, with rev_parse's error."""
-        asked: list[tuple[Self, str]] = []
+        names: dict[Self, str] = {}
         for node in nodes:
             name = node.name.get()
             assert name is not None  # a git_path's
@@ -315,12 +316,16 @@ class RepositoryPath(Node[Path | None]):
             except ValueError as error:
                 plan.fail(node, error)
             else:
-                asked.append((node, name))
-        if not asked:
+                names[node] = name
+        if not names:
             return
-        paths = rev_parse(plan.git, git_path=[name for _, name in asked])
-        for (node, _), path in zip(asked, paths, strict=True):
-            plan.set_result(node, path)
+
+        def run(group: Sequence[Self]) -> None:
+            paths = rev_parse(plan.git, git_path=[names[node] for node in group])
+            for node, path in zip(group, paths, strict=True):
+                plan.set_result(node, path)
+
+        run_argument_batches(list(names), plan, run)
 
     git_command = "rev-parse"
 

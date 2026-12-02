@@ -8,9 +8,8 @@ and the refs it may move, the objects it adds, and what it reads (config, and th
 worktrees, WORKTREES, where git refuses a branch checked out in one). So a read runs before
 one only where it reads none of that, and nothing else moves past one.
 
-A node runs in the plan's client's worktree, or with `git=`, another's (a client of a linked
-worktree, say): such a node declares nothing (see Node.reads), so it runs alone, in program
-order, as the plan's resources are of its client's worktree, whose HEAD isn't the other's.
+Each node runs with its assigned Plan client. WithGit can select a linked worktree or a
+client with different settings. Resources are interpreted in that client’s context.
 
 A write git stops part-way (a conflict, or an empty commit, in a rebase, cherry-pick, revert
 or merge, or going on with one: Sequence) fails with OperationStopped, which holds the
@@ -136,47 +135,13 @@ class OperationStopped(Exception):  # noqa: N818: it names what happened, as git
         self.__cause__ = error
 
 
-class InWorktree[T](Node[T]):
-    """A node run in a worktree: the plan's client's, or `git`'s if given and not that client.
-    In another worktree it declares nothing (None: it runs alone, in program order); in the
-    plan's, what `_reads_here` and `_writes_here` say."""
-
-    git: Git | None = None
-
-    def client(self, plan: Plan) -> Git:
-        """The client the node runs with."""
-        return plan.git if self.git is None else self.git
-
-    def elsewhere(self, plan: Plan) -> bool:
-        """Whether the node runs with a client other than the plan's."""
-        return self.git is not None and self.git is not plan.git
-
-    @override
-    def reads(self, plan: Plan) -> Iterable[Resource] | None:
-        return None if self.elsewhere(plan) else self._reads_here(plan)
-
-    @override
-    def writes(self, plan: Plan) -> Iterable[Resource] | None:
-        return None if self.elsewhere(plan) else self._writes_here(plan)
-
-    def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
-        raise NotImplementedError
-
-    def _writes_here(self, plan: Plan) -> Iterable[Resource]:
-        return ()
-
-
-class WorktreeWrite[T](InWorktree[T], Effect[T]):
+class WorktreeWrite[T](Effect[T]):
     """A write of the porcelain or of worktrees: one typed function, a group of its own, which
     runs hooks. Its weight is its git's, and the reads around it (`reads_around`: the typed
     function's own, of what it did), a git each under Backend.GIT, in-process otherwise."""
 
     runs_hooks = True
     reads_around: ClassVar[int] = 1
-
-    def __init__(self, git: Git | None, after: Iterable[Node[object]]) -> None:
-        super().__init__(after)
-        self.git = git
 
     @override
     @classmethod
@@ -201,7 +166,7 @@ class WorktreeWrite[T](InWorktree[T], Effect[T]):
     @classmethod
     def execute_group(cls, nodes: abc.Sequence[Self], plan: Plan) -> None:
         for node in nodes:  # one: each is a group of its own
-            git = node.client(plan)
+            git = plan.git
             try:
                 result = node._run(git)
             except GitError as error:
@@ -244,12 +209,12 @@ class _Moving[T](WorktreeWrite[T]):
     reads_worktrees: ClassVar[bool] = False
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource]:
         others = {WORKTREES} if self.reads_worktrees else set[Resource]()
-        return {CONFIG, *self._writes_here(plan), *others}
+        return {CONFIG, *self.writes(plan), *others}
 
     @override
-    def _writes_here(self, plan: Plan) -> Iterable[Resource]:
+    def writes(self, plan: Plan) -> Iterable[Resource]:
         return _EVERY_REF, OBJECTS, WORKTREE
 
 
@@ -274,15 +239,14 @@ class Switch(WorktreeWrite[str | None]):
         force: bool = False,
         warn_ambiguous_refs: bool = True,
         inherit_output: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.inherit_output = inherit_output
         refuse_current_branch_target(target)
-        self.target = lift(target, git=git)
+        self.target = lift(target)
         # A name is a branch at Head(), which is read where it's given (see plan.head).
-        self.create = lift(None if create is None else new_branch(create), git=git)
+        self.create = lift(None if create is None else new_branch(create))
         self.orphan = orphan
         self.detach = detach
         self.force = force
@@ -302,7 +266,7 @@ class Switch(WorktreeWrite[str | None]):
         return self.create.get()
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
         new = self._new()
         found = _with_head(self.target.get(), None if new is None else new.start_point)
         # HEAD's reads (every ref under refs/) cover the remote-tracking branches, where
@@ -310,7 +274,7 @@ class Switch(WorktreeWrite[str | None]):
         return None if found is None else found | {WORKTREES}
 
     @override
-    def _writes_here(self, plan: Plan) -> Iterable[Resource]:
+    def writes(self, plan: Plan) -> Iterable[Resource]:
         new, target = self._new(), self.target.get()
         branch = new.name if new is not None else target
         if isinstance(branch, str) and not self.detach:
@@ -372,13 +336,12 @@ class Reset(_Moving[str | None]):
         *,
         mode: ResetMode = "mixed",
         inherit_output: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.inherit_output = inherit_output
         refuse_none_for_head(commit, "Reset")
-        self.commit = lift(commit, git=git)
+        self.commit = lift(commit)
         self.mode: ResetMode = mode
         # It throws away changes, which nothing brings back ("keep" and "merge" keep them).
         self.irreversible = mode == "hard"
@@ -425,12 +388,11 @@ class Merge(_Moving[MergeResult]):
         committer: Signature | None = None,
         quiet: bool | None = None,
         inherit_output: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.inherit_output = inherit_output
-        self.commit = lift(commit, git=git)
+        self.commit = lift(commit)
         self.ff: Literal["only", "no"] | None = ff
         self.message = message
         self.no_commit = no_commit
@@ -482,15 +444,14 @@ class CherryPick(_Moving[list[str]]):
         committer: Signature | None = None,
         inherit_output: bool = False,
         stdout: Stdout = None,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         if stdout is not None and not inherit_output:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
         self.inherit_output = inherit_output
         self.stdout = stdout
-        self.commits = tuple(lift(commit, git=git) for commit in commits)
+        self.commits = tuple(lift(commit) for commit in commits)
         self.ff = ff
         self.record_origin = record_origin
         self.allow_empty = allow_empty
@@ -535,12 +496,11 @@ class Revert(_Moving[list[str]]):
         author: Signature | None = None,
         committer: Signature | None = None,
         inherit_output: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.inherit_output = inherit_output
-        self.commits = tuple(lift(commit, git=git) for commit in commits)
+        self.commits = tuple(lift(commit) for commit in commits)
         self.author = author
         self.committer = committer
 
@@ -598,10 +558,9 @@ class Rebase(_Moving[RebaseResult]):
         committer: Signature | None = None,
         inherit_output: bool = False,
         stdout: Stdout = None,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         if stdout is not None and not inherit_output:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
         self.inherit_output = inherit_output
@@ -611,10 +570,10 @@ class Rebase(_Moving[RebaseResult]):
             check_sequence(stop_at, "Rebase's stop_at")
         # git's own form, given neither (see rebase): kept for it, though each is read here too.
         self.own_form = upstream == Upstream(CurrentBranch()) and branch == CurrentBranch()
-        self.upstream = lift(upstream, git=git)
+        self.upstream = lift(upstream)
         # A branch to switch to is a bare name (git detaches at a full ref's commit).
-        self.branch = lift(branch, short_branch=True, git=git)
-        self.onto = lift(onto, git=git)
+        self.branch = lift(branch, short_branch=True)
+        self.onto = lift(onto)
         self.stop_at = lift(stop_at)
         self.root = root
         self.update_refs = update_refs
@@ -689,10 +648,9 @@ class Commit(_Moving[str]):
         author: Signature | None = None,
         committer: Signature | None = None,
         inherit_output: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.inherit_output = inherit_output
         self.message = message
         self.all = all
@@ -752,10 +710,9 @@ class Sequence(_Moving[MergeResult | RebaseResult | list[str] | None]):
         author: Signature | None = None,
         committer: Signature | None = None,
         inherit_output: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.inherit_output = inherit_output
         self.operation: SequenceOperation = operation
         self.action: SequenceAction = action
@@ -815,13 +772,12 @@ class WorktreeAdd(WorktreeWrite[None]):
         *,
         create: str | CreateBranch | None = None,
         detach: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.path = Path(path)
-        self.commit = lift(commit, git=git)
-        self.create = lift(None if create is None else new_branch(create), git=git)
+        self.commit = lift(commit)
+        self.create = lift(None if create is None else new_branch(create))
         self.detach = detach
 
     @override
@@ -832,7 +788,7 @@ class WorktreeAdd(WorktreeWrite[None]):
         return self.create.get()
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
         new = self._new()
         found = history_reads("HEAD", self.commit.get(), None if new is None else new.start_point)
         # HEAD's reads (every ref under refs/) cover the remote-tracking branches, where
@@ -840,7 +796,7 @@ class WorktreeAdd(WorktreeWrite[None]):
         return None if found is None else found | {WORKTREES}
 
     @override
-    def _writes_here(self, plan: Plan) -> Iterable[Resource]:
+    def writes(self, plan: Plan) -> Iterable[Resource]:
         new, commit = self._new(), self.commit.get()
         branch = new.name if new is not None else commit
         # Its files may be in the plan's worktree (a path under it), whose status then has them.
@@ -882,19 +838,18 @@ class WorktreeRemove(WorktreeWrite[None]):
         path: str | os.PathLike[str],
         *,
         force: bool = False,
-        git: Git | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
-        super().__init__(git, after)
+        super().__init__(after)
         self.path = Path(path)
         self.force = force
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource]:
         return (WORKTREES,)
 
     @override
-    def _writes_here(self, plan: Plan) -> Iterable[Resource]:
+    def writes(self, plan: Plan) -> Iterable[Resource]:
         # Its files may be in the plan's worktree (a path under it), as WorktreeAdd's.
         return WORKTREE, WORKTREES, _BRANCHES
 
@@ -911,22 +866,23 @@ class WorktreeRemove(WorktreeWrite[None]):
         return f"WorktreeRemove({self.path!r})"
 
 
-class WorktreeRead[T](InWorktree[T]):
+class WorktreeRead[T](Node[T]):
     """A read of a worktree, or of the worktrees: a round's of one class and `_options` are
     one call of the typed function, each given its answer. One git, unless `in_process` says
     libgit2 answers it under the client's backend."""
 
     in_process: ClassVar[Literal["never", "smart", "always"]] = "never"
 
-    def __init__(self, *, git: Git | None = None) -> None:
-        self.git = git
-
     def _options(self) -> Hashable:
         return None
 
     @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
     def batch_key(self, plan: Plan) -> Hashable:
-        return id(self) if self.elsewhere(plan) else self._options()
+        return self._options()
 
     @override
     @classmethod
@@ -947,7 +903,7 @@ class WorktreeRead[T](InWorktree[T]):
     @override
     @classmethod
     def execute_group(cls, nodes: abc.Sequence[Self], plan: Plan) -> None:
-        found = nodes[0]._answer(nodes[0].client(plan))
+        found = nodes[0]._answer(plan.git)
         for node in nodes:
             plan.set_result(node, found)
 
@@ -967,9 +923,7 @@ class Status(WorktreeRead[_StatusResult]):
         renames: bool | None = None,
         branch: bool = False,
         filters: bool | None = None,
-        git: Git | None = None,
     ) -> None:
-        super().__init__(git=git)
         self.untracked: Literal["no", "normal", "all"] | None = untracked
         self.ignored: Literal["no", "traditional", "matching"] = ignored
         self.ignore_submodules: Literal["none", "untracked", "dirty", "all"] | None = (
@@ -991,7 +945,7 @@ class Status(WorktreeRead[_StatusResult]):
         )
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource] | None:
+    def reads(self, plan: Plan) -> Iterable[Resource] | None:
         # HEAD's reads (HEAD, and any ref it may point at) cover an upstream's too.
         return _with_head()
 
@@ -1019,7 +973,7 @@ class InProgress(WorktreeRead[frozenset[_Operation]]):
     reads the worktree, and the config (its filter drivers)."""
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource]:
         return WORKTREE, CONFIG
 
     @override
@@ -1042,7 +996,7 @@ class _OneInProgress[T](WorktreeRead[T | None]):
     in_process = "smart"
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource]:
         return (WORKTREE,)
 
     @override
@@ -1105,7 +1059,7 @@ class RepositoryState(WorktreeRead[_State]):
     in_process = "always"
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource]:
         return (WORKTREE,)
 
     @override
@@ -1122,7 +1076,7 @@ class WorktreeList(WorktreeRead[list[_WorktreeRecord]]):
     every ref (each worktree's HEAD, and the commit of the branch it has checked out)."""
 
     @override
-    def _reads_here(self, plan: Plan) -> Iterable[Resource]:
+    def reads(self, plan: Plan) -> Iterable[Resource]:
         return WORKTREES, _EVERY_REF
 
     @override

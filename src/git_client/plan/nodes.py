@@ -6,12 +6,12 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, get_args, overload, override
 
+from git_client.performance import measure_detail
 from git_client.plan import cost as plan_cost
 from git_client.plan.resources import Resource
 from git_client.revisions import AllParents, Rev, SymmetricDifference, revision_arg, walk_arg
 
 if TYPE_CHECKING:
-    from git_client.client import Git
     from git_client.plan.running import Plan
 
 
@@ -445,16 +445,16 @@ def says_something(argument: object) -> bool:
     return argument not in ("", b"") and not (isinstance(argument, tuple | list) and not argument)
 
 
-def lift[T](value: T | Node[T], *, short_branch: bool = False, git: Git | None = None) -> Node[T]:
+def lift[T](value: T | Node[T], *, short_branch: bool = False) -> Node[T]:
     """`value` if it's a node already; a ReadHead of it if it holds a `CurrentBranch()` or a
-    `Head()` (at any depth), which reads HEAD where it's given (see plan.head: `short_branch`
-    and `git` are its); else a Value of it."""
+    `Head()` (at any depth), which reads HEAD where it's given (see plan.head for
+    `short_branch`); else a Value of it."""
     if isinstance(value, Node):
         return cast(Node[T], value)
     from git_client.plan.head import ReadHead, reads_head  # it imports this module
 
     if reads_head(value):
-        return ReadHead(cast(T, value), short_branch=short_branch, git=git)
+        return ReadHead(cast(T, value), short_branch=short_branch)
     return Value(value)
 
 
@@ -546,7 +546,8 @@ class Map[T](Node[T]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            result = node.fn(*(input.get() for input in node._inputs))
+            with measure_detail(plan.git.performance, "callback", "Map.callback"):
+                result = node.fn(*(input.get() for input in node._inputs))
             if isinstance(result, Node) or _all_nodes(result):
                 plan.expand(node, cast(Node[object] | Sequence[Node[object]], result))
             else:

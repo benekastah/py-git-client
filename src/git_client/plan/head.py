@@ -37,10 +37,9 @@ from typing import TYPE_CHECKING, Self, cast, override
 
 from git_client.batch import rev_parse
 from git_client.branches import CreateBranch
-from git_client.client import Backend, Git
+from git_client.client import Backend
 from git_client.current import detached, head_branch
 from git_client.errors import DetachedHeadError, UnknownRevisionError
-from git_client.plan import cost as plan_cost
 from git_client.plan.nodes import Node, shown
 from git_client.plan.refs import rev_reads
 from git_client.plan.resources import Resource
@@ -62,28 +61,18 @@ def reads_head(value: object) -> bool:
 class ReadHead[T](Node[T]):
     """`template` with each `CurrentBranch()` and `Head()` in it resolved from HEAD as it runs
     (see the module): `short_branch` gives a bare `CurrentBranch()` as the branch's bare name,
-    not its full ref. With `git` (another worktree's client, as the node it's given to runs
-    with), that worktree's HEAD: it then declares nothing, as such a node does (see
-    plan.porcelain). It reads what `rev_reads` says of HEAD: HEAD, and every ref it may point
-    at."""
+    not its full ref. It reads the assigned client's HEAD and every ref it may point at."""
 
-    def __init__(self, template: T, *, short_branch: bool = False, git: Git | None = None) -> None:
+    def __init__(self, template: T, *, short_branch: bool = False) -> None:
         self.template = template
         self.short_branch = short_branch
-        self.git = git
-
-    def client(self, plan: Plan) -> Git:
-        """The client whose HEAD it reads: `git`, or the plan's."""
-        return plan.git if self.git is None else self.git
 
     @override
     def batch_key(self, plan: Plan) -> Hashable:
-        return id(self.client(plan))
+        return None
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
-        if self.git is not None and self.git is not plan.git:
-            return None
         return rev_reads("HEAD")
 
     @override
@@ -99,21 +88,12 @@ class ReadHead[T](Node[T]):
     @classmethod
     def disk_reads(cls, nodes: Sequence[Node[object]], plan: Plan) -> int:
         # Opening the repository and reading HEAD, for the branch and for the commit.
-        return 0 if _by_git(nodes, plan) else 2
-
-    @override
-    @classmethod
-    def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
-        # By the backend of the client that reads (another worktree's, with `git`): whether
-        # a group may run in a thread (starts_process) is the plan's client's to say.
-        start = plan_cost.process_start() if _by_git(nodes, plan) else 0
-        io = plan_cost.disk_io() * cls.disk_reads(nodes, plan)
-        return start + io + plan_cost.node_base_cost * len(nodes)
+        return 0 if cls.starts_process(plan) else 2
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        git = nodes[0].client(plan)
+        git = plan.git
         found = [held(node.template) for node in nodes]
         wanted = {type(value) for each in found for value in each}
         branch = head_branch(git) if CurrentBranch in wanted else None
@@ -196,11 +176,6 @@ def _resolve(value: object, branch: str | None, commit: str | None, *, short: bo
             return replace(value, **changes)
         case _:
             return value
-
-
-def _by_git(nodes: Sequence[Node[object]], plan: Plan) -> bool:
-    """Whether git answers a group of ReadHeads: their client's backend is Backend.GIT."""
-    return cast("ReadHead[object]", nodes[0]).client(plan).backend is Backend.GIT
 
 
 def _branch(branch: str | None) -> str:

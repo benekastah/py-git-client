@@ -7,11 +7,13 @@ import functools
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from pathlib import Path
 from typing import IO, Final, Literal, Self
 
@@ -24,6 +26,7 @@ from git_client.config_file import (
     ConfigUnset,
 )
 from git_client.errors import (
+    ArgumentListTooLongError,
     ConfigLockedError,
     GitError,
     GitTimeoutError,
@@ -43,10 +46,13 @@ from git_client.native import (
     write_config,
 )
 from git_client.performance import (
+    WINDOWS_COMMAND_LIMIT,
     PerformanceRecorder,
+    measure_detail,
     note_backend_read,
     open_git_process,
     record_read,
+    windows_command_units,
 )
 
 type Arg = str | bytes
@@ -471,6 +477,62 @@ def environment_for(
     return dict(_environments.get((english, read_only, tuple(added.items()), config), build))
 
 
+_limit_batch_arguments: ContextVar[bool] = ContextVar("limit_batch_arguments", default=False)
+
+
+@contextlib.contextmanager
+def limit_batch_arguments(enabled: bool) -> Generator[None]:
+    """Apply the launch budget inside a batch that can retry in smaller groups."""
+    token = _limit_batch_arguments.set(enabled)
+    try:
+        yield
+    finally:
+        _limit_batch_arguments.reset(token)
+
+
+def _check_batch_launch(
+    args: Sequence[Arg], command: Sequence[Arg], environment: Mapping[str, str]
+) -> None:
+    if _limit_batch_arguments.get() and not _command_fits(command, environment):
+        raise ArgumentListTooLongError(args, None, "the batch exceeds Git's launch budget")
+
+
+def read_arguments_fit(
+    git: ReadOnlyGit, args: Sequence[Arg], env: Mapping[str, EnvValue] | None
+) -> bool:
+    """Conservatively estimate whether a captured read's command fits its launch budget.
+
+    This is a cue for the caller to compact or split its own operation. The OS still
+    decides whether a process can start.
+    """
+    read_only = not isinstance(git, Git)
+    actual = (*_NO_FSMONITOR, *args) if read_only and args[0] != "config" else args
+    command = command_line(git, actual)
+    environment = environment_for(git, env, english=True, read_only=read_only)
+    return _command_fits(command, environment)
+
+
+def _command_fits(command: Sequence[Arg], environment: Mapping[str, str]) -> bool:
+    if sys.platform == "win32":
+        return windows_command_units(command) <= WINDOWS_COMMAND_LIMIT - 1024
+
+    # The POSIX limit includes argv and envp together. Leave space for alignment,
+    # pointers, executable metadata and any launcher overhead the estimate missed.
+    argv_bytes = sum(len(os.fsencode(arg)) + 1 for arg in command)
+    env_bytes = sum(
+        len(os.fsencode(key)) + len(os.fsencode(value)) + 2 for key, value in environment.items()
+    )
+    pointers = (len(command) + len(environment) + 2) * struct.calcsize("P")
+    try:
+        limit = os.sysconf("SC_ARG_MAX")
+    except OSError, ValueError:
+        limit = -1
+    if limit <= 0:
+        # A conservative budget for a platform that does not report ARG_MAX.
+        limit = 32 * 1024
+    return argv_bytes + env_bytes + pointers <= limit - 4096
+
+
 # A count git takes in GIT_CONFIG_COUNT: as strtoul reads it in base 10, all of it.
 _CONFIG_COUNT = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]+", re.ASCII)
 _MAX_CONFIG_COUNT = 2**31 - 1
@@ -574,6 +636,7 @@ def start_process(
     """Run `command` (git's, for `args`) to its end, as git_process says: where every git
     process but a long-lived one starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
+    _check_batch_launch(args, command, environment)
     seconds = git.timeout if timeout is CLIENT_TIMEOUT else timeout
     own_group = _own_process_group(seconds, git.process_groups)
     stops = git._starting()  # pyright: ignore[reportPrivateUsage]
@@ -618,6 +681,7 @@ def start_popen(
     """Start `command` (git's, for `args`) as git_popen says: where every long-lived git
     process starts, a ReadOnlyGit's and a Git's (git_calls wraps it)."""
     refuse_if_stopping(git, args)
+    _check_batch_launch(args, command, environment)
     stops = git._starting()  # pyright: ignore[reportPrivateUsage]
     process = open_git_process(
         command,
@@ -974,7 +1038,8 @@ def libgit2_read[T](
         return GIT_NEEDED
     refuse_if_stopping(git, args)
     try:
-        found = read()
+        with measure_detail(git.performance, "native", "libgit2"):
+            found = read()
     except Unanswerable as why:
         if git.backend is Backend.LIBGIT2:
             raise NeedsGitError(why.reason) from None

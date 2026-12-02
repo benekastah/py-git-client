@@ -4,6 +4,7 @@ import graphlib
 import subprocess
 import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from pathlib import Path
 from typing import Any, assert_type, cast, override
 
 import pytest
@@ -11,9 +12,10 @@ import pytest
 import git_client
 import git_client.plan
 import git_client.plan.cost
-from git_client import Git
+from git_client import Git, Head, RefUpdate, commit, worktree_add
 from git_client.current import head_branch
 from git_client.plan import (
+    ConfigValue,
     ErrorBoundary,
     ExecutionException,
     Map,
@@ -24,7 +26,9 @@ from git_client.plan import (
     PlanState,
     RevParse,
     Switch,
+    UpdateRef,
     Value,
+    WithGit,
     lift,
 )
 from git_client.plan.resources import Resource
@@ -1098,3 +1102,108 @@ def test_boundary_optimizes_only_within_its_body(
 
     inside = [([first, second], False)] if reorder else [([first], False), ([second], True)]
     assert batches == [([before], False), *inside, ([after], True)]
+
+
+def test_with_git_batches_only_identical_clients(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alternate = Git(repo.directory)
+    another = Git(repo.directory)
+    cells: dict[str, int] = {}
+    batches: list[tuple[Git, list[Take]]] = []
+    original = Take.execute_group
+
+    def record(nodes: Sequence[Take], plan: Plan) -> None:
+        batches.append((plan.git, list(nodes)))
+        original(nodes, plan)
+
+    monkeypatch.setattr(Take, "execute_group", staticmethod(record))
+    plan = Plan(repo)
+    first, second, third = (Take(cells, name) for name in ("first", "second", "third"))
+    plan.add(WithGit(alternate, [first]))
+    plan.add(WithGit(alternate, [second]))
+    plan.add(WithGit(another, [third]))
+
+    plan.execute()
+
+    assert batches == [(alternate, [first, second]), (another, [third])]
+
+
+def test_with_git_preserves_ownership_of_outer_inputs_and_map_descendants(repo: Git) -> None:
+    alternate = Git(repo.directory, config={"example.scope": "alternate"})
+    plan = Plan(repo)
+    outer = plan.add(ConfigValue("example.scope"))
+
+    def expand(value: str | None) -> ConfigValue:
+        assert value is None
+        return ConfigValue("example.scope")
+
+    nested = Map(expand, outer)
+    plan.add(WithGit(alternate, [nested]))
+
+    plan.execute()
+
+    assert nested.get() == "alternate"
+
+
+def test_with_git_orders_shared_ref_updates_and_reads_each_worktree_head(
+    repo: Git, tmp_path: Path
+) -> None:
+    linked_path = tmp_path / "linked"
+    worktree_add(repo, linked_path, detach=True, commit=Head())
+    linked = Git(linked_path)
+    original = RevParse(Head())
+    new = commit(repo, "advance main", allow_empty=True, quiet=True)
+
+    plan = Plan(repo)
+    plan.add(UpdateRef(RefUpdate("refs/heads/shared", new)))
+    shared = RevParse("refs/heads/shared")
+    plan.add(WithGit(linked, [shared, original]))
+    current = plan.add(RevParse(Head()))
+
+    plan.execute()
+
+    assert shared.get() == current.get() == new
+    assert original.get() != new
+
+
+def test_with_git_keeps_same_client_resource_conflicts(repo: Git) -> None:
+    client = Git(repo.directory)
+    cells: dict[str, int] = {}
+    before = Take(cells, "shared")
+    write = Put(cells, Value("shared"), Value(1))
+    after = Take(cells, "shared")
+    plan = Plan(repo)
+    plan.add(WithGit(client, [before]))
+    plan.add(WithGit(client, [write]))
+    plan.add(WithGit(client, [after]))
+
+    plan.execute()
+
+    assert (before.get(), after.get()) == (0, 2)
+
+
+def test_with_git_inside_a_scoped_error_boundary(repo: Git) -> None:
+    outer = Git(repo.directory, config={"example.scope": "outer"})
+    inner = Git(repo.directory, config={"example.scope": "inner"})
+    first = ConfigValue("example.scope")
+    second = ConfigValue("example.scope")
+    boundary = ErrorBoundary([first, WithGit(inner, [second])])
+    plan = Plan(repo)
+    plan.add(WithGit(outer, [boundary]))
+
+    plan.execute()
+
+    assert (first.get(), second.get()) == ("outer", "inner")
+
+
+def test_with_git_registration_rejects_conflicting_clients_without_adding_nodes(repo: Git) -> None:
+    alternate = Git(repo.directory)
+    plan = Plan(repo)
+    existing = plan.add(ConfigValue("example.existing"))
+    extra = ConfigValue("example.extra")
+
+    with pytest.raises(PlanError, match="more than one Git client"):
+        plan.add(WithGit(alternate, [extra, existing]))
+
+    assert plan.ops == (existing,)

@@ -24,7 +24,7 @@ from git_client.client import (
 )
 from git_client.current import check_on_branch
 from git_client.errors import GitError, WrongTypeError
-from git_client.history import Revisions, walk_arguments, walk_in_process, walk_order
+from git_client.history import Revisions, read_walk_output, walk_in_process, walk_order
 from git_client.performance import record_read
 from git_client.revisions import MergeBase, Peel, Rev, revision_arg
 
@@ -297,9 +297,8 @@ def diff_tree(
         ids = walk_in_process(git, diffs, reverse=reverse, topo_order=topo_order)
         if ids is GIT_NEEDED:
             order = walk_order(reverse=reverse, topo_order=topo_order)
-            walk, input, env = walk_arguments(diffs)
-            args = ("rev-list", *order, *walk)
-            lines = commits = read_output(git, *args, input=input, env=env, timeout=timeout).split()
+            output_ids = read_walk_output(git, diffs, "rev-list", *order, timeout=timeout)
+            lines = commits = output_ids.split()
         else:
             lines = commits = [encode(found) for found in ids]
     else:

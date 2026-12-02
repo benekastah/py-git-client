@@ -1,5 +1,7 @@
 import contextlib
+import os
 import threading
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ import git_client.plan.pushing
 import git_client.revisions
 from git_client import (
     Ancestor,
+    ArgumentListTooLongError,
     Backend,
     ConfigAdd,
     ConfigSet,
@@ -1246,3 +1249,71 @@ def test_a_handled_push_does_not_settle_a_replacement(
         assert raised.value.node is replacement
     assert len(pushes(git_calls)) == 2
     assert plan.state().handled == {first: first.error}
+
+
+@pytest.mark.parametrize("atomic", [False, True])
+def test_oversized_push_batches_preserve_atomic_groups(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall], atomic: bool
+) -> None:
+    branches = ("merge-size-a", "merge-size-b", "merge-size-c", "merge-size-d")
+    for name in branches:
+        git_branch(remotes, name)
+    original = git_client.plan.pushing.push
+
+    def bounded(git: Git, remote: str, updates: Iterable[PushUpdate], **options: Any) -> PushResult:
+        updates = list(updates)
+        if len(updates) > 2:
+            raise ArgumentListTooLongError(("push",), None, "argument list too long")
+        return original(git, remote, updates, **options)
+
+    monkeypatch.setattr("git_client.plan.pushing.push", bounded)
+    plan = Plan(remotes)
+    nodes = [plan.add(Push("origin", name, atomic=atomic)) for name in branches]
+
+    if atomic:
+        with pytest.raises(ExecutionException) as caught:
+            plan.execute()
+        assert isinstance(caught.value.__cause__, ArgumentListTooLongError)
+        assert not pushes(git_calls)
+    else:
+        plan.execute()
+        assert [len(call[call.index("--") + 2 :]) for call in pushes(git_calls)] == [2, 2]
+        assert statuses(*nodes) == [PushStatus.CREATED] * 4
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_budgeted_push_chunks_run_their_own_hooks(
+    remotes: Git, monkeypatch: pytest.MonkeyPatch, git_calls: list[GitCall], refused: bool
+) -> None:
+    refusing_branch_d(remotes)
+    hook = Path(remotes.directory) / ".git" / "hooks" / "pre-push"
+    refusing = hook.read_text(encoding="utf-8")
+    hook.write_text(refusing.replace("\n", '\necho ran >> "$0.runs"\n', 1), encoding="utf-8")
+    branches = ("c", "d" if refused else "e", "f", "g")
+    for name in branches:
+        git_branch(remotes, name)
+    git_calls.clear()
+
+    def fits(command: Sequence[str | bytes], _env: Mapping[str, str]) -> bool:
+        args = tuple(map(os.fsdecode, command))
+        return "push" not in args or len(args[args.index("--") + 2 :]) <= 2
+
+    monkeypatch.setattr("git_client.client._command_fits", fits)
+    plan = Plan(remotes)
+    nodes = [plan.add(Push("origin", name)) for name in branches]
+    if refused:
+        with pytest.raises(ExecutionException) as caught:
+            plan.execute()
+        assert set(caught.value.failures) == set(nodes[:2])
+        assert plan.state().not_run == tuple(nodes[2:])
+    else:
+        plan.execute()
+        assert statuses(*nodes) == [PushStatus.CREATED] * 4
+
+    # git_calls also records the four-ref attempt that failed preflight.
+    assert [len(call[call.index("--") + 2 :]) for call in pushes(git_calls)] == (
+        [4, 2] if refused else [4, 2, 2]
+    )
+    assert (hook.parent / "pre-push.runs").read_text(encoding="utf-8") == (
+        "ran\n" if refused else "ran\nran\n"
+    )

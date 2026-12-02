@@ -3,7 +3,7 @@ walk, where it walks as git does), and where refs have been, from their reflogs,
 log --walk-reflogs`."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal, overload
@@ -12,6 +12,7 @@ from git_client import native
 from git_client.client import (
     CLIENT_TIMEOUT,
     GIT_NEEDED,
+    Arg,
     EnvValue,
     GitNeeded,
     ReadOnlyGit,
@@ -21,10 +22,11 @@ from git_client.client import (
     decode,
     encode,
     libgit2_read,
+    read_arguments_fit,
     read_output,
 )
 from git_client.current import check_on_branch
-from git_client.errors import GitError
+from git_client.errors import ArgumentListTooLongError, GitError
 from git_client.performance import record_read
 from git_client.revisions import (
     AllParents,
@@ -376,8 +378,42 @@ def raw_datetime(date: str) -> datetime | None:
 
 def _rev_list(git: ReadOnlyGit, revisions: Revisions, *options: str, timeout: Timeout) -> bytes:
     """What `git rev-list` printed for `revisions`, with `options`."""
-    walk, input, env = walk_arguments(revisions)
-    return read_output(git, "rev-list", *options, *walk, input=input, env=env, timeout=timeout)
+    return read_walk_output(git, revisions, "rev-list", *options, timeout=timeout)
+
+
+def read_walk_output(
+    git: ReadOnlyGit,
+    revisions: Revisions,
+    *args: Arg,
+    env: Mapping[str, EnvValue] | None = None,
+    timeout: Timeout,
+) -> bytes:
+    """Read one history walk, moving line-safe path filters to stdin when argv is large."""
+    walk, input, walk_env = walk_arguments(revisions)
+    environment = {**(walk_env or {}), **(env or {})} or None
+    command = (*args, *walk)
+    if not revisions.paths:
+        return read_output(git, *command, input=input, env=environment, timeout=timeout)
+
+    if read_arguments_fit(git, command, environment):
+        try:
+            return read_output(git, *command, input=input, env=environment, timeout=timeout)
+        except ArgumentListTooLongError:
+            # A launch failure makes no partial walk. Retry only if we can shrink it.
+            if all("\n" in path or "\r" in path for path in revisions.paths):
+                raise
+
+    boundary = len(command) - len(revisions.paths)
+    paths = walk[-len(revisions.paths) :]
+    keep = tuple(path for path in paths if "\n" in path or "\r" in path)
+    if len(keep) != len(paths):
+        # Git's --stdin accepts positive pathspecs after a line containing --.
+        # It reads the rest line by line, stripping a trailing CR before LF.
+        input += b"--\n" + b"".join(
+            encode(path) + b"\n" for path in paths if "\n" not in path and "\r" not in path
+        )
+        command = (*command[:boundary], *keep)
+    return read_output(git, *command, input=input, env=environment, timeout=timeout)
 
 
 def walk_arguments(
@@ -525,7 +561,5 @@ def format_patch(
     user's diff config (`diff.context`, `diff.srcPrefix`, `core.abbrev`, ...), as `git
     format-patch` does: they still apply with `am`. Raises GitError if git fails."""
     check_on_branch(git, revisions, timeout=timeout)
-    walk, input, env = walk_arguments(revisions)
     args = (*FORMAT_PATCH_DEFAULTS, "format-patch", *FORMAT_PATCH_OPTIONS, "--stdout", "--root")
-    args = (*args, *walk)
-    return read_output(git, *args, input=input, env=env, timeout=timeout)
+    return read_walk_output(git, revisions, *args, timeout=timeout)

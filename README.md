@@ -1826,7 +1826,7 @@ for event in recording.events:
 ```
 
 Each snapshot is ordered by start time. Timestamps are in monotonic seconds on the same
-clock as `time.monotonic()`. Events cover three kinds of work:
+clock as `time.monotonic()`. Events include the recording thread ID. The default timeline covers:
 
 - `read` records a public typed read that consults Git or pygit2. Cache hits and
   other answers computed entirely in memory produce no events. A read that invokes Git also
@@ -1837,6 +1837,18 @@ clock as `time.monotonic()`. Events cover three kinds of work:
 - `process_work` records CatFile's request, content transfer and shutdown intervals. Use
   these intervals for CatFile wall time, since its persistent process can wait idle between
   requests.
+
+Use `PerformanceRecorder(detailed=True)` to include these additional spans:
+
+- `plan` records inclusive execution, graph ordering and client binding, expansion,
+  validation, actual round selection, schedule prediction, and report calculation.
+- `callback` measures the Map callback, before any returned nodes are expanded.
+- `native` measures libgit2 attempts, including attempts that fall back to Git.
+  A native attempt can contain a subprocess probe.
+
+To compare categories, subtract the union of nested work intervals from the enclosing
+category on the same thread. When reporting wall time across threads, use the union
+of occupied intervals or report overlapping time separately.
 
 Count process events with a PID to count Git launches. When totaling elapsed time, take the
 union of intervals so overlapping processes or a read and its subprocess count the shared
@@ -1998,7 +2010,7 @@ from git_client.plan import (
 
 with Plan(Git("path/to/repo")) as plan:
     # One git each, in order, with their hooks; a read runs before one only where it reads
-    # nothing the write changes. With git=Git("path/to/worktree"), a node runs there instead.
+    # nothing the write changes. Use WithGit to select another worktree for a group of nodes.
     plan.add(Switch(create=CreateBranch("planned", "main")))
     made = plan.add(Commit("An empty commit", allow_empty=True))
     rebased = plan.add(Rebase("main", CurrentBranch()))  # planned, as switched to above
@@ -2080,6 +2092,14 @@ plan.execute()  # each in the calling thread, alone
 ``` `with Plan(git) as plan:` logs at debug level (the
 `git_client.plan.running` logger), as the block ends, the reads that ran but whose results
 nothing used: work to drop from the tool.
+
+**Choosing a Git client for part of a plan.** Add `WithGit(git, nodes)` from
+`git_client.plan` to run those nodes, their implicit inputs and their Map expansions
+with that client. Nested scopes may select another client. To reuse an input from
+another scope, add the input explicitly to its owning scope and pass it to the nodes
+that need it. Ready nodes can batch across scopes using the same Git object.
+Distinct clients keep their work in program order, including when linked worktrees
+share refs.
 
 **Handling failures.** Use `node.on_failure(callback)` to attach a callback to any
 node, including one inside a boundary. The callback receives the exception. Return
@@ -2193,6 +2213,7 @@ fallback isn't foreseen.
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
+| `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
@@ -2325,8 +2346,10 @@ with Plan(Git("path/to/repo")) as plan:
 Use `RefTransaction(refs, update=RefUpdate(target, new, old))` from `git_client.plan`
 when the verified refs must stay locked through the update. `refs` maps full refnames
 to their expected revisions. Give the target's expectation in `old` alone. None in
-`refs` or an all-zero `old` requires the ref to resolve to no object ID, which includes
-a dangling symbolic ref. Without an update, the transaction prepares and aborts.
+`refs` or an all-zero `old` requires the ref to resolve to no object ID. A dangling
+symbolic ref does for git older than 2.52; git 2.52 and newer refuse it ("dangling symref
+already exists"), as the symbolic ref itself exists. Without an update, the transaction
+prepares and aborts.
 
 ```python
 from git_client import Git
@@ -2402,7 +2425,15 @@ When git gives no answer, every call raises a `NoAnswerError`, which isn't a `Gi
 | Error | When |
 | --- | --- |
 | `GitTimeoutError` | git ran past its timeout, and was stopped. |
-| `NotStartedError` | git wasn't started: the client's `stopping` said so. |
+| `NotStartedError` | Git did not start, for example because the client is stopping. |
+| `ArgumentListTooLongError` | A `NotStartedError` for an argument list that the OS refused to launch. |
+
+History walks move literal path filters to standard input when the process approaches its
+OS argument budget. Paths containing line breaks stay in the argument list so Git receives
+the exact names. Git still walks the complete filter set in one process. Plan batches
+that combine independently runnable nodes, such as non-atomic pushes, can split at node
+boundaries when a launch is too large. Git runs its normal hooks for each invocation.
+Explicit atomic push groups and individual transactions remain intact.
 
 It has a `GitError`'s attributes, its `returncode` None. An error's message starts
 `git <command> failed (<status>):`, then its `stderr`. The status is git's exit status or,

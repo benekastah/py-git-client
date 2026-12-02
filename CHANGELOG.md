@@ -13,6 +13,8 @@ and a call that left it out raises (TypeError, or ValueError naming what to give
 let git choose; HEAD's commit is `Head()`, the default where git takes it (`reset(git)`,
 `tag(git, name)`, `create="x"`, `ForkPoint(upstream)` and `bisect_bad(git)` work as before).
 
+- Plan worktree nodes select their client through `WithGit(git, nodes)`. Replace a node's
+  `git=client` argument with `plan.add(WithGit(client, [node]))`.
 - `Upstream()`, `Upstream(None)` → `Upstream(CurrentBranch())` (`@{upstream}`); `Push()` →
   `Push(CurrentBranch())`; `Reflog(None, n)` → `Reflog(CurrentBranch(), n)` (`@{n}`), which
   raises `DetachedHeadError` where HEAD is detached rather than read HEAD's reflog as git
@@ -51,6 +53,17 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   `LIBGIT2`, libgit2 reads HEAD in-process.
 
 ### Added
+
+- `PerformanceRecorder(detailed=True)` adds Plan scheduling, Map callback, and libgit2 spans.
+  Events identify the thread that recorded or launched the work.
+
+- History walks move large literal path lists to stdin while keeping line-break filenames
+  intact. A command the OS refuses to launch because of its argument list raises
+  `ArgumentListTooLongError`, a `NotStartedError`. Oversized Plan batches of independent
+  nodes can split into smaller invocations, each with normal Git hooks.
+
+- `WithGit(git, nodes)` scopes Plan nodes to a Git client for linked worktrees or different
+  settings. Nodes using the same client object may batch across scopes.
 
 - `Node.on_failure()` lets callers handle a node error while independent work continues.
   `ErrorBoundary` contains failures so later Plan nodes can still run. Reordering and batching
@@ -95,7 +108,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   each, or the patch that didn't apply as its result (`AppliedPatches`), for checking whether a
   branch's commits are a copy of another's. Replays of different branches run in parallel.
 - `CompareReplayedTrees(tree, pairs)` compares a replay's intermediate trees in order and
-  stops before reading the next patch when a tree differs.
+  stops before reading the next patch when a tree differs. A `Head()` or `CurrentBranch()` in
+  its pairs is read where it's given, as in any node's arguments.
 
 ## 0.1.0 (2026-11-30)
 

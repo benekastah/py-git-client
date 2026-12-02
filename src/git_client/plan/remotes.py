@@ -195,7 +195,7 @@ class Fetch(Effect[tuple[FetchRef, ...] | None]):
             if i and plan.aborting:  # each starts git: give up once the plan says so
                 return
             try:
-                run_isolated(run_of, plan, check, run)
+                run_isolated(run_of, plan, check, run, split_launch=True)
             except _UnreportedError:
                 for node in run_of:
                     if not node.done and node.error is None:

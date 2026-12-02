@@ -11,8 +11,8 @@ from git_client.ancestry import ForkPoint as ForkPointQuestion
 from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id
-from git_client.client import GIT_NEEDED, Backend
-from git_client.errors import GitError, NeedsGitError
+from git_client.client import GIT_NEEDED, Backend, limit_batch_arguments
+from git_client.errors import ArgumentListTooLongError, GitError, NeedsGitError
 from git_client.history import (
     Commit,
     ReflogEntry,
@@ -24,6 +24,7 @@ from git_client.history import (
 )
 from git_client.history import reflog as read_reflogs
 from git_client.plan import cost as plan_cost
+from git_client.plan.arguments import run_argument_batches
 from git_client.plan.config import CONFIG_FILES
 from git_client.plan.nodes import Node, lift
 from git_client.plan.refs import rev_reads
@@ -94,12 +95,15 @@ def run_isolated[N: Node[object], R](
     run: Callable[[Sequence[N]], Sequence[R]],
     *,
     halt: bool = False,
+    split_launch: bool = False,
 ) -> None:
     """Run a group of `nodes` with one call, `run` (its results in order), so that one member
     that would fail it fails alone: first each is checked (`check`, which raises ValueError or
     TypeError, as the typed function would, before any git starts) and one that doesn't pass
     fails with that error; then if git fails the call (a GitError), each member runs again
-    alone, failing or not on its own, which costs more only where a group fails.
+    alone, failing or not on its own, which costs more only where a group fails. A batch
+    of pure reads without hooks also splits on argument-size launch errors.
+    A writer can opt in with `split_launch` when a launch rejection has no effects.
 
     With `halt` (a write's), members run as if one at a time, in program order (the group's
     order), up to the first that fails: the members after it are left without an outcome
@@ -120,27 +124,35 @@ def run_isolated[N: Node[object], R](
             valid.append(node)
     if not valid:
         return
-    try:
-        found = run(valid)
-    except GitError:
-        if len(valid) == 1:
-            raise
-        for index, node in enumerate(valid):
-            if plan.aborting:  # each starts git: give up once the plan says so
-                return
-            try:
-                [result] = run([node])
-            except GitError as error:
-                plan.fail(node, error)
-                if halt:
-                    for later in valid[index + 1 :]:
-                        plan.leave(later)
+
+    def execute(group: Sequence[N]) -> None:
+        try:
+            found = run(group)
+        except GitError:
+            if len(group) == 1:
+                raise
+            for index, node in enumerate(group):
+                if plan.aborting:  # each starts git: give up once the plan says so
                     return
-            else:
-                plan.set_result(node, result)
-        return
-    for node, result in zip(valid, found, strict=True):
-        plan.set_result(node, result)
+                try:
+                    with limit_batch_arguments(False):
+                        [result] = run([node])
+                except (GitError, ArgumentListTooLongError) as error:
+                    plan.fail(node, error)
+                    if halt:
+                        for later in group[index + 1 :]:
+                            plan.leave(later)
+                        return
+                else:
+                    plan.set_result(node, result)
+            return
+        for node, result in zip(group, found, strict=True):
+            plan.set_result(node, result)
+
+    if split_launch or all(node.pure and not node.runs_hooks for node in valid):
+        run_argument_batches(valid, plan, execute)
+    else:
+        execute(valid)
 
 
 class HistoryRead[T](Node[T]):
@@ -397,7 +409,7 @@ class RevList(HistoryRead[list[Commit]]):
                     messages=node.messages,
                     short_ids=node.short_ids,
                 )
-            except (GitError, NeedsGitError) as error:
+            except (ArgumentListTooLongError, GitError, NeedsGitError) as error:
                 plan.fail(node, error)
             else:
                 plan.set_result(node, found)
@@ -473,8 +485,16 @@ class RevCount(InProcessRead[int]):
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
-            found = rev_list(plan.git, node.revisions.get(), count=True, max_count=node.max_count)
-            plan.set_result(node, found)
+            if plan.aborting:
+                return
+            try:
+                found = rev_list(
+                    plan.git, node.revisions.get(), count=True, max_count=node.max_count
+                )
+            except ArgumentListTooLongError as error:
+                plan.fail(node, error)
+            else:
+                plan.set_result(node, found)
 
     @override
     def __repr__(self) -> str:

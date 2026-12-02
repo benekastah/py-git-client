@@ -9,8 +9,18 @@ from git_client.batch import config_list
 from git_client.client import OBJECT_ID, Backend
 from git_client.errors import PushRejectedError
 from git_client.plan import cost as plan_cost
+from git_client.plan.arguments import run_argument_batches
 from git_client.plan.config import CONFIG_FILES
-from git_client.plan.nodes import Effect, Node, PlanError, lift, resolved, says_something, shown
+from git_client.plan.nodes import (
+    Effect,
+    Node,
+    PlanError,
+    Value,
+    lift,
+    resolved,
+    says_something,
+    shown,
+)
 from git_client.plan.refs import ref_reads, rev_reads
 from git_client.plan.resources import (
     CONFIG,
@@ -90,7 +100,9 @@ class Push(Effect[PushReport]):
     branch succeeds or fails alone: one git rejected (`PushRejectedError`, from the report on
     it) fails, with that error, and so does one a destination didn't finish reporting, or didn't
     report pushed; the others are done. Any other failure of git's (e.g. a remote it can't
-    reach, or the pre-push hook refusing) fails the whole group.
+    reach, or the pre-push hook refusing) fails the whole invocation. A non-atomic group
+    that exceeds the launch budget runs in smaller groups. Each invocation runs its
+    hooks and reports its own results.
 
     It reads the config but the branches' sections (which a push of refspecs to a remote it's
     given doesn't read), HEAD, and what its source names (as `rev_reads` says, but a full ref
@@ -214,6 +226,8 @@ class Push(Effect[PushReport]):
         whose write of the remote's ref still counts."""
         here = (self.remote.get(), self._update().target)
         for earlier in reversed(before):
+            if not isinstance(earlier, Value) and plan.client_for(earlier) is not plan.git:
+                return None
             if plan.ran_before(earlier):
                 # What the caller did since, the plan can't see: so a retried push isn't
                 # settled from an earlier run's, but runs again (up to date, if nothing moved).
@@ -264,6 +278,13 @@ class Push(Effect[PushReport]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        if nodes[0].atomic:
+            cls._push_group(nodes, plan)
+        else:
+            run_argument_batches(nodes, plan, lambda group: cls._push_group(group, plan))
+
+    @classmethod
+    def _push_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         updates = dict.fromkeys(node._update() for node in nodes)
         try:
             remote, atomic, set_upstream, no_verify = nodes[0].process_key()
@@ -463,7 +484,7 @@ class RemoteRefspecs(Node[Refspecs]):
         by URL too (whose tracking refs stay unknown), and no node between them."""
         if not plan.reorder:
             return False  # one node at a time: nothing runs together
-        return plan.kept((RemoteRefspecs, "pays"), lambda: cls._pays_now(plan))
+        return plan.kept((RemoteRefspecs, "pays", id(plan.git)), lambda: cls._pays_now(plan))
 
     @classmethod
     def _pays_now(cls, plan: Plan) -> bool:
@@ -473,6 +494,7 @@ class RemoteRefspecs(Node[Refspecs]):
             id(node) if node.inherit_output else node.process_key()
             for node in plan.order()
             if isinstance(node, Push)
+            and plan.client_for(node) is plan.git
             and not node.refspecs.done
             and not node.done
             and node.error is None

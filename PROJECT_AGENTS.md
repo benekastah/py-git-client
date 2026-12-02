@@ -46,7 +46,8 @@ the shape of the code or a rule here changes.
   sets and unsets of the repository's own config, the differences from git's documented
   there).
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
-  and active CatFile work. Uses one monotonic clock so callers can combine intervals.
+  and active CatFile work. Detailed recordings include Plan phases, Map callbacks and native
+  attempts. The monotonic clock and thread IDs let callers combine inclusive intervals.
 - `src/git_client/cat_file.py`: `CatFile`, the long-lived `git cat-file --batch-command`.
 - `src/git_client/batch.py`: the reads and writes that answer many questions, or make many
   changes, in one git process: `config_list`, `config_get` (finding keys as git does, through
@@ -73,6 +74,9 @@ the shape of the code or a rule here changes.
   `reflog`, one `git log
   --walk-reflogs` for many refs' reflogs, parsed into `ReflogEntry`s; and `format_patch`, one
   `git format-patch --stdout --root` for a `Revisions`' commits.
+  `read_walk_output` uses the client's OS argument budget to move line-safe path filters
+  to stdin. An argument-size launch failure is a typed error, and a walk retries once
+  when it can move paths off the command line.
 - `src/git_client/ancestry.py`: `merge_base`, libgit2's where it answers as git does (see
   `native.merge_base`) or one `git merge-base`, in its modes too
   (`is_ancestor=IsAncestor(...)`, `independent=True`, `fork_point=ForkPoint(...)`).
@@ -153,10 +157,10 @@ the shape of the code or a rule here changes.
 - `src/git_client/config_file.py`: the changes `Git.write_configs` makes
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
-- `src/git_client/plan/`: the `Plan` (`running`), which handles optional checkout restoration around execution
-  runs failure callbacks in the calling thread, schedules fail-fast error boundaries that contain errors, and runs typed operations as a graph of
-  nodes in program order, hoisting reads and batching each round's nodes of one class and
-  batch key into one `execute_group`, which calls the library's typed functions, or, as a
+- `src/git_client/plan/`: the `Plan` (`running`), which handles optional checkout restoration,
+  failure callbacks and error boundaries. It binds Git clients to nodes, probes and expansions
+  through `WithGit`, hoists reads and batches each round's nodes of one client, class and batch
+  key into one `execute_group`. That method calls the library's typed functions. In a
   dry run (`execute(dry_run=True)`), only its pure nodes (`Node.pure`) and the writes' own
   dry runs (`Node.dry_runs`: `Fetch`'s), by the same scheduler; what every
   node has, `Map` (whose function may add nodes: `Plan.expand`), `Value` and `Effect`
@@ -173,8 +177,8 @@ the shape of the code or a rule here changes.
   declares a read, with the comparison stopping at the first unequal tree; see docs/plan.md,
   Replaying patches), and the
   porcelain and worktree writes and the
-  reads of a worktree (`porcelain`: a node given `git=` runs in that client's worktree,
-  declaring nothing; an operation git stops fails its node with `OperationStopped`), ref
+  reads of a worktree (`porcelain`: nodes use their scoped client; an operation git stops
+  fails its node with `OperationStopped`), ref
   and branch writes and ref checks (`ref_writes`: `update_ref`, `branch`'s modes,
   `symbolic_ref`'s write, `VerifyRefs` and `RefTransaction` over `ref_transaction`), and remotes
   (`remotes`: fetches, `ls_remote`, `remote`). One scheduler chooses a run's rounds, groups
@@ -342,14 +346,22 @@ the shape of the code or a rule here changes.
   unguarded whichever way it's classified.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
+- **No implicit arguments in a plan** (the maintainer, 2026-12-02). Every value git would otherwise
+  fill in from the repository's state (the current branch, HEAD's commit, a branch's configured
+  upstream or remote, ...) is an argument of the node, a node in the plan's graph, never left for
+  git to choose: that is what orders it after the writes before it (a Switch) and lets a dry run
+  report it as it would be. A default is allowed only where the library puts that node in
+  automatically (as `Head()` and `CurrentBranch()` become `ReadHead` nodes); otherwise the argument
+  is required.
 - **A node is batchable or retryable only when it really is** (the maintainer, 2026-12-01, as tools
   start asking for nodes). Batchable: nodes share a git process (a batch key, a join) only where
-  git's batch form gives each the answer, the side effects and the hooks it would get alone, and
-  keeps any order it depends on, shown from git's docs or source and a test. Its failures may
-  differ: which of independent nodes fails, or how git reports it, may vary from run to run (pushes
-  of branches that don't depend on each other, say), as long as a node that would succeed alone
-  isn't made to fail, nor one that would fail made to succeed (the maintainer, 2026-12-01: so pushes
-  a pre-push hook could refuse one of run alone, as such a refusal fails the whole push). Where
+  git's batch form preserves each node's requested operation and its side effects, and
+  keeps any order it depends on, shown from git's docs or source and a test. Hooks run
+  normally for each actual Git invocation. The scheduler may split an oversized group at
+  node boundaries, so a hook can see smaller groups of updates. Keep explicitly atomic
+  operations intact. A pre-launch size failure can be split only where none of the group's
+  work needs to be undone or repeated. A read may split and let the other reads finish,
+  and a write that fails leaves later chunks for the caller to retry. Where
   that's unknown or only mostly so, it runs alone: one git of its own, and, where what it reads or
   writes isn't known for sure either, declaring none (unknown resources make it a barrier: nothing
   moves past it, no group runs beside it). A missed batch costs processes, a wrong one costs
