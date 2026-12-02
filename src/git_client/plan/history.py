@@ -34,6 +34,7 @@ from git_client.plan.resources import (
     WORKTREE,
     LocalRef,
     Resource,
+    overlap,
 )
 from git_client.plan.would_be import by_ids
 
@@ -185,6 +186,14 @@ class HistoryRead[T](Node[T]):
     def as_if(self, plan: Plan, state: State) -> Self | None:
         # By ids: a history read's answer is of the objects it reads, not of their names.
         return by_ids(self, state)
+
+    @override
+    def reads_head_for_config_only(self) -> bool:
+        # history_reads declares HEAD for the config: where no revision reads it besides.
+        found: set[Resource] = set()
+        if not all(_scan(given, found) for given in self._revisions()):
+            return False
+        return not overlap(found, [LocalRef("HEAD")])
 
 
 class InProcessRead[T](HistoryRead[T]):

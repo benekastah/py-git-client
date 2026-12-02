@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from threading import Thread
 from typing import Self, cast, override
 
-from git_client.batch import Ref, rev_parse
+from git_client.batch import Ref, config_list, rev_parse
 from git_client.branches import symbolic_ref
 from git_client.client import Git
 from git_client.current import head_branch
@@ -1097,7 +1097,9 @@ class Plan:
         except Exception:  # noqa: BLE001
             return False
         if declared is None or state.conflicts(
-            declared.reads | declared.writes, handles_refs=type(twin).handles_refs
+            declared.reads | declared.writes,
+            handles_refs=type(twin).handles_refs,
+            head_for_config_only=twin.reads_head_for_config_only(),
         ):
             return False
         self._as_if[node] = (twin, sorted(blocking, key=self._position.__getitem__))
@@ -1123,7 +1125,7 @@ class Plan:
                 found.append(would_be)
             elif declared is None or declared.conflicts(access):
                 return None
-        state = State(lambda: self._head_now(client))
+        state = State(lambda: self._head_now(client), lambda: _config_follows_branch(client))
         for would_be in found:
             state.then(would_be)
         return state
@@ -2093,6 +2095,12 @@ def _fails_alone(node: Node[object], error: Exception) -> bool:
 
 def _without_outcome(group: list[Node[object]]) -> list[Node[object]]:
     return [node for node in group if not node.done and node.error is None]
+
+
+def _config_follows_branch(git: Git) -> bool:
+    """Whether git's config, as `config_list` reads it, may depend on HEAD's branch: it has
+    an `includeIf "onbranch:..."` (any case: a superset of what git takes as one)."""
+    return any(key.lower().startswith("includeif.onbranch:") for key in config_list(git))
 
 
 def _join(threads: list[Thread], timeout: float | None = None) -> None:

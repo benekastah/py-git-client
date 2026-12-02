@@ -977,7 +977,7 @@ any operation that would mutate is not run, but instead skipped".
     ORIG_HEAD, ..., which a read by such a name reads under refs/ too, as gitrevisions' rules
     look there), the objects and the worktree.
 
-  Other writes say nothing (yet: `UpdateRef`, the branch writes and `RefTransaction` could).
+  Other writes say nothing yet (`roadmap.md`).
   A pure read after writes, each of the plan's client, that may change what it reads, all of
   which say what they'd do (a write that says nothing, and conflicts with it, leaves it
   unknown), answers as if they had run (`Node.as_if`), through a twin run in its place (in its
@@ -993,15 +993,14 @@ any operation that would mutate is not run, but instead skipped".
     delete or move to an unknown id leaves it unknown (git would look for a deleted name under
     its other names); a short name (`origin/main`) stays as it is, and as its rules may find
     it as such a ref, the twin conflicts (below): unknown. `RevParse(symbolic_full_name=True)`
-    answers with the name itself where the writes would leave its ref, and for "HEAD", the
-    branch HEAD would be on ("HEAD" detached). `ForkPoint` and `Reflog` read reflogs, which
-    a write adds to: unknown.
-  - `ForEachRef`, plain (no filter, `ahead_behind`, `sort` or field but the name, the id and
-    the HEAD marker), with patterns without a glob: git's answer now, each ref the writes
-    would write that its patterns keep (git-for-each-ref(1): a pattern without a glob matches
-    "completely or from the beginning up to a slash") at its new id, a new one with no
-    upstream nor symref, one they'd delete left out, a symbolic ref to one at its target's,
-    and the HEAD marker where HEAD would point, sorted by name, git's default order.
+    answers with the name itself where the writes would leave its ref (HEAD's branch is
+    `CurrentBranch()`'s to say). `ForkPoint` and `Reflog` read reflogs, which a write adds
+    to: unknown.
+  - `ForEachRef` runs as it is (a copy), where its patterns can't keep a ref the writes would
+    write (judged by `RefPattern`'s prefix overlap, as every conflict is), nor HEAD where they
+    move it (its HEAD marker): else it's unknown. Which refs its patterns keep is git's to say
+    (porting its pattern rule was rejected in the review of the ref reads, 2026-11-30), so
+    the writes' refs aren't put in its answer.
   - `ReadHead` (`CurrentBranch()`, `Head()`): the branch HEAD would be on (detached:
     `DetachedHeadError`, failing alone, as for real), and its commit, the id the writes would
     leave the branch at, else the branch's now (read as it runs), or the detached commit.
@@ -1009,12 +1008,16 @@ any operation that would mutate is not run, but instead skipped".
 
   The twin declares what it reads, which must not conflict with what the writes would write
   besides, nor, but for a twin that puts their refs and HEAD in its answer itself
-  (`Node.handles_refs`: `ForEachRef`'s, `ReadHead`'s), read a ref they'd write or HEAD where
-  they'd move it (`State.conflicts`): else the read is unknown as before. So a read after a
-  `Switch` that reads the worktree (a status, a diff's or merge's attributes) is unknown, and
-  so is every read of history after one, as git reads config there, which `includeIf
-  "onbranch:"` makes HEAD's (a ReadHead is answered); a list of `refs/remotes/<remote>/` after
-  a fetch is unknown, as the remote's HEAD may change. It shows `ok (as after <the writes>)`
+  (`Node.handles_refs`: `ReadHead`'s), read a ref they'd write or HEAD where they'd move it
+  (`State.conflicts`): else the read is unknown as before. A read of history declares HEAD for
+  git's config, which `includeIf "onbranch:"` makes HEAD's branch's: where it reads HEAD only
+  so (`Node.reads_head_for_config_only`: no revision of it reads HEAD), and the config, as
+  `config_list` reads it, has no `includeif.onbranch:` key (in any case), HEAD moving changes
+  nothing it reads, and it's answered; else it's unknown (the maintainer's decision,
+  2026-12-02). So a read after a `Switch` that reads the worktree (a status, a diff's or
+  merge's attributes) is unknown, and a list of `refs/remotes/<remote>/` after a fetch is
+  unknown, as the remote's HEAD may change (the dry run doesn't act on `followRemoteHEAD`'s
+  meaning: the maintainer's decision, 2026-12-02). It shows `ok (as after <the writes>)`
   (or `failed: ... (as after ...)`), and the next run that isn't dry runs it again, and what
   needed its result (a Map that added nodes from it adds them again: `_redo_dry_made`), as it
   describes a repository that doesn't exist yet. A write after it shows the values it would be

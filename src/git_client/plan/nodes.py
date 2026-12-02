@@ -312,9 +312,15 @@ class Node[T]:
         del plan, state
         return None
 
+    def reads_head_for_config_only(self) -> bool:
+        """Whether the node reads HEAD (LocalRef("HEAD")) only through git's config (its
+        `includeIf "onbranch:"`), not for what HEAD names: a read of history by names that
+        don't name HEAD (see plan.would_be). False by default."""
+        return False
+
     handles_refs: ClassVar[bool] = False
     """Whether a node `as_if` gives (of the class) puts the refs and HEAD the writes before it
-    would leave in its answer itself (`ForEachRef`'s, `ReadHead`'s): else it reads none of
+    would leave in its answer itself (`ReadHead`'s): else it reads none of
     them (see plan.would_be)."""
 
     def as_if(self, plan: Plan, state: State) -> Node[T] | None:
@@ -322,7 +328,8 @@ class Node[T]:
         before it the dry run doesn't make had run, as `state` says they'd leave the
         repository: asked once its inputs are done, where those writes would change what it
         reads. It reads by the ids they'd leave in place of names (`would_be.by_ids`), or puts
-        their refs in git's answer (`handles_refs`). The plan runs it in the read's place,
+        their refs in its answer (`handles_refs`), or reads as the read does, where the writes
+        change nothing it reads (`ForEachRef`). The plan runs it in the read's place,
         where what it reads doesn't conflict with what `state` can't say (see plan.would_be),
         and runs the read itself in the next run that isn't dry. None, the default: it stays
         unknown."""

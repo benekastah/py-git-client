@@ -10,6 +10,7 @@ from conftest import rev
 from git_client import (
     Ancestor,
     CommitPatches,
+    ConfigSet,
     CreateBranch,
     CurrentBranch,
     DetachedHeadError,
@@ -145,48 +146,34 @@ def cast_nodes(nodes: tuple[Node[object], ...] | None) -> tuple[Node[object], ..
     return nodes
 
 
-def test_a_listing_after_a_dry_run_fetch_has_its_new_and_pruned_refs(remotes: Git) -> None:
+def test_reads_after_a_dry_run_fetch_of_refs_it_prunes_or_may_list_stay_unknown(
+    remotes: Git,
+) -> None:
     made = remote_commit(remotes, "mirror", "a")
-    there = Git(Path(remotes.directory).parent / "mirror.git")
-    update_ref(there, [RefUpdate("refs/heads/c", made)])
     remote_delete(remotes, "mirror", "b")
-    patterns = ("refs/remotes/mirror/a", "refs/remotes/mirror/b", "refs/remotes/mirror/c")
     plan = Plan(remotes)
     plan.add(Fetch("mirror", prune=True))
-    listed = plan.add(ForEachRef(*patterns))
+    # Which refs a list's patterns keep is git's to say: one that may keep a ref the fetch
+    # writes (a remote's HEAD too, which a fetch may set) is unknown.
+    listed = plan.add(ForEachRef("refs/remotes/mirror/a"))
+    remote = plan.add(ForEachRef("refs/remotes/mirror/"))
+    # git would look for a name it pruned under its other names.
     pruned = plan.add(RevParse("refs/remotes/mirror/b"))
     parent = plan.add(RevParse(Ancestor("refs/remotes/mirror/a", 1)))
+    # A list that can't hold one runs as it is.
+    branches = plan.add(ForEachRef("refs/heads/"))
 
     plan.execute(dry_run=True)
 
-    assert tracked(listed.get()) == {
-        "refs/remotes/mirror/a": made,
-        "refs/remotes/mirror/c": made,
-    }
-    # git would look for a name it pruned under its other names: unknown.
-    assert pruned in plan.state().not_run
+    assert plan.state().not_run == (listed, remote, pruned)
+    assert str(plan).splitlines()[-3:] == [
+        "  ForEachRef refs/remotes/mirror/a: not run, after Fetch mirror --prune",
+        "  ForEachRef refs/remotes/mirror/: not run, after Fetch mirror --prune",
+        "  RevParse refs/remotes/mirror/b: not run, after Fetch mirror --prune",
+    ]
     assert parent.get() == rev(remotes, "refs/remotes/mirror/a")
-    dry = listed.get()
-
-    plan.execute()
-
-    assert listed.get() == dry
-    assert dry == for_each_ref(remotes, *patterns)
-
-
-def test_a_listing_that_may_hold_a_remotes_head_stays_unknown(remotes: Git) -> None:
-    # A fetch may set a remote's HEAD (followRemoteHEAD), which its dry run doesn't report.
-    remote_commit(remotes, "mirror", "a")
-    plan = Plan(remotes)
-    plan.add(Fetch("mirror"))
-    listed = plan.add(ForEachRef("refs/remotes/mirror/"))
-
-    plan.execute(dry_run=True)
-
-    assert str(plan).splitlines()[-1] == (
-        "  ForEachRef refs/remotes/mirror/: not run, after Fetch mirror"
-    )
-    assert not listed.done
+    assert branches.get() == for_each_ref(remotes, "refs/heads/")
+    assert made != rev(remotes, "refs/remotes/mirror/a")
 
 
 def test_head_after_a_dry_run_switch_is_the_branchs(remotes: Git) -> None:
@@ -211,13 +198,15 @@ def test_head_after_a_dry_run_switch_is_the_branchs(remotes: Git) -> None:
 def test_head_after_a_dry_run_switch_to_a_new_branch_is_its_start(remotes: Git) -> None:
     plan = Plan(remotes)
     plan.add(Switch(create=CreateBranch("new", "b")))
-    branch = plan.add(RevParse("HEAD", symbolic_full_name=True))
     head = plan.add(RevParse(Head()))
     created = plan.add(RevParse("refs/heads/new"))
+    named = plan.add(RevParse("refs/heads/new", symbolic_full_name=True))
+    plan.add(Push("origin", CurrentBranch()))
 
     plan.execute(dry_run=True)
 
-    assert branch.get() == "refs/heads/new"
+    assert "  Push new to origin: would run" in str(plan).splitlines()
+    assert named.get() == "refs/heads/new"
     assert head.get() == rev(remotes, "b")
     assert created.get() == rev(remotes, "b")
     assert rev(remotes, "HEAD") == rev(remotes, "main")
@@ -228,7 +217,6 @@ def test_a_dry_run_switch_that_detaches_leaves_no_current_branch(remotes: Git) -
     plan = Plan(remotes)
     plan.add(Switch("refs/heads/b", detach=True))
     branch = plan.add(Push("origin", CurrentBranch()))
-    symbolic = plan.add(RevParse("HEAD", symbolic_full_name=True))
     head = plan.add(RevParse(Head()))
 
     with pytest.raises(ExecutionException) as raised:
@@ -236,7 +224,6 @@ def test_a_dry_run_switch_that_detaches_leaves_no_current_branch(remotes: Git) -
 
     assert isinstance(raised.value.__cause__, DetachedHeadError)
     assert branch in plan.state().not_run
-    assert symbolic.get() == "HEAD"
     assert head.get() == rev(remotes, "b")
 
 
@@ -268,15 +255,40 @@ def test_after_a_dry_run_commit_only_the_branch_is_known(remotes: Git) -> None:
     assert "  ReadHead Head(): not run, after Commit --allow-empty" in lines
 
 
-def test_a_listing_after_a_dry_run_switch_marks_the_branch_switched_to(remotes: Git) -> None:
+def test_history_after_a_dry_run_switch_reads_as_after_it_unless_config_follows_branches(
+    remotes: Git,
+) -> None:
+    # git reads config there, which `includeIf "onbranch:"` would make the branch's.
+    def plan_of(git: Git) -> tuple[Plan, Node[object]]:
+        plan = Plan(git)
+        plan.add(Switch("a"))
+        return plan, plan.add(IsAncestor("refs/heads/b", "refs/heads/a"))
+
+    plan, read = plan_of(remotes)
+    plan.execute(dry_run=True)
+    assert read.get() is True
+    assert (
+        "  IsAncestor refs/heads/b refs/heads/a: ok (as after Switch a)" in str(plan).splitlines()
+    )
+
+    remotes.write_configs(ConfigSet("includeIf.onbranch:a.path", "a.config"))
+    plan, read = plan_of(remotes)
+    plan.execute(dry_run=True)
+    assert not read.done
+    assert (
+        "  IsAncestor refs/heads/b refs/heads/a: not run, after Switch a" in str(plan).splitlines()
+    )
+
+
+def test_a_listing_after_a_dry_run_switch_stays_unknown(remotes: Git) -> None:
+    # Its HEAD marker would move.
     plan = Plan(remotes)
     plan.add(Switch("a"))
     listed = plan.add(ForEachRef("refs/heads/"))
 
     plan.execute(dry_run=True)
 
-    assert [name for name, ref in listed.get().items() if ref.head] == ["refs/heads/a"]
-    assert tracked(listed.get()) == tracked(for_each_ref(remotes, "refs/heads/"))
+    assert not listed.done
 
 
 def test_head_after_a_dry_run_switch_git_would_make_a_branch_for_stays_unknown(

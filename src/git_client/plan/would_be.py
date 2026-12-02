@@ -8,7 +8,8 @@ delete, and where HEAD would point; and what else it would write that the dry ru
 (`besides`: the worktree, the config, the refs a commit would move, ...). A read after such
 writes that conflicts with them only through what they say exactly answers as if they had run
 (`Node.as_if`): by the ids they'd leave in place of the names of the refs they'd move (a twin
-of it, reading by id), or by putting together git's answer and theirs (`ForEachRef`, `ReadHead`).
+of it, reading by id), by putting theirs in its answer (`ReadHead`), or as it is, where what it
+reads is none of theirs (`ForEachRef`).
 Whatever it reads still must not conflict with what they write `besides`, or it stays unknown.
 
 This module never decides what git would do: the ids are git's (a fetch's report, a revision
@@ -100,14 +101,22 @@ class State:
     """The state the writes a dry run doesn't make would leave, before a node (see the
     module): the refs they'd write (`refs`, by full name: those not in it are as they are),
     where HEAD would point (`head`: None where that can't be told; where none of them moves
-    it, as `head_now` reads it, once asked), and what else they'd write (`besides`)."""
+    it, as `head_now` reads it, once asked), and what else they'd write (`besides`).
+    `config_follows_branch` says whether git's config may depend on HEAD's branch (once
+    asked)."""
 
-    def __init__(self, head_now: Callable[[], HeadState | None]) -> None:
+    def __init__(
+        self,
+        head_now: Callable[[], HeadState | None],
+        config_follows_branch: Callable[[], bool],
+    ) -> None:
         self._head_now = head_now
+        self._config_follows_branch = config_follows_branch
         self._head: HeadState | None | Unknown = UNKNOWN  # not read yet
         self.refs: dict[str, RefValue] = {}
         self.besides: set[Resource] = set()
         self.moved_head = False  # whether a write would move HEAD (not where it starts)
+        self._follows_branch: bool | None = None
 
     @property
     def head(self) -> HeadState | None:
@@ -174,20 +183,37 @@ class State:
         [commit] = rev_parse(git, cast(Rev, found))
         return commit
 
-    def _reads_refs(self, declared: Iterable[Resource]) -> bool:
+    def _reads_refs(self, declared: Iterable[Resource], *, head_for_config_only: bool) -> bool:
         """Whether `declared` may read a ref the writes would write, or HEAD where they move
-        it."""
+        it: unless it reads HEAD only for git's config (`head_for_config_only`), which has no
+        `includeIf "onbranch:"` to make it follow HEAD's branch."""
         refs: list[Resource] = [LocalRef(ref) for ref in self.refs]
-        if self.moved_head:
+        if self.moved_head and not (head_for_config_only and not self._follows()):
             refs.append(LocalRef("HEAD"))
         return overlap(refs, declared)
 
-    def conflicts(self, reads: Iterable[Resource], *, handles_refs: bool) -> bool:
+    def _follows(self) -> bool:
+        if self._follows_branch is None:
+            self._follows_branch = self._config_follows_branch()
+        return self._follows_branch
+
+    def conflicts(
+        self,
+        reads: Iterable[Resource],
+        *,
+        handles_refs: bool,
+        head_for_config_only: bool = False,
+    ) -> bool:
         """Whether a node reading `reads` may read what the writes would write and the state
         can't say (`besides`), or, unless it puts their refs and HEAD in its answer itself
-        (`handles_refs`), a ref they'd write, or HEAD where they'd move it."""
+        (`handles_refs`), a ref they'd write, or HEAD where they'd move it (where it reads
+        HEAD, but for config that doesn't follow the branch: `head_for_config_only`)."""
         reads = list(reads)
-        return overlap(self.besides, reads) or (not handles_refs and self._reads_refs(reads))
+        if overlap(self.besides, reads):
+            return True
+        return not handles_refs and self._reads_refs(
+            reads, head_for_config_only=head_for_config_only
+        )
 
 
 _REVISION_FIELDS: Mapping[type, tuple[str, ...]] = {

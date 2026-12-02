@@ -3,11 +3,11 @@
 (CheckRefFormat) and `git var` (Var), each a round's members in as few reads as the typed
 function allows; and `rev_reads`, what reading a revision reads."""
 
+import copy
 import re
 from collections.abc import Hashable, Iterable, Sequence
-from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Self, cast, overload, override
+from typing import TYPE_CHECKING, Literal, Self, overload, override
 
 from git_client.batch import (
     Ref,
@@ -29,9 +29,8 @@ from git_client.plan.resources import (
     LocalRef,
     RefPattern,
     Resource,
-    overlap,
 )
-from git_client.plan.would_be import UNKNOWN, Answer, Branch, Detached, State, by_ids
+from git_client.plan.would_be import Answer, State, by_ids
 from git_client.revisions import (
     Ancestor,
     CurrentBranch,
@@ -203,22 +202,11 @@ class RevParse(Node[str | None]):
         if not self.symbolic_full_name:
             return by_ids(self, state)
         # A ref's full name: a name the writes would leave at an id is that ref's (git reads
-        # the name as itself first), HEAD's that of the branch it would point at ("HEAD"
-        # detached, None where that branch wouldn't exist, an unborn one); any other name's
-        # is git's now, as the writes don't write it.
+        # the name as itself first); any other name's is git's now, as the writes don't write
+        # it (HEAD's is a ReadHead's to say, CurrentBranch()).
         name = self.name.get()
-        if not isinstance(name, str):
+        if not isinstance(name, str) or name == "HEAD":
             return None
-        if name == "HEAD":
-            match state.head:
-                case Detached():
-                    return Answer("HEAD")
-                case Branch(ref):
-                    if state.refs.get(ref, "") is None:
-                        return Answer(None)
-                    name = ref
-                case None:
-                    return None
         if name in state.refs:
             return Answer(name) if isinstance(state.refs[name], str) else None
         return RevParse(name, symbolic_full_name=True)
@@ -505,25 +493,11 @@ class ForEachRef(Node[dict[str, Ref]]):
     git_command = "for-each-ref"
 
     @override
-    def as_if(self, plan: Plan, state: State) -> Node[dict[str, Ref]] | None:
-        # Only the plain list: a filter, or a field but the name, the id and the HEAD
-        # marker, would read what the writes leave, which git can't be asked of yet.
-        fields = (self.remotes, self.track, self.push_track, self.dates, self.short_names)
-        if any(self._filters()) or self.ahead_behind.get() is not None or any(fields):
-            return None
-        if self.sort or any(value is UNKNOWN for value in state.refs.values()):
-            return None
-        if state.moved_head and state.head is None:
-            return None
-        patterns = self._patterns()
-        created = {
-            ref: value
-            for ref, value in state.refs.items()
-            if isinstance(value, str) and overlap(_pattern_reads_all(patterns), [LocalRef(ref)])
-        }
-        if not all(_kept(ref, patterns) is not None for ref in created):
-            return None  # which a pattern with a glob keeps is git's to say
-        return _ForEachRefAsIf(self, state)
+    def as_if(self, plan: Plan, state: State) -> ForEachRef:
+        # As it is, where it may keep no ref the writes would write (else its twin conflicts,
+        # and it's unknown): which refs its patterns keep is git's to say, so their refs
+        # aren't put in its answer.
+        return copy.copy(self)
 
     @override
     def describe(self) -> str:
@@ -541,77 +515,6 @@ class ForEachRef(Node[dict[str, Ref]]):
     @override
     def __repr__(self) -> str:
         return f"ForEachRef({', '.join(repr(pattern) for pattern in self.patterns)})"
-
-
-def _pattern_reads_all(patterns: Sequence[str]) -> frozenset[Resource]:
-    """What listing the refs `patterns` keep reads (every ref, for none)."""
-    return frozenset(r for pattern in patterns or ("refs/",) for r in _pattern_reads(pattern))
-
-
-def _kept(ref: str, patterns: Sequence[str]) -> bool | None:
-    """Whether for-each-ref's `patterns` keep the ref of full name `ref` (every ref under
-    refs/ for none), as git-for-each-ref(1) says of a pattern without a glob: it matches a ref
-    "completely or from the beginning up to a slash"; None where a pattern has a glob, which
-    git's matching decides."""
-    if not patterns:
-        return ref.startswith("refs/")
-    if any(_GLOB.search(pattern) for pattern in patterns):
-        return None
-    return any(ref == p or ref.startswith(p if p.endswith("/") else f"{p}/") for p in patterns)
-
-
-class _ForEachRefAsIf(Node[dict[str, Ref]]):
-    """A plain ForEachRef, `read`, as it would answer once the writes before it a dry run
-    doesn't make had run (see ForEachRef.as_if, and plan.would_be): git's answer now, each ref
-    the writes would write that its patterns keep at its id after (a new one with no
-    upstream, no symref, and the HEAD marker where HEAD would point at it), those they'd
-    delete left out, a symbolic ref to one at its target's (left out where that's deleted,
-    as git leaves out a broken ref), and the HEAD marker where HEAD would point, in git's
-    order (by name). Alone in its group."""
-
-    handles_refs = True
-
-    def __init__(self, read: ForEachRef, state: State) -> None:
-        self.read = read
-        self.refs = {ref: cast(str | None, value) for ref, value in state.refs.items()}
-        self.head = state.head if state.moved_head else None
-
-    @override
-    def reads(self, plan: Plan) -> Iterable[Resource] | None:
-        return self.read.reads(plan)
-
-    @override
-    def writes(self, plan: Plan) -> Iterable[Resource]:
-        return ()
-
-    @override
-    @classmethod
-    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        for node in nodes:
-            patterns = tuple(pattern.get() for pattern in node.read.patterns)
-            plan.set_result(node, node.answer(for_each_ref(plan.git, *patterns), patterns))
-
-    def answer(self, found: dict[str, Ref], patterns: tuple[str, ...]) -> dict[str, Ref]:
-        """git's answer `found`, of `patterns`, as the writes would leave it."""
-        head = self.head.ref if isinstance(self.head, Branch) else None
-        refs = dict(found)
-        for ref, value in self.refs.items():
-            if value is None:
-                refs.pop(ref, None)
-            elif ref in refs:
-                refs[ref] = replace(refs[ref], object=value)
-            elif _kept(ref, patterns):
-                refs[ref] = Ref(ref, value, "", "", ref == head)
-        for name, ref in list(refs.items()):
-            if ref.symref in self.refs:
-                target = self.refs[ref.symref]
-                if target is None:
-                    del refs[name]
-                else:
-                    refs[name] = replace(ref, object=target)
-        if self.head is not None:
-            refs = {name: replace(ref, head=name == head) for name, ref in refs.items()}
-        return dict(sorted(refs.items()))
 
 
 class SymbolicRef(Node[str | None]):

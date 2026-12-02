@@ -4,6 +4,10 @@ What's left to build in py-git-client. Only what's still to do lives here: when 
 is done, remove it in the same change. What's wrong with what's built is in
 [issues.md](issues.md).
 
+- **More writes saying what a dry run's reads would see** (see `docs/plan.md`, Dry runs: "As
+  if the writes had run"): `UpdateRef`, the branch writes (`BranchCreate`, `BranchDelete`,
+  `BranchMove`), `RefTransaction` and `SymbolicRefWrite` say exactly what they'd leave, but
+  give no `Node.would_be` yet, so the reads after them stay unknown.
 - **The writes' own dry runs, in a plan's dry run** (the maintainer, 2026-11-30): after the
   dry run (`Plan.execute(dry_run=True)`, where a `Fetch` runs `fetch --dry-run` already: see
   `docs/plan.md`, Dry runs), each a branch of its own, each node class's `dry_runs` with its
