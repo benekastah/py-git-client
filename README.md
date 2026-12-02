@@ -2211,6 +2211,7 @@ fallback isn't foreseen.
 | Node | `Backend.SMART` (the default) | `Backend.GIT` |
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
+| `ErrorBoundary` | its body's nodes, each as this table says, run in program order and never batched (a plan of their own); it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
@@ -2343,8 +2344,10 @@ with Plan(Git("path/to/repo")) as plan:
 Use `RefTransaction(refs, update=RefUpdate(target, new, old))` from `git_client.plan`
 when the verified refs must stay locked through the update. `refs` maps full refnames
 to their expected revisions. Give the target's expectation in `old` alone. None in
-`refs` or an all-zero `old` requires the ref to resolve to no object ID, which includes
-a dangling symbolic ref. Without an update, the transaction prepares and aborts.
+`refs` or an all-zero `old` requires the ref to resolve to no object ID. A dangling
+symbolic ref does for git older than 2.52; git 2.52 and newer refuse it ("dangling symref
+already exists"), as the symbolic ref itself exists. Without an update, the transaction
+prepares and aborts.
 
 ```python
 from git_client import Git

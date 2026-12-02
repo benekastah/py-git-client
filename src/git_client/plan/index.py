@@ -204,7 +204,8 @@ class CompareReplayedTrees(HistoryRead[bool]):
     """Replay each `(source, expected)` pair in order onto `tree` (None for an empty tree).
     Read the source commit's full binary patch, apply it three-way to the temporary index,
     and compare the resulting tree with the expected commit's tree before reading the next
-    pair. The pairs' revisions are resolved as each step needs them.
+    pair. The pairs' revisions are resolved as each step needs them, but a `Head()` or
+    `CurrentBranch()` in them, which is read where it's given (see plan.head).
 
     Return False on the first different tree (including a missing expected tree) or
     PatchFailedError from applying a patch. A ConflictError or other Git error fails the
@@ -218,15 +219,17 @@ class CompareReplayedTrees(HistoryRead[bool]):
         self, tree: Rev | None | Node[Rev | None], pairs: Iterable[tuple[Rev, Rev]]
     ) -> None:
         self.tree = lift(tree)
-        self.pairs = tuple(pairs)
+        given = tuple(pairs)
+        self._count = len(given)  # its weight's, known before a ReadHead of them has run
+        self.pairs = lift(given)
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
-        return (self.tree,)
+        return (self.tree, self.pairs)
 
     @override
     def _revisions(self) -> Iterable[object]:
-        return (self.tree.get(), *self.pairs)
+        return (self.tree.get(), *self.pairs.get())
 
     @override
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
@@ -236,7 +239,7 @@ class CompareReplayedTrees(HistoryRead[bool]):
     @override
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
-        pairs = sum(len(node.pairs) for node in nodes if isinstance(node, CompareReplayedTrees))
+        pairs = sum(node._count for node in nodes if isinstance(node, CompareReplayedTrees))
         # A read-tree each, then cat-file, diff-tree, cdup, apply, write-tree and a tree lookup.
         by_git = plan.git.backend is Backend.GIT
         starts = len(nodes) + (6 if by_git else 4) * pairs
@@ -252,7 +255,7 @@ class CompareReplayedTrees(HistoryRead[bool]):
             return None
         with TemporaryIndex(plan.git) as index:
             index.read_tree(self.tree.get())
-            for source, expected in self.pairs:
+            for source, expected in self.pairs.get():
                 if plan.aborting:
                     return None
                 [files] = diff_tree(plan.git, [source], output=Patch(binary=True))
@@ -281,8 +284,8 @@ class CompareReplayedTrees(HistoryRead[bool]):
 
     @override
     def describe(self) -> str:
-        return f"CompareReplayedTrees {len(self.pairs)} commit pairs onto {shown(self.tree)}"
+        return f"CompareReplayedTrees {self._count} commit pairs onto {shown(self.tree)}"
 
     @override
     def __repr__(self) -> str:
-        return f"CompareReplayedTrees({self.tree!r}, {len(self.pairs)} pairs)"
+        return f"CompareReplayedTrees({self.tree!r}, {self._count} pairs)"

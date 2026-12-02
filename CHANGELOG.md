@@ -107,7 +107,8 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   each, or the patch that didn't apply as its result (`AppliedPatches`), for checking whether a
   branch's commits are a copy of another's. Replays of different branches run in parallel.
 - `CompareReplayedTrees(tree, pairs)` compares a replay's intermediate trees in order and
-  stops before reading the next patch when a tree differs.
+  stops before reading the next patch when a tree differs. A `Head()` or `CurrentBranch()` in
+  its pairs is read where it's given, as in any node's arguments.
 
 ## 0.1.0 (2026-11-30)
 
