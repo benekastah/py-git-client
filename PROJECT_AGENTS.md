@@ -61,8 +61,10 @@ the shape of the code or a rule here changes.
   answer through libgit2 where it reads as git does; the rest always run git. Two take more
   than one process: `rev_parse`'s names take one more `git cat-file --batch-check` after each
   name cat-file exits on (and `symbolic_full_name` one `git rev-parse` per name), and
-  `patch_id` takes one `git patch-id` for all its specs (with a `git log -p` for each walk,
-  and a CatFile and `git diff-tree -p --stdin` for the diffs).
+  `patch_id` takes one `git patch-id` for all its specs. It shares generation and hashing
+  of distinct diffs from `git diff-tree -p --stdin`, including the whole patches of commits
+  selected by compatible path-filtered Git walks (`shared_patch_walks`). Other Git walks
+  use `git log -p`. A CatFile resolves explicit diffs' names.
 - `src/git_client/revisions.py`: the revision objects (`Rev`: a str name, or `CurrentBranch`,
   `Head`, `Parent`, `Ancestor`, `Peel`, `TreePath`, `IndexPath`, `Upstream`, `Push`, `Reflog`,
   `PreviousBranch`; and `AllParents`, `SymmetricDifference` and `MergeBase` for walks and

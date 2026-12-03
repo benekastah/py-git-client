@@ -689,11 +689,14 @@ A name that names nothing raises `UnknownRevisionError`, and one of a blob `Wron
 ### Patch ids
 
 `patch_id` gives the patch id (`git patch-id --stable`) of each patch of many specs, a
-`CommitPatches` (each commit a `Revisions` walks, from one `git log -p` each, or where libgit2
-walks it as git does, in-process, its commits diffed as a `DiffPatch` each) or a `DiffPatch`
-(a `Diff`, all of them from one `git diff-tree -p --stdin`, after a `CatFile` resolves their
-names), with one `git patch-id` for all. Two patches with the same id make the same change, as
-`git cherry` sees it:
+`CommitPatches` (each commit a `Revisions` walks) or a `DiffPatch` (a `Diff`, whose names a
+`CatFile` resolves). One `git patch-id` hashes the batch. Git generates each distinct diff
+once with `git diff-tree -p --stdin`, one command per `reverse` and `context` setting. This
+includes commits libgit2 walks and batches of path-filtered walks with `merges=False` and
+`full_diff=True` at the same patch settings. For such a batch, `git log` selects the commits
+of each distinct walk without printing patches. Other Git walks use `git log -p`. The results
+of each walk keep Git's order. Two patches with the same id make the same change, as `git
+cherry` sees it:
 
 ```python
 from git_client import (
@@ -723,8 +726,8 @@ for patch_id, zeros in squashed:  # a pair's commit is all zeros; [] if it chang
     ...
 ```
 
-Whatever the user's diff and log config says, every patch covers the whole repository and every
-submodule (each as the commits it moves between), with git's usual `a/` and `b/` prefixes,
+Whatever the user's diff and log config says, patches include submodule changes (each as the
+commits it moves between), with git's usual `a/` and `b/` prefixes,
 renames, the context asked for (3 lines by default, and none more between hunks), the myers
 algorithm and no textconv, none for a merge, and a walk is the one `rev_list` takes: so the ids
 are those `git log -p | git patch-id --stable` gives with git's default config, the same for a
@@ -2242,7 +2245,7 @@ fallback isn't foreseen.
 | `RevList` | git: a round's in one group: in-process walks where libgit2 walks as git does (one include, any excludes, git's default order), and one `git rev-list` for all their commits; one `git rev-list` each other (also where libgit2 can't answer exactly) | one `git rev-list` each |
 | `RevCount` | in-process where libgit2 walks as git does (one include, any excludes, git's default order), each alone; † one `git rev-list --count` (as always for other walks) | one `git rev-list --count` each |
 | `Reflog` | git: one `git log --walk-reflogs` a round | the same |
-| `PatchId` | git: one `git patch-id` a round, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), a `CommitPatches` libgit2 walks as git does a `DiffPatch` of each of its commits (walked in-process), and whose names a CatFile resolves in-process († one `git cat-file`); one `git log -p` each other `CommitPatches` (also where libgit2 can't answer exactly); and the object format, in-process († one `git rev-parse`) | one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch`, one `git cat-file` for the `DiffPatch`es' names, and one `git rev-parse` for the object format (none where the client knows it) |
+| `PatchId` | one `git patch-id` per round, one `git diff-tree` per patch setting for distinct diffs and commits from libgit2 or batched full-diff walks, a `git log` per distinct batched walk, and `git log -p` per remaining Git walk. Explicit diff names and the object format are usually in-process | the same, with Git walking every spec and one `git cat-file` for explicit diff names and `git rev-parse` for the object format when needed |
 | `DiffTree` | git: one `git diff-tree --stdin` a round's of the same options, whose names a CatFile resolves in-process († one `git cat-file`), and their `MergeBase`s' merge bases († one `git rev-parse`) | one `git diff-tree`, one `git cat-file`, and one `git rev-parse` for `MergeBase`s |
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |

@@ -124,12 +124,12 @@ its patches; it still runs only once every input has).
 - **`Reflog(ref)`:** a round's Reflogs are one `reflog`, one `git log --walk-reflogs` ([] for
   a ref with no reflog). It reads what `rev_reads` says of its ref: for HEAD every ref too,
   as HEAD's reflog grows as its branch moves.
-- **`PatchId(spec)`:** a round's are one `patch_id`: one `git patch-id`, a `git log -p` each
-  `CommitPatches` libgit2 doesn't walk (each under `Backend.GIT`), and for the `DiffPatch`es,
-  and the commits libgit2 walks, a `git diff-tree` for each `reverse` and `context` among
-  them, after a CatFile, and the object format (`object_id_length()`): both in-process under
-  `Backend.SMART`, as for `patch_id`, and under `Backend.GIT` a process each (the format's
-  none where the client knows it).
+- **`PatchId(spec)`:** a round's are one `patch_id` call and one `git patch-id` process.
+  `git diff-tree` generates each distinct diff once per `reverse` and `context`. This includes
+  explicit diffs, commits walked by libgit2, and the whole patches of commits selected by
+  compatible path-filtered walks. Git selects each walk's commits separately, so the result
+  keeps each walk's own membership and order. Other Git walks use `git log -p`. A CatFile
+  resolves explicit diff names and the client resolves the object format, generally in-process.
 - **`MergeTree(pair)`:** a round's are one `merge_tree`: a CatFile for the names that aren't
   full ids (in-process under `Backend.SMART`), and one `git merge-tree --stdin`; a pair git
   can't merge (unrelated histories, a name that names nothing) is a result that says why, not
@@ -871,7 +871,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | `RevList` | git: a round's in one group: in-process walks where libgit2 walks as git does (one include, any excludes, git's default order), and one `git rev-list` for all their commits; one `git rev-list` each other (also where libgit2 can't answer exactly) | one `git rev-list` each |
 | `RevCount` | in-process where libgit2 walks as git does (one include, any excludes, git's default order), each alone; † one `git rev-list --count` (as always for other walks) | one `git rev-list --count` each |
 | `Reflog` | git: one `git log --walk-reflogs` a round | the same |
-| `PatchId` | git: one `git patch-id` a round, one `git diff-tree` a kind of `DiffPatch` (its `reverse` and `context`), a `CommitPatches` libgit2 walks as git does a `DiffPatch` of each of its commits (walked in-process), and whose names a CatFile resolves in-process († one `git cat-file`); one `git log -p` each other `CommitPatches` (also where libgit2 can't answer exactly); and the object format, in-process († one `git rev-parse`) | one `git patch-id` a round, one `git log -p` a `CommitPatches`, one `git diff-tree` a kind of `DiffPatch`, one `git cat-file` for the `DiffPatch`es' names, and one `git rev-parse` for the object format (none where the client knows it) |
+| `PatchId` | one `git patch-id` per round, one `git diff-tree` per patch setting for distinct diffs and commits from libgit2 or batched full-diff walks, a `git log` per distinct batched walk, and `git log -p` per remaining Git walk. Explicit diff names and the object format are usually in-process | the same, with Git walking every spec and one `git cat-file` for explicit diff names and `git rev-parse` for the object format when needed |
 | `DiffTree` | git: one `git diff-tree --stdin` a round's of the same options, whose names a CatFile resolves in-process († one `git cat-file`), and their `MergeBase`s' merge bases († one `git rev-parse`) | one `git diff-tree`, one `git cat-file`, and one `git rev-parse` for `MergeBase`s |
 | `MergeTree` | git: one `git merge-tree --stdin` a round (one more after each pair git can't merge; one each on git 2.38), whose names (not full ids) a CatFile resolves in-process († one `git cat-file`) | the same, and one `git cat-file` where there are names |
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |

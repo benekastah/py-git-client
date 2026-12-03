@@ -37,6 +37,7 @@ from git_client import (
     Revisions,
     SetUpstream,
     Signature,
+    Timeout,
     Track,
     TreeEntry,
     TreePath,
@@ -1786,6 +1787,83 @@ def test_patch_ids_are_those_of_gits_log_and_patch_id(repo: Git) -> None:
     assert len(expected) == 5  # each commit's but the merge's
 
     assert patch_id(repo, [CommitPatches(Revisions("patches"))]) == [expected]
+
+
+@pytest.mark.parametrize("backend", [Backend.SMART, Backend.GIT])
+def test_patch_ids_share_full_diffs_of_overlapping_filtered_walks(
+    repo: Git, git_calls: list[GitCall], monkeypatch: pytest.MonkeyPatch, backend: Backend
+) -> None:
+    tip = make_patches(repo)
+    repo = Git(repo.directory, backend=backend)
+    cases = [
+        ("patches", ["b.txt"], 3, False, True),
+        ("side..patches", ["bin", "b.txt"], 3, False, True),
+        ("patches", ["b.txt"], 0, False, True),
+        ("side..patches", ["bin", "b.txt"], 0, False, True),
+        ("patches", ["b.txt"], 0, True, True),
+        ("side..patches", ["bin", "b.txt"], 0, True, True),
+        ("patches", ["missing"], 3, False, True),
+        ("patches", ["b.txt"], 3, False, False),
+    ]
+    specs: list[CommitPatches | DiffPatch] = []
+    expected: list[list[tuple[str, str]]] = []
+    for walk, paths, context, reverse, full in cases:
+        exclude, _, include = walk.rpartition("..")
+        given = Revisions(include, exclude=exclude or (), merges=False, paths=paths)
+        specs.append(CommitPatches(given, context=context, reverse=reverse, full_diff=full))
+        options = ["--full-diff"] if full else []
+        if reverse:
+            options += ["-R", "--src-prefix=b/", "--dst-prefix=a/"]
+        log = git_bytes(
+            repo.directory,
+            "log",
+            "-p",
+            "--full-index",
+            "--no-merges",
+            f"-U{context}",
+            *options,
+            walk,
+            "--",
+            *paths,
+        )
+        expected.append(
+            [
+                (patch.decode(), commit_id.decode())
+                for patch, commit_id in (
+                    line.split()
+                    for line in git_bytes(
+                        repo.directory, "patch-id", "--stable", input=log
+                    ).splitlines()
+                )
+            ]
+        )
+    specs.append(DiffPatch(tip))
+    expected.append([item for item in expected[0] if item[1] == tip])
+    assert len(expected[-1]) == 1
+    assert set(expected[0]) & set(expected[1])
+    assert expected[0] != expected[1] and expected[0] != expected[-2]
+
+    diff_tree_texts = git_client.diffs.diff_tree_texts
+    default_diffs: list[bytes] = []
+
+    def record_diffs(
+        git: ReadOnlyGit, lines: list[bytes], options: tuple[str, ...], timeout: Timeout
+    ) -> list[bytes]:
+        if "-U3" in options and "-R" not in options:
+            default_diffs.extend(lines)
+        return diff_tree_texts(git, lines, options, timeout)
+
+    monkeypatch.setattr("git_client.batch.diff_tree_texts", record_diffs)
+    git_calls.clear()
+    assert patch_id(repo, specs) == expected
+
+    assert sorted(default_diffs) == sorted(
+        {commit_id.encode() for part in expected[:2] for _, commit_id in part}
+    )
+    logs = [call for call in git_calls if command_name(call) == "log"]
+    assert sum("-p" in call and "--no-patch" not in call for call in logs) == 1
+    assert sum("--no-patch" in call for call in logs) == 3  # one per selection across settings
+    assert [command_name(call) for call in git_calls].count("patch-id") == 1
 
 
 def test_patch_ids_of_many_walks_libgit2_walks_take_two_processes(

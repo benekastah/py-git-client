@@ -3,7 +3,7 @@
 import os
 import re
 import string
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -52,7 +52,6 @@ from git_client.diffs import (
     Diff,
     diff_tree_lines,
     diff_tree_texts,
-    of_commit,
 )
 from git_client.errors import (
     CORRUPT_OBJECT,
@@ -1018,6 +1017,75 @@ def _diff_settings(reverse: bool, context: int) -> tuple[str, ...]:
     )
 
 
+def _walks_full_patches(spec: CommitPatches) -> bool:
+    """Whether Git can select commits by path and their whole patches can be read separately."""
+    walk = spec.revisions
+    return (
+        spec.full_diff
+        and bool(walk.paths)
+        and walk.merges is False
+        and not walk.cherry_pick
+        and not walk.no_walk
+    )
+
+
+def shared_patch_walks(specs: Sequence[CommitPatches | DiffPatch]) -> set[CommitPatches]:
+    """The full-diff specs to split into selection and patch generation in a batch."""
+    groups: dict[tuple[bool, int], list[CommitPatches]] = {}
+    for spec in specs:
+        if isinstance(spec, CommitPatches) and _walks_full_patches(spec):
+            groups.setdefault((spec.reverse, spec.context), []).append(spec)
+    # Split the walks only where they can share the work of generating a whole patch.
+    return {spec for group in groups.values() if len(group) > 1 for spec in group}
+
+
+def _patch_log(
+    git: ReadOnlyGit, spec: CommitPatches, timeout: Timeout, *, ids_only: bool = False
+) -> bytes:
+    options = (
+        (*_LOG_SETTINGS, "--no-patch", "--format=%H", "--no-decorate", "--no-notes")
+        if ids_only
+        else (*_diff_settings(spec.reverse, spec.context), *_LOG_SETTINGS)
+    )
+    args = (*PATCH_CONFIG, *OWN_ATTRIBUTES_CONFIG, "log", *options)
+    if spec.full_diff:
+        args = (*args, "--full-diff")
+    return read_walk_output(git, spec.revisions, *args, env=OWN_ATTRIBUTES_ENV, timeout=timeout)
+
+
+@dataclass(frozen=True)
+class _PatchDiff:
+    line: bytes  # a commit id or two tree ids, as diff-tree --stdin reads them
+    reverse: bool
+    context: int
+
+
+def _patch_sources(
+    git: ReadOnlyGit, specs: Sequence[CommitPatches | DiffPatch], timeout: Timeout
+) -> list[list[_PatchDiff] | bytes]:
+    """Each spec's ordered diff requests, or a complete log when it needs git log -p."""
+    given = [spec.diff for spec in specs if isinstance(spec, DiffPatch)]
+    resolved = iter(diff_tree_lines(git, given, timeout) if given else ())
+    sources: list[list[_PatchDiff] | bytes] = []
+    shared = shared_patch_walks(specs)
+    selected: dict[Revisions, list[bytes]] = {}
+    for spec in specs:
+        if isinstance(spec, DiffPatch):
+            commits = [next(resolved)]
+        elif spec in shared:
+            walk = spec.revisions
+            if walk not in selected:
+                selected[walk] = _patch_log(git, spec, timeout, ids_only=True).splitlines()
+            commits = selected[walk]
+        elif (walked := walk_in_process(git, spec.revisions)) is not GIT_NEEDED:
+            commits = [encode(commit) for commit in walked]
+        else:
+            sources.append(_patch_log(git, spec, timeout))
+            continue
+        sources.append([_PatchDiff(line, spec.reverse, spec.context) for line in commits])
+    return sources
+
+
 @record_read("git")
 def patch_id(
     git: ReadOnlyGit,
@@ -1029,68 +1097,68 @@ def patch_id(
     patch-id --stable` gives them: a CommitPatches' commits, a commit's DiffPatch the commit,
     and a pair's all zeros.
 
-    Whatever the user's diff and log config says, each patch shows changes in the whole
-    repository and in every submodule (each as the commit it moves from and to), none through a
-    textconv, with git's usual a/ and b/ prefixes, renames (`-M`), the context asked for (and
-    none more between hunks) and the myers algorithm: the ids `git log -p | git patch-id
-    --stable` gives with git's default config. A walk is as `rev_list` walks the Revisions,
-    checking no signatures. The repository's attributes still apply (the worktree's
-    `.gitattributes`, uncommitted edits too, not the diffed commits', and `info/attributes`),
+    Whatever the user's diff and log config says, patches include submodule changes (each as
+    the commit it moves from and to), with git's usual a/ and b/ prefixes, renames (`-M`), the
+    context asked for (and none more between hunks), the myers algorithm and no textconv.
+    The ids match `git log -p | git patch-id --stable` with git's default config. A walk is
+    as `rev_list` walks the Revisions, checking no signatures. The repository's attributes
+    still apply (the worktree's `.gitattributes`, uncommitted edits too, not the diffed
+    commits', and `info/attributes`),
     but not the user's (`core.attributesFile`) or the system's: a file marked `binary` or
     `-diff` there, or with a `diff.<driver>.binary` driver, is hashed by its blobs' ids.
 
-    One `git diff-tree -p --stdin` for the DiffPatches (one for each `reverse` and `context`
-    among them), after a CatFile resolves their names (raising as `diff_tree` does); each
-    CommitPatches' commits too, each as a DiffPatch of it, where libgit2 walks them as git does
-    (see `history.walk_in_process`: in-process, with its diffs resolved in-process too), else
-    one `git log -p` for it; and one `git patch-id` for all, each within `timeout`; and
-    the object format, `git.object_id_length()`'s (in-process where libgit2 reads the
-    repository; a `git rev-parse` where it can't, or under Backend.GIT, unless known). So for
-    any number of specs libgit2 walks, two processes (the diff-tree and the patch-id). With
-    Backend.LIBGIT2, a walk libgit2 would walk otherwise (e.g. through replace refs) raises
-    NeedsGitError, as that backend runs no git where libgit2 can't answer exactly.
-    After each spec's patches comes a patch of ours, whose commit (1, 2, ...) can't be a real
-    one's, marking its end. Raises UnknownRevisionError for a revision that names nothing.
+    One `git diff-tree -p --stdin` per `reverse` and `context` for the DiffPatches (a CatFile
+    resolves their names) and the commits selected by libgit2 walks or by Git walks with
+    paths, `full_diff=True` and `merges=False` (see `shared_patch_walks`). For multiple
+    such specs with the same patch settings, Git selects commits without printing patches,
+    once per distinct walk. Other Git walks use `git log -p`. Each distinct diff-tree
+    request is generated and hashed once, then placed back in each spec's order. One
+    `git patch-id` hashes the whole batch.
+    Each command has `timeout`; the object format is read by `git.object_id_length()`.
+    A supported libgit2 walk that needs Git (e.g. through replace refs) raises NeedsGitError
+    under Backend.LIBGIT2. Raises UnknownRevisionError for a revision that names nothing.
     """
     check_sequence(specs, "patch_id's specs")
     if not specs:
         return []
     check_on_branch(git, specs)
     length = git.object_id_length()
-    # Each CommitPatches' commits, where libgit2 walks them, each a commit's DiffPatch.
-    walked = {
-        i: walk_in_process(git, spec.revisions)
-        for i, spec in enumerate(specs)
-        if isinstance(spec, CommitPatches)
-    }
-    diffs: list[DiffPatch] = []
-    for i, spec in enumerate(specs):
-        if isinstance(spec, DiffPatch):
-            diffs.append(spec)
-        elif (ids := walked[i]) is not GIT_NEEDED:
-            diffs.extend(DiffPatch(commit, spec.reverse, spec.context) for commit in ids)
-    # Each DiffPatch's patches, in order, after a line naming its commit.
-    diff_patches = iter(_diff_patches(git, diffs, length, timeout))
+    sources = _patch_sources(git, specs, timeout)
+    logs = [source for source in sources if isinstance(source, bytes)]
+    distinct = dict.fromkeys(
+        diff for source in sources if isinstance(source, list) for diff in source
+    )
+    # The diff section and each log have end markers with synthetic commit ids. Label the
+    # diffs above that range so the same commit at different settings has a separate answer.
+    labels = {diff: f"{i:0{length}x}" for i, diff in enumerate(distinct, len(logs) + 2)}
+    sections: list[Iterable[bytes]] = [(log,) for log in logs]
+    if labels:
+        sections.insert(0, _diff_patches(git, labels, timeout))
+    answers = iter(_read_patch_ids(git, sections, length, timeout))
+    hashed = next(answers) if labels else []
+    ids = {label: patch for patch, label in hashed}
+    if len(ids) != len(hashed) or ids.keys() - labels.values():
+        raise GitError(("patch-id", "--stable"), 0, "printed unexpected diff labels")
+    zeros = "0" * length
+    return [
+        next(answers)
+        if isinstance(source, bytes)
+        else [
+            (ids[label], zeros if b" " in diff.line else decode(diff.line))
+            for diff in source
+            if (label := labels[diff]) in ids
+        ]
+        for source in sources
+    ]
+
+
+def _read_patch_ids(
+    git: ReadOnlyGit, sections: list[Iterable[bytes]], length: int, timeout: Timeout
+) -> list[list[tuple[str, str]]]:
+    """Hash patch streams together, using one synthetic commit to end each stream."""
     pieces: list[bytes] = []
-    for i, spec in enumerate(specs, 1):
-        if isinstance(spec, DiffPatch):
-            pieces.append(next(diff_patches))
-        elif (ids := walked[i - 1]) is not GIT_NEEDED:
-            pieces.extend(next(diff_patches) for _ in ids)
-        else:
-            settings = _diff_settings(spec.reverse, spec.context)
-            full_diff = ["--full-diff"] if spec.full_diff else []
-            log = (
-                *PATCH_CONFIG,
-                *OWN_ATTRIBUTES_CONFIG,
-                "log",
-                *settings,
-                *_LOG_SETTINGS,
-                *full_diff,
-            )
-            pieces.append(
-                read_walk_output(git, spec.revisions, *log, env=OWN_ATTRIBUTES_ENV, timeout=timeout)
-            )
+    for i, section in enumerate(sections, 1):
+        pieces.extend(section)
         pieces.append(f"commit {i:0{length}x}\n\n{_END_MARKER_DIFF}".encode())
     args = ("patch-id", "--stable")
     output = decode(read_output(git, *args, input=b"".join(pieces), timeout=timeout))
@@ -1104,28 +1172,25 @@ def patch_id(
             results.append([])
         else:
             results[-1].append((patch_id, commit))
-    if len(results) != len(specs) + 1:
-        raise GitError(args, 0, f"printed {len(results) - 1} end markers for {len(specs)}")
+    if len(results) != len(sections) + 1:
+        raise GitError(args, 0, f"printed {len(results) - 1} end markers for {len(sections)}")
     return results[:-1]
 
 
 def _diff_patches(
-    git: ReadOnlyGit, specs: list[DiffPatch], length: int, timeout: Timeout
-) -> list[bytes]:
-    """Each spec's patches, as patch_id reads them: after a line naming the commit (a pair's
-    all zeros), what diff-tree printed for it."""
-    lines = diff_tree_lines(git, [spec.diff for spec in specs], timeout) if specs else []
-    groups: dict[tuple[bool, int], list[int]] = {}
-    for i, spec in enumerate(specs):
-        groups.setdefault((spec.reverse, spec.context), []).append(i)
-    patches = [b""] * len(specs)
+    git: ReadOnlyGit, labels: dict[_PatchDiff, str], timeout: Timeout
+) -> Iterator[bytes]:
+    """Each distinct diff's patch, prefixed by its label for Git's patch-id output."""
+    groups: dict[tuple[bool, int], list[_PatchDiff]] = {}
+    for diff in labels:
+        groups.setdefault((diff.reverse, diff.context), []).append(diff)
     for (reverse, context), group in groups.items():
         settings = _diff_settings(reverse, context)
-        texts = diff_tree_texts(git, [lines[i] for i in group], settings, timeout)
-        for i, patch in zip(group, texts, strict=True):
-            commit = decode(lines[i]) if of_commit(specs[i].diff) else "0" * length
-            patches[i] = f"commit {commit}\n".encode() + patch
-    return patches
+        texts = diff_tree_texts(git, [diff.line for diff in group], settings, timeout)
+        for diff, patch in zip(group, texts, strict=True):
+            if patch:
+                yield f"commit {labels[diff]}\n".encode()
+                yield patch
 
 
 def merge_file(

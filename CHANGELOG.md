@@ -67,6 +67,9 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 - `PerformanceRecorder(detailed=True)` adds Plan scheduling, Map callback, and libgit2 spans.
   Events identify the thread that recorded or launched the work.
 
+- `patch_id` and Plan `PatchId` share patch generation and hashing across compatible
+  path-filtered full-diff walks. Each walk keeps its own commit selection and order.
+
 - History walks move large literal path lists to stdin while keeping line-break filenames
   intact. A command the OS refuses to launch because of its argument list raises
   `ArgumentListTooLongError`, a `NotStartedError`. Oversized Plan batches of independent

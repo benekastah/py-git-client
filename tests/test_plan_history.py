@@ -313,6 +313,32 @@ def test_a_rounds_patch_ids_are_one_patch_id(client: Git, git_calls: list[GitCal
     assert ids[3].get()[0][1] == rev(client, "topic")
 
 
+def test_a_patch_id_round_shares_full_patches_of_filtered_walks(
+    client: Git, git_calls: list[GitCall]
+) -> None:
+    specs = [
+        CommitPatches(Revisions("topic", merges=False, paths=paths), full_diff=True)
+        for paths in (["c"], ["c", "d"])
+    ]
+    expected = [patch_id(client, [spec])[0] for spec in specs]
+    assert [len(patches) for patches in expected] == [1, 2]
+    assert commands(git_calls).count("diff-tree") == 0  # an isolated walk uses log -p
+
+    plan = Plan(client)
+    nodes = [plan.add(PatchId(spec)) for spec in specs]
+    git_calls.clear()
+    plan.execute()
+
+    assert [node.get() for node in nodes] == expected
+    assert commands(git_calls) == ["rev-parse"] * by_git(client) + [
+        "log",
+        "log",
+        "diff-tree",
+        "patch-id",
+    ]
+    assert sum("--no-patch" in call for call in git_calls) == 2
+
+
 def test_a_patch_id_and_a_diff_tree_cost_what_their_functions_do(
     client: Git, git_calls: list[GitCall]
 ) -> None:

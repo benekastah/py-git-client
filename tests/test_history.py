@@ -803,8 +803,12 @@ def test_large_literal_filters_stay_in_one_walk(
         (Path(repo.directory) / name).write_text(name, encoding="utf-8")
         add(repo, [name])
         commit(repo, name, quiet=True)
-    given = Revisions("HEAD", paths=[*names, "missing"])
-    specs = [CommitPatches(given), CommitPatches(given, full_diff=True)]
+    given = Revisions("HEAD", merges=False, paths=[*names, "missing"])
+    specs = [
+        CommitPatches(given),
+        CommitPatches(given, full_diff=True),
+        CommitPatches(given, full_diff=True),
+    ]
 
     expected = (
         rev_list(repo, given),
@@ -831,6 +835,7 @@ def test_large_literal_filters_stay_in_one_walk(
         if "--stdin" in call and any(name in call for name in ("rev-list", "log", "format-patch"))
     ]
     assert len(walks) == 5
+    assert sum("log" in call and "--no-patch" in call for call in walks) == 1
     assert all(":(top,literal)literal[abc]" not in call for call in walks)
     if sys.platform != "win32":
         assert any(
