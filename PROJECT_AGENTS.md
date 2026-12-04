@@ -182,7 +182,8 @@ the shape of the code or a rule here changes.
   (`history`: ancestry, walks, reflogs, patch ids) and tree and object reads (`trees`:
   merges, diffs, `ls_tree`, CatFile reads), patches replayed in a temporary index (`index`:
   `ApplyPatches` and `CompareReplayedTrees`, each a `with TemporaryIndex` block that
-  declares a read, with the comparison stopping at the first unequal tree; see docs/plan.md,
+  declares a read. Comparisons share patch reads at each step and stop at the first unequal
+  tree; see docs/plan.md,
   Replaying patches), and the
   porcelain and worktree writes and the
   reads of a worktree (`porcelain`: nodes use their scoped client; an operation git stops

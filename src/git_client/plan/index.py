@@ -2,7 +2,8 @@
 `write_tree`): what a tool asks to tell whether commits are a rebased copy of others,
 without a worktree."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Hashable, Iterable, Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, cast, override
 
@@ -47,6 +48,29 @@ def _patch(text: PatchText) -> bytes:
     if isinstance(text, bytes):
         return text
     return b"".join(part.patch for part in text)
+
+
+def _replay_patches(plan: Plan, sources: list[Rev]) -> dict[Rev, bytes | Exception]:
+    """Read one step's source patches together, isolating any bad revision."""
+    try:
+        patches = diff_tree(plan.git, sources, output=Patch(binary=True))
+    except Exception as error:  # noqa: BLE001  # report each read's own failure
+        if len(sources) == 1:
+            return {sources[0]: error}
+    else:
+        return {source: _patch(patch) for source, patch in zip(sources, patches, strict=True)}
+
+    results: dict[Rev, bytes | Exception] = {}
+    for source in sources:
+        if plan.aborting:
+            break
+        try:
+            [patch] = diff_tree(plan.git, [source], output=Patch(binary=True))
+        except Exception as error:  # noqa: BLE001  # this source alone failed
+            results[source] = error
+        else:
+            results[source] = _patch(patch)
+    return results
 
 
 class ApplyPatches(HistoryRead[AppliedPatches]):
@@ -204,8 +228,9 @@ class CompareReplayedTrees(HistoryRead[bool]):
     """Replay each `(source, expected)` pair in order onto `tree` (None for an empty tree).
     Read the source commit's full binary patch, apply it three-way to the temporary index,
     and compare the resulting tree with the expected commit's tree before reading the next
-    pair. The pairs' revisions are resolved as each step needs them, but a `Head()` or
-    `CurrentBranch()` in them, which is read where it's given (see plan.head).
+    pair. Comparisons ready together share a diff-tree for each step they reach. The pairs'
+    revisions are resolved as needed, with `Head()` or `CurrentBranch()` read where given
+    (see plan.head).
 
     Return False on the first different tree (including a missing expected tree) or
     PatchFailedError from applying a patch. A ConflictError or other Git error fails the
@@ -237,12 +262,18 @@ class CompareReplayedTrees(HistoryRead[bool]):
         return None if found is None else {*found, OBJECTS}
 
     @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return None
+
+    @override
     @classmethod
     def group_cost(cls, nodes: Sequence[Node[object]], plan: Plan) -> float:
-        pairs = sum(node._count for node in nodes if isinstance(node, CompareReplayedTrees))
-        # A read-tree each, then cat-file, diff-tree, cdup, apply, write-tree and a tree lookup.
+        counts = [node._count for node in nodes if isinstance(node, CompareReplayedTrees)]
+        pairs = sum(counts)
         by_git = plan.git.backend is Backend.GIT
-        starts = len(nodes) + (6 if by_git else 4) * pairs
+        # One read-tree per index, one diff-tree per step (and a CatFile under Git),
+        # then cdup, apply, write-tree and, under Git, a lookup per pair.
+        starts = len(counts) + (1 + by_git) * max(counts, default=0) + (3 + by_git) * pairs
         reads = 0 if by_git else 2 * IN_PROCESS_READS * pairs
         return (
             plan_cost.process_start() * starts
@@ -250,37 +281,73 @@ class CompareReplayedTrees(HistoryRead[bool]):
             + plan_cost.node_base_cost * len(nodes)
         )
 
-    def _compare(self, plan: Plan) -> bool | None:
+    @staticmethod
+    def _compare_step(
+        plan: Plan, index: TemporaryIndex, patch: bytes, expected: Rev
+    ) -> bool | None:
+        try:
+            index.apply(patch, three_way=True)
+        except PatchFailedError:
+            return False
         if plan.aborting:
             return None
-        with TemporaryIndex(plan.git) as index:
-            index.read_tree(self.tree.get())
-            for source, expected in self.pairs.get():
-                if plan.aborting:
-                    return None
-                [files] = diff_tree(plan.git, [source], output=Patch(binary=True))
-                if plan.aborting:
-                    return None
-                try:
-                    index.apply(_patch(files), three_way=True)
-                except PatchFailedError:
-                    return False
-                if plan.aborting:
-                    return None
-                actual = index.write_tree()
-                if plan.aborting:
-                    return None
-                [expected_tree] = rev_parse(plan.git, Peel(expected, "tree"))
-                if actual != expected_tree:
-                    return False
-        return True
+        actual = index.write_tree()
+        if plan.aborting:
+            return None
+        [expected_tree] = rev_parse(plan.git, Peel(expected, "tree"))
+        return actual == expected_tree
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
-        for node in nodes:
-            if (matches := node._compare(plan)) is not None:
-                plan.set_result(node, matches)
+        with ExitStack() as resources:
+            pending: dict[Self, tuple[TemporaryIndex, Iterator[tuple[Rev, Rev]]]] = {}
+            for node in nodes:
+                if plan.aborting:
+                    return
+                try:
+                    index = resources.enter_context(TemporaryIndex(plan.git))
+                    index.read_tree(node.tree.get())
+                except Exception as error:  # noqa: BLE001  # this index alone failed
+                    plan.fail(node, error)
+                else:
+                    pending[node] = (index, iter(node.pairs.get()))
+
+            while pending and not plan.aborting:
+                step: list[tuple[Self, TemporaryIndex, Rev, Rev]] = []
+                for node, (index, pairs) in list(pending.items()):
+                    if (pair := next(pairs, None)) is None:
+                        plan.set_result(node, True)
+                        del pending[node]
+                    else:
+                        source, expected = pair
+                        try:
+                            revision_arg(source)
+                        except (TypeError, ValueError) as error:
+                            plan.fail(node, error)
+                            del pending[node]
+                            continue
+                        step.append((node, index, source, expected))
+                if not step:
+                    break
+                patches = _replay_patches(
+                    plan, list(dict.fromkeys(source for _, _, source, _ in step))
+                )
+                for node, index, source, expected in step:
+                    if plan.aborting:
+                        return
+                    patch = patches[source]
+                    try:
+                        if isinstance(patch, Exception):
+                            raise patch
+                        matches = cls._compare_step(plan, index, patch, expected)
+                    except Exception as error:  # noqa: BLE001  # report this replay's failure
+                        plan.fail(node, error)
+                        del pending[node]
+                    else:
+                        if matches is False:
+                            plan.set_result(node, False)
+                            del pending[node]
 
     @override
     def describe(self) -> str:

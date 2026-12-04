@@ -40,6 +40,7 @@ from git_client.plan import (
     ApplyPatches,
     CompareReplayedTrees,
     DiffTree,
+    ErrorBoundary,
     ExecutionException,
     Map,
     Node,
@@ -200,6 +201,39 @@ def test_comparison_reports_matches_and_replays_that_cannot_apply(client: Git) -
 
     assert matching.get() is True
     assert unapplicable.get() is False
+
+
+@pytest.mark.parametrize(("optimize", "diffs"), [(True, 1), (False, 2)])
+def test_ready_comparisons_share_binary_patch_reads(
+    client: Git, git_calls: list[GitCall], optimize: bool, diffs: int
+) -> None:
+    plan = Plan(client, optimize=optimize)
+    first = plan.add(CompareReplayedTrees(r("onto"), [(r("topic~1"), r("copy~1"))]))
+    second = plan.add(CompareReplayedTrees(r("copy~1"), [(r("topic"), r("copy"))]))
+
+    plan.execute()
+
+    assert first.get() is True
+    assert second.get() is True
+    assert commands(git_calls).count("diff-tree") == diffs
+
+
+def test_a_failed_patch_read_in_a_batch_leaves_other_replays_to_finish(client: Git) -> None:
+    matching = CompareReplayedTrees(
+        r("onto"), [(r("topic~1"), r("copy~1")), (r("topic"), r("copy"))]
+    )
+    different = CompareReplayedTrees(
+        r("onto"), [(r("topic~1"), r("changed~1")), ("missing-after-mismatch", r("copy"))]
+    )
+    invalid = CompareReplayedTrees(r("onto"), [("missing-at-first-step", r("copy~1"))])
+    plan = Plan(client)
+    boundary = plan.add(ErrorBoundary([matching, different, invalid]))
+
+    plan.execute()
+
+    assert matching.get() is True
+    assert different.get() is False
+    assert isinstance(boundary.get().failed[invalid], UnknownRevisionError)
 
 
 @pytest.mark.parametrize("optimize", [True, False])

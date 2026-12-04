@@ -2251,7 +2251,7 @@ fallback isn't foreseen.
 | `LsTree` | in-process without paths, each alone († one `git ls-tree`); with paths, one `git ls-tree` each | one `git ls-tree` each |
 | `ReadObject` | in-process, a round's through one CatFile; † one `git cat-file --batch-command` from the first name libgit2 leaves to git | one `git cat-file --batch-command` a round |
 | `ApplyPatches` | git: one `git read-tree` each, then for each patch a `git apply` and a `git write-tree`, and one `git rev-parse` for where the top of the worktree is (none where the client's cache knows it); each alone, several in threads | the same |
-| `CompareReplayedTrees` | git: one `git read-tree`, then diff, apply and tree comparison for each pair reached before a mismatch | the same, with revision and tree lookups through git |
+| `CompareReplayedTrees` | git: one `git read-tree` per replay, one shared `git diff-tree` per replay step, then an apply and tree comparison for each pair reached | the same, with revision and tree lookups through git |
 | `UpdateRef` | git: one `git update-ref --stdin` a round's of one `message` (where git refuses it, one more each) | the same |
 | `VerifyRefs` | git: one `git update-ref --stdin` a round (where git refuses it, one more each) | the same |
 | `RefTransaction` | git: one `git update-ref --no-deref --stdin` per node | the same |
@@ -2302,6 +2302,7 @@ once, in threads, and their patches, `DiffTree`s, as one git.
 It applies each source's full binary patch three-way in a temporary index and compares the
 result with the expected commit's tree before reading the next patch. A different tree or a
 `PatchFailedError` yields False. A `ConflictError` or another Git error fails the node.
+Comparisons ready together share a binary patch read at each step.
 
 ```python
 from git_client import Git, Patch, Peel
