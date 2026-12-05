@@ -22,6 +22,7 @@ parameter lost on a second read shows as a command built without it.
 """
 
 import annotationlib
+import enum
 import inspect
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ import git_client
 import git_client.plan
 from git_client import (
     ArgumentListTooLongError,
+    Bisect,
     BlameRequest,
     ConfigLockedError,
     ConfigSet,
@@ -72,17 +74,23 @@ from git_client import (
     UnmergedPathsError,
     WrongTypeError,
     add,
+    bisect_good,
+    bisect_skip,
     bisect_start,
     blame,
     branch,
+    cherry_pick,
     commit_tree,
+    config_get,
     diff_tree,
     fetch,
     for_each_ref,
     hash_object,
+    hook_run,
     ls_files,
     ls_remote,
     ls_tree,
+    merge_base,
     merge_tree,
     mktree,
     mv,
@@ -91,10 +99,12 @@ from git_client import (
     pull,
     push,
     rebase,
+    reflog,
     remote,
     replace_delete,
     restore,
     rev_parse,
+    revert,
     update_index,
     update_ref,
     verify_pack,
@@ -112,16 +122,19 @@ from git_client.plan import (
     ExecutionException,
     Fetch,
     ForEachRef,
+    Independent,
     LsRemote,
     LsTree,
     Map,
     Merge,
+    MergeBases,
     Node,
     Plan,
     PlanState,
     Push,
     Rebase,
     RefTransaction,
+    Remote,
     Reset,
     Revert,
     Switch,
@@ -425,13 +438,14 @@ def collection_parameters() -> set[str]:
         public = getattr(git_client, name)
         if inspect.isfunction(public):
             targets.append((name, public))
-        if inspect.isclass(public):
+        # An enum's signature is EnumType.__call__'s `*values`, the machinery's, not ours.
+        if inspect.isclass(public) and not issubclass(public, enum.Enum):
             targets += [(name, public), *_methods(name, public)]
     for name in git_client.plan.__all__:
         public = getattr(git_client.plan, name)
         if getattr(git_client, name, None) is public:
             continue  # git_client's too (Plan, its errors and state): a case of that name
-        if inspect.isclass(public):
+        if inspect.isclass(public) and not issubclass(public, enum.Enum):
             # A node's own methods are its class's hooks (see the module's docstring).
             targets.append((f"plan.{name}", public))
             if public is git_client.plan.Plan:
@@ -447,13 +461,16 @@ def collection_parameters() -> set[str]:
         found |= {
             f"{label}.{parameter.name}"
             for parameter in signature.parameters.values()
-            if any(kind in str(parameter.annotation) for kind in COLLECTIONS)
+            # A variadic takes a collection of its items however its annotation reads, since
+            # that names one item (`*commits: Rev`), so asking the annotation alone misses it.
+            if parameter.kind is inspect.Parameter.VAR_POSITIONAL
+            or any(kind in str(parameter.annotation) for kind in COLLECTIONS)
         }
     return found
 
 
 def test_every_collection_parameter_is_covered() -> None:
-    assert set(CASES) == collection_parameters()
+    assert set(CASES) | set(SPREAD) == collection_parameters()
 
 
 def outcome(case: Case, items: object) -> tuple[list[Call], object]:
@@ -491,3 +508,46 @@ def test_a_parameter_read_once_takes_an_iterator(key: str) -> None:
     # First that the call shows its items at all, so an emptied iterator couldn't pass as one.
     assert given != outcome(case, []), "this case can't tell its items from none"
     assert outcome(case, iter(case.items)) == given
+
+
+# A variadic parameter takes its items spread, so the collection itself is the mistake, and
+# the one a caller makes who reads `reflog(git, refs)` as taking a list. Each refuses it by
+# name, rather than reaching the code that takes each item for one and failing there: an
+# assert_never ("Expected code to be unreachable"), a str method missing on a list, or the
+# list used as a dict key.
+SPREAD: dict[str, Callable[[FakeGit, Any], object]] = {
+    "rev_parse.names": lambda fake, items: rev_parse(fake, items),
+    "merge_base.commits": lambda fake, items: merge_base(fake, items),
+    "reflog.refs": lambda fake, items: reflog(fake, items),
+    "config_get.keys": lambda fake, items: config_get(fake, items),
+    "for_each_ref.patterns": lambda fake, items: for_each_ref(fake, items),
+    "cherry_pick.commits": lambda fake, items: cherry_pick(fake, items),
+    "revert.commits": lambda fake, items: revert(fake, items),
+    "bisect_good.commits": lambda fake, items: bisect_good(fake, items),
+    "bisect_skip.commits": lambda fake, items: bisect_skip(fake, items),
+    "hook_run.args": lambda fake, items: hook_run(fake, "pre-commit", items),
+    "Bisect.good.commits": lambda fake, items: Bisect(fake).good(items),
+    "Bisect.skip.commits": lambda fake, items: Bisect(fake).skip(items),
+    "Git.write_configs.changes": lambda fake, items: fake.write_configs(items),
+    "Plan.sequence.ops": lambda fake, items: Plan(fake).sequence(items),
+    "plan.CherryPick.commits": lambda fake, items: CherryPick(items),
+    "plan.ForEachRef.patterns": lambda fake, items: ForEachRef(items),
+    "plan.Independent.commits": lambda fake, items: Independent(items),
+    "plan.Map.inputs": lambda fake, items: Map(lambda *values: None, items),
+    "plan.MergeBases.commits": lambda fake, items: MergeBases(items),
+    "plan.Remote.names": lambda fake, items: Remote(items),
+    "plan.Revert.commits": lambda fake, items: Revert(items),
+    "plan.UpdateRef.updates": lambda fake, items: UpdateRef(items),
+}
+
+
+@pytest.mark.parametrize("key", sorted(SPREAD))
+def test_a_variadic_parameter_refuses_the_collection_itself(
+    key: str, git_calls: list[object]
+) -> None:
+    parameter = key.split(".")[-1]
+    for collection in (["x"], ("x",), {"x"}, (item for item in ["x"])):
+        with pytest.raises(TypeError, match=rf"{parameter}.*\*") as raised:
+            SPREAD[key](FakeGit(), collection)
+        assert parameter in str(raised.value), f"the error doesn't name {parameter}"
+    assert git_calls == []  # before git starts

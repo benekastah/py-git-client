@@ -11,7 +11,7 @@ from git_client.ancestry import ForkPoint as ForkPointQuestion
 from git_client.ancestry import IsAncestor as IsAncestorQuestion
 from git_client.ancestry import merge_base
 from git_client.batch import CommitPatches, DiffPatch, patch_id, shared_patch_walks
-from git_client.client import GIT_NEEDED, Backend, limit_batch_arguments
+from git_client.client import GIT_NEEDED, Backend, check_spread, limit_batch_arguments
 from git_client.errors import ArgumentListTooLongError, GitError, NeedsGitError
 from git_client.history import (
     Commit,
@@ -248,6 +248,7 @@ class MergeBases(InProcessRead[list[str]]):
     def __init__(
         self, *commits: revs.Rev | Node[revs.Rev], all: bool = False, octopus: bool = False
     ) -> None:
+        check_spread(commits, "plan.MergeBases's commits")
         self.commits = tuple(lift(commit) for commit in commits)
         self.all = all
         self.octopus = octopus
@@ -289,6 +290,7 @@ class Independent(InProcessRead[list[str]]):
     Each is a group of its own (git takes one question a process)."""
 
     def __init__(self, *commits: revs.Rev | Node[revs.Rev]) -> None:
+        check_spread(commits, "plan.Independent's commits")
         self.commits = tuple(lift(commit) for commit in commits)
 
     @override

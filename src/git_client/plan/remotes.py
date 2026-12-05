@@ -5,6 +5,7 @@ names and URLs)."""
 from collections.abc import Hashable, Iterable, Sequence
 from typing import TYPE_CHECKING, Self, cast, override
 
+from git_client.client import check_spread
 from git_client.plan import cost as plan_cost
 from git_client.plan.history import run_isolated
 from git_client.plan.nodes import Effect, Node, described, lift, shown
@@ -385,6 +386,7 @@ class Remote(Node[dict[str, RemoteUrls]]):
     def __init__(
         self, *names: str | Node[str], fetch_urls: bool = True, push_urls: bool = True
     ) -> None:
+        check_spread(names, "plan.Remote's names")
         if names and not (fetch_urls or push_urls):
             raise ValueError("Remote was given names, but no URLs to ask of them")
         self.names = tuple(lift(name) for name in names)

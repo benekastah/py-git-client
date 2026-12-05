@@ -18,7 +18,7 @@ from git_client.branches import (
     new_branch,
     symbolic_ref,
 )
-from git_client.client import limit_batch_arguments, read_process
+from git_client.client import check_spread, limit_batch_arguments, read_process
 from git_client.errors import ArgumentListTooLongError, GitError
 from git_client.plan.arguments import run_argument_batches
 from git_client.plan.history import run_isolated
@@ -103,6 +103,7 @@ class UpdateRef(RefWrite[None]):
         message: str | None | Node[str | None] = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
+        check_spread(updates, "plan.UpdateRef's updates")
         super().__init__(after)
         self.updates = tuple(lift(update) for update in updates)
         self.message = lift(message)

@@ -14,7 +14,7 @@ from typing import Self, cast, override
 
 from git_client.batch import Ref, config_list, rev_parse
 from git_client.branches import symbolic_ref
-from git_client.client import Git
+from git_client.client import Git, check_spread
 from git_client.current import head_branch
 from git_client.performance import measure_detail, record_plan_phase
 from git_client.plan import cost as plan_cost
@@ -421,6 +421,7 @@ class Plan:
     def sequence[N: Effect[object]](self, *ops: N) -> tuple[N, ...]:
         """Add `ops`, each to run after the one before it (added to its `after`, so to the
         node's own: in any other plan it's in too): never in the same group."""
+        check_spread(ops, "Plan.sequence's ops")
         for before, op in itertools.pairwise(ops):
             op.after.append(before)
         for op in ops:

@@ -32,7 +32,7 @@ from git_client.ancestry import IsAncestor as _IsAncestor
 from git_client.ancestry import merge_base
 from git_client.bisect import Bisect
 from git_client.branches import CreateBranch, new_branch
-from git_client.client import Backend, Git, check_sequence
+from git_client.client import Backend, Git, check_sequence, check_spread
 from git_client.errors import ConflictError, EmptyCherryPickError, GitError
 from git_client.history import Signature
 from git_client.plan import cost as plan_cost
@@ -547,6 +547,7 @@ class CherryPick(_Moving[list[str]]):
         stdout: Stdout = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
+        check_spread(commits, "plan.CherryPick's commits")
         super().__init__(after)
         if stdout is not None and not inherit_output:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
@@ -603,6 +604,7 @@ class Revert(_Moving[list[str]]):
         inherit_output: bool = False,
         after: Iterable[Node[object]] = (),
     ) -> None:
+        check_spread(commits, "plan.Revert's commits")
         super().__init__(after)
         self.inherit_output = inherit_output
         self.commits = tuple(lift(commit) for commit in commits)

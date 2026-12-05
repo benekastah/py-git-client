@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast, get_args, overload, override
 
+from git_client.client import check_spread
 from git_client.performance import measure_detail
 from git_client.plan import cost as plan_cost
 from git_client.plan.resources import Resource
@@ -558,6 +559,7 @@ class Map[T](Node[T]):
     def __init__(
         self, fn: Callable[..., object], *inputs: Node[object], adds_writes: bool = False
     ) -> None:
+        check_spread(inputs, "Map's inputs")
         self.fn = fn
         self._inputs = inputs
         self.adds = "nodes" if adds_writes else "reads"

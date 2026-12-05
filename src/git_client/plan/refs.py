@@ -18,7 +18,7 @@ from git_client.batch import (
     rev_parse,
 )
 from git_client.branches import check_ref_format, symbolic_ref
-from git_client.client import OBJECT_ID, Backend
+from git_client.client import OBJECT_ID, Backend, check_spread
 from git_client.plan import cost as plan_cost
 from git_client.plan.arguments import run_argument_batches
 from git_client.plan.nodes import Node, described, lift, says_something, shown
@@ -401,6 +401,7 @@ class ForEachRef(Node[dict[str, Ref]]):
         ahead_behind: Rev | Node[Rev] | None = None,
         short_names: bool = False,
     ) -> None:
+        check_spread(patterns, "plan.ForEachRef's patterns")
         self.patterns = tuple(lift(pattern) for pattern in patterns)
         self.contains = lift(contains)
         self.no_contains = lift(no_contains)
