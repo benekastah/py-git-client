@@ -24,6 +24,7 @@ from git_client.client import (
     Timeout,
     added_environment,
     check_sequence,
+    check_spread,
     encode,
     error_from,
     git_process,
@@ -630,6 +631,7 @@ def cherry_pick(
     `sequence`), taking no commits: going on returns the commits it put on HEAD, read as
     above (`HEAD~0` to `HEAD~7` at first, and twice as many more each time until HEAD before
     git ran is among them), and "abort" None, reading nothing."""
+    check_spread(commits, "cherry_pick's commits")
     _refuse_with_action(
         action, commits=commits, ff=ff, record_origin=record_origin, allow_empty=allow_empty
     )
@@ -711,6 +713,7 @@ def revert(
     With `action`, go on with ("continue"), abort or skip a stopped revert instead (see
     `sequence`), taking no commits; `edit` then opens the editor on the commit "continue"
     makes. Going on returns the commits it made, and "abort" None, as `cherry_pick`'s do."""
+    check_spread(commits, "revert's commits")
     _refuse_with_action(action, commits=commits)
     env = _identities(author, committer)
     given = None

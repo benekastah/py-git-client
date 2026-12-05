@@ -19,6 +19,7 @@ from git_client.client import (
     Timeout,
     added_environment,
     check_sequence,
+    check_spread,
     decode,
     encode,
     libgit2_read,
@@ -497,6 +498,7 @@ def reflog(
     "refs/heads/main~1", of which git prints nothing, as of a ref with no reflog), ".." (a
     range), "@{" (a reflog selector), or a NUL; and "". Raises UnknownRevisionError if a ref
     names nothing (failing them all)."""
+    check_spread(refs, "reflog's refs")
     names = list(dict.fromkeys(refs))
     for name in names:
         check_reflog_ref(name)

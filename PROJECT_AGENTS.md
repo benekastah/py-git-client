@@ -353,6 +353,14 @@ the shape of the code or a rule here changes.
   if one is added or renamed without its case, and for each either asserts the refusal or
   that an iterator builds the same command as a list, so a parameter can't be read twice
   unguarded whichever way it's classified.
+- **A variadic parameter refuses the collection itself** (`check_spread`), with a TypeError
+  naming the parameter and saying to spread it: a caller who writes `merge_base(git, commits)`
+  meant `*commits`, and without this the collection reaches the code that takes each item for
+  one, which says something else entirely (an unreachable branch reached, a list with no
+  `encode`, a list used as a dict key), or, in a plan's node, is kept until the plan runs and
+  fails far from the call. `tests/test_sequences.py` covers these too: its discovery counts a
+  variadic whatever its annotation says, since that names one item (`*commits: Rev`), so a
+  new one can't be added without its case either.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
 - **No implicit arguments in a plan** (the maintainer, 2026-12-02). Every value git would otherwise

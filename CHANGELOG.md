@@ -8,6 +8,19 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+Every variadic parameter of the public API refuses a collection given in place of its items,
+with a TypeError naming the parameter and saying to spread it: `merge_base(git, commits)`
+becomes `merge_base(git, *commits)`. The 20 are `rev_parse`'s names, `config_get`'s keys,
+`for_each_ref`'s patterns, the commits of `merge_base`, `cherry_pick`, `revert`,
+`bisect_good`, `bisect_skip`, `Bisect.good` and `Bisect.skip`, `reflog`'s refs, `hook_run`'s
+args, `write_configs`' changes, `Plan.sequence`'s ops, and the plan nodes `CherryPick`,
+`Revert`, `Independent` and `MergeBases` (commits), `ForEachRef` (patterns), `Remote` (names),
+`UpdateRef` (updates) and `Map` (inputs). Such a call was broken already, but said so
+unhelpfully or not at all: the typed functions raised from an unreachable branch
+(`AssertionError`), or that a list has no `encode` or can't be a dict key, while a plan's node
+kept the list until the plan ran, so the failure came far from the call that was wrong.
+`write_configs` already refused a wrong change; it now names the spread case too.
+
 Use `Plan(git, optimize=False)` for sequential execution without batching. The
 keyword was previously `reorder`.
 

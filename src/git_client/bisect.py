@@ -12,6 +12,7 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    check_spread,
     decode,
     error_from,
     git_process,
@@ -123,6 +124,7 @@ def bisect_good(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> B
     checked out, or the first bad commit (see `BisectStep`). Raises ValueError for no commit,
     and for a str that isn't only a name (see `Rev`); GitError if git fails (e.g. no bisect in
     progress, or a commit already marked bad)."""
+    check_spread(commits, "bisect_good's commits")
     return _mark(git, "good", commits, timeout)
 
 
@@ -138,6 +140,7 @@ def bisect_skip(git: Git, *commits: Rev, timeout: Timeout = CLIENT_TIMEOUT) -> B
     tested, with one `git bisect skip` for them all, and return what git said, as
     `bisect_good` does: with only skipped commits left, the candidates for the first bad
     one."""
+    check_spread(commits, "bisect_skip's commits")
     return _mark(git, "skip", commits, timeout)
 
 

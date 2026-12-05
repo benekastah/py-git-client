@@ -25,6 +25,7 @@ from git_client.client import (
     asking,
     batch_line,
     check_sequence,
+    check_spread,
     decode,
     encode,
     error_from,
@@ -298,6 +299,7 @@ def config_get(
 
     With no type, in-process where `config_list` is; with one (git's own reading of values),
     the one process: Backend.LIBGIT2 raises NeedsGitError for it."""
+    check_spread(keys, "config_get's keys")
     if not keys:
         return {}
     # Each key as git prints it, which is what both answers below are keyed by.
@@ -497,6 +499,7 @@ def for_each_ref(
 
     Give git full ref names or object ids rather than short names, which can be ambiguous
     (e.g. a tag named like a branch)."""
+    check_spread(patterns, "for_each_ref's patterns")
     # Read in reverse below, which an iterator can't be.
     check_sequence(sort, "for_each_ref's sort")
     check_on_branch(git, contains, no_contains, merged, no_merged, points_at, ahead_behind)
@@ -742,6 +745,7 @@ def rev_parse(
       knows no worktree, which would fail the other questions asked with it (see `cdup()`);
       with a cache, kept for the client's location.
     """
+    check_spread(names, "rev_parse's names")
     # Each as git's syntax, which raises for a str that isn't a name, before any git starts.
     rev_names, names = names, tuple(revision_arg(name) for name in names)
     modes = [

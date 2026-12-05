@@ -14,6 +14,7 @@ from git_client.client import (
     ReadOnlyGit,
     Timeout,
     added_environment,
+    check_spread,
     decode,
     error_from,
     libgit2_read,
@@ -149,6 +150,7 @@ def merge_base(
     Each commit is a `Rev`. Raises UnknownRevisionError for one that names nothing,
     WrongTypeError for one that names no commit (e.g. a tree), and ValueError, starting no
     git, for a str that isn't only a name."""
+    check_spread(commits, "merge_base's commits")
     # Each as git's syntax, which raises for a str that isn't a name, before any git starts.
     names = tuple(revision_arg(commit) for commit in commits)
     pair = () if is_ancestor is None else (is_ancestor.ancestor, is_ancestor.descendant)

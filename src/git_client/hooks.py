@@ -11,6 +11,7 @@ from git_client.client import (
     Git,
     ReadOnlyGit,
     Timeout,
+    check_spread,
     decode,
     encode,
     error_from,
@@ -53,6 +54,7 @@ def hook_run(
     exits 128) are returned as a hook's would be: their exit status can't be told from one.
     Raises ValueError for a name that starts with "-", which git would read as an option. A
     FakeGit test responds to `["hook", "run"]`."""
+    check_spread(args, "hook_run's args")
     if name.startswith("-"):
         raise ValueError(f"hook name {name!r} would be read as an option")
     command = ("hook", "run", *(["--ignore-missing"] if ignore_missing else []), name, "--")

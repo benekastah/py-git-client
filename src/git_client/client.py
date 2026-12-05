@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from pathlib import Path
 from typing import IO, Final, Literal, Self
@@ -242,6 +242,24 @@ def check_sequence(given: object, of: str) -> None:
             f"{of} is read more than once, so it takes a sequence, not a"
             f" {type(given).__name__}: give list(...) of it"
         )
+
+
+def check_spread(given: Iterable[object], of: str) -> None:
+    """Raises TypeError if any of `given`, the variadic parameter `of` names (e.g.
+    "merge_base's commits"), is a collection rather than one of its items: a caller who
+    passes the collection itself meant to spread it. Without this the collection reaches the
+    code that takes each item for one, which says something else entirely — that an
+    unreachable branch was reached (`revision_arg`'s `assert_never`), that a list has no
+    `encode`, or that it can't be a dict key — and a plan's node keeps it until the plan
+    runs, failing far from the call that was wrong. A str or bytes is one item, not a
+    collection, however iterable it is."""
+    for item in given:
+        kind: type[object] = type(item)  # before isinstance narrows it to an Iterable of what
+        if isinstance(item, Iterable) and not isinstance(item, (str, bytes)):
+            raise TypeError(
+                f"{of} takes its items, not a {kind.__name__} of them:"
+                f" spread it with *, as f(*{kind.__name__.lower()})"
+            )
 
 
 def check_names_nothing(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
@@ -1609,6 +1627,7 @@ class Git(ReadOnlyGit):
         core.configLockTimeout (a second by default; -1: for as long as it's locked) on each
         try, so a change can run that much past `wait`. Older git fails at once, so without
         this, any write racing another process's (e.g. an editor's git) would fail."""
+        check_spread(changes, "write_configs' changes")
         return list(write_config_changes(self, changes, file=file, scope=scope, wait=wait))
 
     def _config_write(self, *args: Arg, wait: float) -> None:
