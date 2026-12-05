@@ -254,12 +254,19 @@ def check_spread(given: Iterable[object], of: str) -> None:
     runs, failing far from the call that was wrong. A str or bytes is one item, not a
     collection, however iterable it is."""
     for item in given:
-        kind: type[object] = type(item)  # before isinstance narrows it to an Iterable of what
-        if isinstance(item, Iterable) and not isinstance(item, (str, bytes)):
+        if _is_collection(item):
+            kind = type(item).__name__
             raise TypeError(
-                f"{of} takes its items, not a {kind.__name__} of them:"
-                f" spread it with *, as f(*{kind.__name__.lower()})"
+                f"{of} takes its items, not a {kind} of them:"
+                f" spread it with *, as f(*{kind.lower()})"
             )
+
+
+def _is_collection(given: object) -> bool:
+    """Whether `given` is a collection of things rather than one thing. Asked here rather than
+    in check_spread's loop so that `given` stays an `object` there: an isinstance against
+    Iterable narrows it to one of unknown items, whose type basedpyright won't read."""
+    return isinstance(given, Iterable) and not isinstance(given, (str, bytes))
 
 
 def check_names_nothing(git: ReadOnlyGit, name: str, *, timeout: Timeout = CLIENT_TIMEOUT) -> None:
