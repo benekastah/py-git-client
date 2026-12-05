@@ -1627,7 +1627,9 @@ class Git(ReadOnlyGit):
         core.configLockTimeout (a second by default; -1: for as long as it's locked) on each
         try, so a change can run that much past `wait`. Older git fails at once, so without
         this, any write racing another process's (e.g. an editor's git) would fail."""
-        check_spread(changes, "write_configs' changes")
+        # No check_spread here: a collection given as a change is more often a change of the
+        # wrong shape (a ("key", "value") tuple) than one to spread, and the check below says
+        # what a change is, which spreading a tuple of strings wouldn't satisfy either.
         return list(write_config_changes(self, changes, file=file, scope=scope, wait=wait))
 
     def _config_write(self, *args: Arg, wait: float) -> None:

@@ -528,7 +528,6 @@ SPREAD: dict[str, Callable[[FakeGit, Any], object]] = {
     "hook_run.args": lambda fake, items: hook_run(fake, "pre-commit", items),
     "Bisect.good.commits": lambda fake, items: Bisect(fake).good(items),
     "Bisect.skip.commits": lambda fake, items: Bisect(fake).skip(items),
-    "Git.write_configs.changes": lambda fake, items: fake.write_configs(items),
     "Plan.sequence.ops": lambda fake, items: Plan(fake).sequence(items),
     "plan.CherryPick.commits": lambda fake, items: CherryPick(items),
     "plan.ForEachRef.patterns": lambda fake, items: ForEachRef(items),
@@ -541,13 +540,19 @@ SPREAD: dict[str, Callable[[FakeGit, Any], object]] = {
 }
 
 
+# write_configs says what a change is instead: a collection there is more often a change of
+# the wrong shape than one to spread (see its own check, and test_client's).
+OWN_MESSAGE: dict[str, str] = {"Git.write_configs.changes": "ConfigSet, ConfigUnset"}
+SPREAD["Git.write_configs.changes"] = lambda fake, items: fake.write_configs(items)
+
+
 @pytest.mark.parametrize("key", sorted(SPREAD))
 def test_a_variadic_parameter_refuses_the_collection_itself(
     key: str, git_calls: list[object]
 ) -> None:
     parameter = key.split(".")[-1]
+    expected = OWN_MESSAGE.get(key, rf"{parameter}.*\*")
     for collection in (["x"], ("x",), {"x"}, (item for item in ["x"])):
-        with pytest.raises(TypeError, match=rf"{parameter}.*\*") as raised:
+        with pytest.raises(TypeError, match=expected):
             SPREAD[key](FakeGit(), collection)
-        assert parameter in str(raised.value), f"the error doesn't name {parameter}"
     assert git_calls == []  # before git starts

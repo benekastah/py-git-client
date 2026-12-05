@@ -360,7 +360,9 @@ the shape of the code or a rule here changes.
   `encode`, a list used as a dict key), or, in a plan's node, is kept until the plan runs and
   fails far from the call. `tests/test_sequences.py` covers these too: its discovery counts a
   variadic whatever its annotation says, since that names one item (`*commits: Rev`), so a
-  new one can't be added without its case either.
+  new one can't be added without its case either. `write_configs` is the exception, and says
+  why: a collection given as a change is more often one of the wrong shape than one to
+  spread.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
 - **No implicit arguments in a plan** (the maintainer, 2026-12-02). Every value git would otherwise
