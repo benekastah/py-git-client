@@ -49,10 +49,11 @@ in this order, each landing on `main` on its own:
 1. **Equal nodes group together** — done, on `main`: two nodes of one class given equal
    arguments are one group (`Node.batch_key` is `fields_key` by default), so git-stack builds
    a node wherever it needs a read instead of keeping a registry of shared node objects.
-2. **Only fresh nodes** — done: a node belongs to one plan (`Node._plan`, `Plan._claim`), so
+2. **Only fresh nodes** — done, on `main`: a node belongs to one plan (`Node._plan`, `Plan._claim`), so
    a node another plan answered can't be taken for a barrier of this one's, and one another
    plan failed can't be run a second time, which git-stack met.
-3. **No retries by default, with an explicit `Retry` node** — done: `Retry(body, on=...)`
+3. **No retries by default, with an explicit `Retry` node** — done, on `main`:
+   `Retry(body, on=...)`
    wraps a body as `ErrorBoundary` does, sharing a private base with it rather than
    inheriting it, and nothing inherits from `Retry`. The caller names the errors that may be
    retried, and that is the whole rule: the maintainer reversed the planned per-node
@@ -61,10 +62,21 @@ in this order, each landing on `main` on its own:
    roadmap entry that specified it is gone.
 4. **GitHub writes as nodes** — not started, and git-stack's blocker: `createPullRequest`, a
    description change, a PR base retarget and the REST POST that links a GitHub stack, through
-   the transport `plan/github.py` already takes, with a dry run that skips and reports. It
-   needs a decision on how public the node API becomes, since `github.py` holds only an
-   internal read node today and PROJECT_AGENTS.md says node classes outside the library
-   aren't supported yet.
+   the transport `plan/github.py` already takes, with a dry run that skips and reports.
+
+   Most of its design is recorded already: `roadmap.md`'s "Plugin nodes for services such as
+   GitHub" (expose `batch_key`, `execute_group` and `group_cost`; group by client; reads
+   batched and mutations run one at a time; `after=(push,)` to order a creation behind the
+   push that publishes its head) and `plugin-plan-nodes.md`'s "Supported read-node hooks",
+   which already publishes a narrow read contract and says to keep writes out of the first
+   slice. What's left open is who authors the write nodes. Awaiting the maintainer: the
+   library's own, in `plan/github.py` beside the read pilot, with the write half of the
+   contract added to `plugin-plan-nodes.md` (subclass `Effect`, declare `writes()`, a dry run
+   skips and reports, `irreversible`, and `Node.enclosed` if a node ever holds nodes) — which
+   freezes no hook a read doesn't already use; or git-stack's own, against a contract the
+   library publishes and then can't change. Either way a GitHub write runs in the calling
+   thread, serially with git, until a node can declare blocking I/O apart from
+   `starts_process` (roadmap, same entry), so a stack of ten PRs is ten serial round trips.
 
 The other three weren't approved, and their text is only in that git-stack session: ask for it
 again before planning them.
