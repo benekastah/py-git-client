@@ -39,25 +39,13 @@ class ConfigRead[T](Node[T]):
     not the subsection, which git matches as written; see `config_key`; ConfigColorbool's in
     lower case only, as git matches it): ConfigValue's, TypedConfig's or ConfigColorbool's.
 
-    `pure` (the default) says the read is wanted only for its result. With `pure=False`, the
-    read must be made whether or not anything reads its result, and the plan never drops it,
-    nor its group, which reads every key at once either way: a group of config reads runs if
-    any member is `pure=False` or wanted (see docs/plan.md, ConfigRead(pure=False)). It
-    changes nothing else: the read still runs as early as it may, and in a group with the
-    others, and is never named in the debug log of reads nothing used (logged_if_unused).
-    The plan drops no read, but a dry run (Plan.execute) doesn't make a `pure=False` one, as
-    it's wanted for more than its result. It doesn't order the read after a hook's change of
-    config: that's `Plan(safe_hooks=False)`'s."""
+    A config read is pure: it changes nothing and is wanted for its result, so a dry run makes
+    it and the debug log names it where nothing used it. Purity is the class's, not an
+    instance's (`Node.pure`): a read that had to be made for its own sake would be a class of
+    its own, whose `pure` is False, since one node can't be both. Nothing needed one."""
 
-    def __init__(self, key: str | Node[str], *, pure: bool = True) -> None:
+    def __init__(self, key: str | Node[str]) -> None:
         self.key = lift(key)
-        self.pure = pure
-
-    @property
-    @override
-    def logged_if_unused(self) -> bool:
-        """A `pure=False` read is kept whether or not anything uses it: never logged."""
-        return self.pure and super().logged_if_unused
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
@@ -141,19 +129,19 @@ class ConfigValue(ConfigRead[str | None]):
 
     def as_bool(self, default: bool = False) -> TypedConfig[bool]:
         """A node of the value as git reads a bool (`--type=bool`: "yes", "on", "1", no
-        value...), or `default` if it's not set, as pure as this one. It reads nothing until
+        value...), or `default` if it's not set. It reads nothing until
         a plan runs it."""
-        return TypedConfig(self.key, "bool", default, pure=self.pure)
+        return TypedConfig(self.key, "bool", default)
 
     def as_int(self, default: int = 0) -> TypedConfig[int]:
         """A node of the value as git reads an int (`--type=int`: "1k" is 1024), or
         `default`, as `as_bool`."""
-        return TypedConfig(self.key, "int", default, pure=self.pure)
+        return TypedConfig(self.key, "int", default)
 
     def as_type(self, type: ConfigType) -> TypedConfig[TypedValue | None]:
         """A node of the value as git reads `type` (any of `config_get`'s), or None if it's
         not set, as `as_bool`."""
-        return TypedConfig[TypedValue | None](self.key, type, None, pure=self.pure)
+        return TypedConfig[TypedValue | None](self.key, type, None)
 
     def or_default(self, default: str) -> Node[str]:
         """A node of the value, or `default` if it's not set."""
@@ -178,10 +166,8 @@ class TypedConfig[T](ConfigRead[T]):
     value git can't read as the type fails that process, and so every read of the group (see
     Plan)."""
 
-    def __init__(
-        self, key: str | Node[str], git_type: ConfigType, default: T, *, pure: bool = True
-    ) -> None:
-        super().__init__(key, pure=pure)
+    def __init__(self, key: str | Node[str], git_type: ConfigType, default: T) -> None:
+        super().__init__(key)
         self.git_type: ConfigType = git_type
         self.default: T = default
 
@@ -226,8 +212,8 @@ class ConfigColorbool(ConfigRead[bool]):
     ask git the same question, a read with no side effect: each gets what it would alone,
     failure too. A value git can't read fails its group alone (a read; see Plan)."""
 
-    def __init__(self, key: str | Node[str], *, stdout_is_tty: bool, pure: bool = True) -> None:
-        super().__init__(key, pure=pure)
+    def __init__(self, key: str | Node[str], *, stdout_is_tty: bool) -> None:
+        super().__init__(key)
         self.stdout_is_tty = stdout_is_tty
 
     @override

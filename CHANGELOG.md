@@ -8,6 +8,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+`ConfigValue`, `TypedConfig` and `ConfigColorbool` take no `pure=`: purity is the class's
+(`Node.pure`), since one node can't be pure and impure. A caller passing `pure=False` drops it;
+nothing else changes, as every config read is pure. A read that had to be made for its own sake
+would be a class of its own whose `pure` is False, and would be its own group.
+
 Two nodes of one class given equal arguments are one group, so a plan answers them with one
 git where it ran two: a tool needn't share a node object to be answered once, and can build
 fresh nodes wherever it needs a read. `Node.batch_key` is the node's own fields by default (a

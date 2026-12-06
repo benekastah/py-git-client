@@ -1883,8 +1883,6 @@ with Plan(Git("path/to/repo")) as plan:
     # A write (one git config each), then a read that sees it: the reads above run first.
     plan.add(WriteConfig(ConfigSet("example.key", "value")))
     written = plan.add(ConfigValue("example.key"))
-    # A read the plan never drops, whether or not anything reads its result.
-    plan.add(ConfigValue("core.bare", pure=False))
     plan.execute()
     print(remote.get(), sign.get(), written.get())  # origin False value
 ```

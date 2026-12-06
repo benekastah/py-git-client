@@ -152,10 +152,11 @@ class Node[T]:
 
     pure: bool = True
     """Whether a dry run runs the node (see Plan.execute): it changes nothing, and is wanted
-    for its result alone. An Effect isn't; nor a read that must be made for its own sake
-    (`ConfigRead(pure=False)`), which a dry run doesn't make either. A pure node that fails
-    fails alone, leaving what needs its result (but with a PlanError, a bug in the caller's
-    plan); one that isn't halts the plan."""
+    for its result alone. An Effect isn't; nor would a read that had to be made for its own
+    sake, which a dry run wouldn't make either. The class says it, not an instance: one node
+    can't be both, so such a read would be a class whose `pure` is False. A pure node that
+    fails fails alone, leaving what needs its result (but with a PlanError, a bug in the
+    caller's plan); one that isn't halts the plan."""
 
     dry_runs: ClassVar[bool] = False
     """Whether a dry run runs a group of the class, though it isn't pure, as its git's own

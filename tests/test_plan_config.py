@@ -1,4 +1,3 @@
-import logging
 from pathlib import Path
 
 import pytest
@@ -390,23 +389,6 @@ def test_a_write_git_refuses_fails_and_halts_the_plan(repo: Git) -> None:
     assert git_client.config_get(repo, "example.later")["example.later"] is None
 
 
-def test_a_read_that_must_run_shares_its_group(client: Git, git_calls: list[GitCall]) -> None:
-    # pure=False only keeps the read from being dropped: it still groups with the others,
-    # so the group's one read answers both.
-    client.write_configs(ConfigSet("example.k", "v"))
-    git_calls.clear()
-    plan = Plan(client)
-    wanted = plan.add(ConfigValue("example.k"))
-    performed = plan.add(ConfigValue("example.other", pure=False))
-    typed = plan.add(performed.as_bool(default=True))
-
-    plan.execute()
-
-    assert (wanted.pure, performed.pure, typed.pure) == (True, False, False)
-    assert (wanted.get(), performed.get(), typed.get()) == ("v", None, True)
-    assert [call for call in git_calls if call == CONFIG_LIST] == processes(client, CONFIG_LIST)
-
-
 @pytest.mark.parametrize("backend", list(Backend))
 def test_config_reads_weigh_a_process_only_where_git_answers(repo: Git, backend: Backend) -> None:
     plan = Plan(Git(repo.directory, backend=backend))
@@ -456,22 +438,6 @@ def test_the_plans_config_nodes_dont_shadow_git_clients_names() -> None:
         assert name in git_client.plan.__all__
         assert name not in git_client.__all__ or name == "ConfigValue"
     assert not hasattr(git_client, "WriteConfig")
-
-
-def test_a_read_that_must_run_isnt_logged_unused(
-    repo: Git, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level(logging.DEBUG, logger="git_client.plan")
-    with Plan(repo) as plan:
-        wasted = plan.add(ConfigValue("example.wasted"))
-        performed = plan.add(ConfigValue("example.performed", pure=False))
-        typed = plan.add(ConfigValue("example.typed", pure=False).as_bool())
-        plan.execute()
-
-    [message] = [r.getMessage() for r in caplog.records if "neither" in r.getMessage()]
-    assert repr(wasted) in message
-    assert repr(performed) not in message
-    assert repr(typed) not in message
 
 
 COLORBOOL = ["config", "--get-colorbool", "--end-of-options"]

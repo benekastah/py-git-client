@@ -214,27 +214,6 @@ def test_a_real_run_after_a_dry_run_gives_what_a_plain_one_does(
     assert rev(remotes, "refs/heads/a") == rev(remotes, "main~1")
 
 
-def test_a_read_that_must_run_doesnt_in_a_dry_run(repo: Git) -> None:
-    plan = Plan(repo)
-    name = plan.add(ConfigValue("user.name"))
-    bare = plan.add(ConfigValue("core.bare", pure=False))
-    shouted = plan.add(Map(shout, bare))
-    named = plan.add(Map(shout, name))
-
-    plan.execute(dry_run=True)
-
-    assert str(plan) == (
-        "Plan (dry run)\n"
-        "  ConfigValue user.name: ok\n"
-        "  ConfigValue core.bare: would run\n"
-        f"  Map shout({name.get()}): ok\n"
-        "  Map shout(<ConfigValue core.bare>): not run, needs ConfigValue core.bare  (it may add reads)"
-    )
-    assert plan.state().would_run == (bare,)
-    assert named.get() == str(name.get()).upper()
-    assert not shouted.done
-
-
 def test_a_dry_run_runs_the_pushes_probes(remotes: Git) -> None:
     plan = interleaved_pushes(remotes)
 

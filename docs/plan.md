@@ -245,8 +245,9 @@ its patches; it still runs only once every input has).
   no `file=` (write_configs' `--file`), on purpose: no node needs one yet, and a file outside
   the repository's config may still be one git reads (an include), so a node that took one
   would declare `CONFIG` written too.
-- **`ConfigRead`** is their base, with `pure` (below). Groups are keyed by class, so a
-  ConfigValue, a TypedConfig and a ConfigColorbool never share a group.
+- **`ConfigRead`** is their base. Every config read is pure (`Node.pure`, the class's). Groups
+  are keyed by class, so a ConfigValue, a TypedConfig and a ConfigColorbool never share a
+  group.
 
 ## Pushes
 
@@ -629,7 +630,7 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   so (no `keep_going=`), as a caller that wants a write to wait for a read to pass says so
   with `after=` (a guard; a failed `VerifyRefs`, an Effect, halts the plan).
 - **A failed write halts the plan.** A node that isn't pure (an Effect, a
-  `ConfigRead(pure=False)`) that fails halts it, as does any node that fails with a
+  a node that isn't pure) that fails halts it, as does any node that fails with a
   `PlanError` (the maintainer's decision): a bug in the caller's plan (a Map that may add only
   reads adding a write, a cycle, a node settled without an outcome), not an answer: no later round starts, and of the round's
   groups that haven't started, only those with a node before its first such failure in
@@ -762,7 +763,7 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   that ran, declared no writes, and that neither another node consumed nor the caller read;
   not when the block raises, and only a node whose `Node.logged_if_unused` says so: by
   default a reported one (never one of the plan's own, `Node.reported` False); a read kept
-  whether or not anything uses it (`ConfigRead(pure=False)`) overrides it to say False. Only
+  whether or not anything uses it would override it to say False. Only
   then is the caller done with the plan: at `execute()`, an unwanted read looks exactly like
   one about to be read. Once a caller can say a value isn't wanted, dropping that read would
   be trivially correct.
@@ -942,13 +943,11 @@ any operation that would mutate is not run, but instead skipped".
 
 - **One scheduler.** A dry run is a run: the same rounds, groups, batches, threads and halts
   (`_round`, `_runs`, `_run`), given which nodes it doesn't make (`Plan._skips`). It runs the
-  pure nodes (`Node.pure`: every node but an `Effect` and a `ConfigRead(pure=False)`), so the
+  pure nodes (`Node.pure`: every node but an `Effect`), so the
   reads, `Map`s and the pushes' probes. A node it doesn't make is chosen as one that runs, in
   the round a real run would run it (once its inputs are done, or won't be: it settles
   nothing), and recorded as what `would run` (`PlanState.would_run`, apart from `not_run`),
-  with its group: so a batch shows as one (`Batch: git push origin`). A read that must be made
-  for its own sake (`pure=False`) is left out of its group, as it's wanted for more than its
-  result.
+  with its group: so a batch shows as one (`Batch: git push origin`).
 - **No wrong answers.** A pure node that needs the result of a node the run doesn't run, or
   that comes after a write the run doesn't make that may change what it reads (they conflict,
   as `Plan.conflicts` judges them: a write whose resources aren't known, its inputs unrun,
@@ -1307,29 +1306,16 @@ Decided by the maintainer (2026-11-30), for 0.1.0:
   show a group libgit2 couldn't answer, which the estimate takes to be in-process.
 - Not needed: choosing a backend per node by cost: the client's backend decides, and
   `Backend.SMART` takes libgit2 wherever it answers as git does.
-- **`ConfigRead(pure=False)`: a config read the plan never drops** (the maintainer, 2026-11-29).
-  Built as the flag (`ConfigValue(key, pure=False)`, and the TypedConfigs made from it;
-  `ConfigRead.pure`); the rule below has nothing to act on until the plan drops reads, and the
-  debug log of reads nothing used (see the rules) skips such a read. A dry run doesn't make it
-  (see Dry runs), as it's wanted for more than its result. A caller that needs a read
-  performed, whether or not anything reads its result, says so with `pure=False`; `pure=True` is
-  the default. It's a flag on one class, not a class of its own, because a group is keyed by
-  `(type(node), batch_key)` and nodes of different classes never share one: two classes could
-  not collapse into the single `config_list` that `ConfigValue` already reads every key with, so
-  they would cost two processes to express one distinction. `pure=False` opts out of being
-  dropped and of nothing else — the node still hoists and still collapses with the pure reads in
-  its group, so it guarantees the read happens, not where it happens. Then, since the group
-  reads every key in one process either way: **a config-read group runs if any member is
-  `pure=False` or wanted, and is dropped only when every member is elidable and unread.** So one
-  `pure=False` read pins its whole group, which is the flag's real cost and belongs in the cost
-  model; in exchange it is free whenever the group would have run anyway. It also narrows the
-  debug log of reads nothing used rather than silencing it: the group runs, so an unread pure
-  result costs no git work, but it still holds memory until the plan is discarded, which is what
-  the log is for. A `pure=False` read is never named in it (`ConfigRead.logged_if_unused`). What
-  it is *not* for: a read that must observe a config change a hook made. `safe_hooks` already
-  models that (its default assumes a hook "touches no unrelated ref or config", and
-  `safe_hooks=False` makes every hook-running node a barrier), and `pure=False` guarantees
-  nothing about ordering.
+- **Purity is a class's, not an instance's** (the maintainer, 2026-12-05), reversing
+  `ConfigRead(pure=False)` (2026-11-29). The flag let a caller ask for a config read the plan
+  never drops, and won over a class of its own because a group is keyed by `(type(node),
+  batch_key)` and nodes of different classes never share one, so two classes could not collapse
+  into the single `config_list` a config group already reads every key with. It's gone
+  regardless: one node can't be pure and impure, `Node.pure` is the class's, and nothing used
+  `pure=False` outside the tests and these docs. A read that must be made for its own sake
+  would be a class whose `pure` is False, and would be its own group — the process the flag
+  saved, payable if such a read is ever wanted. The rule it carried has nothing to act on
+  until the plan drops reads.
 - Not planned: **config-read elision** beyond the rule above (reads are cheap, under
   `Backend.SMART` in-process; includes and other scopes would make a finer rule unsound),
   **dead-write elimination** (a write has global side effects, so the plan may never drop one
