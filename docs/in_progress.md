@@ -60,23 +60,23 @@ in this order, each landing on `main` on its own:
    `retry_safe(error)` predicate (2026-12-05), since only the caller knows what its nodes
    leave behind when they fail, so the library carries no retryability knowledge and the
    roadmap entry that specified it is gone.
-4. **GitHub writes as nodes** — not started, and git-stack's blocker: `createPullRequest`, a
-   description change, a PR base retarget and the REST POST that links a GitHub stack, through
-   the transport `plan/github.py` already takes, with a dry run that skips and reports.
+4. **GitHub writes as nodes** — the two pull-request writes done: `CreatePullRequest` and
+   `UpdatePullRequest` in `plan/github.py`, batched through the transport its reads already take
+   (a round's writes of one class share one request, an alias each), ordered by the resources
+   they declare. The maintainer chose the library as their author (2026-12-06), since a write
+   subclasses `Effect`, which `git_client.plan` doesn't export; `docs/plugin-plan-nodes.md` now
+   has the write contract beside the read one. `PullRequest` gained a required `id`, GitHub's
+   node id, which a write of one takes.
 
-   Most of its design is recorded already: `roadmap.md`'s "Plugin nodes for services such as
-   GitHub" (expose `batch_key`, `execute_group` and `group_cost`; group by client; reads
-   batched and mutations run one at a time; `after=(push,)` to order a creation behind the
-   push that publishes its head) and `plugin-plan-nodes.md`'s "Supported read-node hooks",
-   which already publishes a narrow read contract and says to keep writes out of the first
-   slice. What's left open is who authors the write nodes. Awaiting the maintainer: the
-   library's own, in `plan/github.py` beside the read pilot, with the write half of the
-   contract added to `plugin-plan-nodes.md` (subclass `Effect`, declare `writes()`, a dry run
-   skips and reports, `irreversible`, and `Node.enclosed` if a node ever holds nodes) — which
-   freezes no hook a read doesn't already use; or git-stack's own, against a contract the
-   library publishes and then can't change. Either way a GitHub write runs in the calling
-   thread, serially with git, until a node can declare blocking I/O apart from
-   `starts_process` (roadmap, same entry), so a stack of ten PRs is ten serial round trips.
+   Left, and needing git-stack's answer before it's built: the REST POST that links pull
+   requests into a GitHub stack. git-stack does it today in `adapters/github.py`'s
+   `stacks_api`, through `gh api -X POST repos/{owner}/{name}/stacks --input -` with
+   `{"pull_requests": [numbers]}`, reading HTTP 404 as "this repository has no stacked pull
+   requests" and returning False rather than raising; there is a sibling
+   `.../stacks/{stack}/unstack`. So a node needs a second injected transport (the GraphQL one
+   takes a document and variables, not a method and a path), and must report the 404 as a
+   result. Ask git-stack whether it wants that one in a plan at all, given the different
+   transport, and whether `unstack` needs a node too.
 
 The other three weren't approved, and their text is only in that git-stack session: ask for it
 again before planning them.

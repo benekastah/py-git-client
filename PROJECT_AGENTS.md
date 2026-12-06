@@ -49,10 +49,17 @@ the shape of the code or a rule here changes.
   attempts and the wait as one object), and `linear_backoff` and `exponential_backoff`, which
   build a wait. The library ships no policy and no node declares one, for the reason in that
   module's docstring.
-- `src/git_client/plan/github.py`: the read-node plugin pilot. One internal node class
-  batches pull-request and default-branch selections through a caller-supplied
-  GraphQL transport. Resource overlap uses host and repository identity, while batch
-  compatibility uses the configured client instance.
+- `src/git_client/plan/github.py`: the plugin pilot, reads and writes. One internal node
+  class batches pull-request and default-branch selections through a caller-supplied
+  GraphQL transport; `CreatePullRequest` and `UpdatePullRequest` are the writes, each
+  class's batched through the same transport with an alias each (GraphQL runs a document's
+  mutations one after another, so each node's write is made as running it alone would be; a
+  failure leaves the aliases GitHub answered done and sends no chunk after it), each giving
+  back the pull request GitHub left (a write returns the state it reached, as the Git writes
+  do). Resource overlap uses host and
+  repository identity, while batch compatibility uses the configured client instance. The
+  write nodes are the library's own because a write subclasses `Effect`, which
+  `git_client.plan` doesn't export; `docs/plugin-plan-nodes.md` has the contract.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Detailed recordings include Plan phases, Map callbacks and native
   attempts. The monotonic clock and thread IDs let callers combine inclusive intervals.

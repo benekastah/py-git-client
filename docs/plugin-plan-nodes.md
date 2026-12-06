@@ -37,6 +37,51 @@ service limits and error decoding in the plugin. HTTP concurrency needs its own
 timeout and cancellation contract before these requests can run in worker threads.
 
 
+## Supported write-node hooks
+
+A write subclasses `Effect[T]` (the library's own base, not exported from
+`git_client.plan`, which is why the GitHub writes live in `plan/github.py` rather than in a
+tool) and adds to the read contract below:
+
+- Return the resources it changes from `writes()`, and the nodes it reads from `_reads()`;
+  `after=` orders it behind work whose resources don't say what it does, as a push doesn't
+  say which branch it publishes.
+- Name no value the service would fill in: a plan takes no implicit arguments
+  (`PROJECT_AGENTS.md`), so a repository id or a pull request is an argument, usually another
+  node's result.
+- Give back the state it reached, not an account of the change, as the Git writes do: a
+  mutation's own response is the service's answer, not a parsed delta.
+- `irreversible = True` where the operation can't be undone, so `PlanState.irreversible`
+  tells a caller recovering by hand what it is looking at.
+- A dry run skips it and reports that it would run (`Node.dry_runs` stays False: GitHub offers
+  no dry run of its own), and nothing it would have written is predicted.
+- It may batch, where the service's batch form keeps each node's operation and its order:
+  GraphQL runs a document's mutations one after another, in the order their fields appear, so
+  a round's GitHub writes of one class share a request with an alias each and declare
+  `batches_in_order`. The cost is a partial failure — the mutations before a failing one have
+  been made — so `execute_group` gives each node the answer of its own alias rather than
+  failing a group whole, keeps an answer even where the error named the request as a whole or
+  that very alias (a field error means that field resolved to null, so a payload that parses
+  in full proves the write was made), and leaves the chunks after a failure unsent, as a
+  write's failure halts the plan.
+- It runs in the calling thread, serially with git, because `starts_process() == False` tells
+  the scheduler there is no process to overlap. A node that blocks on I/O without starting a
+  process can't yet say so (see roadmap.md, "Plugin nodes for services such as GitHub"), so a
+  stack of ten pull requests is ten serial round trips.
+
+`CreatePullRequest` and `UpdatePullRequest` in `plan/github.py` are the two written so far.
+`UpdatePullRequest` takes the pull request as a node rather than a number, since GitHub's
+mutation names it by node id while the resource it writes needs its number; a
+`GitHubQueries.pull_request(...)` read or a `CreatePullRequest` gives both. A creation writes
+the repository's pull requests as a collection, not one of them, because the number GitHub
+will give it isn't known before it runs.
+
+Still to write: the REST POST that links pull requests into a GitHub stack
+(`repos/{owner}/{name}/stacks`, with `{"pull_requests": [...]}`). It needs a second injected
+transport, since the GraphQL one takes a document and variables; and HTTP 404 there means the
+repository has no stacked pull requests rather than that the call failed, so a node must
+report that as a result, not an error.
+
 ## Supported read-node hooks
 
 Subclass `Node[T]` and return dependencies from `inputs()`. Return resource sets

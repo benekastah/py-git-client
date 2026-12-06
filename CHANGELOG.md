@@ -8,6 +8,11 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+`git_client.plan.github.PullRequest` gained a required `id` field, GitHub's node id for the
+pull request, which its writes take (GitHub's mutations name a pull request by id, never by
+number). A tool constructing one positionally — in its own tests, say — passes the id last;
+one that only reads them is unaffected, since the read now selects the field itself.
+
 Three `PlanError` messages about an error boundary's body now describe any node that holds a
 body, since `Retry` holds one too: "Error boundary nodes must be exclusive to their body" is
 "A body's nodes must be exclusive to it", "Error boundaries cannot contain themselves" is
@@ -105,6 +110,22 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   `LIBGIT2`, libgit2 reads HEAD in-process.
 
 ### Added
+
+- `CreatePullRequest` and `UpdatePullRequest` in `git_client.plan.github`: the pull-request
+  writes, through the same injected transport as its reads, so they order against a plan's Git
+  work by the resources they declare. A read of pull request 43 runs before an update of 42,
+  while a read of 42 after it waits; order a creation behind the push that publishes its head
+  with `after=(push,)`, since no push says which branch it publishes. `UpdatePullRequest` is
+  GitHub's one `updatePullRequest` mutation, so it retargets and rewrites together, and takes
+  the pull request as a node (the mutation names it by id, the resource by number: a read or a
+  `CreatePullRequest` gives both), and its base, head, title and body may be nodes. A round's
+  writes of one class for one client share one request with an alias each, as its reads do,
+  since GraphQL runs a document's mutations one after another (two classes never share one: a
+  plan groups by class first). Where one fails, the nodes whose aliases GitHub answered are
+  still done and only the rest fail, and the chunks after a failing one aren't sent. Each gives
+  back the pull request GitHub left, and in a dry run is skipped and reported as a write that
+  would run. They run in the calling thread, serially with Git, until a node can declare
+  blocking I/O apart from starting a process. See docs/plugin-plan-nodes.md.
 
 - `Retry(body, on=ConfigLockedError, wait=exponential_backoff(0.5))`, a plan node that runs
   its body again where every failure is an error the caller named, up to `attempts` runs in all

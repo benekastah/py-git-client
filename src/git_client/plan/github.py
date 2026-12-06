@@ -1,11 +1,12 @@
-"""Batch the repository and pull-request reads used by git-stack through an injected transport."""
+"""The repository reads and pull-request writes git-stack makes, through an injected transport."""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import batched
-from typing import Literal, cast, override
+from typing import Literal, Self, cast, override
 
 from git_client.plan import Node, Plan, Resource, lift
+from git_client.plan.nodes import Effect, shown
 
 type GraphQLRequest = Callable[[str, Mapping[str, object]], Mapping[str, object]]
 
@@ -16,7 +17,9 @@ class GitHubQueryError(RuntimeError):
 
 @dataclass(frozen=True)
 class PullRequest:
-    """The fields git-stack uses when looking up a pull request by number."""
+    """The fields git-stack uses when looking up a pull request by number, and `id`, GitHub's
+    node id for it, which a write of the pull request takes (GitHub's mutations name a pull
+    request by id, never by number)."""
 
     number: int
     state: str
@@ -24,6 +27,7 @@ class PullRequest:
     base: str
     fork: bool
     author: str | None
+    id: str
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,9 @@ class ProtectedPullRequest:
 
 _LANDING = "number state isDraft isCrossRepository headRefOid baseRefName mergeCommit { oid }"
 _QUEUE = "number state isInMergeQueue repository { nameWithOwner }"
+# What a pull request's own fields are, for a read of one and for what a write of one gives
+# back: a write answers with the state it reached, as the Git writes do (PROJECT_AGENTS.md).
+_PULL_REQUEST = "number state headRefName baseRefName isCrossRepository author { login } id"
 _REVIEW = (
     "isDraft baseRefName reviewDecision mergeStateStatus "
     "latestOpinionatedReviews(first: 20) { nodes { state } pageInfo { hasNextPage } }"
@@ -308,10 +315,7 @@ def _request(
         else:
             declarations.append(f"${alias}: Int!")
             variables[alias] = node.number.get()
-            selections.append(
-                f"{alias}: pullRequest(number: ${alias}) "
-                "{ number state headRefName baseRefName isCrossRepository author { login } }"
-            )
+            selections.append(f"{alias}: pullRequest(number: ${alias}) {{ {_PULL_REQUEST} }}")
 
     query = (
         f"query({', '.join(declarations)}) {{ repository(owner: $owner, name: $name) "
@@ -381,6 +385,7 @@ def _pull_request(value: object) -> PullRequest | None:
         _field(data, "baseRefName", str),
         _field(data, "isCrossRepository", bool),
         None if author is None else _field(_object(author), "login", str),
+        _field(data, "id", str),
     )
 
 
@@ -448,3 +453,320 @@ def _protected_pr(value: object, include_reviews: bool) -> ProtectedPullRequest:
         _field(_object(data.get("repository")), "nameWithOwner", str),
         review,
     )
+
+
+class _Mutation(Effect[PullRequest]):
+    """A GitHub write, through the same transport its reads take, and batched as they are: a
+    round's writes of one class for one client share a request, an alias each (see
+    `batch_key`), which is what git-stack does by hand today. Of one class, since a plan
+    groups by class before it asks for a batch key: creations share a request and updates
+    share another, and a plan that interleaves them in program order pays a request for each
+    run of one kind (roadmap.md has it as left to do).
+
+    A dry run skips it and says it would run, as it does any Effect with no dry run of its own:
+    GitHub offers none. It starts no git process, so a plan weighs it as in-process work (it
+    weighs no round trip at all: see roadmap.md); and until a node can say it blocks on I/O
+    apart from starting a process, it runs in the calling thread, serially with git."""
+
+    irreversible = True
+    runs_hooks = False
+    # A document's mutations run one after another, so a group keeps program order among its
+    # own members and two that conflict may still share one (see batch_key).
+    batches_in_order = True
+
+    def __init__(self, github: GitHubQueries, after: Iterable[Node[object]] = ()) -> None:
+        super().__init__(after)
+        self.github = github
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return False
+
+    def _repository(self, field: str, number: int | None = None) -> RepositoryResource:
+        return RepositoryResource(
+            self.github.host, self.github.owner, self.github.repository, field, number
+        )
+
+    def document(self) -> tuple[str, str, Mapping[str, object]]:
+        """The mutation's name, its input type, and the fields of its input."""
+        raise NotImplementedError  # pragma: no cover - each write names its own mutation
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        """One request for a round's mutations of this class for one client, as for its reads
+        (a plan groups by class before it asks this, so two classes never share a document).
+        GraphQL runs the mutations of a document one after another, in the order their fields
+        appear (the specification's: a mutation's root fields are executed serially), so each
+        node's write is made as running it alone would make it, and program order within the
+        group is kept by `batches_in_order`. What a batch costs is a partial failure: a
+        mutation after one that fails has still been made, so the group gives each node the
+        result of its own alias, and stops at the chunk that failed (see `execute_group`)."""
+        del plan
+        return self.github
+
+    @override
+    def asked_after(self) -> Iterable[Node[object]]:
+        """What it reads, not its `after` too: the questions below read only those, so a node
+        ordered after unrelated work still says what it writes before that work has run."""
+        return self._reads()
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        chunks = list(batched(nodes, nodes[0].github.max_selections, strict=False))
+        for position, group in enumerate(chunks):
+            if plan.aborting:
+                for node in group:
+                    plan.leave(node)
+                continue
+            try:
+                results = _mutate(group)
+            except Exception as error:  # noqa: BLE001 - the transport's, reported on each node
+                results = [(None, error)] * len(group)
+            for node, (result, error) in zip(group, results, strict=True):
+                if error is None:
+                    plan.set_result(node, result)
+                else:
+                    plan.fail(node, error)
+            if any(error is not None for _, error in results):
+                # A write that fails halts the plan, so the chunks after this one aren't sent:
+                # left for the caller to decide about, as a WriteConfig group's changes are.
+                for later in chunks[position + 1 :]:
+                    for node in later:
+                        plan.leave(node)
+                return
+
+
+class CreatePullRequest(_Mutation):
+    """Open a pull request, and give back the pull request GitHub made.
+
+    The repository's node id is an argument, not something this looks up (a plan takes no
+    implicit arguments: PROJECT_AGENTS.md), so pass `GitHubQueries.repository_id()`. Order it
+    after the push that publishes its head branch with `after=(push,)`: GitHub refuses a head
+    it can't see, and nothing about the push's resources says it publishes this branch.
+
+    It writes the repository's pull requests as a collection, not one pull request, since the
+    number GitHub will give it isn't known before it runs: so every read of a pull request
+    waits for it. Narrowing that would mean knowing the number in advance, which only GitHub
+    does.
+
+    A failure here may still have opened the pull request: a request whose connection drops
+    after GitHub ran the mutation fails the node, and `PlanState.irreversible` names only the
+    nodes that ran, so it won't name this one. Don't run it again on a failure without reading
+    whether the pull request now exists — that is what a second one for the same branch comes
+    from."""
+
+    def __init__(
+        self,
+        github: GitHubQueries,
+        repository_id: Node[str],
+        *,
+        base: str | Node[str],
+        head: str | Node[str],
+        title: str | Node[str],
+        body: str | Node[str] | None = None,
+        draft: bool = False,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(github, after)
+        self.repository_id = repository_id
+        self.base, self.head, self.title = lift(base), lift(head), lift(title)
+        self.body = None if body is None else lift(body)
+        self.draft = draft
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        given = (self.repository_id, self.base, self.head, self.title, self.body)
+        return [node for node in given if node is not None]
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (self._repository("pullRequest"),)
+
+    @override
+    def describe(self) -> str:
+        return (
+            f"GitHub {self.github.owner}/{self.github.repository}"
+            f" open pull request {shown(self.head)} into {shown(self.base)}"
+        )
+
+    @override
+    def document(self) -> tuple[str, str, Mapping[str, object]]:
+        fields: dict[str, object] = {
+            "repositoryId": self.repository_id.get(),
+            "baseRefName": self.base.get(),
+            "headRefName": self.head.get(),
+            "title": self.title.get(),
+            "draft": self.draft,
+        }
+        if self.body is not None:
+            fields["body"] = self.body.get()
+        return "createPullRequest", "CreatePullRequestInput", fields
+
+
+class UpdatePullRequest(_Mutation):
+    """Change an open pull request: its base, its title, its body, or any of them together,
+    in one mutation, as GitHub's `updatePullRequest` takes them. Gives back the pull request
+    as GitHub left it.
+
+    The pull request is a node, not a number, because the mutation names it by its GitHub node
+    id and the resource it writes needs its number: a `GitHubQueries.pull_request(...)` read
+    or a `CreatePullRequest` gives both."""
+
+    def __init__(
+        self,
+        github: GitHubQueries,
+        pull_request: Node[PullRequest | None],
+        *,
+        base: str | Node[str] | None = None,
+        title: str | Node[str] | None = None,
+        body: str | Node[str] | None = None,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(github, after)
+        if base is None and title is None and body is None:
+            raise ValueError("UpdatePullRequest takes a base, a title or a body to change")
+        self.pull_request = pull_request
+        self.base = None if base is None else lift(base)
+        self.title = None if title is None else lift(title)
+        self.body = None if body is None else lift(body)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        given = (self.pull_request, self.base, self.title, self.body)
+        return [node for node in given if node is not None]
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    def _given(self) -> PullRequest:
+        """The pull request to write, once the node that gives it has run. A read of one that
+        GitHub doesn't have answers None (`GitHubQueries.pull_request`), which is this node's
+        own failure to report: without this it would be an AttributeError from `writes`."""
+        pull_request = self.pull_request.get()
+        if pull_request is None:
+            raise GitHubQueryError(
+                f"{self.github.owner}/{self.github.repository} has no such pull request to update"
+            )
+        return pull_request
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        # The one pull request is enough for a listing too: a RepositoryResource with no
+        # number is the collection, and overlap takes a missing number on either side to
+        # mean every number, so this already orders `open_pull_requests_by_base` and the
+        # rest. Writing the collection as well would only hold back reads of other pull
+        # requests by number, which a change to this one can't affect.
+        return (self._repository("pullRequest", self._given().number),)
+
+    @override
+    def describe(self) -> str:
+        changed = ", ".join(
+            name
+            for name, value in (("base", self.base), ("title", self.title), ("body", self.body))
+            if value is not None
+        )
+        return (
+            f"GitHub {self.github.owner}/{self.github.repository}"
+            f" update pull request {shown(self.pull_request, _numbered)}"
+            f" ({changed})"
+        )
+
+    @override
+    def document(self) -> tuple[str, str, Mapping[str, object]]:
+        fields: dict[str, object] = {"pullRequestId": self._given().id}
+        for name, node in (
+            ("baseRefName", self.base),
+            ("title", self.title),
+            ("body", self.body),
+        ):
+            if node is not None:
+                fields[name] = node.get()
+        return "updatePullRequest", "UpdatePullRequestInput", fields
+
+
+def _numbered(pull_request: PullRequest | None) -> str:
+    """A pull request as `describe` shows it. The read that gives one answers None where
+    GitHub hasn't got it, which the write reports as its failure: a description of that write
+    is wanted while reporting it, so it says so rather than raising in its turn."""
+    return "#?" if pull_request is None else f"#{pull_request.number}"
+
+
+def _mutate(nodes: Sequence[_Mutation]) -> list[tuple[PullRequest | None, Exception | None]]:
+    """Make the group's mutations in one request, and give each node its own pull request or
+    its own error. An alias GitHub answered stands even where another failed, or where the
+    request as a whole failed: those mutations were made, and throwing their answers away
+    would lose the number and id of a pull request this had just opened. So an error naming no
+    alias of ours is reported only on the aliases GitHub left unanswered, and where it
+    answered them all, the writes succeeded and the error goes unreported. An error naming one
+    of our aliases is likewise only its failure if GitHub gave that alias no pull request."""
+    github = nodes[0].github
+    variables: dict[str, object] = {}
+    declarations: list[str] = []
+    selections: list[str] = []
+    aliases = {f"m{index}": node for index, node in enumerate(nodes)}
+    names: dict[str, str] = {}
+    for alias, node in aliases.items():
+        name, input_type, fields = node.document()
+        names[alias] = name
+        declarations.append(f"${alias}: {input_type}!")
+        variables[alias] = dict(fields)
+        selections.append(
+            f"{alias}: {name}(input: ${alias}) {{ pullRequest {{ {_PULL_REQUEST} }} }}"
+        )
+
+    document = f"mutation({', '.join(declarations)}) {{ {' '.join(selections)} }}"
+    response = github.request(document, variables)
+    errors: dict[str, Exception] = {}
+    # Typed as what the decoding raises, which is what the handlers below catch.
+    whole: GitHubQueryError | None = None  # an error naming no alias of ours
+    reported: Sequence[object] = ()
+    try:
+        reported = _array(response.get("errors", []))
+    except GitHubQueryError as malformed:
+        whole = malformed
+    for item in reported:
+        try:
+            error = _object(item)
+            message = _field(error, "message", str)
+            path = _array(error.get("path", []))
+        except GitHubQueryError as malformed:
+            whole = whole or malformed
+            continue
+        if not path or str(path[0]) not in aliases:
+            whole = whole or GitHubQueryError(message)
+        else:
+            errors.setdefault(str(path[0]), GitHubQueryError(message))
+
+    given = response.get("data")
+    data: Mapping[str, object] = {} if given is None else _object(given)
+    results: list[tuple[PullRequest | None, Exception | None]] = []
+    for alias in aliases:
+        pull_request = None
+        if alias in data:
+            try:
+                pull_request = _pull_request(_object(data[alias]).get("pullRequest"))
+            except GitHubQueryError as malformed:
+                errors.setdefault(alias, malformed)
+        if pull_request is not None:
+            # GitHub answered this alias, so its mutation was made: the answer stands even
+            # where GitHub reported an error for the alias (a field of it, say) or for the
+            # request as a whole. Failing it instead would lose the number and id of a pull
+            # request just opened, and a caller's retry would open a second one.
+            results.append((pull_request, None))
+            continue
+        # An error of the whole request explains a missing answer; without one, this alias
+        # alone went unanswered.
+        missing = (
+            f"GitHub omitted {names[alias]} {alias}"
+            if alias not in data
+            else f"GitHub returned no pull request for {alias}"
+        )
+        results.append((None, errors.get(alias) or whole or GitHubQueryError(missing)))
+    return results

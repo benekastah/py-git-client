@@ -2168,6 +2168,29 @@ they access. The [plugin node plan](docs/plugin-plan-nodes.md) describes the sup
 hooks and the GitHub pilot, which batches pull-request and default-branch lookups
 through a transport supplied by the caller.
 
+**GitHub writes.** `git_client.plan.github` also has the two pull-request writes, through the
+same transport: `CreatePullRequest(github, github.repository_id(), base=..., head=...,
+title=...)` and `UpdatePullRequest(github, pull_request, base=..., title=..., body=...)`,
+which is GitHub's one `updatePullRequest` mutation, so it retargets a pull request and
+rewrites its description together. Each gives back the pull request as GitHub left it.
+
+Putting them in the plan is what buys the ordering: a read of pull request 43 runs before an
+update of 42, their resources being disjoint, while a read of 42 after that update waits for
+it. Order a creation behind the push that publishes its head branch yourself, with
+`after=(push,)` — GitHub refuses a head it can't see, and nothing about a push's resources
+says which branch it publishes. A dry run skips both and reports that they would run, since
+GitHub offers no dry run to ask. A round's writes of one class for one client share a request,
+an alias each, as its reads do — so opening a stack of pull requests is one round trip rather
+than one each, though a plan that interleaves creations and retargets pays a request for each
+run of one kind — and they run in the calling thread, serially with git. Batching writes has a
+cost the reads don't: a document's mutations run one after another, so where one fails the ones
+before it have been made. Each node is therefore given its own alias's answer rather than the
+group failing whole, and the chunks after a failure aren't sent at all.
+
+`UpdatePullRequest` takes the pull request as a node, not a number, because GitHub's mutation
+names it by node id while the resource it writes needs its number: a `pull_request(...)` read
+or a `CreatePullRequest` gives you both.
+
 **Seeing the schedule.** `str(plan)` (`print(plan)`) shows, before `execute()`, what the plan
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose
