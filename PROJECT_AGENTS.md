@@ -387,6 +387,17 @@ the shape of the code or a rule here changes.
   correctness. Retryable (see roadmap.md, "Which nodes are safe to run again"): no by default; only
   positive knowledge makes a node safe to run again (a pure read, or a write whose failure is known
   to leave nothing changed), and uncertainty is no.
+- **Two nodes asking for the same thing may be done once** (the maintainer, 2026-12-05), where
+  doing it once leaves the state both asked for, and both then get the answer of the one that
+  was made. `Push` already works this way: two `Push("origin", "main")` nodes in a plan run one
+  `git push` with one refspec, one pre-push hook, and give both nodes `CREATED`, where a second
+  push run on its own would say `UP_TO_DATE`. That is the intended answer, not a rounding
+  error: `CREATED` is what the plan did, and `UP_TO_DATE` is an artifact of the redundant push
+  being removed. So a merged answer must describe the state reached, which is why a write's
+  result should be the state and not git's account of the delta (see roadmap.md, "`Push`'s
+  result as the state it reached"). It applies to a write whose duplicate leaves the same
+  state, never to one that compounds: two `Commit`s are two commits, and a node that changes
+  state makes the next one's situation different, so it isn't a duplicate at all.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the
   README's examples stay true (`tests/test_readme.py` runs its Python blocks, with git 2.36
   or newer, the oldest supported; a block that starts `# Needs git X.Y.`, alone in a block of

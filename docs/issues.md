@@ -44,9 +44,17 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   class by its arguments, which would be a cheaper approximation of roadmap.md's read-read
   dedupe. It stays sound across an intervening write for free, since groups form only within
   a round and a conflicting write puts the second read in a later one; but it suits pure reads
-  alone — two equal writes are two writes, which a batch must not collapse — and keying by
+  alone, or a write whose duplicate leaves the state asked for (PROJECT_AGENTS.md, "Two nodes
+  asking for the same thing may be done once"), never one that compounds; and keying by
   arguments reaches only what hashes, not a `Node` argument (identity), a `Map`'s `fn` or a
   `RefTransaction`'s dict.
+
+  **Return the arguments, not a hash of them.** `groups` is a `dict[Hashable, list[Node]]`, so
+  a key is matched by `__hash__` and then `__eq__`: a tuple of the arguments is compared by
+  value, and two nodes group only where their arguments are really equal. A literal
+  `hash((...))` would group two different reads that collide, and `execute_group` would then
+  hand one node the other's answer — silently, and with nothing to debug it by. The tuple
+  fails closed, the hash fails wrong.
 - **A plan's estimate weighs an `ErrorBoundary` as one git start, not its body.** The
   boundary starts no git of its own (`Node.starts_process`'s default, True, says it does), and
   its body's nodes run as a plan of their own, outside the enclosing plan's estimate and its
