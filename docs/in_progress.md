@@ -52,12 +52,13 @@ in this order, each landing on `main` on its own:
 2. **Only fresh nodes** — done: a node belongs to one plan (`Node._plan`, `Plan._claim`), so
    a node another plan answered can't be taken for a barrier of this one's, and one another
    plan failed can't be run a second time, which git-stack met.
-3. **No retries by default, with an explicit `Retry` node** — not started. It needs
-   retryability first (roadmap, "Which nodes are safe to run again"): a two-state
-   `retry_safe(error)`, False by default, which falls out as True on `Node` (a read) and
-   False on `Effect`, with a write overriding for errors known to leave nothing changed.
-   `Retry` then wraps a body as `ErrorBoundary` does, inheriting from neither it nor anything
-   else, and nothing inherits from `Retry` (the maintainer, 2026-12-05).
+3. **No retries by default, with an explicit `Retry` node** — done: `Retry(body, on=...)`
+   wraps a body as `ErrorBoundary` does, sharing a private base with it rather than
+   inheriting it, and nothing inherits from `Retry`. The caller names the errors that may be
+   retried, and that is the whole rule: the maintainer reversed the planned per-node
+   `retry_safe(error)` predicate (2026-12-05), since only the caller knows what its nodes
+   leave behind when they fail, so the library carries no retryability knowledge and the
+   roadmap entry that specified it is gone.
 4. **GitHub writes as nodes** — not started, and git-stack's blocker: `createPullRequest`, a
    description change, a PR base retarget and the REST POST that links a GitHub stack, through
    the transport `plan/github.py` already takes, with a dry run that skips and reports. It

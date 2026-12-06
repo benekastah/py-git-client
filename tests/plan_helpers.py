@@ -147,7 +147,8 @@ class Broken(Map[int]):
     """A Map (int of its input, if any) whose `hook` raises when the plan asks it, or that
     settles as failed, for the hook "settle": each time, or with `once`, the first time
     only. A read, whose failure fails it alone; with `write`, a write (not `pure`), whose
-    failure halts the plan."""
+    failure halts the plan. `asks` counts the times the plan reached the hook, failing or
+    not, so a test can say how many attempts a node was given."""
 
     def __init__(
         self, hook: str, *inputs: Node[int], once: bool = False, write: bool = False
@@ -160,9 +161,13 @@ class Broken(Map[int]):
         self.hook = hook
         self.once = once
         self.failed = False
+        self.asks = 0
 
     def _fails(self, name: str) -> bool:
-        if name != self.hook or (self.once and self.failed):
+        if name != self.hook:
+            return False
+        self.asks += 1
+        if self.once and self.failed:
             return False
         self.failed = True
         return True

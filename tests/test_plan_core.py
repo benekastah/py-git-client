@@ -29,6 +29,7 @@ from git_client.plan import (
     PlanError,
     PlanState,
     RefTransaction,
+    Retry,
     RevParse,
     Switch,
     UpdateRef,
@@ -1518,3 +1519,169 @@ def test_an_error_boundary_retried_runs_its_body_again(repo: Git) -> None:
 
     assert isinstance(boundary.get(), PlanState)
     assert body.get() == 0
+
+
+def test_retry_runs_a_failed_node_again_on_an_error_the_caller_named(repo: Git) -> None:
+    """The body runs again where every failure is an error `on` names. It resumes, so only
+    what failed runs again: `counted` ran in the first attempt and doesn't run twice."""
+    runs: list[int] = []
+
+    def count(number: int) -> int:
+        runs.append(number)
+        return number
+
+    failing = Broken("settle", once=True)  # fails the first time it's asked, then settles
+    counted = Map(count, Value(1))
+    plan = Plan(repo)
+    retry = plan.add(Retry([counted, failing], on=ZeroDivisionError))
+
+    plan.execute()
+
+    assert runs == [1]  # not [1, 1]: a node that succeeded isn't run again
+    assert failing.get() == 0
+    assert retry.get().failed == {}
+
+
+def test_retry_leaves_an_error_the_caller_didnt_name(repo: Git) -> None:
+    """No retries by default: `on` is required, and an error outside it fails as it would
+    with no Retry at all, the body's failure reported on the Retry node."""
+    failing = Broken("settle", once=True)
+    plan = Plan(repo)
+    retry = plan.add(Retry([failing], on=ValueError))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is retry
+    assert isinstance(failing.error, ZeroDivisionError)  # asked once, left failed
+
+
+class FailsTwoWays(Map[int]):
+    """One group that fails its first member with a ValueError and the rest, by raising, with
+    a ZeroDivisionError: two failures of different types from one round, which a body that
+    fails fast can't otherwise produce to order, since with one group at a time the first
+    failure halts the round before the next starts (a group already running in a thread does
+    finish, so two can fail there, but not deterministically)."""
+
+    def __init__(self, runs: list[int]) -> None:
+        super().__init__(int)
+        self.runs = runs
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        return "two ways"
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Any], plan: Plan) -> None:
+        nodes[0].runs.append(1)
+        plan.fail(nodes[0], ValueError())
+        raise ZeroDivisionError
+
+
+@pytest.mark.parametrize("names_both", [False, True])
+def test_retry_asks_that_every_failure_be_named_not_just_one(repo: Git, names_both: bool) -> None:
+    """Every failure must be an error `on` names, not just one of them: a plan resumes all of
+    what it hasn't done rather than a chosen failure, so retrying on a partial match would run
+    the unnamed failure's node again with the rest."""
+    runs: list[int] = []
+    on = (ValueError, ZeroDivisionError) if names_both else ValueError
+    plan = Plan(repo)
+    plan.add(Retry([FailsTwoWays(runs), FailsTwoWays(runs)], on=on, attempts=2))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert len(runs) == (2 if names_both else 1)
+
+
+def test_retry_gives_up_after_its_attempts(repo: Git) -> None:
+    """`attempts` is the runs in all, so the body is asked that many times and no more."""
+    failing = Broken("settle")  # fails every time
+    plan = Plan(repo)
+    plan.add(Retry([failing], on=ZeroDivisionError, attempts=3))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert failing.asks == 3
+
+
+def test_retry_raises_where_an_error_boundary_contains(repo: Git) -> None:
+    """Retry runs the body again; containing a failure is ErrorBoundary's, so a caller that
+    wants both says so, and the two compose."""
+    plan = Plan(repo)
+    boundary = plan.add(ErrorBoundary([Retry([Broken("settle")], on=ValueError)]))
+    after = plan.add(Barrier())
+
+    plan.execute()
+
+    assert boundary.get().failed  # contained, so the plan went on
+    assert after.done
+
+
+def test_retry_doesnt_run_a_plan_error_again(repo: Git) -> None:
+    """A PlanError is the caller's plan being wrong, not a failure a run might answer
+    differently: running the body again can't fix it, so Retry doesn't, whatever `on` says.
+    Counted, since an ExecutionException is itself a PlanError: what it raises says nothing
+    about how many times it ran."""
+    asked: list[int] = []
+
+    def misuse() -> int:
+        asked.append(1)
+        raise PlanError("misused")
+
+    plan = Plan(repo)
+    plan.add(Retry([Map(misuse)], on=Exception, attempts=3))
+
+    with pytest.raises(PlanError):
+        plan.execute()
+
+    assert asked == [1]  # asked once, not three times
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_retry_and_a_boundary_reject_a_shared_body_node(repo: Git, nested: bool) -> None:
+    """A body must be its own node's alone, Retry's as much as a boundary's: else running it
+    again would run a node the plan around it holds too."""
+    cells: dict[str, int] = {}
+    shared = Put(cells, Value("shared"), Value(1))
+    retry = Retry([shared], on=ValueError)
+    plan = Plan(repo)
+    plan.add(ErrorBoundary([shared]))
+    plan.add(ErrorBoundary([retry]) if nested else retry)
+
+    with pytest.raises(PlanError, match="exclusive"):
+        plan.execute()
+    assert not cells
+
+
+def test_retry_describes_its_body_and_errors(repo: Git) -> None:
+    plan = Plan(repo)
+    plan.add(Retry([Barrier()], on=(ValueError, ZeroDivisionError)))
+
+    assert "Retry [Barrier] on ValueError/ZeroDivisionError" in str(plan)
+
+
+def test_retry_refuses_nothing_to_retry_on(repo: Git) -> None:
+    """`on` is required: there's no sound default, since retrying nothing makes the node
+    pointless and retrying everything would run a write again that may have landed."""
+    with pytest.raises(TypeError, match="on"):
+        Retry([Barrier()])  # pyright: ignore[reportCallIssue]
+    with pytest.raises(ValueError, match="attempts"):
+        Retry([Barrier()], on=ValueError, attempts=0)
+    with pytest.raises(ValueError, match="on"):
+        Retry([Barrier()], on=())  # as pointless as no attempts, and as quiet
+
+
+def test_a_dry_run_doesnt_run_a_retrys_body(repo: Git) -> None:
+    """Retry is an Effect with no dry run of its own, as ErrorBoundary is, so a dry run skips
+    it and says it would run, leaving its body untouched."""
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    retry = plan.add(Retry([Put(cells, Value("x"), Value(1))], on=ValueError))
+
+    plan.execute(dry_run=True)
+
+    assert cells == {}
+    assert retry in plan.state().would_run

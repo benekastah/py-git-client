@@ -8,6 +8,13 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+Three `PlanError` messages about an error boundary's body now describe any node that holds a
+body, since `Retry` holds one too: "Error boundary nodes must be exclusive to their body" is
+"A body's nodes must be exclusive to it", "Error boundaries cannot contain themselves" is
+"A body cannot contain the node it belongs to", and "Error boundary inputs must have completed
+before it runs" is "A body's inputs must have completed before it runs". A tool matching on any
+of those texts changes it; the rules themselves are unchanged.
+
 A node belongs to one plan: `plan.add(node)` now raises a `PlanError` for a node, anything it
 reads, or an `ErrorBoundary` body's node, that another plan has already taken, where both plans
 accepted it. A tool that gave a
@@ -98,6 +105,17 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   `LIBGIT2`, libgit2 reads HEAD in-process.
 
 ### Added
+
+- `Retry(body, on=ConfigLockedError)`, a plan node that runs its body again where every
+  failure is an error the caller named, up to `attempts` runs in all (2 by default). The body
+  resumes, so an attempt runs the nodes that failed and those that didn't run, never what
+  succeeded. `on` is required, and a plan still retries nothing of its own: which errors are
+  safe to run again is the caller's to say, since only the caller knows what its nodes leave
+  behind when they fail. An interrupt ends the body's run as the `KeyboardInterrupt` or
+  `SystemExit` itself, which `Retry` doesn't catch, so nothing is retried then; nor is a
+  `PlanError`. `Retry` doesn't contain the failure it gives up on —
+  `ErrorBoundary([Retry(body, on=...)])` does both. Exported from `git_client` and
+  `git_client.plan`, beside `ErrorBoundary`.
 
 - A Plan dry run predicts direct `UpdateRef` writes and resolves their leases against earlier
   predicted writes, without moving any refs.

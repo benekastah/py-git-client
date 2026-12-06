@@ -66,6 +66,7 @@ from git_client import (
     ReadOnlyGit,
     RefUpdate,
     RemoteError,
+    Retry,
     Revisions,
     SetUpstream,
     TemporaryIndex,
@@ -389,6 +390,8 @@ CASES: dict[str, Case] = {
     # Both copied as it's made: the body to a tuple, `after` as every effect's is.
     "ErrorBoundary.body": Case(lambda fake, items: ErrorBoundary(items).body, [EARLIER]),
     "ErrorBoundary.after": _effect_case(lambda after: ErrorBoundary([], after=after)),
+    "Retry.body": Case(lambda fake, items: Retry(items, on=ValueError).body, [EARLIER]),
+    "Retry.after": _effect_case(lambda after: Retry([], on=ValueError, after=after)),
     "ExecutionException.group": Case(
         lambda fake, items: ExecutionException(EARLIER, items, _failed_state()).group, [EARLIER]
     ),

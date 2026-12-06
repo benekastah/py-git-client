@@ -213,9 +213,9 @@ class Plan:
         self._handled: dict[Node[object], Exception] = {}
         self._notified_failures: set[Node[object]] = set()
         self._fail_fast = False
-        self._boundary_owner: ErrorBoundary | None = None
+        self._boundary_owner: _Wrapping | None = None
         self._boundary_inputs: set[Node[object]] = set()
-        self._boundary_owners: dict[Node[object], ErrorBoundary | None] = {}
+        self._boundary_owners: dict[Node[object], _Wrapping | None] = {}
         self._failed = False  # since a retry runs again what failed, costs add up
         self._ops: list[Node[object]] = []
         self._access: dict[Node[object], Access | None] = {}
@@ -421,19 +421,42 @@ class Plan:
             pending.extend((child, git) for child in _placed_before(node))
         self._clients = clients
 
-    def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
+    def _body_plan(self, node: _Wrapping) -> Plan:
+        """The plan that runs a wrapping node's body (an error boundary's, a retry's): made
+        afresh for each of the node's runs, failing fast, and claiming as this plan does, so
+        the body's nodes are the enclosing plan's rather than this throwaway's (see _claim) and
+        a node left unfinished runs them again rather than refusing what the last body plan
+        answered. A retry's own attempts share one of these, so each resumes the last."""
         body = Plan(self.git, optimize=self.optimize, safe_hooks=self.safe_hooks)
         body._fail_fast = True
-        # A body plan is made afresh for each of the boundary's runs, so the body's nodes are
-        # the enclosing plan's, not this throwaway's (see _claim): a boundary left unfinished
-        # runs them again rather than refusing what the last body plan answered.
         body._owner = self._owner
-        for op in boundary.body:
+        for op in node.body:
             body.add(op)
-        body._boundary_owner = boundary
+        body._boundary_owner = node
         body._boundary_owners = self._boundary_owners
-        body._boundary_inputs = self._boundary_inputs | set(self._order[: self._position[boundary]])
-        body._enclosing_clients = {node: self.client_for(node) for node in body._boundary_inputs}
+        body._boundary_inputs = self._boundary_inputs | set(self._order[: self._position[node]])
+        body._enclosing_clients = {each: self.client_for(each) for each in body._boundary_inputs}
+        return body
+
+    def _execute_retry(self, retry: Retry) -> PlanState:
+        """Run the retry's body, again while its failures are all errors it names, up to its
+        attempts (see Retry). The body plan resumes, so an attempt runs what failed and what
+        didn't run, never what succeeded. The last failure is raised, not contained."""
+        body = self._body_plan(retry)
+        left = retry.attempts
+        while True:
+            left -= 1
+            try:
+                body.execute()
+            except ExecutionException as failure:
+                retrying = retry._may_retry(failure.state)  # pyright: ignore[reportPrivateUsage]
+                if left <= 0 or _plan_misuse(failure) or not retrying:
+                    raise
+            else:
+                return body.state()
+
+    def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
+        body = self._body_plan(boundary)
         try:
             body.execute()
         except ExecutionException as failure:
@@ -1588,22 +1611,22 @@ class Plan:
     def _check_boundary_scopes(
         self,
         order: Sequence[Node[object]],
-        owner: ErrorBoundary | None,
+        owner: _Wrapping | None,
         shared_inputs: set[Node[object]],
-        active: frozenset[ErrorBoundary] = frozenset(),
+        active: frozenset[_Wrapping] = frozenset(),
     ) -> None:
         """Claim body nodes before execution, including nodes added by expansion."""
         for node in order:
             if node in shared_inputs or isinstance(node, Value):
                 continue
             if node in self._boundary_owners and self._boundary_owners[node] is not owner:
-                raise PlanError("Error boundary nodes must be exclusive to their body")
+                raise PlanError("A body's nodes must be exclusive to it")
             self._boundary_owners[node] = owner
         before = set(shared_inputs)
         for node in order:
-            if isinstance(node, ErrorBoundary) and node not in shared_inputs:
+            if isinstance(node, _Wrapping) and node not in shared_inputs:
                 if node in active:
-                    raise PlanError("Error boundaries cannot contain themselves")
+                    raise PlanError("A body cannot contain the node it belongs to")
                 child = Plan(self.git)
                 for op in node.body:
                     # Placed, not added: it only orders the body to check it, and the nodes
@@ -1616,20 +1639,20 @@ class Plan:
                     member in order and member not in before and not isinstance(member, Value)
                     for member in body_order
                 ):
-                    raise PlanError("Error boundary nodes must be exclusive to their body")
+                    raise PlanError("A body's nodes must be exclusive to it")
                 self._check_boundary_scopes(body_order, node, before, active | {node})
             before.add(node)
 
     def _check_boundary_inputs(self, nodes: Iterable[Node[object]]) -> None:
         if any(node in self._boundary_inputs and not node.done for node in nodes):
-            raise PlanError("Error boundary inputs must have completed before it runs")
+            raise PlanError("A body's inputs must have completed before it runs")
 
     @record_plan_phase("Plan.check")
     def _check(self, left: list[Node[object]]) -> None:
         """Ask each node whose inputs are done whether the plan is wrong (Node.check),
         before anything runs."""
         if self._boundary_owner is not None or any(
-            isinstance(node, ErrorBoundary) for node in self._order
+            isinstance(node, _Wrapping) for node in self._order
         ):
             self._check_boundary_scopes(self._order, self._boundary_owner, self._boundary_inputs)
         for node in left:
@@ -2061,17 +2084,15 @@ class Plan:
                 self._interrupted.add(node)
 
 
-class ErrorBoundary(Effect[PlanState]):
-    """Run a fail-fast body, containing ordinary failures within it.
+class _Wrapping(Effect[PlanState]):
+    """A node holding a body of its own: nodes that a plan of this node's runs, and that the
+    plan around it never places (`ErrorBoundary`, `Retry`). The body is this node's alone, so
+    no node outside it may be in it (see Plan._check_boundary_scopes), and it may read nodes
+    of the plan around it that are done already, given in `after`.
 
-    The body follows the enclosing plan's optimization setting. Its groups cannot
-    share a round with work outside the boundary.
-
-    The result describes the body's execution, including failures and skipped nodes.
-    The enclosing plan continues after the boundary. The body may depend on completed
-    inputs from the enclosing plan; give those in `after`. Access body results through
-    the boundary's result or read completed nodes after execution.
-    """
+    The library's own base: neither of the two inherits the other (a boundary contains a
+    failure, a retry runs the body again, and a caller wanting both says so), and nothing
+    inherits from `Retry`."""
 
     def __init__(
         self,
@@ -2084,25 +2105,100 @@ class ErrorBoundary(Effect[PlanState]):
 
     @override
     def enclosed(self) -> Iterable[Node[object]]:
-        """The body: it enters the plan with the boundary, though only a plan of the
-        boundary's own ever runs it, so the plan claims it (see Plan._claim)."""
+        """The body: it enters the plan with this node, though only a plan of this node's
+        ever runs it, so the plan claims it (see Plan._claim)."""
         return _root_nodes(self.body)
 
-    @override
-    def describe(self) -> str:
-        body = ", ".join(
+    def _described_body(self) -> str:
+        return ", ".join(
             node.describe() if isinstance(node, Node) else "WithGit" for node in self.body
         )
-        return f"Error boundary [{body}]"
 
     def _run_body(self, plan: Plan) -> PlanState:
-        return plan._execute_boundary(self)  # pyright: ignore[reportPrivateUsage]
+        raise NotImplementedError  # pragma: no cover - each subclass runs its body its way
 
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
         for node in nodes:
             plan.set_result(node, node._run_body(plan))
+
+
+class ErrorBoundary(_Wrapping):
+    """Run a fail-fast body, containing ordinary failures within it.
+
+    The body follows the enclosing plan's optimization setting. Its groups cannot
+    share a round with work outside the boundary.
+
+    The result describes the body's execution, including failures and skipped nodes.
+    The enclosing plan continues after the boundary. The body may depend on completed
+    inputs from the enclosing plan; give those in `after`. Access body results through
+    the boundary's result or read completed nodes after execution.
+    """
+
+    @override
+    def describe(self) -> str:
+        return f"Error boundary [{self._described_body()}]"
+
+    @override
+    def _run_body(self, plan: Plan) -> PlanState:
+        return plan._execute_boundary(self)  # pyright: ignore[reportPrivateUsage]
+
+
+class Retry(_Wrapping):
+    """Run the body again where it fails with an error the caller says may be retried.
+
+    `Retry(body, on=ConfigLockedError)` runs `body` as a plan of its own; if it fails and
+    every failure is one of `on`, it runs it again, up to `attempts` runs in all (2 by
+    default, so one retry). The body plan resumes, so a retry runs the nodes that failed and
+    those that didn't run, never what succeeded.
+
+    `on` is required, and there are no retries without a `Retry`: the library judges nothing
+    about which errors are safe to run again, since only the caller knows what its nodes
+    leave behind when they fail (the maintainer, 2026-12-05). Naming an error says that a
+    node of this body failing with it changed nothing a second run would repeat. A
+    `GitTimeoutError` from a `Commit` is not such an error: the commit may have landed. A node
+    interrupt (Ctrl-C) ends the body's run as the `KeyboardInterrupt` or `SystemExit` itself,
+    which this node doesn't catch, so nothing is retried then; nor is a `PlanError`, which says
+    the plan itself is wrong rather than that git refused.
+
+    It doesn't contain the failure it gives up on: once the attempts are spent, the body's
+    `ExecutionException` fails this node, halting the plan around it as a write's failure
+    does. `ErrorBoundary([Retry(body, on=...)])` both retries and contains.
+    """
+
+    def __init__(
+        self,
+        body: Iterable[Node[object] | WithGit],
+        *,
+        on: type[Exception] | tuple[type[Exception], ...],
+        attempts: int = 2,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(body, after=after)
+        if attempts < 1:
+            raise ValueError("Retry's attempts must be 1 or more")
+        self.on = on if isinstance(on, tuple) else (on,)
+        if not self.on:  # as pointless as attempts=0, and as quiet about it
+            raise ValueError("Retry's on must name an error to retry")
+        self.attempts = attempts
+
+    @override
+    def describe(self) -> str:
+        named = "/".join(error.__name__ for error in self.on)
+        return f"Retry [{self._described_body()}] on {named}"
+
+    def _may_retry(self, state: PlanState) -> bool:
+        """Whether to run the body again, given where its run stands: only if every failure
+        is an error `on` names. Every one, since a plan resumes all of what it hasn't done
+        rather than a chosen failure, so one error the caller didn't name would be run again
+        with the rest. An interrupt doesn't reach here at all: it leaves the body's run as the
+        KeyboardInterrupt or SystemExit itself, which _execute_retry doesn't catch."""
+        return all(isinstance(error, self.on) for error in state.failed.values())
+
+    @override
+    def _run_body(self, plan: Plan) -> PlanState:
+        return plan._execute_retry(self)  # pyright: ignore[reportPrivateUsage]
 
 
 class _CheckoutBody(ErrorBoundary):

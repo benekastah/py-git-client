@@ -164,7 +164,9 @@ the shape of the code or a rule here changes.
   (`ConfigSet`, `ConfigUnset`, `ConfigAdd`, `ConfigRenameSection`), and what each did
   (`ConfigResult`).
 - `src/git_client/plan/`: the `Plan` (`running`), which handles optional checkout restoration,
-  failure callbacks and error boundaries. It binds Git clients to nodes, probes and expansions
+  failure callbacks, and the nodes that hold a body of their own (`_Wrapping`, the library's
+  private base: `ErrorBoundary`, which contains its body's failure, and `Retry`, which runs
+  the body again for the errors the caller names; neither inherits the other). It binds Git clients to nodes, probes and expansions
   through `WithGit`, hoists reads and batches each round's nodes of one client, class and batch
   key into one `execute_group`. That method calls the library's typed functions. In a
   dry run (`execute(dry_run=True)`), only its pure nodes (`Node.pure`) and the writes' own
@@ -393,9 +395,11 @@ the shape of the code or a rule here changes.
   that's unknown or only mostly so, it runs alone: one git of its own, and, where what it reads or
   writes isn't known for sure either, declaring none (unknown resources make it a barrier: nothing
   moves past it, no group runs beside it). A missed batch costs processes, a wrong one costs
-  correctness. Retryable (see roadmap.md, "Which nodes are safe to run again"): no by default; only
-  positive knowledge makes a node safe to run again (a pure read, or a write whose failure is known
-  to leave nothing changed), and uncertainty is no.
+  correctness. Retryable: no node declares a failure of its own safe to run again (the
+  maintainer, 2026-12-05, reversing a planned per-node `retry_safe(error)`), which is not the
+  same as the chunking above, where the plan knows it has done nothing yet: `execute()` again
+  resumes, and a caller that wants a failure run again wraps the work in a `Retry` and names
+  the errors, since only the caller knows what its nodes leave behind when they fail.
 - **Two nodes asking for the same thing may be done once** (the maintainer, 2026-12-05), where
   doing it once leaves the state both asked for, and both then get the answer of the one that
   was made. `Push` already works this way: two `Push("origin", "main")` nodes in a plan run one

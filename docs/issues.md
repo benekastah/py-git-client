@@ -34,13 +34,14 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   plan moved before or after it gives, so its result differs from running the nodes in order.
   Fix: `Plan(git, safe_hooks=False)` for repositories whose hooks aren't known, which makes
   every node that can run one a barrier, or `no_verify` where a node takes it.
-- **A plan's estimate weighs an `ErrorBoundary` as one git start, not its body.** The
-  boundary starts no git of its own (`Node.starts_process`'s default, True, says it does), and
-  its body's nodes run as a plan of their own, outside the enclosing plan's estimate and its
-  `plan.report()`, so a boundary around many gits looks cheap, and one around in-process reads
-  dear, and the boundary may run in a thread as a git would. Fix: weigh a boundary as the sum
-  of its body's groups (each a group of its own, as the body never batches), starting no
-  process itself.
+- **A plan's estimate weighs a node that holds a body as one git start, not its body**
+  (`ErrorBoundary`, `Retry`). Such a node starts no git of its own (`Node.starts_process`'s
+  default, True, says it does), and its body's nodes run as a plan of their own, outside the
+  enclosing plan's estimate and its `plan.report()`, so one around many gits looks cheap, and
+  one around in-process reads dear, and it may run in a thread as a git would. A `Retry` is
+  further out: its body may run several times, which no estimate counts. Fix: weigh it as the
+  sum of its body's groups (each a group of its own, as a body never batches), times the
+  attempts for a `Retry`, starting no process itself.
 - **On Windows, `stop_running` waits 5 seconds for nothing, then leaves git's lock files.**
   It stops each git as an interrupt does (`client._stop`, `interrupted=True`), which on
   Windows waits the grace for git to exit on the Ctrl-C it shares the console for; but outside

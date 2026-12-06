@@ -713,6 +713,24 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   supply completed inputs from the enclosing Plan. Each body owns its nodes, including
   nested bodies. Reuse a completed enclosing input as a dependency of a body node. A dry run lists the body without
   running it. Put restoration or other unconditional work after the boundary.
+- **Retries, where the caller says which errors may be retried.** `plan.add(Retry(body,
+  on=ConfigLockedError))` runs the body as a plan of its own and runs it again while every
+  failure is one of `on`, up to `attempts` runs in all (2 by default). The body plan resumes,
+  so an attempt runs the nodes that failed and those that didn't run, never what succeeded.
+  `on` is required and there are no retries without a `Retry`: the library judges nothing
+  about which errors are safe to run again, since only the caller knows what its nodes leave
+  behind when they fail (the maintainer, 2026-12-05, reversing a planned `retry_safe(error)`
+  predicate on the nodes themselves). Naming an error says a node of this body failing with
+  it changed nothing a second run would repeat. An interrupt (Ctrl-C) ends the body's run as
+  the `KeyboardInterrupt` or `SystemExit` itself, which `Retry` doesn't catch, so nothing is
+  retried then; nor is a `PlanError`, which says the plan is wrong rather than that git
+  refused. A dry run skips a `Retry` and reports that it would run, as it does an
+  `ErrorBoundary`, leaving its body untouched. `Retry` doesn't contain what it gives up on: the body's
+  `ExecutionException` then fails the node, halting the plan around it, and
+  `ErrorBoundary([Retry(body, on=...)])` both retries and contains. `Retry` and
+  `ErrorBoundary` share a private base (`_Wrapping`: the body, `Node.enclosed`, and the body
+  plan the enclosing plan builds), neither inheriting the other, and nothing inherits from
+  `Retry`.
 - **Oversized command lines.** Executors that can safely split a batch check the
   launch budget against the encoded command. If the estimate or OS rejects it,
   they bisect the group at node boundaries and execute smaller chunks in order.
@@ -893,6 +911,7 @@ libgit2 read that falls back to git where libgit2 would read unlike git (see the
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
 | `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
+| `Retry` | its body's nodes, as `ErrorBoundary`'s, once for the first attempt and again for each retry: what failed and what didn't run, never what succeeded | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |

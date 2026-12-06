@@ -251,6 +251,7 @@ if TYPE_CHECKING:
         Plan,
         PlanError,
         PlanState,
+        Retry,
     )
 
 __all__ = [
@@ -365,6 +366,7 @@ __all__ = [
     "RemoteUrls",
     "Renamed",
     "RepositoryState",
+    "Retry",
     "Rev",
     "Revisions",
     "SequenceAction",
@@ -502,6 +504,7 @@ _PLAN_NAMES = frozenset(
         "Plan",
         "PlanError",
         "PlanState",
+        "Retry",
     }
 )
 

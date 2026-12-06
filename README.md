@@ -2001,7 +2001,7 @@ and leaves their nodes `interrupted`: what they did is unknown. Two pushes of on
 differ, with nothing between them that could change it, raise `ConflictingPushes` before
 anything runs.
 
-**Retrying.** `execute()` again resumes: it runs what failed, didn't run or was interrupted,
+**Running again.** `execute()` again resumes: it runs what failed, didn't run or was interrupted,
 and nodes added since, but not what succeeded (a push pushes only the branches that failed).
 A plan assumes nobody else writes the repository while it runs, nor between a failure and its
 retry (a tool holds a lock), and nothing tells it whether an interrupted write landed: look at
@@ -2127,6 +2127,35 @@ node runs.
 nodes. Put operations that should still run, such as restoring a checkout, after
 the boundary. A dry run displays the body and skips running it.
 
+**Retrying.** `Retry(nodes, on=ConfigLockedError)` runs its body again where every failure is
+an error you named, up to `attempts` runs in all (2 by default, so one retry). The body
+resumes, so a retry runs the nodes that failed and those that didn't run, never what
+succeeded. `on` is required, and a Plan retries nothing of its own: which errors are safe to
+run again is yours to say, since only you know what your nodes leave behind when they fail.
+Naming an error says that a node of this body failing with it changed nothing a second run
+would repeat — a `GitTimeoutError` from a `Commit` is not such an error, as the commit may
+have landed. An interrupt (Ctrl-C) ends the body's run as the `KeyboardInterrupt` itself,
+which `Retry` doesn't catch, so nothing is retried then; nor is a `PlanError`. A dry run skips
+a `Retry` and reports that it would run, leaving its body untouched. `Retry` doesn't contain the failure it gives up on, which then fails
+the node and halts the Plan around it; `ErrorBoundary([Retry(nodes, on=...)])` does both.
+
+```python
+from git_client import ConfigLockedError, ConfigSet, Git
+from git_client.plan import Plan, Retry, WriteConfig
+
+with Plan(Git("path/to/repo")) as plan:
+    # Another process holding the config lock is a refusal that changed nothing, so running
+    # the write again is safe; a tool says so by naming the error.
+    written = plan.add(
+        Retry([WriteConfig(ConfigSet("example.name", "value"))], on=ConfigLockedError)
+    )
+    plan.execute()
+
+print(written.get().failed)
+# Prints:
+# {}
+```
+
 **Plugin reads.** External read nodes can subclass `Node` and declare the `Resource`s
 they access. The [plugin node plan](docs/plugin-plan-nodes.md) describes the supported
 hooks and the GitHub pilot, which batches pull-request and default-branch lookups
@@ -2235,6 +2264,7 @@ fallback isn't foreseen.
 | --- | --- | --- |
 | `Map`, `Value` | in-process | in-process |
 | `ErrorBoundary` | its body's nodes, each as this table says, optimized within their own plan using the enclosing plan's setting; it starts no git itself, but the enclosing plan weighs it as one git start, not its body | the same |
+| `Retry` | its body's nodes, as `ErrorBoundary`'s, once for the first attempt and again for each retry: what failed and what didn't run, never what succeeded | the same |
 | `ConfigList` | in-process; † one `git config --list` per node | one `git config --list` per node |
 | `ConfigValue` | in-process, a round's in one `config_list`; † one `git config --list` for the round (also for a config with includes or `extensions.worktreeConfig`) | one `git config --list` a round |
 | `TypedConfig` (`.as_bool()`, ...) | git: one `git config --get` a round's of one type | the same |
