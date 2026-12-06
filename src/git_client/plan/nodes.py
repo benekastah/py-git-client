@@ -87,11 +87,14 @@ class ExecutionException(PlanError):
         return self.state.failed
 
 
-# What a node holds that isn't an argument: its outcome, and the nodes it waits for. Named
-# rather than taken to be every underscored attribute, since two classes keep an argument
-# under one (`Map._inputs`, `CompareReplayedTrees._count`): a field left out of this list goes
-# into the key, so nodes differ and simply don't group, which is the safe way to be wrong.
-_NOT_AN_ARGUMENT = frozenset({"_done", "_error", "_result", "_failure_handler", "_read", "after"})
+# What a node holds that is its outcome rather than an argument. Named rather than taken to be
+# every underscored attribute, since two classes keep an argument under one (`Map._inputs`,
+# `CompareReplayedTrees._count`): a field left out of this list goes into the key, so nodes
+# differ and simply don't group, which is the safe way to be wrong. `after` is an argument, so
+# it isn't here: only an Effect takes one, and Effect keys itself, but were a read ever to take
+# one, a list won't hash and the node would group with nothing rather than with a node ordered
+# after something else.
+_NOT_AN_ARGUMENT = frozenset({"_done", "_error", "_result", "_failure_handler", "_read"})
 
 
 def fields_key(node: Node[object]) -> Hashable:
