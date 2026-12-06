@@ -76,11 +76,24 @@ mutation names it by node id while the resource it writes needs its number; a
 the repository's pull requests as a collection, not one of them, because the number GitHub
 will give it isn't known before it runs.
 
-Still to write: the REST POST that links pull requests into a GitHub stack
-(`repos/{owner}/{name}/stacks`, with `{"pull_requests": [...]}`). It needs a second injected
-transport, since the GraphQL one takes a document and variables; and HTTP 404 there means the
-repository has no stacked pull requests rather than that the call failed, so a node must
-report that as a result, not an error.
+GitHub's stacks of pull requests have no GraphQL, so they take a second transport,
+`GitHubQueries.rest`: a call of a method, a path and a JSON body, answering **the HTTP status
+and the decoded JSON** rather than raising. The status is an answer there, not only a failure
+— a repository with no stacked pull requests says 404 to one being made — and a node decides
+what each status means:
+
+- `github.pull_request_stack(n)` reads the stack a pull request is in, or None (404, or an
+  empty list).
+- `CreateStack` links pull requests into one, and gives `StackLink(stack=None)` for a 404:
+  whether the repository has the feature at all is a fact about it, and a tool asks once per
+  push and carries on either way.
+- `AddToStack` and `Unstack` act on a stack that is already there, so every refusal fails the
+  node, 404 included, carrying GitHub's message.
+
+None of them batches: GitHub has no way to make several such calls at once, and a tool makes
+at most one per stack. They write the repository's stacks as a collection, so a read of any
+pull request's stack waits for a write of any — which is what lets a tool put an unstack
+between its other writes in one plan.
 
 ## Supported read-node hooks
 

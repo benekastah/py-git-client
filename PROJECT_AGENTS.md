@@ -60,6 +60,9 @@ the shape of the code or a rule here changes.
   repository identity, while batch compatibility uses the configured client instance. The
   write nodes are the library's own because a write subclasses `Effect`, which
   `git_client.plan` doesn't export; `docs/plugin-plan-nodes.md` has the contract.
+  GitHub's stacks of pull requests take a second transport (`GitHubQueries.rest`, answering an
+  HTTP status and the decoded JSON, since a 404 is an answer there): `pull_request_stack`
+  reads one, and `CreateStack`, `AddToStack` and `Unstack` write them, none batched.
 - `src/git_client/performance.py`: opt-in timing for typed reads, Git process lifetimes,
   and active CatFile work. Detailed recordings include Plan phases, Map callbacks and native
   attempts. The monotonic clock and thread IDs let callers combine inclusive intervals.

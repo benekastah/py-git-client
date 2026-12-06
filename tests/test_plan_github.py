@@ -11,19 +11,27 @@ from git_client import Git
 from git_client.plan import (
     ErrorBoundary,
     ExecutionException,
+    Map,
     Node,
     Plan,
+    PlanError,
     Resource,
     lift,
 )
 from git_client.plan.github import (
+    AddToStack,
     CreatePullRequest,
+    CreateStack,
     GitHubQueries,
     GitHubQueryError,
     PullRequest,
+    PullRequestStack,
     RepositoryResource,
+    StackLink,
+    Unstack,
     UpdatePullRequest,
 )
+from tests.plan_helpers import Barrier
 
 
 @dataclass
@@ -852,3 +860,251 @@ def test_an_update_describes_a_pull_request_github_hasnt_got(repo: Git) -> None:
 
     assert "update pull request #? (body)" in update.describe()
     assert "#?" in str(plan)
+
+
+@dataclass
+class Rest:
+    """A REST transport: records each call, and answers from `answers` by method and path."""
+
+    answers: dict[tuple[str, str], tuple[int, object]] = field(default_factory=dict)
+    calls: list[tuple[str, str, Mapping[str, object] | None]] = field(default_factory=list)
+
+    def __call__(
+        self, method: str, path: str, body: Mapping[str, object] | None
+    ) -> tuple[int, object]:
+        self.calls.append((method, path, body))
+        # A GET of the stacks answers a list of them; the writes answer the stack.
+        default: tuple[int, object] = (200, []) if method == "GET" else (200, {"number": 9})
+        return self.answers.get((method, path), default)
+
+
+def test_a_repository_with_no_stacked_pull_requests_says_so_as_a_value(repo: Git) -> None:
+    """What git-stack asked for: every push that makes pull requests tries to link them once,
+    and most repositories answer 404. That is a fact about the repository, not a failure, so
+    it comes back as a value and the plan goes on."""
+    rest = Rest({("POST", "repos/owner/repo/stacks"): (404, {"message": "Not Found"})})
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    linked = plan.add(CreateStack(github, [7, 8]))
+    after = plan.add(Barrier())
+
+    plan.execute()
+
+    assert linked.get() == StackLink(None)
+    assert not linked.get().linked
+    assert after.done  # the plan went on
+    assert rest.calls == [("POST", "repos/owner/repo/stacks", {"pull_requests": [7, 8]})]
+
+
+def test_a_stack_made_comes_back_with_its_number(repo: Git) -> None:
+    rest = Rest({("POST", "repos/owner/repo/stacks"): (201, {"number": 42})})
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    linked = plan.add(CreateStack(github, [7, 8]))
+
+    plan.execute()
+
+    assert linked.get() == StackLink(42)
+    assert linked.get().linked
+
+
+@pytest.mark.parametrize("status", [404, 403, 422])
+def test_an_add_or_an_unstack_that_fails_carries_githubs_message(repo: Git, status: int) -> None:
+    """git-stack's other requirement: unlike making a stack, these fail, 404 included — the
+    stack was there to act on, so GitHub saying otherwise is news — and the message is kept."""
+
+    def adding(gh: GitHubQueries) -> Node[None]:
+        return AddToStack(gh, 42, [7])
+
+    def unstacking(gh: GitHubQueries) -> Node[None]:
+        return Unstack(gh, 42)
+
+    for node, path in (
+        (adding, "repos/owner/repo/stacks/42/add"),
+        (unstacking, "repos/owner/repo/stacks/42/unstack"),
+    ):
+        rest = Rest({("POST", path): (status, {"message": "Nope, says GitHub"})})
+        github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+        plan = Plan(repo)
+        failed = plan.add(node(github))
+
+        with pytest.raises(ExecutionException) as raised:
+            plan.execute()
+
+        assert raised.value.node is failed
+        assert f"HTTP {status}" in str(failed.error)
+        assert "Nope, says GitHub" in str(failed.error)
+
+
+def test_the_stack_of_a_pull_request_is_read_in_one_call(repo: Git) -> None:
+    rest = Rest(
+        {
+            ("GET", "repos/owner/repo/stacks?pull_request=7"): (
+                200,
+                [{"number": 42, "pull_requests": [{"number": 7}, {"number": 8}]}],
+            )
+        }
+    )
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    found = plan.add(github.pull_request_stack(7))
+
+    plan.execute()
+
+    assert found.get() == PullRequestStack(42, (7, 8))
+
+
+@pytest.mark.parametrize(
+    ("status", "answer"), [(404, {"message": "Not Found"}), (200, [])], ids=["404", "an empty list"]
+)
+def test_a_pull_request_in_no_stack_reads_as_none(repo: Git, status: int, answer: object) -> None:
+    rest = Rest({("GET", "repos/owner/repo/stacks?pull_request=7"): (status, answer)})
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    found = plan.add(github.pull_request_stack(7))
+
+    plan.execute()
+
+    assert found.get() is None
+
+
+def test_a_stack_write_orders_against_a_stack_read(repo: Git) -> None:
+    """What these being nodes buys: git-stack's unstack runs between other writes, and a read
+    of any pull request's stack waits for a write of any stack."""
+    rest = Rest()
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    plan.add(Unstack(github, 42))
+    plan.add(github.pull_request_stack(7))
+
+    plan.execute()
+
+    assert [method for method, _, _ in rest.calls] == ["POST", "GET"]  # the read waited
+
+
+def test_a_dry_run_makes_no_stack_and_says_it_would(repo: Git) -> None:
+    rest = Rest()
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    linked = plan.add(CreateStack(github, [7]))
+
+    plan.execute(dry_run=True)
+
+    assert rest.calls == []
+    assert linked in plan.state().would_run
+
+
+def test_a_repository_given_no_rest_transport_says_so(repo: Git) -> None:
+    """The GraphQL transport can't make these calls, so a repository configured with only
+    that one says what is missing rather than failing obscurely."""
+    github = GitHubQueries(Mutations(), "owner", "repo")
+    plan = Plan(repo)
+    plan.add(CreateStack(github, [7]))
+    made = plan.add(Barrier())
+
+    # From `check`, so it's said before anything runs rather than after earlier writes.
+    with pytest.raises(PlanError, match="no REST transport"):
+        plan.execute()
+
+    assert not made.done
+
+
+def test_making_a_stack_of_nothing_is_refused() -> None:
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=Rest())
+    with pytest.raises(ValueError, match="pull requests to link"):
+        CreateStack(github, [])
+    with pytest.raises(ValueError, match="pull requests to add"):
+        AddToStack(github, 42, [])
+    with pytest.raises(TypeError, match="pull_requests"):
+        CreateStack(github, (n for n in (7, 8)))  # pyright: ignore[reportArgumentType]
+
+
+def test_a_stack_write_told_to_wait_isnt_a_barrier(repo: Git) -> None:
+    """These are always given an `after` — a stack is made of pull requests that must exist,
+    and taken apart before their bases move — so a write that became a barrier whenever one
+    was given would cost a round trip in every real use (`asked_after`)."""
+    rest = Rest()
+    transport = Mutations()
+    github = GitHubQueries(transport, "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    first = plan.add(github.pull_request(1))
+    plan.add(Unstack(github, 42, after=(first,)))
+    # A read the unstack can't affect: it writes the stacks and the pull requests, not this.
+    plan.add(github.default_branch())
+
+    plan.execute()
+
+    # One GraphQL request for both reads: the unstack said what it writes before `first` ran.
+    assert len([q for q, _ in transport.calls if not q.startswith("mutation")]) == 1
+
+
+def test_a_stack_write_orders_against_the_pull_requests_it_links(repo: Git) -> None:
+    """Nothing says GitHub leaves a stacked pull request's base alone, and a tool unstacks
+    before it retargets, so a write declares the pull requests it touches as well as the
+    stacks: a read of one it links waits for it."""
+    rest = Rest()
+    transport = Mutations()
+    github = GitHubQueries(transport, "owner", "repo", rest=rest)
+    order: list[str] = []
+
+    class Noting(Rest):
+        def __call__(
+            self, method: str, path: str, body: Mapping[str, object] | None
+        ) -> tuple[int, object]:
+            order.append("stack")
+            return super().__call__(method, path, body)
+
+    github = GitHubQueries(transport, "owner", "repo", rest=Noting())
+    plan = Plan(repo)
+    plan.add(CreateStack(github, [7, 8]))
+    read = plan.add(github.pull_request(7))  # one it links: it waits
+    plan.execute()
+    order.append("read" if read.done else "?")
+
+    assert order == ["stack", "read"]
+
+
+def test_a_rest_transport_that_raises_fails_its_node(repo: Git) -> None:
+    def refusing(method: str, path: str, body: Mapping[str, object] | None) -> tuple[int, object]:
+        raise OSError("the network went away")
+
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=refusing)
+    plan = Plan(repo)
+    linked = plan.add(CreateStack(github, [7]))
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is linked
+    assert isinstance(linked.error, OSError)
+
+
+def test_a_stack_given_as_a_node_is_read_for_the_path(repo: Git) -> None:
+    """The stack may be another node's answer — a `pull_request_stack` read's — so the path
+    takes it once that has run."""
+    rest = Rest(
+        {
+            ("GET", "repos/owner/repo/stacks?pull_request=7"): (
+                200,
+                [{"number": 42, "pull_requests": [{"number": 7}]}],
+            )
+        }
+    )
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=rest)
+    plan = Plan(repo)
+    found = plan.add(github.pull_request_stack(7))
+
+    def numbered(stack: PullRequestStack | None) -> int:
+        return 0 if stack is None else stack.number
+
+    plan.add(Unstack(github, Map(numbered, found)))
+
+    plan.execute()
+
+    assert ("POST", "repos/owner/repo/stacks/42/unstack", None) in rest.calls
+
+
+def test_adding_an_iterator_of_pull_requests_is_refused() -> None:
+    github = GitHubQueries(Mutations(), "owner", "repo", rest=Rest())
+    with pytest.raises(TypeError, match="pull_requests"):
+        AddToStack(github, 42, (n for n in (7, 8)))  # pyright: ignore[reportArgumentType]

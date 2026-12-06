@@ -214,24 +214,24 @@ is done, remove it in the same change. What's wrong with what's built is in
   which `push(inherit_output=True)` gives but a plan's `Push`, its output captured, doesn't):
   a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,
   as git's own report), so a tool prints what git would have, from the parsed result.
-- **Plugin nodes for services such as GitHub**, what's left of it. The reads and the two
-  pull-request writes are done, in `plan/github.py` (the maintainer's choice, 2026-12-06: the
-  library writes them, since a write subclasses `Effect`, which `git_client.plan` doesn't
-  export, and splitting read and write ownership across two repositories would be worse).
-  Left: the REST POST that links pull requests into a GitHub stack
-  (`repos/{owner}/{name}/stacks`, body `{"pull_requests": [...]}`, and the `unstack` path
-  under it), which needs a second injected transport, the GraphQL one taking a document and
-  variables; there HTTP 404 means the repository has no stacked pull requests rather than that
-  the call failed, so a node reports it as a result, not an error (git-stack's `stacks_api`
-  returns False). Also one request for a round's writes whatever their class: a plan groups by
-  class before it asks for a batch key, so a creation and a retarget never share a document,
-  and a plan that interleaves them pays a request for each run of one kind; sharing one would
-  mean the two being one node class, or the scheduler grouping by something other than the
-  class. Also what a request weighs: neither write overrides `group_cost`, so with
-  `starts_process()` False a round trip weighs a node's base cost, and `optimized_cost` for a
-  stack of pull requests reports almost nothing for real network time. And letting a node
-  declare blocking I/O, below, without which every such write runs in the calling thread,
-  serially with git.
+- **Plugin nodes for services such as GitHub**, what's left of it. The reads, the two
+  pull-request writes and the four stack calls are done, in `plan/github.py` (the maintainer's
+  choice, 2026-12-06: the library writes them, since a write subclasses `Effect`, which
+  `git_client.plan` doesn't export, and splitting read and write ownership across two
+  repositories would be worse).
+
+  Left, and letting a node declare blocking I/O (below) is the only one the tool that asked
+  for the nodes wants: without it every such write runs in the calling thread, serially with
+  git, so a stack of ten pull requests is ten serial round trips. The other two git-stack has
+  said it doesn't need (2026-12-06), so neither is worth building speculatively. One request
+  for a round's writes whatever their class: a plan groups by class before it asks for a batch
+  key, so a creation and a retarget never share a document, and a plan that interleaves them
+  pays a request for each run of one kind; sharing one would mean the two being one node
+  class, or the scheduler grouping by something other than the class — and git-stack's
+  creations and retargets rarely share a round, so it saves a request at most. And what a
+  request weighs: neither write overrides `group_cost`, so with `starts_process()` False a
+  round trip weighs a node's base cost, and `optimized_cost` for a stack of pull requests
+  reports almost nothing for real network time — which git-stack doesn't read.
   Nodes declare their inputs and the resources they read or write. A read of PR #43
   can move ahead of an update to PR #42 if their resources are disjoint. A read of
   #42 after the update waits for it. A query listing open PRs overlaps changes to

@@ -68,15 +68,19 @@ in this order, each landing on `main` on its own:
    has the write contract beside the read one. `PullRequest` gained a required `id`, GitHub's
    node id, which a write of one takes.
 
-   Left, and needing git-stack's answer before it's built: the REST POST that links pull
-   requests into a GitHub stack. git-stack does it today in `adapters/github.py`'s
-   `stacks_api`, through `gh api -X POST repos/{owner}/{name}/stacks --input -` with
-   `{"pull_requests": [numbers]}`, reading HTTP 404 as "this repository has no stacked pull
-   requests" and returning False rather than raising; there is a sibling
-   `.../stacks/{stack}/unstack`. So a node needs a second injected transport (the GraphQL one
-   takes a document and variables, not a method and a path), and must report the 404 as a
-   result. Ask git-stack whether it wants that one in a plan at all, given the different
-   transport, and whether `unstack` needs a node too.
+   The four stack calls are done too, which git-stack asked for (2026-12-06): it wants them
+   in a plan, since without them its push needs three executions instead of one — its
+   `unstack` runs after the orphan closures and before the retargets, and its link after the
+   draft creations. `GitHubQueries.rest` is their transport, answering an HTTP status and the
+   decoded JSON rather than raising, because one status is an answer: `CreateStack` gives
+   `StackLink(stack=None)` for a 404 ("no stacked pull requests here"), while `AddToStack` and
+   `Unstack` fail on any refusal, carrying GitHub's message, since the stack was there to act
+   on. `pull_request_stack` reads the stack a pull request is in. None of them batches, there
+   being at most one call per stack.
+
+   What git-stack still wants, and nothing else does: a node able to declare blocking I/O
+   apart from starting a process (roadmap), without which these run serially with git. It has
+   said it doesn't need cross-class batching or a round-trip weight.
 
 The other three weren't approved, and their text is only in that git-stack session: ask for it
 again before planning them.

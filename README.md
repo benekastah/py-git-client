@@ -2191,6 +2191,21 @@ group failing whole, and the chunks after a failure aren't sent at all.
 names it by node id while the resource it writes needs its number: a `pull_request(...)` read
 or a `CreatePullRequest` gives you both.
 
+**GitHub stacks.** GitHub's stacks of pull requests have no GraphQL, so they take a second
+transport: `GitHubQueries(request, owner, repo, rest=call)`, where `call(method, path, body)`
+answers the HTTP status and the decoded JSON rather than raising. The status is an answer
+there, not only a failure. `github.pull_request_stack(number)` reads the stack a pull request
+is in, or None; `CreateStack(github, numbers)` links pull requests into one;
+`AddToStack(github, stack, numbers)` and `Unstack(github, stack)` change one that exists.
+
+A repository with no stacked pull requests answers 404 to `CreateStack`, which gives back
+`StackLink(stack=None)` rather than failing — whether the feature is there is a fact about the
+repository, so ask once and carry on either way. `AddToStack` and `Unstack` act on a stack that
+was there, so every refusal fails the node and carries GitHub's message, 404 included. None of
+them batches, and all of them write the repository's stacks as a collection, so a read of any
+pull request's stack waits for a write of any: that is what lets an unstack sit between a
+plan's other writes rather than needing a run of its own.
+
 **Seeing the schedule.** `str(plan)` (`print(plan)`) shows, before `execute()`, what the plan
 would run, chosen by the code that chooses it as it runs: each group of nodes run as one is a
 `Batch`, with what it runs; groups run at once in threads are under `Parallel`; a node whose

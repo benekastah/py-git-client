@@ -111,6 +111,21 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- GitHub's stacks of pull requests as plan nodes, through a second transport,
+  `GitHubQueries(rest=...)`: a call of a method, a path and a JSON body, answering the HTTP
+  status and the decoded JSON rather than raising, since a status is an answer there and not
+  only a failure. `github.pull_request_stack(number)` reads the stack a pull request is in, or
+  None. `CreateStack(github, numbers)` links pull requests into one and answers
+  `StackLink(stack=...)`, whose `stack` is None where the repository has no stacked pull
+  requests at all — its 404 is a fact about the repository, so a tool asks once per push and
+  carries on either way. `AddToStack(github, stack, numbers)` and `Unstack(github, stack)` act
+  on a stack that is there already, so every refusal fails the node with GitHub's message, 404
+  included. None of them batches, GitHub having no way to make several such calls at once.
+  They write the repository's stacks as a collection, so a read of any pull request's stack
+  waits for a write of any — which is what lets an unstack sit between a plan's other writes
+  instead of needing a run of its own. A repository given no `rest` says so when one of them
+  runs. See docs/plugin-plan-nodes.md.
+
 - `CreatePullRequest` and `UpdatePullRequest` in `git_client.plan.github`: the pull-request
   writes, through the same injected transport as its reads, so they order against a plan's Git
   work by the resources they declare. A read of pull request 43 runs before an update of 42,

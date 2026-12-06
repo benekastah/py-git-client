@@ -1,14 +1,24 @@
-"""The repository reads and pull-request writes git-stack makes, through an injected transport."""
+"""The GitHub a plan talks to: its pull-request reads and writes through an injected GraphQL
+transport, and its stacks of pull requests through an injected REST one."""
 
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import batched
 from typing import Literal, Self, cast, override
 
-from git_client.plan import Node, Plan, Resource, lift
+from git_client.client import check_sequence
+from git_client.plan import Node, Plan, PlanError, Resource, lift
 from git_client.plan.nodes import Effect, shown
 
 type GraphQLRequest = Callable[[str, Mapping[str, object]], Mapping[str, object]]
+
+type RestRequest = Callable[[str, str, Mapping[str, object] | None], tuple[int, object]]
+"""A REST call to the repository's host: the method, the path under its API root, and a JSON
+body or None, answering the HTTP status and the decoded JSON (None where there was no body).
+
+It answers a status rather than raising, because one status is an answer rather than a failure:
+a repository without stacked pull requests says 404 to a stack being made (see CreateStack).
+A transport that reaches nothing at all raises, and the node reports that."""
 
 
 class GitHubQueryError(RuntimeError):
@@ -153,17 +163,27 @@ class _PageSelection:
 
 @dataclass(eq=False, frozen=True)
 class GitHubQueries:
-    """GraphQL reads in one repository. The transport owns authentication and its deadline."""
+    """One repository on GitHub, and how a plan talks to it: `request` for the GraphQL reads
+    and writes, and `rest` for the few things GitHub has no GraphQL for (its stacks of pull
+    requests). A transport owns authentication and its deadline.
+
+    The nodes of one of these share its reads' requests and judge what they touch by its host,
+    owner and repository, so a plan wants one per repository, reused."""
 
     request: GraphQLRequest
     owner: str
     repository: str
     host: str = "github.com"
     max_selections: int = 20
+    rest: RestRequest | None = None
 
     def __post_init__(self) -> None:
         if not 1 <= self.max_selections <= 20:
             raise ValueError("max_selections must be between 1 and 20")
+
+    def pull_request_stack(self, number: int | Node[int]) -> Node[PullRequestStack | None]:
+        """Read the stack a pull request is in, or None if it is in none: one REST call."""
+        return _StackRead(self, lift(number))
 
     def pull_request(self, number: int | Node[int]) -> Node[PullRequest | None]:
         """Look up a pull request by number, including its state."""
@@ -770,3 +790,386 @@ def _mutate(nodes: Sequence[_Mutation]) -> list[tuple[PullRequest | None, Except
         )
         results.append((None, errors.get(alias) or whole or GitHubQueryError(missing)))
     return results
+
+
+@dataclass(frozen=True)
+class PullRequestStack:
+    """A stack of pull requests GitHub holds: its own number, and the pull requests in it, in
+    the order GitHub gives them."""
+
+    number: int
+    pull_requests: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class StackLink:
+    """What making a stack did: `stack` is the one GitHub made, or None where the repository
+    has no stacked pull requests at all (its answer to that is a 404, which is a fact about
+    the repository rather than a failure: see CreateStack)."""
+
+    stack: int | None
+
+    @property
+    def linked(self) -> bool:
+        """Whether GitHub made a stack."""
+        return self.stack is not None
+
+
+def _stacks_path(github: GitHubQueries, *under: object) -> str:
+    """A repository's stacks, or something under them: `repos/<owner>/<name>/stacks`."""
+    return "/".join(["repos", github.owner, github.repository, "stacks", *map(str, under)])
+
+
+def _rest(
+    github: GitHubQueries, method: str, path: str, body: Mapping[str, object] | None = None
+) -> tuple[int, object]:
+    """Make a REST call to the repository, or say it was given no way to (`GitHubQueries.rest`,
+    which `_Stacks.check` asks for before a plan runs)."""
+    if github.rest is None:
+        raise GitHubQueryError(_NO_REST.format(github.owner, github.repository))
+    return github.rest(method, path, body)
+
+
+_NO_REST = (
+    "{}/{} was given no REST transport (GitHubQueries' `rest`), which GitHub's stacks of"
+    " pull requests need"
+)
+
+
+class _Stacks:
+    """What the stack nodes share: the repository, and the resource they touch.
+
+    A stack says which pull requests belong to it, so a write of one is a write of every
+    stack in the repository as far as ordering goes (a `RepositoryResource` with no number),
+    and a read of one pull request's stack reads that pull request's. Overlap takes a missing
+    number for every number, so a read of any stack waits for a write of any.
+
+    A write also declares the pull requests themselves, because nothing says GitHub leaves
+    their bases alone: a tool takes a stack apart before it retargets the pull requests in it
+    (git-stack does), which is reason to think the two are not independent, and the rule for
+    what a node declares is that uncertainty is declared rather than assumed away
+    (PROJECT_AGENTS.md). A write that knows which pull requests it touches declares those; one
+    that doesn't (`Unstack`, given only the stack) declares the collection.
+
+    GitHub has no way to make several of these calls at once, and git-stack makes at most one
+    per stack, so none of them batches (`Effect.batch_key`, and the read's own key)."""
+
+    github: GitHubQueries
+
+    def check(self, plan: Plan, before: Sequence[Node[object]]) -> None:
+        """`Node.check`, which the stack nodes inherit from here (this mixin is no Node
+        itself, so it can't say `override`). Says that this repository was given no way to
+        make REST calls before anything runs,
+        rather than after the writes before it have been made (`Node.check`)."""
+        del plan, before
+        if self.github.rest is None:
+            raise PlanError(_NO_REST.format(self.github.owner, self.github.repository))
+
+    def _stack_resource(self, number: int | None = None) -> RepositoryResource:
+        return self._repository_resource("stack", number)
+
+    def _pull_request_resource(self, number: int | None = None) -> RepositoryResource:
+        return self._repository_resource("pullRequest", number)
+
+    def _repository_resource(self, field: str, number: int | None) -> RepositoryResource:
+        return RepositoryResource(
+            self.github.host, self.github.owner, self.github.repository, field, number
+        )
+
+
+class _StackRead(_Stacks, Node[PullRequestStack | None]):
+    """`GitHubQueries.pull_request_stack`: one GET of the repository's stacks for a pull
+    request. Answers None where GitHub reports the pull request in no stack."""
+
+    def __init__(self, github: GitHubQueries, number: Node[int]) -> None:
+        self.github = github
+        self.number = number
+
+    @override
+    def inputs(self) -> Iterable[Node[object]]:
+        return (self.number,)
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        del plan
+        return id(self)  # one call each: GitHub takes one pull request at a time
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return (self._stack_resource(self.number.get()),)
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return False
+
+    @override
+    def describe(self) -> str:
+        return (
+            f"GitHub {self.github.owner}/{self.github.repository}"
+            f" stack of pull request {shown(self.number)}"
+        )
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            if plan.aborting:
+                plan.leave(node)
+                continue
+            number = node.number.get()
+            try:
+                status, answer = _rest(
+                    node.github, "GET", f"{_stacks_path(node.github)}?pull_request={number}"
+                )
+                plan.set_result(node, _stack_of(status, answer, number))
+            except Exception as error:  # noqa: BLE001 - the transport's, reported on the node
+                plan.fail(node, error)
+
+
+class _StackWrite[T](_Stacks, Effect[T]):
+    """A REST write of the repository's stacks: one call, in the calling thread, as the
+    GraphQL writes are (see docs/plugin-plan-nodes.md). A dry run skips it and says it would
+    run: GitHub offers no dry run of these."""
+
+    irreversible = True
+
+    def __init__(self, github: GitHubQueries, after: Iterable[Node[object]] = ()) -> None:
+        super().__init__(after)
+        self.github = github
+
+    @override
+    @classmethod
+    def starts_process(cls, plan: Plan) -> bool:
+        return False
+
+    @override
+    def asked_after(self) -> Iterable[Node[object]]:
+        """What it reads, not its `after` too: the questions below read only those, so a node
+        ordered after other work still says what it writes before that work has run. These
+        are always given an `after` (a stack is made of pull requests that must exist, and
+        taken apart before their bases move), so without this every one would be a barrier."""
+        return self._reads()
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    def _call(self) -> tuple[int, object]:
+        raise NotImplementedError  # pragma: no cover - each write makes its own call
+
+    def _answer(self, status: int, answer: object) -> T:
+        raise NotImplementedError  # pragma: no cover - each write reads its own answer
+
+    @override
+    @classmethod
+    def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        for node in nodes:
+            if plan.aborting:
+                plan.leave(node)
+                continue
+            try:
+                status, answer = node._call()
+                plan.set_result(node, node._answer(status, answer))
+            except Exception as error:  # noqa: BLE001 - the transport's, reported on the node
+                plan.fail(node, error)
+
+
+class _LinkingStack[T](_StackWrite[T]):
+    """A stack write given the pull requests it links, which it declares beside the stacks."""
+
+    pull_requests: tuple[Node[int], ...]
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        yield self._stack_resource()
+        for number in self.pull_requests:
+            yield self._pull_request_resource(number.get())
+
+
+class CreateStack(_LinkingStack[StackLink]):
+    """Link pull requests into a stack on GitHub: one POST of the repository's stacks.
+
+    A repository that has no stacked pull requests answers 404, which this gives back as
+    `StackLink(stack=None)` rather than failing: whether the feature is there at all is a fact
+    about the repository, and a tool asks once per push and carries on either way (git-stack's
+    `stacks_api` returns False for it). Any other refusal fails the node, carrying GitHub's
+    message.
+
+    Order it after the pull requests it links have been made (`after=`), since GitHub can only
+    stack pull requests it has."""
+
+    def __init__(
+        self,
+        github: GitHubQueries,
+        pull_requests: Sequence[int | Node[int]],
+        *,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(github, after)
+        check_sequence(pull_requests, "CreateStack's pull_requests")
+        if not pull_requests:
+            raise ValueError("CreateStack takes the pull requests to link")
+        self.pull_requests = tuple(lift(number) for number in pull_requests)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return self.pull_requests
+
+    @override
+    def describe(self) -> str:
+        linked = ", ".join(f"#{shown(number)}" for number in self.pull_requests)
+        return f"GitHub {self.github.owner}/{self.github.repository} stack {linked}"
+
+    @override
+    def _call(self) -> tuple[int, object]:
+        return _rest(
+            self.github,
+            "POST",
+            _stacks_path(
+                self.github,
+            ),
+            _linking(self.pull_requests),
+        )
+
+    @override
+    def _answer(self, status: int, answer: object) -> StackLink:
+        if status == 404:  # no stacked pull requests in this repository: an answer, not a fault
+            return StackLink(None)
+        _refused(status, answer, "stack the pull requests")
+        return StackLink(_field(_rest_object(answer, "the stack it made"), "number", int))
+
+
+class AddToStack(_LinkingStack[None]):
+    """Add pull requests to a stack GitHub already has: one POST under the stack. Unlike
+    `CreateStack`, a refusal here is a failure carrying GitHub's message, 404 included: the
+    stack was there to be added to, so GitHub saying otherwise is news."""
+
+    def __init__(
+        self,
+        github: GitHubQueries,
+        stack: int | Node[int],
+        pull_requests: Sequence[int | Node[int]],
+        *,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(github, after)
+        check_sequence(pull_requests, "AddToStack's pull_requests")
+        if not pull_requests:
+            raise ValueError("AddToStack takes the pull requests to add")
+        self.stack = lift(stack)
+        self.pull_requests = tuple(lift(number) for number in pull_requests)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.stack, *self.pull_requests)
+
+    @override
+    def describe(self) -> str:
+        added = ", ".join(f"#{shown(number)}" for number in self.pull_requests)
+        return (
+            f"GitHub {self.github.owner}/{self.github.repository}"
+            f" add {added} to stack {shown(self.stack)}"
+        )
+
+    @override
+    def _call(self) -> tuple[int, object]:
+        return _rest(
+            self.github,
+            "POST",
+            _stacks_path(self.github, self.stack.get(), "add"),
+            _linking(self.pull_requests),
+        )
+
+    @override
+    def _answer(self, status: int, answer: object) -> None:
+        _refused(status, answer, f"add to stack {self.stack.get()}")
+
+
+class Unstack(_StackWrite[None]):
+    """Take a stack apart: one POST under it. A refusal fails the node with GitHub's message.
+
+    It writes the repository's pull requests as a collection, not any one of them: it is given
+    a stack, not the pull requests in it, so which ones it frees isn't known before it runs."""
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (self._stack_resource(), self._pull_request_resource())
+
+    def __init__(
+        self, github: GitHubQueries, stack: int | Node[int], *, after: Iterable[Node[object]] = ()
+    ) -> None:
+        super().__init__(github, after)
+        self.stack = lift(stack)
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.stack,)
+
+    @override
+    def describe(self) -> str:
+        return f"GitHub {self.github.owner}/{self.github.repository} unstack {shown(self.stack)}"
+
+    @override
+    def _call(self) -> tuple[int, object]:
+        return _rest(
+            self.github, "POST", _stacks_path(self.github, self.stack.get(), "unstack"), None
+        )
+
+    @override
+    def _answer(self, status: int, answer: object) -> None:
+        _refused(status, answer, f"unstack {self.stack.get()}")
+
+
+def _linking(pull_requests: Sequence[Node[int]]) -> Mapping[str, object]:
+    return {"pull_requests": [number.get() for number in pull_requests]}
+
+
+def _refused(status: int, answer: object, doing: str) -> None:
+    """Raise unless GitHub took the REST call, saying what it said of it."""
+    if 200 <= status < 300:
+        return
+    message = ""
+    if isinstance(answer, Mapping):
+        found = cast("Mapping[str, object]", answer).get("message")
+        message = f": {found}" if isinstance(found, str) else ""
+    raise GitHubQueryError(f"GitHub refused to {doing} (HTTP {status}){message}")
+
+
+def _rest_object(answer: object, of: str) -> Mapping[str, object]:
+    """`answer` as a JSON object, said in REST's terms rather than GraphQL's."""
+    if not isinstance(answer, Mapping):
+        raise GitHubQueryError(f"GitHub answered {of} with no object: {answer!r}")
+    return cast("Mapping[str, object]", answer)
+
+
+def _rest_array(answer: object, of: str) -> Sequence[object]:
+    """`answer` as a JSON array, said in REST's terms rather than GraphQL's."""
+    if not isinstance(answer, Sequence) or isinstance(answer, (str, bytes)):
+        raise GitHubQueryError(f"GitHub answered {of} with no list: {answer!r}")
+    return cast("Sequence[object]", answer)
+
+
+def _stack_of(status: int, answer: object, number: int) -> PullRequestStack | None:
+    """The stack GitHub reports a pull request in, from its list of them."""
+    if status == 404:
+        return None  # no stacked pull requests here, so this one is in none
+    _refused(status, answer, f"say which stack #{number} is in")
+    # GitHub answers a list of the stacks a pull request is in, each with its own number and
+    # the pull requests in it as objects (git-stack reads the same shape through `gh api`).
+    # A pull request is in at most one, so the rest of the list, if GitHub ever sent one,
+    # would say nothing this answers.
+    found = _rest_array(answer, f"the stacks of #{number}")
+    if not found:
+        return None
+    stack = _rest_object(found[0], f"the stack of #{number}")
+    return PullRequestStack(
+        _field(stack, "number", int),
+        tuple(
+            _field(_object(entry), "number", int) for entry in _array(stack.get("pull_requests"))
+        ),
+    )
