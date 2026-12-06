@@ -97,8 +97,12 @@ class ConfigList(Node[dict[str, list[str | None]]]):
     @override
     @classmethod
     def execute_group(cls, nodes: Sequence[Self], plan: Plan) -> None:
+        # One read for the group, as ConfigValue does. Every member asks the same thing (the
+        # node takes no argument, so Node.batch_key keys them all alike), and reading per
+        # member ran `git config --list` once for each answer that was already in hand.
+        entries = config_list(plan.git)
         for node in nodes:
-            plan.set_result(node, config_list(plan.git))
+            plan.set_result(node, entries)
 
     git_command = "config --list"
 

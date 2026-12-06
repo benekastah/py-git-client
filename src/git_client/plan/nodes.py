@@ -87,6 +87,34 @@ class ExecutionException(PlanError):
         return self.state.failed
 
 
+# What a node holds that isn't an argument: its outcome, and the nodes it waits for. Named
+# rather than taken to be every underscored attribute, since two classes keep an argument
+# under one (`Map._inputs`, `CompareReplayedTrees._count`): a field left out of this list goes
+# into the key, so nodes differ and simply don't group, which is the safe way to be wrong.
+_NOT_AN_ARGUMENT = frozenset({"_done", "_error", "_result", "_failure_handler", "_read", "after"})
+
+
+def fields_key(node: Node[object]) -> Hashable:
+    """`node`'s arguments, for `Node.batch_key`: each field but its outcome and `after`, with
+    a lifted argument unwrapped to the value it holds, since `lift` wraps a plain argument in
+    a `Value` and every node compares by identity (`eq=False`), so two nodes given the same
+    argument would never match. A field that won't hash (a dict, a list) gives `id(node)`
+    instead, so the node groups with nothing, as it did before this was its key."""
+    parts: list[tuple[str, object]] = []
+    for name, held in sorted(vars(node).items()):
+        if name in _NOT_AN_ARGUMENT:
+            continue
+        # A lifted plain argument is this node's own; a real input node stays itself, so two
+        # nodes reading what different nodes produce don't match (their results may differ).
+        value: object = cast("Value[object]", held).value if type(held) is Value else held
+        try:
+            hash(value)
+        except TypeError:
+            return id(node)
+        parts.append((name, value))
+    return tuple(parts)
+
+
 class Node[T]:
     """One value or operation of a plan, giving a `T` once it has run.
 
@@ -226,9 +254,20 @@ class Node[T]:
 
     def batch_key(self, plan: Plan) -> Hashable:
         """Nodes of this class with equal keys run as one group. Asked only once the inputs
-        are done. By default, each node is a group of its own."""
+        are done.
+
+        By default, the node's own fields, so two nodes a caller made separately and gave the
+        same arguments are one read: a caller needn't share a node object to be answered once
+        (what git-stack's Evidence did). A read class whose git answers several *different*
+        arguments in one command (`rev_parse`'s names) overrides this with a coarser key of
+        its own; `Effect` overrides it back to one git each, since two writes are two writes
+        (but see PROJECT_AGENTS.md, "Two nodes asking for the same thing may be done once").
+
+        Equal nodes group only where nothing between them conflicts: a group never spans a
+        round, and `Plan._round` admits a node only if it conflicts with no earlier node left
+        to run, so a write of what they read puts the later read in a later round."""
         del plan
-        return id(self)
+        return fields_key(self)
 
     def reads(self, plan: Plan) -> Iterable[Resource] | None:
         """What the node reads, asked once its inputs are done, so the plan knows which nodes
@@ -565,6 +604,14 @@ class Map[T](Node[T]):
         self.adds = "nodes" if adds_writes else "reads"
 
     @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        """One of its own. Two Maps given the same `fn` and inputs would compute once, which
+        is right for a pure `fn`, but a Map may add nodes, and those would be added once:
+        left alone until that's wanted deliberately."""
+        del plan
+        return id(self)
+
+    @override
     def inputs(self) -> Iterable[Node[object]]:
         return self._inputs
 
@@ -616,6 +663,15 @@ class Effect[T](Node[T]):
     `super().__init__(after)`."""
 
     pure = False
+
+    @override
+    def batch_key(self, plan: Plan) -> Hashable:
+        """One git each, whatever its arguments: two writes are two writes. A class whose
+        duplicate leaves the state both asked for may say otherwise (PROJECT_AGENTS.md, "Two
+        nodes asking for the same thing may be done once"), as `Push` does by merging a
+        remote's updates into one git push."""
+        del plan
+        return id(self)
 
     def __init__(self, after: Iterable[Node[object]] = ()) -> None:
         self.after = list(after)

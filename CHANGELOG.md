@@ -8,6 +8,17 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+Two nodes of one class given equal arguments are one group, so a plan answers them with one
+git where it ran two: a tool needn't share a node object to be answered once, and can build
+fresh nodes wherever it needs a read. `Node.batch_key` is the node's own fields by default (a
+lifted argument unwrapped to the value it holds), where it was `id(self)`; a field that won't
+hash leaves the node grouping with nothing, as before. `Effect` keeps one git each, so writes
+are unaffected but for the six that key themselves already (`BranchDelete`, `Fetch`, `Push`,
+`UpdateRef`, `VerifyRefs`, `WriteConfig`), and `Map` keeps one of its own, since it runs a
+caller's function and may add nodes. Equal reads still never merge across a write that could
+change them: a group never spans a round. `ConfigList` gains most — three of them ran `git
+config --list` three times, and now read once.
+
 Every variadic parameter of the public API refuses a collection given in place of its items,
 with a TypeError naming the parameter and saying to spread it: `merge_base(git, commits)`
 becomes `merge_base(git, *commits)`. The 19 are `rev_parse`'s names, `config_get`'s keys,

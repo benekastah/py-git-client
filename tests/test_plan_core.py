@@ -8,13 +8,17 @@ from pathlib import Path
 from typing import Any, assert_type, cast, override
 
 import pytest
+from conftest import rev
 
 import git_client
 import git_client.plan
 import git_client.plan.cost
-from git_client import Git, Head, RefUpdate, commit, worktree_add
+from git_client import Backend, Git, Head, RefUpdate, commit, worktree_add
+from git_client import update_ref as _update_ref
 from git_client.current import head_branch
 from git_client.plan import (
+    Commit,
+    ConfigList,
     ConfigValue,
     ErrorBoundary,
     ExecutionException,
@@ -24,6 +28,7 @@ from git_client.plan import (
     Plan,
     PlanError,
     PlanState,
+    RefTransaction,
     RevParse,
     Switch,
     UpdateRef,
@@ -32,6 +37,7 @@ from git_client.plan import (
     lift,
 )
 from git_client.plan.resources import Resource
+from git_client.testing import GitCall
 from tests.plan_helpers import (
     Barrier,
     Broken,
@@ -1207,3 +1213,70 @@ def test_with_git_registration_rejects_conflicting_clients_without_adding_nodes(
         plan.add(WithGit(alternate, [extra, existing]))
 
     assert plan.ops == (existing,)
+
+
+def test_equal_nodes_a_caller_made_separately_are_one_read(
+    repo: Git, git_calls: list[GitCall]
+) -> None:
+    """A caller needn't share a node object to be answered once (see Node.batch_key): what
+    git-stack's Evidence kept a registry of shared nodes for."""
+    plan = Plan(Git(repo.directory, backend=Backend.GIT))
+    nodes = [ConfigList() for _ in range(3)]
+    for node in nodes:
+        plan.add(node)
+
+    plan.execute()
+
+    assert [call[0] for call in git_calls] == ["config"]  # one read, not three
+    assert nodes[0].get() == nodes[1].get() == nodes[2].get()
+
+
+def test_equal_reads_with_a_write_between_them_stay_apart(repo: Git) -> None:
+    """Grouping needs no rule for this: a group never spans a round, and _round admits a node
+    only if it conflicts with no earlier node left to run."""
+    was = rev(repo, "HEAD")
+    commit(repo, "second", allow_empty=True, quiet=True)
+    now = rev(repo, "HEAD")
+    _update_ref(repo, [RefUpdate("refs/heads/topic", was)])
+    plan = Plan(Git(repo.directory, backend=Backend.GIT))
+    before, moved, after = (
+        RevParse("topic"),
+        UpdateRef(RefUpdate("refs/heads/topic", now)),
+        RevParse("topic"),
+    )
+    for node in (before, moved, after):
+        plan.add(node)
+
+    plan.execute()
+
+    assert (before.get(), after.get()) == (was, now)
+
+
+def test_a_field_that_wont_hash_leaves_a_node_grouping_with_nothing(repo: Git) -> None:
+    """fields_key falls back to id(node), so a node it can't account for keeps one git of its
+    own, as every node did before the fields were its key."""
+    plan = Plan(Git(repo.directory, backend=Backend.GIT))
+    refs = {"refs/heads/main": rev(repo, "HEAD")}  # a dict: unhashable
+    first, second = RefTransaction(dict(refs)), RefTransaction(dict(refs))
+
+    assert first.batch_key(plan) != second.batch_key(plan)
+
+
+def test_two_equal_writes_keep_one_git_each(repo: Git) -> None:
+    """Effect overrides the fields key, so two writes are two writes. Not every Effect: six
+    (BranchDelete, Fetch, Push, UpdateRef, VerifyRefs, WriteConfig) key themselves, where
+    git's batch form does the work of several (`branch -d` with many names, a push's updates
+    merged per remote), which is what lets two equal ones share a git deliberately."""
+    plan = Plan(Git(repo.directory, backend=Backend.GIT))
+    first, second = Commit("same message"), Commit("same message")
+
+    assert first.batch_key(plan) != second.batch_key(plan)
+
+
+def test_two_equal_maps_compute_separately(repo: Git) -> None:
+    """A Map may add nodes, which grouping would add once: left alone deliberately."""
+    plan = Plan(Git(repo.directory, backend=Backend.GIT))
+    fn = len
+    first, second = Map(fn, Value("x")), Map(fn, Value("x"))
+
+    assert first.batch_key(plan) != second.batch_key(plan)

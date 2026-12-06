@@ -26,35 +26,6 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   plan moved before or after it gives, so its result differs from running the nodes in order.
   Fix: `Plan(git, safe_hooks=False)` for repositories whose hooks aren't known, which makes
   every node that can run one a barrier, or `no_verify` where a node takes it.
-- **`ConfigList` can never batch, and wouldn't read once if it did.** It doesn't override
-  `batch_key`, so it keeps `Node`'s default, `id(self)` ("each node is a group of its own"),
-  and its `execute_group` loops `for node in nodes: plan.set_result(node,
-  config_list(plan.git))` — a read per member, where its sibling `ConfigValue` returns `None`
-  from `batch_key` and reads `config_list` once for the whole group. So three `ConfigList()`
-  nodes in one plan run three `git config --list` (measured, under `Backend.GIT`), and the
-  loop is dead code, since the class can only ever be handed one node. Two classes reading
-  the same config, one batching and one not, reads as an oversight rather than a decision,
-  and `ConfigList` is the dearer read. Fix: `batch_key` returning None and the read hoisted
-  out of the loop, as `ConfigValue` has it.
-
-  Both halves are needed, and that generalizes: a `batch_key` that doesn't depend on identity
-  groups equal nodes that aren't the same instance (checked: with a shared key,
-  `execute_group` is called once with all three), but the group still reads once per member
-  unless `execute_group` reads once and shares the answer out. Worth knowing before keying any
-  class by its arguments, which would be a cheaper approximation of roadmap.md's read-read
-  dedupe. It stays sound across an intervening write for free, since groups form only within
-  a round and a conflicting write puts the second read in a later one; but it suits pure reads
-  alone, or a write whose duplicate leaves the state asked for (PROJECT_AGENTS.md, "Two nodes
-  asking for the same thing may be done once"), never one that compounds; and keying by
-  arguments reaches only what hashes, not a `Node` argument (identity), a `Map`'s `fn` or a
-  `RefTransaction`'s dict.
-
-  **Return the arguments, not a hash of them.** `groups` is a `dict[Hashable, list[Node]]`, so
-  a key is matched by `__hash__` and then `__eq__`: a tuple of the arguments is compared by
-  value, and two nodes group only where their arguments are really equal. A literal
-  `hash((...))` would group two different reads that collide, and `execute_group` would then
-  hand one node the other's answer — silently, and with nothing to debug it by. The tuple
-  fails closed, the hash fails wrong.
 - **A plan's estimate weighs an `ErrorBoundary` as one git start, not its body.** The
   boundary starts no git of its own (`Node.starts_process`'s default, True, says it does), and
   its body's nodes run as a plan of their own, outside the enclosing plan's estimate and its
