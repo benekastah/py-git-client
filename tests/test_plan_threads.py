@@ -12,7 +12,7 @@ import pytest
 import git_client.plan.cost
 import git_client.plan.running
 from git_client import Git
-from git_client.plan import ExecutionException, Node, Plan, Value
+from git_client.plan import ExecutionException, Node, Plan, PlanError, Value
 from git_client.plan.nodes import Effect
 from git_client.plan.resources import BranchConfig, Resource
 from tests.plan_helpers import Cell, Put
@@ -378,9 +378,9 @@ def test_an_interrupt_stops_the_rounds_threads_and_marks_them_interrupted(
     assert (state.ran, state.failed, state.not_run) == ((), {}, (later,))
     assert state.interrupted == (calling, running)
     assert state.irreversible == (calling, running)  # what its stopped git did is unknown
-    running.action = calling.action = lambda: "again"
-    plan.execute()  # a retry runs them again
-    assert (running.get(), calling.get(), later.get()) == ("again", "again", 1)
+    # The plan's one run is spent, interrupt or no: `state` is what the caller acts on.
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
 
 
 def test_an_interrupt_in_a_thread_reaches_the_caller(repo: Git) -> None:
@@ -594,49 +594,6 @@ def test_a_group_whose_thread_starts_after_the_interrupt_doesnt_run(
     state = plan.state()
     assert (state.interrupted, state.not_run) == ((interrupted,), (late,))
     assert late.thread == 0  # it never ran
-
-
-def test_an_abandoned_group_sees_aborting_after_the_plan_runs_again(
-    repo: Git, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Its thread may go on to start a git: it must still be told to give up, though the
-    # plan has moved on, and what it gives is dropped.
-    started, release = threading.Event(), threading.Event()
-    seen: list[bool] = []
-    plan = Plan(repo)
-
-    def second_ctrl_c() -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(repo, "stop_running", second_ctrl_c)
-
-    def ctrl_c() -> str:
-        assert started.wait(WAIT)
-        raise KeyboardInterrupt
-
-    def pure_python() -> str:
-        if not started.is_set():  # its first run, abandoned; the retry's returns at once
-            started.set()
-            assert release.wait(WAIT)
-            seen.append(plan.aborting)
-            return "late"
-        return "again"
-
-    first = plan.add(Step("a", ctrl_c))
-    abandoned = plan.add(Step("b", pure_python))
-    with pytest.raises(KeyboardInterrupt):
-        plan.execute()
-    first.action = lambda: "a"
-    monkeypatch.undo()
-
-    plan.execute()  # runs both again, the abandoned thread still waiting
-    release.set()
-    for thread in threading.enumerate():
-        if thread.name == "git_client.plan":
-            thread.join(WAIT)
-
-    assert seen == [True]
-    assert (plan.aborting, abandoned.get()) == (False, "again")
 
 
 class Priced(Step):

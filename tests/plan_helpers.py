@@ -491,7 +491,7 @@ def random_node(
     numbers.append(node)
 
 
-type RandomRuns = tuple[list[str], dict[str, int], list[str], dict[str, int]]
+type RandomRuns = tuple[list[str], dict[str, int]]
 
 
 def run_random_plan(seed: int, git: Git, optimize: bool, *, expanding: bool = False) -> RandomRuns:
@@ -517,31 +517,32 @@ def _random_plan_runs(
     nodes: list[Node[object]] = []
     numbers: list[Node[int]] = []
     plan = Plan(git, optimize=optimize)
-    runs: list[tuple[list[str], dict[str, int]]] = []
     dry_failed = False
+    # Built in two goes, as the nodes of the second read those of the first, but run once: a
+    # plan takes one real run (see Plan.execute), so growing one between runs is no longer a
+    # thing to cover. What a node adds while the plan runs is `expanding`'s.
     for count in (12, 4):
         added = len(nodes)
         for _ in range(count):
             random_node(rng, cells, nodes, numbers, expanding=expanding)
         for node in rng.sample(nodes[added:], len(nodes) - added):
             plan.add(node)
-        if dry_first:
-            before = dict(cells)
-            broken = [node for node in nodes if isinstance(node, Broken) and not node.failed]
-            try:
-                plan.execute(dry_run=True)
-            except ExecutionException:
-                dry_failed = True
-            # A question that raised once as the dry run asked it, which a run without it
-            # would ask.
-            dry_failed = dry_failed or any(node.failed for node in broken)
-            assert cells == before, seed
-        with contextlib.suppress(ExecutionException):
-            plan.execute()
-        # A dry run's reads and the real run's add up.
-        assert dry_first or plan.optimized_cost <= plan.initial_cost, seed
-        runs.append(([outcome(node) for node in nodes], dict(cells)))
-    return (runs[0][0], runs[0][1], runs[1][0], runs[1][1]), dry_failed
+    if dry_first:
+        before = dict(cells)
+        broken = [node for node in nodes if isinstance(node, Broken) and not node.failed]
+        try:
+            plan.execute(dry_run=True)
+        except ExecutionException:
+            dry_failed = True
+        # A question that raised once as the dry run asked it, which a run without it
+        # would ask.
+        dry_failed = dry_failed or any(node.failed for node in broken)
+        assert cells == before, seed
+    with contextlib.suppress(ExecutionException):
+        plan.execute()
+    # A dry run's reads and the real run's add up.
+    assert dry_first or plan.optimized_cost <= plan.initial_cost, seed
+    return ([outcome(node) for node in nodes], dict(cells)), dry_failed
 
 
 def outcome(node: Node[object]) -> str:
@@ -820,8 +821,9 @@ def random_git_node(rng: random.Random, nodes: list[Node[object]]) -> Node[objec
 def run_random_git_plan(
     seed: int, git: Git, optimize: bool
 ) -> tuple[list[str | None], list[str], list[list[tuple[str, str]]], list[Node[object]]]:
-    """A random plan of random_git_node, run, then given more nodes and run again: what
-    each run raised, each node's outcome, the remotes' refs, and the nodes."""
+    """A random plan of random_git_node, run once: what the run raised, each node's outcome,
+    the remotes' refs, and the nodes. Built in two goes, as the later nodes read the earlier,
+    but run once: a plan takes one real run (see Plan.execute)."""
     rng = random.Random(seed)
     plan = Plan(git, optimize=optimize)
     nodes: list[Node[object]] = []
@@ -829,13 +831,13 @@ def run_random_git_plan(
     for count in (7, 3):
         for _ in range(count):
             nodes.append(plan.add(random_git_node(rng, nodes)))
-        try:
-            plan.execute()
-            raised.append(None)
-        except (ExecutionException, ConflictingPushes) as error:
-            raised.append(type(error).__name__)
-        if not any(raised):
-            assert plan.optimized_cost <= plan.initial_cost, seed
+    try:
+        plan.execute()
+        raised.append(None)
+    except (ExecutionException, ConflictingPushes) as error:
+        raised.append(type(error).__name__)
+    if not any(raised):
+        assert plan.optimized_cost <= plan.initial_cost, seed
     return raised, [outcome(node) for node in nodes], remote_refs(git), nodes
 
 

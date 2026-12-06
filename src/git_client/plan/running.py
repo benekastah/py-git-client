@@ -202,6 +202,10 @@ class Plan:
         # Whose the plan's nodes are: itself, or the plan it stands in for (an error
         # boundary's body plan, made afresh for each of the boundary's runs: see _claim).
         self._owner: Plan = self
+        # Whether a real run has happened: a caller's plan takes one (see execute). The
+        # library's own plans run more than once, and say so with _reruns.
+        self._has_run = False
+        self._reruns = False
         self._interrupted: set[Node[object]] = set()  # by the last run's Ctrl-C
         # The nodes each thread is running, or settling, now (see _giving).
         self._threads = threading.local()
@@ -306,11 +310,15 @@ class Plan:
     @property
     def aborting(self) -> bool:
         """Whether the round the plan runs, or ran last, was interrupted, or stopped by an
-        error that isn't an Exception (a bug's), from then until the plan runs again; and,
-        to a thread whose group the plan abandoned (see Plan), always. An execute_group that
-        goes on after a git fails checks it before starting the next, and gives up once it
-        says so, leaving the nodes it hasn't given an outcome interrupted."""
-        return self._aborted or self._abandoned()
+        error that isn't an Exception (a bug's). An execute_group that goes on after a git
+        fails checks it before starting the next, and gives up once it says so, leaving the
+        nodes it hasn't given an outcome interrupted.
+
+        A thread whose group the plan abandoned (see Plan) is told so by this too, without
+        asking `_abandoned`: only an interrupt abandons a group (see _run_round), which ends
+        the run it was in, and only a round starting clears the flag, so from an abandoned
+        group's stop there is no round of this plan left to clear it."""
+        return self._aborted
 
     @property
     def dry_run(self) -> bool:
@@ -359,7 +367,7 @@ class Plan:
         belongs to another plan: see _claim."""
         roots = self._client_roots(op)
         self._refuse_other_clients(roots)
-        self._claim(node for node, _ in roots)
+        self._claim_entering(node for node, _ in roots)
         self._place(op, roots)
         return op
 
@@ -448,6 +456,7 @@ class Plan:
         retry are raised together, as a boundary reports a callback's error beside its
         body's."""
         body = self._body_plan(retry)
+        body._reruns = True  # this one alone runs again, up to the retry's attempts
         made = 0
         while True:
             made += 1
@@ -498,7 +507,7 @@ class Plan:
         check_spread(ops, "Plan.sequence's ops")
         # Claimed before any `after` is: a node refused here would otherwise be left ordered
         # after this plan's node, which the plan it belongs to would then refuse for good.
-        self._claim(ops)
+        self._claim_entering(ops)
         for before, op in itertools.pairwise(ops):
             op.after.append(before)
         for op in ops:
@@ -556,9 +565,9 @@ class Plan:
         nothing in the plan consumes still runs: the caller may `get()` it, to decide what to
         add. So once it has run, `str(plan)` shows the reads' answers and the writes with the
         values they'd be given, where their inputs are known (see __str__). The caller may
-        add nodes and dry-run again, or run for real: neither runs again what a dry run
-        answered, taking the repository to be as it was (no one writes it in between: a
-        caller that waits, or lets the user change it, makes a fresh plan).
+        add nodes and dry-run again, or run for real: the real run doesn't run again what a
+        dry run answered, taking the repository to be as it was (no one writes it in between:
+        a caller that waits, or lets the user change it, makes a fresh plan).
 
         A read that fails (a `pure` node: Node.pure, the reads, Maps and probes) fails
         alone: the nodes that need its result (as an input, `after` it, or through a Map:
@@ -576,23 +585,27 @@ class Plan:
         whichever thread failed first, and says where the plan stands (`state`: what ran,
         failed and didn't run; see `state()`), so a caller that doesn't check still sees it.
 
-        Run again, it resumes: it runs what failed and what didn't run, and nodes added
-        since; what succeeded isn't repeated, and a failed group only its members its run
-        didn't report done. That isn't program order: what's left runs after everything the
-        earlier run did. It assumes nobody else writes meanwhile (the caller holds a lock).
-        A node done in an earlier run is a barrier: nothing is judged across it (see
-        `ran_before`). Its nodes are its own: it raises a PlanError, before anything runs, for
+        It runs for real once. A second run is refused with a PlanError, a dry run after a
+        real one too: resuming is what assumed nobody else had written the repository
+        meanwhile, and it ran what was left as if nothing had changed since. So a caller that
+        wants a failure tried again says which errors with a `Retry`, whose body plan is the
+        one thing that does resume; and one that wants to go on from where a run stopped reads
+        `state()` and makes a fresh plan of fresh nodes for what is left. Dry runs don't count:
+        a plan may be dry-run as often as the caller likes, with nodes added between, before
+        its one real run. Its nodes are its own: it raises a PlanError, before anything runs, for
         one another plan has claimed, as it can't tell that plan's outcomes from its own (see
         _claim; `Value(node.get())` carries an answer from one plan to the next). A node that
         only reaches the plan as the run goes on (what a Map adds) is refused then: that Map
         fails, which halts the plan as a node's PlanError does.
 
-        With `restore_checkout=True`, save this client's checkout at the start of each
-        real execution and switch back once it ends, including on failure. A saved branch
+        With `restore_checkout=True`, save this client's checkout at the start of the real
+        execution and switch back once it ends, including on failure. A saved branch
         is checked out at its current tip. A saved detached HEAD is restored by commit ID.
         If execution and restoration both fail, report both in a BaseExceptionGroup.
-        To resume a failed run whose pending nodes depend on the checkout it left before
-        restoration, the caller must reestablish that checkout before retrying."""
+        A run that failed is not resumed (a plan runs once), so a caller going on from what
+        it left, with a fresh plan, reestablishes the checkout it wants first: restoration
+        switched back to where the run started."""
+        self._refuse_a_second_run()
         if dry_run or not self.restore_checkout:
             self._execute(dry_run=dry_run)
             return
@@ -601,6 +614,7 @@ class Plan:
 
     def _execute_with_checkout_restoration(self) -> None:
         driver = Plan(self.git, safe_hooks=self.safe_hooks)
+        driver._reruns = True  # it reads the checkout, then runs the body and the restoration
         # It runs this plan's work (as _CheckoutBody, whose body is this plan's ops), so its
         # nodes are this plan's: else claiming the body for the driver would refuse it.
         driver._owner = self._owner
@@ -647,8 +661,22 @@ class Plan:
         if boundary.failure is not None:
             raise boundary.failure
 
+    def _refuse_a_second_run(self) -> None:
+        """Refuse a plan that has run for real: it takes one (see execute). Asked by `execute`
+        as well as `_execute`, so a plan with `restore_checkout` is refused before the driver
+        reads the checkout it would restore, which starts git."""
+        if self._has_run and not self._reruns:
+            raise PlanError(
+                "This plan has run: a plan runs once, so retry the work with a Retry node,"
+                " or make a fresh plan of fresh nodes for what is left to do"
+            )
+
     def _execute(self, *, dry_run: bool) -> None:
+        self._refuse_a_second_run()
         order = self.order()
+        # After order(), so a graph that reads itself (CycleError, running nothing) leaves the
+        # plan's one run to spend once the caller has fixed it.
+        self._has_run = self._has_run or not dry_run
         if not dry_run and self._redo_dry_made(order):
             order = self.order()
         self._claim(order)
@@ -1745,7 +1773,8 @@ class Plan:
             if self._abandoned():
                 return
             self._check_giving(node)
-            self._claim(nodes)  # the node fails with the PlanError, as for any it adds wrongly
+            # Entering: the node fails with the PlanError, as for any it adds wrongly.
+            self._claim_entering(nodes)
             object.__setattr__(node, "_added", nodes)
             object.__setattr__(node, "_added_one", one)
             object.__setattr__(node, "_added_tuple", isinstance(added, tuple))
@@ -1850,12 +1879,21 @@ class Plan:
         this plan (see _claim): what the caller did since, the plan can't see."""
         return node in self._done_before
 
-    def _claim(self, nodes: Iterable[Node[object]]) -> None:
+    def _claim_entering(self, nodes: Iterable[Node[object]]) -> None:
+        """Claim nodes arriving at the plan, looking no further under one it holds already:
+        what was under that one was claimed with it, and anything the caller has hung under it
+        since (an `after`) the run's own claim catches. Without this, adding a chain of nodes
+        one at a time would walk the whole chain each time, which is quadratic in its length
+        (see docs/plan.md, Complexity)."""
+        self._claim(nodes, stopping_at_ours=True)
+
+    def _claim(self, nodes: Iterable[Node[object]], *, stopping_at_ours: bool = False) -> None:
         """Make each node this plan's (`Node._plan`), and what it reads, and so on down, and
         refuse one that is another plan's: a node belongs to one plan.
 
-        A plan resumes its own nodes, taking what they answered for the state of the
-        repository, and nothing on a node says which plan answered it: so a node another plan
+        A plan resumes its own nodes within a run (and a Retry's body across its attempts),
+        taking what they answered for the state of the repository, and nothing on a node says
+        which plan answered it: so a node another plan
         answered would be a barrier this one never asks again (ran_before), giving that plan's
         answer as its own, and one another plan failed would simply be run a second time.
         Claiming a node as it enters, rather than refusing an outcome as a run starts, also
@@ -1870,7 +1908,7 @@ class Plan:
         `add` sees; and `expand` claims what a node adds. It refuses before it claims
         anything, so a refusal leaves every node as it was."""
         taking: list[Node[object]] = []
-        for node in _reached(nodes):
+        for node in _reached(nodes, stopping_at=self._owner if stopping_at_ours else None):
             if isinstance(node, Value):
                 continue
             whose = node._plan  # pyright: ignore[reportPrivateUsage]
@@ -2388,12 +2426,18 @@ def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
     return itertools.chain(_read_by(node), node.probes())
 
 
-def _reached(nodes: Iterable[Node[object]]) -> Iterator[Node[object]]:
+def _reached(
+    nodes: Iterable[Node[object]], *, stopping_at: Plan | None = None
+) -> Iterator[Node[object]]:
     """`nodes`, and every node they reach, once each, in no particular order: what enters a
     plan with them (Plan._claim). Each node says what that is, rather than this knowing one
     class from another: what program order places before it (`_placed_before`), and what it
     holds that takes no place there (`Node.enclosed`: an error boundary's body). It takes a
-    graph that reads itself, which `Plan.order` is the one to refuse (graphlib.CycleError)."""
+    graph that reads itself, which `Plan.order` is the one to refuse (graphlib.CycleError).
+
+    With `stopping_at`, it yields a node that plan holds already but doesn't look under it:
+    what was there was reached when that node was, so an `add` needn't walk it again (see
+    Plan._claim_entering)."""
     seen: set[Node[object]] = set()
     pending = list(nodes)
     while pending:
@@ -2401,9 +2445,12 @@ def _reached(nodes: Iterable[Node[object]]) -> Iterator[Node[object]]:
         if node in seen:
             continue
         seen.add(node)
+        yield node
+        whose = node._plan  # pyright: ignore[reportPrivateUsage]
+        if stopping_at is not None and whose is stopping_at:
+            continue
         pending.extend(_placed_before(node))
         pending.extend(node.enclosed())
-        yield node
 
 
 def _root_nodes(ops: Iterable[Node[object] | WithGit]) -> Iterator[Node[object]]:

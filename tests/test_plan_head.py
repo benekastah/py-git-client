@@ -433,3 +433,21 @@ def test_restore_checkout_keeps_independent_work_after_a_read_failure(branched: 
     assert independent.done
     assert rev(branched, "HEAD") == original
     assert git_result(branched.directory, "symbolic-ref", "--quiet", "HEAD").returncode == 1
+
+
+def test_a_second_run_of_a_restoring_plan_is_refused_before_it_reads_the_checkout(
+    branched: Git, git_calls: list[GitCall]
+) -> None:
+    """A plan runs for real once (see Plan.execute), and a restoring one is refused in
+    `execute` rather than in the driver it hands the run to: else it would read the checkout
+    to save it, and switch back to it, for a run it was never going to make."""
+    plan = Plan(branched, restore_checkout=True)
+    plan.add(Switch("feat"))
+
+    plan.execute()
+    git_calls.clear()
+
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
+
+    assert git_calls == []

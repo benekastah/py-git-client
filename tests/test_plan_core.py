@@ -120,6 +120,15 @@ def test_a_cycle_runs_nothing(repo: Git) -> None:
         plan.execute()
     assert cells == {}
 
+    # A cycle costs the plan nothing: it is the one real run it has only once it ran (see
+    # Plan.execute), so the caller may break the cycle and run it.
+    first.after.remove(second)
+    plan.add(second)  # it was only reachable through the cycle
+
+    plan.execute()
+
+    assert cells == {"x": 2, "y": 2}
+
 
 def test_sequence_runs_effects_one_after_another(repo: Git) -> None:
     cells: dict[str, int] = {}
@@ -281,30 +290,6 @@ def test_a_read_failing_with_a_plan_error_halts_the_plan(repo: Git) -> None:
     assert "y" not in cells
 
 
-def test_a_retry_runs_a_failed_read_again_and_what_needed_it(repo: Git) -> None:
-    cells: dict[str, int] = {}
-    runs: list[int] = []
-
-    def fail_once() -> int:
-        runs.append(len(runs))
-        if len(runs) == 1:
-            raise ZeroDivisionError
-        return 5
-
-    plan = Plan(repo)
-    flaky = plan.add(Map(fail_once))
-    needing = plan.add(Put(cells, Value("x"), flaky))
-    other = plan.add(Put(cells, Value("y"), Value(1)))
-    with pytest.raises(ExecutionException):
-        plan.execute()
-    assert (other.done, needing.done) == (True, False)
-
-    plan.execute()
-
-    assert (flaky.get(), needing.get(), cells) == (5, 6, {"x": 6, "y": 2})
-    assert plan.state().not_run == ()
-
-
 def test_the_state_says_which_nodes_that_ran_cant_be_undone(repo: Git) -> None:
     cells: dict[str, int] = {}
     plan = Plan(repo)
@@ -319,27 +304,6 @@ def test_the_state_says_which_nodes_that_ran_cant_be_undone(repo: Git) -> None:
     assert (state.ran, list(state.failed), state.not_run) == ((lasting, written), [failing], ())
     assert state.irreversible == (lasting,)
     assert plan.state() == state
-
-
-def test_a_plan_runs_again_what_failed(repo: Git) -> None:
-    runs: list[int] = []
-
-    def fail_once() -> int:
-        runs.append(len(runs))
-        if len(runs) == 1:
-            raise ZeroDivisionError
-        return len(runs)
-
-    flaky = Map(fail_once)
-    dependent = Map(str, flaky)
-    plan = Plan(repo)
-    plan.add(dependent)
-    with pytest.raises(ExecutionException):
-        plan.execute()
-
-    plan.execute()
-
-    assert (flaky.get(), dependent.get()) == (2, "2")
 
 
 @pytest.mark.parametrize("write", [False, True])
@@ -396,32 +360,6 @@ def test_a_read_waits_for_an_earlier_write_that_isnt_ready_yet(repo: Git) -> Non
     plan.execute()
 
     assert read.get() == 6
-
-
-def test_a_retry_resumes_what_a_failed_read_left(repo: Git) -> None:
-    cells: dict[str, int] = {}
-    runs: list[int] = []
-
-    def fail_once(value: int) -> int:
-        runs.append(value)
-        if len(runs) == 1:
-            raise ZeroDivisionError
-        return value
-
-    plan = Plan(repo)
-    read = plan.add(Take(cells, "x"))
-    flaky = plan.add(Put(cells, Value("y"), Map(fail_once, read)))
-    later = plan.add(Put(cells, Value("x"), Value(5)))
-    with pytest.raises(ExecutionException) as raised:
-        plan.execute()
-    # The Map fails alone: the write that needs it is left, the other runs.
-    assert (raised.value.state.ran, raised.value.state.not_run) == ((read, later), (flaky,))
-
-    plan.execute()
-
-    # What failed, then what needed it; the read, which succeeded, isn't repeated.
-    assert (read.get(), flaky.get(), later.get()) == (0, 1, 6)
-    assert runs == [0, 0]
 
 
 @pytest.mark.parametrize("threads", [False, True])
@@ -507,9 +445,11 @@ def test_only_a_running_node_without_an_outcome_is_given_one(repo: Git) -> None:
         plan.fail(node, ValueError())  # done, and not running
     with pytest.raises(PlanError, match="isn't running"):
         plan.copy_outcome(node, waiting)
-    twice = plan.add(SetTwice(int, Value("3")))
+    # A plan takes one run, so the node that answers twice gets a plan of its own.
+    twice_over = Plan(repo)
+    twice = twice_over.add(SetTwice(int, Value("3")))
     with pytest.raises(ExecutionException) as raised:
-        plan.execute()
+        twice_over.execute()
 
     assert node.get() == 1
     assert raised.value.node is twice
@@ -551,8 +491,9 @@ def test_an_interrupted_groups_nodes_have_no_known_outcome(repo: Git) -> None:
     state = plan.state()
     assert (state.ran, state.interrupted, state.not_run) == ((written,), (interrupted,), (later,))
     assert state.irreversible == (interrupted,)  # what it did is unknown: it may have
-    plan.execute()  # a retry runs it again
-    assert (interrupted.get(), later.get(), plan.state().interrupted) == (0, 2, ())
+    # The plan's one run is spent, so what it left is the caller's to act on from `state`.
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
 
 
 class Commuting(Take):
@@ -782,8 +723,8 @@ def test_a_node_interrupted_as_it_settles_is_interrupted(
     state = plan.state()
     # It settles in the first round, before the Map before it runs.
     assert (state.ran, state.interrupted, state.not_run) == ((), (settling,), (first,))
-    plan.execute()  # a retry runs it
-    assert (first.get(), settling.get()) == (0, 0)
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()  # the plan's one run is spent, interrupt or no
 
 
 class Bug(BaseException):
@@ -850,9 +791,9 @@ def test_a_probe_runs_before_its_node_which_doesnt_wait_for_it(repo: Git) -> Non
 
     assert rounds == [[hint, later], [put]]
     assert put not in plan.state().not_run and hint not in plan.state().ran
-    plan.add(Take(cells, "y"))
-    plan.execute()
-    assert plan.ran_before(hint)  # a probe of an earlier run tells nothing of this one
+    # What a probe of an earlier run tells is a Retry's body plan's question now (ran_before):
+    # a caller's plan takes one run, so it has no earlier one.
+    assert not plan.ran_before(hint)
 
 
 # Plan and what a caller catches or reads of it: git_client's too, as the same objects.
@@ -960,7 +901,6 @@ def test_handled_failure_preserves_error_and_runs_independent_work(repo: Git) ->
 
     assert failed.on_failure(ignore) is failed
     plan.execute()
-    plan.execute()
     assert seen == [failed.error]
     assert plan.state().handled == {failed: failed.error}
     assert plan.state().not_run == (blocked,)
@@ -989,7 +929,6 @@ def test_error_boundary_contains_failure_and_runs_the_next_outer_node(repo: Git)
     plan.execute(dry_run=True)
     assert not cells
     assert not seen
-    plan.execute()
     plan.execute()
 
     assert [error.node for error in seen] == [failed]
@@ -1506,30 +1445,6 @@ def test_a_value_carries_an_answer_between_plans(repo: Git) -> None:
         assert doubled.get() == 4
 
 
-def test_an_error_boundary_retried_runs_its_body_again(repo: Git) -> None:
-    """A boundary's body is a plan of its own, made afresh each time the boundary runs, so
-    what one made of it answered stays the enclosing plan's to answer again: here the
-    boundary's own handler raises, leaving the boundary unfinished, and the retry runs its
-    body a second time rather than taking it for another plan's."""
-    raising = [ZeroDivisionError]
-
-    def notify(_error: Exception) -> None:
-        if raising:
-            raise raising.pop()
-
-    body = Broken("settle", once=True)
-    plan = Plan(repo)
-    boundary = plan.add(ErrorBoundary([body]).on_failure(notify))
-
-    with pytest.raises(ExecutionException):
-        plan.execute()
-
-    plan.execute()
-
-    assert isinstance(boundary.get(), PlanState)
-    assert body.get() == 0
-
-
 def test_retry_runs_a_failed_node_again_on_an_error_the_caller_named(repo: Git) -> None:
     """The body runs again where every failure is an error `on` names. It resumes, so only
     what failed runs again: `counted` ran in the first attempt and doesn't run twice."""
@@ -1891,3 +1806,103 @@ def test_a_retry_takes_the_errors_or_a_policy_but_not_both(repo: Git) -> None:
     with pytest.raises(TypeError, match="takes Exceptions"):
         RetryPolicy(on=KeyboardInterrupt)  # pyright: ignore[reportArgumentType]
     assert RetryPolicy(on=ExceptionGroup).errors == (ExceptionGroup,)  # an Exception, so taken
+
+
+def test_a_plan_runs_for_real_once(repo: Git) -> None:
+    """A plan isn't a thing to run twice: it can't see what anyone else wrote between the two,
+    and running it again would skip what the first run did as if nothing had changed since.
+    A caller that wants a failure run again says so with a `Retry`, or builds a fresh plan."""
+    plan = Plan(repo)
+    plan.add(ConfigValue("example.name"))
+    plan.execute()
+
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
+
+
+def test_a_dry_run_doesnt_use_up_the_real_one(repo: Git) -> None:
+    """Dry runs don't count: a caller may dry-run a plan as often as it likes, add nodes
+    between, and then run it for real once (see Plan.execute)."""
+    cells: dict[str, int] = {}
+    plan = Plan(repo)
+    first = plan.add(Put(cells, Value("x"), Value(1)))
+
+    plan.execute(dry_run=True)
+    plan.add(Put(cells, Value("y"), Value(1)))
+    plan.execute(dry_run=True)
+
+    assert cells == {}
+    assert plan.state().would_run == (first, plan.ops[1])
+
+    plan.execute()
+
+    assert list(cells) == ["x", "y"]
+
+
+def test_a_run_that_failed_isnt_resumed(repo: Git) -> None:
+    """The run that failed was the plan's one run: resuming it is what assumed nobody else had
+    written the repository meanwhile, so the state it left is for the caller to act on."""
+    plan = Plan(repo)
+    plan.add(FailingWrite())
+    left = plan.add(Barrier())
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.state.not_run == (left,)
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
+    assert not left.done  # still not run: nothing picked it up
+
+
+def test_a_dry_run_after_a_real_one_is_refused_too(repo: Git) -> None:
+    """One rule, not two: once a plan has run, it's done with, whatever kind of run follows."""
+    plan = Plan(repo)
+    plan.add(ConfigValue("example.name"))
+    plan.execute()
+
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute(dry_run=True)
+
+
+def test_a_node_hung_under_a_claimed_one_is_refused_as_the_run_starts(repo: Git) -> None:
+    """`add` stops its claim where the plan holds a node already (what was under it was
+    claimed with it), which is what keeps building a plan linear. So a node hung under a
+    claimed one afterwards isn't refused there: the run's own claim, which walks the whole
+    order, is what catches it."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+
+    second = Plan(repo)
+    mine = second.add(Barrier())
+    mine.after.append(answered)  # hung under a node the plan holds already
+    taking = second.add(Barrier(after=[mine]))  # whose add stops at `mine`
+
+    assert taking in second.ops  # the add went through: the walk stopped at `mine`
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.execute()
+
+
+def test_a_retried_boundary_runs_its_body_again(repo: Git) -> None:
+    """A boundary's body plan is made afresh for each of the boundary's runs, so the body's
+    nodes stay the enclosing plan's (`_body_plan`'s `_owner`): else the second run would
+    refuse its own body as another plan's. A Retry around a boundary whose handler raises is
+    what reaches that now, a caller's plan having only one run."""
+    raising = [ZeroDivisionError]
+
+    def notify(_error: Exception) -> None:
+        if raising:
+            raise raising.pop()
+
+    body = Broken("settle", once=True)
+    plan = Plan(repo)
+    retried = plan.add(
+        Retry([ErrorBoundary([body]).on_failure(notify)], on=ExceptionGroup, attempts=2)
+    )
+
+    plan.execute()
+
+    assert body.asks == 2  # the body ran again, in a body plan made afresh
+    assert isinstance(retried.get(), PlanState)

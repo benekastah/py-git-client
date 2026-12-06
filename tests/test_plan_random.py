@@ -68,14 +68,13 @@ def test_a_dry_run_then_a_run_gives_what_a_run_gives(repo: Git, expanding: bool)
         if dried is None:
             continue
         plain = run_random_plan(seed, repo, optimize=True, expanding=expanding)
-        assert (dried[1], dried[3]) == (plain[1], plain[3]), seed  # the cells
-        for ran, expected in ((dried[0], plain[0]), (dried[2], plain[2])):
-            # But a read the run didn't reach, as a failure halted it first, which the dry
-            # run ran, unaffected by the writes it didn't make.
-            assert all(
-                a == b or (b == "not run" and not a.startswith(("failed", "not run")))
-                for a, b in zip(ran, expected, strict=True)
-            ), seed
+        assert dried[1] == plain[1], seed  # the cells
+        # But a read the run didn't reach, as a failure halted it first, which the dry
+        # run ran, unaffected by the writes it didn't make.
+        assert all(
+            a == b or (b == "not run" and not a.startswith(("failed", "not run")))
+            for a, b in zip(dried[0], plain[0], strict=True)
+        ), seed
         compared += 1
     assert compared > len(SEEDS) // 2
 

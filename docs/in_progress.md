@@ -25,6 +25,11 @@ making the current branch and HEAD explicit. git-stack is on the 0.1.0 API (its 
   which or how, but a node mustn't fail where alone it would succeed (the maintainer confirmed,
   2026-12-01: so pushes a pre-push hook could refuse one of run alone); in doubt it runs alone.
   Put this in every node builder's brief and every node review.
+- **A plan runs for real once** (the maintainer, 2026-12-06): `execute` raises a `PlanError` on a
+  second real run, dry runs excepted, since "it's best to build the plan you want, execute it, and
+  build a new plan if you need another execution". Resuming is still what a `Retry`'s body does
+  across its attempts, so `Plan.ran_before` and the nodes that read it stay. A tool going on from a
+  failed run builds a fresh plan of fresh nodes, carrying an answer over as `Value(node.get())`.
 - **CI on other systems catches what Linux can't** (macOS' regex library, Windows' file
   locking, git 2.36): never skip waiting for it.
 

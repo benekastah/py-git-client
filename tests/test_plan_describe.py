@@ -204,21 +204,6 @@ def test_a_failure_shows_its_error_and_what_didnt_run(remotes: Git) -> None:
     )
 
 
-def test_a_retry_adds_what_it_ran(remotes: Git) -> None:
-    plan = Plan(remotes)
-    missing = plan.add(Push("origin", "missing"))
-    with pytest.raises(ExecutionException):
-        plan.execute()
-    git_branch(remotes, "missing")
-
-    plan.execute()
-
-    assert str(plan) == (
-        "Plan\n  Push missing to origin: failed: GitError\n  Push missing to origin: ok"
-    )
-    assert missing.done
-
-
 def test_an_interrupted_node_says_so(repo: Git) -> None:
     cells: dict[str, int] = {}
     plan = Plan(repo)

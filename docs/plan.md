@@ -651,15 +651,26 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   the ones that ran can't be undone (`Node.irreversible`), so a tool can tell its user how to
   recover. A caller that doesn't check still sees the failure; one that does reads the answers
   of the reads that didn't fail.
-- **Retries resume.** `execute()` again runs what failed, what didn't run (what a failed read
-  left too), and nodes added since; what succeeded isn't repeated. A failed group resumes only the members its run
-  didn't report done, from its typed result's per-member reports; members with no report (a
-  group that failed before git reported anything) run again whole. A retry runs after
-  everything the earlier run did, so it isn't program order. A node done in an earlier run is
-  a barrier: nothing is judged across it (`Plan.ran_before`).
+- **A plan runs for real once** (the maintainer, 2026-12-06: "build the plan you want, execute
+  it, and build a new plan if you need another execution"). A second `execute()` raises a
+  `PlanError`, and a dry run after a real one does too. Dry runs don't count: a plan may be
+  dry-run as often as the caller likes, with nodes added between, before its one real run.
+  Resuming was what assumed nobody else had written the repository between a failure and the
+  retry, and it ran what was left as if nothing had changed since — the same assumption that
+  let a node another plan had answered pass for one this plan had run (below). What a run left
+  is `state()`'s to report and the caller's to act on, with a fresh plan of fresh nodes.
+
+  The machinery that resumes is still there, for the one thing that still does: a `Retry`'s
+  body plan, which runs again the nodes that failed and those that didn't run, never what
+  succeeded (a failed group only the members its run didn't report done, from its typed
+  result's per-member reports; members with no report run again whole), and for which a node
+  done in an earlier attempt is a barrier (`Plan.ran_before`). The library's own plans say so
+  with `Plan._reruns`: a retry's body, which is the one plan that runs its nodes again, and
+  the driver that restores a checkout. An error boundary's body plan runs once, as the plan
+  around it does.
 - **A node belongs to one plan.** `plan.add(node)` claims it, and what it reads, and so on
   down (`Node._plan`, `Plan._claim`), and raises a `PlanError` for one another plan has
-  claimed. Because a plan resumes its own nodes (above), it would otherwise take a node
+  claimed. Because a plan resumes its own nodes within a run (above), it would otherwise take a node
   another plan answered for a barrier of its own and never ask it again, giving that plan's
   answer for this one's; and it can't tell a node another plan failed from one of its own, so
   it would simply run it a second time, which is what git-stack met. Claiming as the node
@@ -779,14 +790,15 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
 - **Interrupts.** On Ctrl-C (or SIGTERM turned into `SystemExit`, as `Git` advises), which
   reach the calling thread alone, the typed function running there stops its git as it
   always does; no group of the round starts that hadn't, `Plan.aborting` says so (as it does
-  after an error that isn't an `Exception`, a bug's, until the plan runs again), and the
+  after an error that isn't an `Exception`, a bug's, for the rest of the run), and the
   plan stops the gits the threads wait on with `git.stop_running()`, again every 0.05 s until
   they have finished. So an `execute_group` stops at its first `GitError`, or, if it goes on
   to start another git (one per node, say), checks `plan.aborting` before each and gives up
   once it says so: else a git it starts between two stops may run, a write that truly lands
   after Ctrl-C. A group running pure Python can't be stopped, so Ctrl-C waits for it; Ctrl-C
   again abandons it: what its thread gives from then on is dropped, and `plan.aborting` stays
-  True for that thread, even once the plan runs again. The groups
+  True for it, there being no round of this plan left to clear the flag (an interrupt ends the
+  run it reached, and a plan runs once). The groups
   running then, or the node being settled, are `interrupted` in `Plan.state()`, but for a
   member they had given an outcome before: a node whose git the plan stopped is interrupted,
   not failed, as what it did is unknown (a push may have updated the remote, wholly or in
@@ -1235,11 +1247,13 @@ For a plan of n nodes, each declaring r resources (few):
 - `order()` is O(n + e) (e the inputs and `after=` edges); `state()` and `report()` are
   O(n); running a round adds O(n) Python work, and claims what has joined the order since the
   last round (`Plan._claim`, O(n + e) to derive the order).
-- **`add` is O(n + e) in what the node reaches**, since it claims the node and everything
-  under it (`Plan._claim`), so building a plan whose nodes form a chain is O(n²): about 0.2
-  seconds for 800 such nodes, measured, against nothing before claiming. Building a plan of
-  independent nodes stays linear. Narrowing it means stopping the walk at a node the plan
-  holds already, which is sound but leaves less of the refusal at `add`; nothing needs it yet.
+- **`add` is O(what the node newly reaches)**: it claims the node and what it reads, stopping
+  where the plan holds a node already (`Plan._claim_entering`), since what was under that one
+  was claimed with it. So building a plan is linear in its nodes and edges however deep it is
+  — a chain of 800 nodes added one at a time takes 0.0015 seconds, measured, where walking the
+  whole chain each time took 0.17. What that leaves at `add` is everything a caller builds
+  fresh; a node hung under a claimed one afterwards (an `after`) is caught by the run's own
+  claim over the whole order instead.
 
 At about 1 µs per check (an estimate, not measured), the checks of that worst-case chain
 cost more than its process starts on Linux (about 1 ms each) from n ≈ 80, and more than the

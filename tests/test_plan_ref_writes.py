@@ -39,6 +39,7 @@ from git_client.plan import (
     IsAncestor,
     Node,
     Plan,
+    PlanError,
     Reflog,
     RefTransaction,
     RevParse,
@@ -183,12 +184,9 @@ def test_an_update_git_refuses_fails_alone_and_halts_its_group_there(
         None,
     ]
 
-    git_calls.clear()
-    with pytest.raises(ExecutionException):
-        plan.execute()  # the culprit fails again, and halts again
-
-    assert not made.done
-    assert counted(git_calls, "update-ref") == 2  # the two together, then the culprit
+    # The plan's one run is spent: what it left is the caller's to act on from `state`.
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
 
 
 def test_a_write_after_one_that_fails_its_check_stays_left_whatever_fails_before(

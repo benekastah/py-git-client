@@ -3,7 +3,7 @@ import os
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, override
 
 import pytest
 from conftest import make_repo, rev, with_remotes
@@ -38,6 +38,7 @@ from git_client.plan import (
     NotExecuted,
     Plan,
     Push,
+    Retry,
     TypedConfig,
     Value,
     WriteConfig,
@@ -56,6 +57,7 @@ from git_client.testing import GitCall, RepoTemplates
 from tests.plan_helpers import (
     COST_PROFILES,
     PUSH,
+    Broken,
     MoveRef,
     ReadRef,
     Undeclared,
@@ -707,23 +709,6 @@ def test_a_ref_pushed_by_a_remotes_name_and_by_its_url_is_pushed_in_turn(
     assert statuses(by_name, by_url) == [PushStatus.UP_TO_DATE] * 2
 
 
-@pytest.mark.parametrize("force", [False, True])
-def test_a_push_added_after_a_run_that_moved_its_remote_is_pushed_there(
-    remotes: Git, force: bool
-) -> None:
-    git_branch(remotes, "c")
-    plan = Plan(remotes)
-    plan.add(Push("origin", "c"))
-    plan.add(WriteConfig(ConfigSet("remote.origin.url", "../mirror.git")))
-    plan.execute()
-    again = plan.add(Push("origin", "c", force=force))  # no ConflictingPushes: elsewhere
-
-    plan.execute()
-
-    assert statuses(again) == [PushStatus.CREATED]
-    assert remote_tip(remotes, "mirror", "c") == rev(remotes, "c")
-
-
 @pytest.mark.parametrize("bad", ["missing", "refused"])
 def test_a_branch_that_fails_a_push_whole_fails_its_group(remotes: Git, bad: str) -> None:
     # By design: the batched push fails as a whole, where a push each (optimize=False)
@@ -759,25 +744,6 @@ def test_a_node_that_declares_nothing_between_two_pushes_makes_them_two(
     assert len(pushes(git_calls)) == 2
 
 
-def test_a_retry_pushes_only_the_branches_a_failed_push_didnt(
-    remotes: Git, git_calls: list[GitCall]
-) -> None:
-    git_branch(remotes, "c")
-    git_branch(remotes, "b", "HEAD~1")  # behind origin's: rejected
-    plan = Plan(remotes)
-    created = plan.add(Push("origin", "c"))
-    rejected = plan.add(Push("origin", "b"))
-    with pytest.raises(ExecutionException):
-        plan.execute()
-    git_branch(remotes, "b")
-    git_calls.clear()
-
-    plan.execute()
-
-    assert pushes(git_calls) == [[*PUSH, "--", "origin", "refs/heads/b:refs/heads/b"]]
-    assert statuses(created, rejected) == [PushStatus.CREATED, PushStatus.UP_TO_DATE]
-
-
 def test_a_ref_pushed_twice_otherwise_as_config_says_fails_the_second(
     remotes: Git, git_calls: list[GitCall]
 ) -> None:
@@ -796,24 +762,6 @@ def test_a_ref_pushed_twice_otherwise_as_config_says_fails_the_second(
     assert statuses(first) == [PushStatus.UP_TO_DATE]
     assert raised.value.state.not_run == (later,)
     assert len(pushes(git_calls)) == 1
-
-
-@pytest.mark.parametrize("force", [False, True])
-def test_a_push_added_after_a_run_pushes_what_the_branch_is_now(remotes: Git, force: bool) -> None:
-    # Between two runs, the caller may change the branch: the plan can't see it, so it
-    # takes nothing done before this run for a repeat (nor two pushes for conflicting).
-    git_branch(remotes, "c")
-    plan = Plan(remotes)
-    plan.add(Push("origin", "c"))
-    plan.execute()
-    commit(remotes, "more", allow_empty=True, quiet=True)
-    git_branch(remotes, "c")
-    again = plan.add(Push("origin", "c", force=force))
-
-    plan.execute()
-
-    assert statuses(again) == [PushStatus.FAST_FORWARD]
-    assert remote_tip(remotes, "origin", "c") == rev(remotes, "HEAD")
 
 
 @pytest.mark.parametrize("optimize", [True, False])
@@ -1031,34 +979,6 @@ def test_a_read_of_a_tracking_ref_isnt_hoisted_past_a_push_that_may_write_it(
 
     assert reordered == in_order
     assert "None" not in reordered[-1]
-
-
-def test_a_probe_of_an_earlier_run_tells_nothing(
-    remotes: Git, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Between two runs the caller may change the refspecs: a retry judges a push as if its
-    # tracking refs weren't known, whatever its probe read before.
-    plan = interleaved_pushes(remotes)
-    git_branch(remotes, "a", "HEAD~1")
-    behind = plan.add(Push("mirror", "a"))  # behind mirror's: rejected
-    with pytest.raises(ExecutionException):
-        plan.execute()
-    assert behind.refspecs.done and behind.refspecs.get() is not None  # it read them
-    sources: list[object] = []
-    writes = Push.writes
-
-    def noting(self: Push, plan: Plan) -> list[Resource]:
-        found = list(writes(self, plan))
-        sources.extend(r.source for r in found if isinstance(r, TrackingRef))
-        return found
-
-    monkeypatch.setattr(Push, "writes", noting)
-    git_branch(remotes, "a")
-
-    plan.execute()
-
-    assert sources == [None]
-    assert statuses(behind) == [PushStatus.UP_TO_DATE]
 
 
 def test_a_failed_read_of_the_remotes_refspecs_leaves_the_pushes_in_turn(
@@ -1317,3 +1237,61 @@ def test_budgeted_push_chunks_run_their_own_hooks(
     assert (hook.parent / "pre-push.runs").read_text(encoding="utf-8") == (
         "ran\n" if refused else "ran\nran\n"
     )
+
+
+def test_a_retried_push_isnt_settled_from_an_earlier_attempts(
+    remotes: Git, git_calls: list[GitCall]
+) -> None:
+    """A push of an earlier attempt doesn't settle this one: what the caller did between
+    attempts, the plan can't see, so the second runs git again, up to date if nothing moved
+    (`Plan.ran_before` in pushing.Push._repeats). Settled from the first, it would report
+    having created the branch a second time, with no git of its own."""
+    git_branch(remotes, "c")  # origin hasn't it: the first push creates it
+    git_calls.clear()
+    plan = Plan(remotes)
+    first = Push("origin", "c")
+    stumbles = Broken("reads", once=True)  # fails this attempt, answers the next
+    again = Push("origin", "c", after=[stumbles])
+    plan.add(Retry([first, stumbles, again], on=ZeroDivisionError, attempts=2))
+
+    plan.execute()
+
+    assert stumbles.failed  # it took both attempts
+    assert len(pushes(git_calls)) == 2  # the second attempt pushed c again
+    assert statuses(first) == [PushStatus.CREATED]
+    assert statuses(again) == [PushStatus.UP_TO_DATE]
+
+
+class WatchedPush(Push):
+    """A Push that keeps the remote-tracking refs it declared writing, in order, so a test
+    can say what a retried attempt declares. Node classes are the library's own (see Node);
+    this one only watches."""
+
+    def __init__(self, *, declared: list[TrackingRef], **arguments: object) -> None:
+        super().__init__(**cast("Any", arguments))
+        self.declared = declared
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        found = tuple(super().writes(plan))
+        self.declared += [r for r in found if isinstance(r, TrackingRef)]
+        return found
+
+
+def test_a_retried_push_takes_the_tracking_ref_it_writes_as_unknown(remotes: Git) -> None:
+    """A push's probe of the remotes' refspecs says which remote-tracking ref git will
+    update, which is a write of the push's. An attempt after the one that read them can't
+    have that: the caller may have changed the refspecs since, so the retried push declares
+    the tracking ref unknown rather than the probe's answer (`Plan.ran_before` in
+    pushing.Push.writes, and TrackingRef.source)."""
+    git_branch(remotes, "b", "HEAD~1")  # behind origin's: rejected, every attempt
+    declared: list[TrackingRef] = []
+    push = WatchedPush(declared=declared, remote="origin", update="b")
+    plan = Plan(remotes)
+    plan.add(Retry([push], on=PushRejectedError, attempts=2))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert declared[0].source is push.refspecs  # the probe's, in the first attempt
+    assert declared[-1].source is None  # unknown, in the retried one

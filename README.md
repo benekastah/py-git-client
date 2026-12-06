@@ -1895,7 +1895,7 @@ a node after the nodes it reads.
 
 **A node belongs to one plan.** `plan.add(node)` claims the node, and everything it reads, and
 an `ErrorBoundary`'s body: giving any of them to a second plan raises a `PlanError`. A plan
-resumes its own nodes, so a node another plan had answered would be a barrier the second plan
+resumes its own nodes within its run, so a node another plan had answered would be a barrier it
 never asked again, handing back the first plan's answer as its own, and one another plan had
 failed would simply be run a second time. Build a fresh node for each plan's reads — two equal
 nodes of one class are one group, so there's nothing to gain by sharing one — and pass
@@ -2001,11 +2001,14 @@ and leaves their nodes `interrupted`: what they did is unknown. Two pushes of on
 differ, with nothing between them that could change it, raise `ConflictingPushes` before
 anything runs.
 
-**Running again.** `execute()` again resumes: it runs what failed, didn't run or was interrupted,
-and nodes added since, but not what succeeded (a push pushes only the branches that failed).
-A plan assumes nobody else writes the repository while it runs, nor between a failure and its
-retry (a tool holds a lock), and nothing tells it whether an interrupted write landed: look at
-`state.interrupted` before retrying one.
+**One run.** A plan runs for real once: a second `execute()` raises a `PlanError`, and so does
+a dry run after a real one. Resuming a plan was what assumed nobody else had written the
+repository meanwhile, and it ran what was left as if nothing had changed since. Build the plan
+you want, run it, and make a fresh plan of fresh nodes for whatever is left; to have a failure
+tried again in the one run, name the errors with a `Retry`. Dry runs don't count: dry-run as
+often as you like, adding nodes between, before the one real run. A plan still assumes nobody
+else writes the repository while it runs (a tool holds a lock), and nothing tells it whether an
+interrupted write landed: `state.interrupted` and `state.irreversible` say what to look at.
 
 ```python
 from git_client import CreateBranch, CurrentBranch, Git

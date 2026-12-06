@@ -22,13 +22,15 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   node from each (git-stack does) keeps them all until a collection. No answer is wrong, and a
   weak reference would let a live plan's node pass to another plan, which is the bug the rule
   exists to stop. Fix, if the memory matters: the plan could drop what it holds once a run has
-  finished and nothing is left to resume, keeping only each node's outcome.
-- **A plan assumes nobody else writes the repository while it runs**, nor between a failure
-  and its retry. A read the plan ran early then gives what was there before another process's
-  write, where running in order would have seen it, and a retry skips what the first run did
-  as if nothing had changed since. Fix: a
-  tool holds a lock around a plan and its retry (git-stack does); the plan could check refs it
-  read with a `VerifyRefs` before writing, at a process's cost.
+  finished, keeping only each node's outcome: a plan runs once, so nothing of it is left to
+  run.
+- **A plan assumes nobody else writes the repository while it runs.** A read the plan ran
+  early then gives what was there before another process's write, where running in order
+  would have seen it. The other half of this, a retry skipping what the first run did as if
+  nothing had changed since, is gone: a plan runs for real once (docs/plan.md), so the only
+  thing that resumes is a `Retry`'s body, within the one run. Fix: a tool holds a lock around
+  the plan (git-stack does); the plan could check refs it read with a `VerifyRefs` before
+  writing, at a process's cost.
 - **A plan assumes hooks are well behaved** (`safe_hooks=True`, the default): a hook that
   commits, or writes a ref or config its node doesn't declare, can change what a read the
   plan moved before or after it gives, so its result differs from running the nodes in order.

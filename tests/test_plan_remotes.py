@@ -36,6 +36,7 @@ from git_client.plan import (
     Map,
     Node,
     Plan,
+    PlanError,
     Push,
     Remote,
     RevParse,
@@ -194,18 +195,10 @@ def test_a_remote_that_fails_a_batched_fetch_fails_alone(
     assert raised.value.state.not_run == (again, later)
     assert rev(remotes, "refs/remotes/origin/a") == first
 
-    git_calls.clear()
-    if failure == "unreachable":
-        remotes.write_configs(ConfigSet("remote.bad.url", "../mirror.git"))
-    else:
-        remotes.write_configs(
-            ConfigSet("remote.mirror.fetch", "+refs/heads/*:refs/remotes/mirror/*")
-        )
-
-    plan.execute()  # a retry runs what failed, and what was left
-
-    assert fetches(git_calls) == [[culprit, "origin"], ["origin"]]  # later, after the culprit
-    assert again.get() is None and later.get() is None
+    # The plan's one run is spent: putting the remote right and running again was a retry,
+    # which is a Retry node's or a fresh plan's now (see Plan.execute).
+    with pytest.raises(PlanError, match="has run"):
+        plan.execute()
 
 
 def test_a_run_of_one_whose_git_fails_fails_its_node(

@@ -43,7 +43,7 @@ from git_client.plan import (
     Value,
 )
 from git_client.testing import GitCall
-from tests.plan_helpers import Broken, Put, Take, fail
+from tests.plan_helpers import Put, Take, fail
 
 # A branch's patches past main, as git-stack reads those of a branch that hasn't landed.
 Patches = list[tuple[str, str]]
@@ -249,29 +249,6 @@ def test_a_map_that_may_add_only_reads_fails_adding_a_write(repo: Git) -> None:
     assert cells == {"x": 1}
     # A read after it may pass it (it may add only reads), but not past what fails, here.
     assert later.done or plan.state().not_run == (later,)
-
-
-def test_an_added_node_failing_fails_the_map_and_a_retry_resumes(repo: Git) -> None:
-    calls: list[int] = []
-
-    def add_broken(value: int) -> Broken:
-        calls.append(value)
-        return Broken("settle", once=True)  # fails the first time
-
-    plan = Plan(repo)
-    mapped = plan.add(Map(add_broken, Value(1)))
-
-    with pytest.raises(ExecutionException) as raised:
-        plan.execute()
-
-    assert mapped.added is not None
-    [broken] = mapped.added
-    assert raised.value.node is broken
-    assert isinstance(mapped.error, ZeroDivisionError)
-    assert mapped.error is broken.error
-    assert plan.state().failed.keys() == {broken, mapped}
-    plan.execute()  # the added node runs again; the Map's function doesn't
-    assert (mapped.get(), calls) == (0, [1])
 
 
 def test_a_map_whose_function_raises_fails(repo: Git) -> None:

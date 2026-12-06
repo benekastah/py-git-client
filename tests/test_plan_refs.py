@@ -558,16 +558,14 @@ def random_ref_node(rng: random.Random, commits: list[str]) -> Node[object]:
 
 
 def run_random_ref_plan(seed: int, git: Git, optimize: bool) -> list[str]:
-    """A random plan of random_ref_node, run, then given more and run again: each node's
-    outcome."""
+    """A random plan of random_ref_node, run once (a plan takes one real run, see
+    Plan.execute): each node's outcome."""
     rng = random.Random(seed)
     commits = [rev(git, "HEAD"), rev(git, "HEAD~1")]
     plan = Plan(git, optimize=optimize)
-    nodes: list[Node[object]] = []
-    for count in (12, 4):
-        nodes += [plan.add(random_ref_node(rng, commits)) for _ in range(count)]
-        with contextlib.suppress(ExecutionException):
-            plan.execute()
+    nodes: list[Node[object]] = [plan.add(random_ref_node(rng, commits)) for _ in range(16)]
+    with contextlib.suppress(ExecutionException):
+        plan.execute()
     return [outcome(node) for node in nodes]
 
 

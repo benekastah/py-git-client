@@ -8,6 +8,20 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+A `Plan` runs for real once. A second `execute()` raises a `PlanError`, and so does a dry run
+after a real one; dry runs themselves don't count, so a plan may be dry-run as often as a
+caller likes, with nodes added between, before its one real run. A tool that resumed a failed
+plan by calling `execute()` again now reads `state()` and makes a fresh plan of fresh nodes for
+what is left, or wraps the work in a `Retry` and names the errors to have it tried again within
+the one run. Resuming was what assumed nobody else had written the repository between the
+failure and the retry, and it ran what was left as if nothing had changed since. A `Retry`'s
+body plan still resumes, which is where that behaviour now lives.
+
+Building a plan is linear again rather than quadratic in what its nodes reach: `plan.add`
+claims the node and what it reads, stopping where the plan holds a node already, so adding a
+chain of nodes one at a time no longer walks the whole chain each time (800 chained nodes:
+0.17 seconds before, 0.0015 after).
+
 `git_client.plan.github.PullRequest` gained a required `url` field, last, which a tool
 reports for a pull request it made. A tool constructing one positionally passes it after the
 id; one that only reads them is unaffected, since the read selects the field itself.
