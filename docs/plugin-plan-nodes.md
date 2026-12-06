@@ -76,6 +76,17 @@ mutation names it by node id while the resource it writes needs its number; a
 the repository's pull requests as a collection, not one of them, because the number GitHub
 will give it isn't known before it runs.
 
+A caller that needs fields this module doesn't decode asks for them itself, rather than the
+module growing a reader for each: `GitHubQueries.select(fields, decode, number=..., root=...)`
+is a `_Query` like the rest, so it batches with the round's other reads of that client. The
+contract is narrow on purpose — one field, no caller variables, and a refusal fails the whole
+request — because the text goes into a document shared with reads the caller doesn't own. The
+text is opaque to the library, so the node declares a `RepositoryResource` with no field at
+all, which overlaps every field of that repository (`number=` keeps the number): a read it
+can't parse mustn't hoist past a write of what it asks for. A round of root selections alone
+asks the repository nothing, and then the document names neither `$owner` nor `$name`, which
+GraphQL requires of a variable it declares.
+
 GitHub's stacks of pull requests have no GraphQL, so they take a second transport,
 `GitHubQueries.rest`: a call of a method, a path and a JSON body, answering **the HTTP status
 and the decoded JSON** rather than raising. The status is an answer there, not only a failure

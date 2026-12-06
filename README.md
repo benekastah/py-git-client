@@ -2191,6 +2191,18 @@ group failing whole, and the chunks after a failure aren't sent at all.
 names it by node id while the resource it writes needs its number: a `pull_request(...)` read
 or a `CreatePullRequest` gives you both.
 
+**Your own selections.** About ten of git-stack's reads ask for fields `GitHubQueries`
+doesn't decode, so `github.select(fields, decode, number=...)` reads a selection of your own,
+batched with that client's other reads in the same request: a field of the repository by
+default, the fields of one pull request with `number=`, or a field of the query itself with
+`root=True`. Three things follow from the selection being your text in a shared document: it
+must be one field (`"a { b }"`, not `"a b"`, since an alias names one field); a selection
+GitHub refuses fails every read in that request, not just yours; and there are no variables —
+write what you need into `fields`, and mind that GitHub reads it as query text. Since the
+library doesn't read your text, it orders the read as one of every field of that repository
+(`number=` narrows it to that pull request): it batches with the round's reads as any read
+does, but never runs ahead of a write of this plan's that it might be asking about.
+
 **GitHub stacks.** GitHub's stacks of pull requests have no GraphQL, so they take a second
 transport: `GitHubQueries(request, owner, repo, rest=call)`, where `call(method, path, body)`
 answers the HTTP status and the decoded JSON rather than raising. The status is an answer

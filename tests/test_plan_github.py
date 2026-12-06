@@ -20,6 +20,7 @@ from git_client.plan import (
 )
 from git_client.plan.github import (
     AddToStack,
+    ClosePullRequest,
     CreatePullRequest,
     CreateStack,
     GitHubQueries,
@@ -32,6 +33,15 @@ from git_client.plan.github import (
     UpdatePullRequest,
 )
 from tests.plan_helpers import Barrier
+
+URL = "https://github.com/owner/repo/pull/1"
+
+
+def decoded(answer: object) -> Mapping[str, object]:
+    """A caller's own decode of its own selection: it reads what it asked for (see
+    GitHubQueries.select), with none of this module's decoders."""
+    assert isinstance(answer, Mapping)
+    return cast("Mapping[str, object]", answer)
 
 
 @dataclass
@@ -57,6 +67,7 @@ class Transport:
                     "isCrossRepository": False,
                     "author": None,
                     "id": f"PR_{value}",
+                    "url": "https://github.com/owner/repo/pull/1",
                 }
         for alias in re.findall(r"(q\d+): defaultBranchRef", query):
             repository[alias] = {"name": "main"}
@@ -73,7 +84,7 @@ def test_unlike_git_stack_reads_share_a_request(repo: Git, optimize: bool) -> No
 
     plan.execute()
 
-    assert pr.get() == PullRequest(7, "OPEN", "topic", "main", False, None, "PR_7")
+    assert pr.get() == PullRequest(7, "OPEN", "topic", "main", False, None, "PR_7", URL)
     assert branch.get() == "main"
     assert len(request.calls) == (1 if optimize else 2)
     query, variables = request.calls[0]
@@ -122,7 +133,7 @@ def test_a_large_group_splits_without_losing_results(repo: Git) -> None:
 
     assert [len(variables) - 2 for _, variables in request.calls] == [2, 2, 1]
     assert [node.get() for node in nodes] == [
-        PullRequest(n, "OPEN", "topic", "main", False, None, f"PR_{n}") for n in range(1, 6)
+        PullRequest(n, "OPEN", "topic", "main", False, None, f"PR_{n}", URL) for n in range(1, 6)
     ]
 
 
@@ -338,6 +349,7 @@ class Mutations:
                         "isCrossRepository": False,
                         "author": {"login": "someone"},
                         "id": given.get("pullRequestId", "PR_id"),
+                        "url": "https://github.com/owner/repo/pull/1",
                     }
                 }
             return {"data": data, "errors": errors}
@@ -351,6 +363,7 @@ class Mutations:
                 "isCrossRepository": False,
                 "author": None,
                 "id": f"PR_{variables[alias]}",
+                "url": "https://github.com/owner/repo/pull/1",
             }
         for alias in re.findall(r"(q\d+): id", query):
             repository[alias] = "REPO_id"
@@ -391,7 +404,7 @@ def test_a_create_sends_one_mutation_and_gives_back_the_pull_request(repo: Git) 
 
     plan.execute()
 
-    assert made.get() == PullRequest(7, "OPEN", "topic", "main", False, "someone", "PR_id")
+    assert made.get() == PullRequest(7, "OPEN", "topic", "main", False, "someone", "PR_id", URL)
     mutations = [query for query, _ in request.calls if query.startswith("mutation")]
     assert len(mutations) == 1
     _, variables = request.calls[-1]
@@ -585,9 +598,22 @@ def test_a_mutations_graphql_error_fails_its_node(repo: Git) -> None:
     assert "already exists" in str(raised.value.__cause__)
 
 
-def test_an_update_of_a_pull_request_github_doesnt_have_says_so(repo: Git) -> None:
-    """The read answers None for a pull request GitHub doesn't have, which is this node's own
-    failure to report: without it, `writes` would raise an AttributeError naming nothing."""
+def updating(github: GitHubQueries, pull_request: Node[PullRequest | None]) -> Node[PullRequest]:
+    """An update of the pull request, for the test below's two write classes."""
+    return UpdatePullRequest(github, pull_request, body="Why")
+
+
+@pytest.mark.parametrize(
+    ("write", "said"), [(updating, "update"), (ClosePullRequest, "close")], ids=["update", "close"]
+)
+def test_a_write_of_a_pull_request_github_doesnt_have_says_so(
+    repo: Git,
+    write: Callable[[GitHubQueries, Node[PullRequest | None]], Node[PullRequest]],
+    said: str,
+) -> None:
+    """The read answers None for a pull request GitHub doesn't have, which is each write
+    node's own failure to report: without it, `writes` would raise an AttributeError naming
+    nothing."""
 
     def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
         return {"data": {"repository": {"q0": None}}, "errors": []}
@@ -595,13 +621,13 @@ def test_an_update_of_a_pull_request_github_doesnt_have_says_so(repo: Git) -> No
     github = GitHubQueries(request, "owner", "repo")
     plan = Plan(repo)
     pull_request = plan.add(github.pull_request(404))
-    update = plan.add(UpdatePullRequest(github, pull_request, body="Why"))
+    written = plan.add(write(github, pull_request))
 
     with pytest.raises(ExecutionException) as raised:
         plan.execute()
 
-    assert raised.value.node is update
-    assert "no such pull request" in str(raised.value.__cause__)
+    assert raised.value.node is written
+    assert f"no such pull request to {said}" in str(raised.value.__cause__)
 
 
 def test_an_update_that_changes_nothing_is_refused() -> None:
@@ -652,6 +678,7 @@ def test_an_error_naming_no_alias_keeps_what_github_did_answer(repo: Git) -> Non
                         "isCrossRepository": False,
                         "author": None,
                         "id": "PR_7",
+                        "url": "https://github.com/owner/repo/pull/1",
                     }
                 }
             },
@@ -782,6 +809,7 @@ def test_a_malformed_errors_value_fails_only_the_nodes_left_unanswered(
                         "isCrossRepository": False,
                         "author": None,
                         "id": "PR_7",
+                        "url": "https://github.com/owner/repo/pull/1",
                     }
                 }
             },
@@ -824,6 +852,7 @@ def test_an_error_for_an_alias_github_answered_in_full_is_not_its_failure(repo: 
                         "isCrossRepository": False,
                         "author": None,
                         "id": "PR_7",
+                        "url": "https://github.com/owner/repo/pull/1",
                     }
                 }
             },
@@ -1108,3 +1137,260 @@ def test_adding_an_iterator_of_pull_requests_is_refused() -> None:
     github = GitHubQueries(Mutations(), "owner", "repo", rest=Rest())
     with pytest.raises(TypeError, match="pull_requests"):
         AddToStack(github, 42, (n for n in (7, 8)))  # pyright: ignore[reportArgumentType]
+
+
+def test_an_alias_answered_null_takes_the_error_that_explains_it(repo: Git) -> None:
+    """GraphQL nulls a field whose resolver failed, so an alias answered null is one GitHub
+    didn't answer: what explains it is the error GitHub reported, not this library failing to
+    read an object out of the null (git-stack found this)."""
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        if not query.startswith("mutation"):
+            return {"data": {"repository": {"q0": "REPO_id"}}, "errors": []}
+        return {
+            "data": {"m0": None},  # nulled, with the reason reported for the request
+            "errors": [{"message": "Resource not accessible by integration"}],
+        }
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    made = plan.add(
+        CreatePullRequest(
+            github, github.repository_id(), base="main", head="topic", title="A change"
+        )
+    )
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert "Resource not accessible" in str(made.error)
+    assert "GraphQL response object" not in str(made.error)
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_created_pull_request_carries_its_url_and_can_let_maintainers_push(
+    repo: Git, told: bool
+) -> None:
+    """Both git-stack's asks of the creation: it reports the url, and GitHub takes
+    `maintainerCanModify` as the caller says, False included (see the test below for the
+    caller who says nothing)."""
+    request = Mutations()
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    made = plan.add(
+        CreatePullRequest(
+            github,
+            github.repository_id(),
+            base="main",
+            head="topic",
+            title="A change",
+            maintainer_can_modify=told,
+        )
+    )
+
+    plan.execute()
+
+    assert made.get().url == URL
+    _, variables = request.calls[-1]
+    assert cast("Mapping[str, object]", variables["m0"])["maintainerCanModify"] is told
+
+
+def test_a_creation_told_nothing_about_maintainers_says_nothing(repo: Git) -> None:
+    """GitHub's own default stands where the caller names none, so the input omits it."""
+    request = Mutations()
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    plan.add(
+        CreatePullRequest(
+            github, github.repository_id(), base="main", head="topic", title="A change"
+        )
+    )
+
+    plan.execute()
+
+    _, variables = request.calls[-1]
+    assert "maintainerCanModify" not in cast("Mapping[str, object]", variables["m0"])
+
+
+def test_closing_a_pull_request_is_one_mutation_naming_it_by_id(repo: Git) -> None:
+    """git-stack closes orphaned drafts under --force, which wants to be in the plan with the
+    rest of its writes."""
+    request = Mutations()
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    pull_request = plan.add(github.pull_request(42))
+    closed = plan.add(ClosePullRequest(github, pull_request))
+
+    plan.execute()
+
+    assert closed.get().number == 42
+    _, variables = request.calls[-1]
+    assert variables == {"m0": {"pullRequestId": "PR_42"}}
+    assert "closePullRequest" in request.calls[-1][0]
+
+
+def test_two_closes_share_one_request(repo: Git) -> None:
+    request = Mutations()
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    for number in (42, 43):
+        plan.add(ClosePullRequest(github, github.pull_request(number)))
+
+    plan.execute()
+
+    mutations = [query for query, _ in request.calls if query.startswith("mutation")]
+    assert len(mutations) == 1
+    assert "m0: closePullRequest" in mutations[0] and "m1: closePullRequest" in mutations[0]
+
+
+def test_a_callers_own_selection_shares_the_rounds_request(repo: Git) -> None:
+    """git-stack reads about ten things GitHubQueries doesn't decode. A selection of its own
+    is read in the same request as the rest of the round's reads, which is the point."""
+    seen: list[str] = []
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        seen.append(query)
+        return {
+            "data": {
+                "repository": {
+                    "q0": {"isDraft": True, "reviewDecision": "APPROVED"},
+                    "q1": {"name": "main"},
+                }
+            },
+            "errors": [],
+        }
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    own = plan.add(github.select("isDraft reviewDecision", decoded, number=7))
+    branch = plan.add(github.default_branch())
+
+    plan.execute()
+
+    assert len(seen) == 1  # one request for both
+    assert "q0: pullRequest(number: $q0) { isDraft reviewDecision }" in seen[0]
+    assert own.get() == {"isDraft": True, "reviewDecision": "APPROVED"}
+    assert branch.get() == "main"
+
+
+def test_a_root_selection_sits_beside_the_repository(repo: Git) -> None:
+    """Not everything git-stack reads is under a repository: a search of the viewer's open
+    pull requests is a field of the query itself."""
+    seen: list[str] = []
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        seen.append(query)
+        return {"data": {"q0": {"issueCount": 2}}, "errors": []}
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    found = plan.add(
+        github.select(
+            'search(query: "is:pr author:@me", type: ISSUE) { issueCount }', decoded, root=True
+        )
+    )
+
+    plan.execute()
+
+    assert "repository(" not in seen[0]  # nothing asked of the repository this round
+    assert found.get() == {"issueCount": 2}
+
+
+def test_a_root_selections_error_is_reported_on_its_own_node(repo: Git) -> None:
+    """A root selection's error path names its alias straight away, where a repository
+    field's names the repository first."""
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        return {"data": {"q0": None}, "errors": [{"path": ["q0"], "message": "Search refused"}]}
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    found = plan.add(
+        github.select('search(query: "x", type: ISSUE) { issueCount }', decoded, root=True)
+    )
+
+    with pytest.raises(ExecutionException) as raised:
+        plan.execute()
+
+    assert raised.value.node is found
+    assert "Search refused" in str(found.error)
+
+
+def test_a_selection_is_the_querys_own_or_a_pull_requests() -> None:
+    github = GitHubQueries(Mutations(), "owner", "repo")
+    with pytest.raises(ValueError, match="not both"):
+        github.select("x", decoded, number=7, root=True)
+
+
+PULL_REQUEST = {
+    "number": 42,
+    "state": "OPEN",
+    "headRefName": "topic",
+    "baseRefName": "main",
+    "isCrossRepository": False,
+    "author": None,
+    "id": "PR_42",
+    "url": URL,
+}
+
+
+def test_a_selection_waits_for_a_write_of_what_it_may_ask_for(repo: Git) -> None:
+    """A selection is GraphQL text the library doesn't read, so it may ask for anything in the
+    repository: it can't hoist past a write of this plan's, which would answer it from before
+    the write (see RepositoryResource, whose field a selection leaves out)."""
+    state = "OPEN"
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        nonlocal state
+        if query.startswith("mutation"):
+            state = "CLOSED"
+            return {"data": {"m0": {"pullRequest": {**PULL_REQUEST, "state": state}}}}
+        # The caller's selection asks for `state` alone; this module's read asks for the lot.
+        selects = re.findall(r"(q\d+): pullRequest\(number: \$\w+\) \{ state \}", query)
+        repository: dict[str, object] = {}
+        for alias in re.findall(r"(q\d+): pullRequest\(number", query):
+            whole = {**PULL_REQUEST, "state": state}
+            repository[alias] = {"state": state} if alias in selects else whole
+        return {"data": {"repository": repository}, "errors": []}
+
+    github = GitHubQueries(request, "owner", "repo")
+    plan = Plan(repo)
+    pull_request = plan.add(github.pull_request(42))
+    closed = plan.add(ClosePullRequest(github, pull_request))
+    # Nothing but program order and the resources it declares puts this after the close.
+    found = plan.add(github.select("state", decoded, number=42))
+
+    plan.execute()
+
+    assert closed.get().state == "CLOSED"
+    assert found.get() == {"state": "CLOSED"}
+
+
+def test_a_root_selection_alone_declares_no_variable_it_doesnt_use(repo: Git) -> None:
+    """GraphQL refuses a document declaring a variable it never names, and a round of root
+    selections alone asks the repository nothing, so $owner and $name would go unused."""
+    seen: list[tuple[str, Mapping[str, object]]] = []
+
+    def request(query: str, variables: Mapping[str, object]) -> Mapping[str, object]:
+        seen.append((query, variables))
+        return {"data": {"q0": {"issueCount": 2}, "repository": {"q1": {"name": "main"}}}}
+
+    github = GitHubQueries(request, "owner", "repo")
+    search = 'search(query: "is:pr author:@me", type: ISSUE) { issueCount }'
+    alone = Plan(repo)
+    alone.add(github.select(search, decoded, root=True))
+
+    alone.execute()
+
+    assert seen[-1][0].startswith("query {")
+    assert seen[-1][1] == {}
+
+    # Asking the repository something in the same round is what declares them.
+    both = Plan(repo)
+    both.add(github.select(search, decoded, root=True))
+    both.add(github.default_branch())
+
+    both.execute()
+
+    assert seen[-1][0].startswith("query($owner: String!, $name: String!) {")
+    assert seen[-1][1] == {"owner": "owner", "name": "repo"}

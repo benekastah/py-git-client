@@ -38,20 +38,24 @@ class PullRequest:
     fork: bool
     author: str | None
     id: str
+    url: str
 
 
 @dataclass(frozen=True)
 class RepositoryResource(Resource):
     """A field or object in a GitHub repository.
 
-    Set `number` for a specific pull request and omit it for the PR collection.
+    Set `number` for a specific pull request and omit it for the PR collection. Omit `field`
+    for every field of the repository, which is what a selection of the caller's own reads
+    (`GitHubQueries.select`): opaque GraphQL text, so the library can't say which fields it
+    asks for and must take it for all of them.
     The host identifies the service independently of the credentials used to reach it.
     """
 
     host: str
     owner: str
     repository: str
-    field: str
+    field: str | None
     number: int | None = None
 
     @override
@@ -61,7 +65,7 @@ class RepositoryResource(Resource):
             and self.host.casefold() == other.host.casefold()
             and self.owner.casefold() == other.owner.casefold()
             and self.repository.casefold() == other.repository.casefold()
-            and self.field == other.field
+            and (self.field is None or other.field is None or self.field == other.field)
             and (self.number is None or other.number is None or self.number == other.number)
         )
 
@@ -118,7 +122,7 @@ _LANDING = "number state isDraft isCrossRepository headRefOid baseRefName mergeC
 _QUEUE = "number state isInMergeQueue repository { nameWithOwner }"
 # What a pull request's own fields are, for a read of one and for what a write of one gives
 # back: a write answers with the state it reached, as the Git writes do (PROJECT_AGENTS.md).
-_PULL_REQUEST = "number state headRefName baseRefName isCrossRepository author { login } id"
+_PULL_REQUEST = "number state headRefName baseRefName isCrossRepository author { login } id url"
 _REVIEW = (
     "isDraft baseRefName reviewDecision mergeStateStatus "
     "latestOpinionatedReviews(first: 20) { nodes { state } pageInfo { hasNextPage } }"
@@ -180,6 +184,48 @@ class GitHubQueries:
     def __post_init__(self) -> None:
         if not 1 <= self.max_selections <= 20:
             raise ValueError("max_selections must be between 1 and 20")
+
+    def select[T](
+        self,
+        fields: str,
+        decode: Callable[[object], T],
+        *,
+        number: int | Node[int] | None = None,
+        root: bool = False,
+    ) -> Node[T]:
+        """A read of the caller's own selection, batched with this client's other reads in its
+        round: `fields` is one GraphQL field and whatever it selects, and `decode` reads the
+        answer to it.
+
+        Where it goes depends on the other two. By default it is a field of the repository
+        (`select("defaultBranchRef { name }", ...)`); with `number`, the fields of that pull
+        request (`select("isDraft reviewDecision", ..., number=7)`); with `root`, a field of
+        the query itself, for what isn't under a repository at all (a search of the viewer's
+        pull requests, say).
+
+        Two things to know, both of which follow from the selection being the caller's own
+        text spliced into a document shared with the round's other reads. It must be one
+        field, since an alias names one: `"a b"` is not a selection, `"a { b c }"` is. And a
+        selection GitHub refuses fails every read in that request, not only this one — the
+        reads of other callers in the round included — so a tool settles its selections rather
+        than building them from anything it hasn't checked. The document takes no variables of
+        the caller's: write what you need into `fields`, which is what a tool that builds its
+        own documents does anyway, and mind that what you write there GitHub reads as query
+        text.
+
+        What it reads, the library can't tell from that text, so it orders the read as one of
+        every field of the repository, `number` narrowing it to that pull request (see
+        RepositoryResource): it batches with the round's reads as any read does, and waits for
+        a write before it in program order that it may be asking about."""
+        if root and number is not None:
+            raise ValueError("a selection is the query's own or a pull request's, not both")
+        return _Query(
+            self,
+            "select",
+            decode,
+            None if number is None else lift(number),
+            selection=_Selection(fields, root=root),
+        )
 
     def pull_request_stack(self, number: int | Node[int]) -> Node[PullRequestStack | None]:
         """Read the stack a pull request is in, or None if it is in none: one REST call."""
@@ -243,6 +289,15 @@ class GitHubQueries:
         return _Query(self, "pullRequest", decode, page=selection)
 
 
+@dataclass(frozen=True)
+class _Selection:
+    """A caller's own GraphQL selection (see GitHubQueries.select): one field and what it
+    selects, and whether it belongs to the query itself rather than the repository."""
+
+    fields: str
+    root: bool = False
+
+
 class _Query[T](Node[T]):
     def __init__(
         self,
@@ -252,12 +307,14 @@ class _Query[T](Node[T]):
         number: Node[int] | None = None,
         *,
         page: _PageSelection | None = None,
+        selection: _Selection | None = None,
     ) -> None:
         self.github = github
         self.field = field
         self.decode = decode
         self.number = number
         self.page = page
+        self.selection = selection
 
     @override
     def inputs(self) -> Iterable[Node[object]]:
@@ -277,7 +334,11 @@ class _Query[T](Node[T]):
             self.github.host,
             self.github.owner,
             self.github.repository,
-            self.field,
+            # A selection of the caller's own (GitHubQueries.select) is GraphQL text the
+            # library doesn't read, so it reads every field of the repository as far as
+            # ordering goes: else it would hoist past a write of what it asks for. Numbered,
+            # it is still that pull request's (the selection sits inside pullRequest(number:)).
+            None if self.selection is not None else self.field,
             number,
         )
         if self.page is not None and self.page.field == "qualifiedName":
@@ -322,12 +383,22 @@ class _Query[T](Node[T]):
 def _request(
     nodes: Sequence[_Query[object]], github: GitHubQueries
 ) -> list[tuple[object, Exception | None]]:
-    variables: dict[str, object] = {"owner": github.owner, "name": github.repository}
-    declarations = ["$owner: String!", "$name: String!"]
+    variables: dict[str, object] = {}
+    declarations: list[str] = []
     selections: list[str] = []
+    rooted: list[str] = []
     aliases = {f"q{i}": node for i, node in enumerate(nodes)}
     for alias, node in aliases.items():
-        if node.page is not None:
+        if (own := node.selection) is not None:
+            if own.root:  # the query's own field, not the repository's
+                rooted.append(f"{alias}: {own.fields}")
+            elif node.number is None:
+                selections.append(f"{alias}: {own.fields}")
+            else:
+                declarations.append(f"${alias}: Int!")
+                variables[alias] = node.number.get()
+                selections.append(f"{alias}: pullRequest(number: ${alias}) {{ {own.fields} }}")
+        elif node.page is not None:
             selections.append(node.page.render(alias, variables, declarations))
         elif node.number is None:
             field = "defaultBranchRef { name }" if node.field == "defaultBranchRef" else "id"
@@ -337,19 +408,34 @@ def _request(
             variables[alias] = node.number.get()
             selections.append(f"{alias}: pullRequest(number: ${alias}) {{ {_PULL_REQUEST} }}")
 
-    query = (
-        f"query({', '.join(declarations)}) {{ repository(owner: $owner, name: $name) "
-        f"{{ {' '.join(selections)} }} }}"
-    )
+    # A root selection sits beside the repository, not inside it, so its answer is read from
+    # the data rather than from the repository (see the results below). A round of root
+    # selections alone asks the repository nothing, and then names it nowhere: GraphQL
+    # refuses a document that declares a variable it doesn't use, so $owner and $name are
+    # declared with the wrapper that takes them.
+    repository = ""
+    if selections:
+        variables |= {"owner": github.owner, "name": github.repository}
+        declarations[:0] = ["$owner: String!", "$name: String!"]
+        repository = f"repository(owner: $owner, name: $name) {{ {' '.join(selections)} }}"
+    taken = f"({', '.join(declarations)})" if declarations else ""
+    query = f"query{taken} {{ {repository} {' '.join(rooted)} }}"
     response = github.request(query, variables)
     errors: dict[str, Exception] = {}
     for item in _array(response.get("errors", [])):
         error = _object(item)
         message = _field(error, "message", str)
         path = _array(error.get("path", []))
-        if len(path) < 2 or path[0] != "repository" or str(path[1]) not in aliases:
+        # A repository field's error names the repository first; a root selection's
+        # (GitHubQueries.select(root=True)) names its alias straight away.
+        named = ""
+        if path and str(path[0]) in aliases:
+            named = str(path[0])
+        elif len(path) >= 2 and path[0] == "repository" and str(path[1]) in aliases:
+            named = str(path[1])
+        if not named:
             raise GitHubQueryError(message)
-        errors.setdefault(str(path[1]), GitHubQueryError(message))
+        errors.setdefault(named, GitHubQueryError(message))
 
     results: list[tuple[object, Exception | None]] = []
     for alias, node in aliases.items():
@@ -359,10 +445,13 @@ def _request(
             try:
                 # A non-null field error can null the enclosing repository. Keep any
                 # alias-specific error even when the rest of the results are unavailable.
-                repository = _object(_object(response.get("data")).get("repository"))
-                if alias not in repository:
+                data = _object(response.get("data"))
+                own = node.selection
+                at_root = own is not None and own.root
+                answers = data if at_root else _object(data.get("repository"))
+                if alias not in answers:
                     raise GitHubQueryError(f"GitHub omitted selection {alias}")
-                result = node.decode(repository[alias])
+                result = node.decode(answers[alias])
             except GitHubQueryError as error:
                 results.append((None, error))
             else:
@@ -406,6 +495,7 @@ def _pull_request(value: object) -> PullRequest | None:
         _field(data, "isCrossRepository", bool),
         None if author is None else _field(_object(author), "login", str),
         _field(data, "id", str),
+        _field(data, "url", str),
     )
 
 
@@ -587,9 +677,11 @@ class CreatePullRequest(_Mutation):
         title: str | Node[str],
         body: str | Node[str] | None = None,
         draft: bool = False,
+        maintainer_can_modify: bool | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(github, after)
+        self.maintainer_can_modify = maintainer_can_modify
         self.repository_id = repository_id
         self.base, self.head, self.title = lift(base), lift(head), lift(title)
         self.body = None if body is None else lift(body)
@@ -624,9 +716,64 @@ class CreatePullRequest(_Mutation):
             "title": self.title.get(),
             "draft": self.draft,
         }
+        if self.maintainer_can_modify is not None:
+            fields["maintainerCanModify"] = self.maintainer_can_modify
         if self.body is not None:
             fields["body"] = self.body.get()
         return "createPullRequest", "CreatePullRequestInput", fields
+
+
+class ClosePullRequest(_Mutation):
+    """Close a pull request: GitHub's `closePullRequest`. Gives back the pull request as
+    GitHub left it, whose `state` says so.
+
+    It takes the pull request as a node rather than a number, as `UpdatePullRequest` does and
+    for the same reason: the mutation names it by node id, while the resource it writes needs
+    its number. Closing one leaves the repository's pull requests as a collection changed too
+    (a listing of the open ones takes in what this closes), which the numbered resource
+    already orders, so a read of any pull request waits for it."""
+
+    def __init__(
+        self,
+        github: GitHubQueries,
+        pull_request: Node[PullRequest | None],
+        *,
+        after: Iterable[Node[object]] = (),
+    ) -> None:
+        super().__init__(github, after)
+        self.pull_request = pull_request
+
+    def _given(self) -> PullRequest:
+        """The pull request to close, once the node that gives it has run."""
+        pull_request = self.pull_request.get()
+        if pull_request is None:
+            raise GitHubQueryError(
+                f"{self.github.owner}/{self.github.repository} has no such pull request to close"
+            )
+        return pull_request
+
+    @override
+    def _reads(self) -> Iterable[Node[object]]:
+        return (self.pull_request,)
+
+    @override
+    def reads(self, plan: Plan) -> Iterable[Resource]:
+        return ()
+
+    @override
+    def writes(self, plan: Plan) -> Iterable[Resource]:
+        return (self._repository("pullRequest", self._given().number),)
+
+    @override
+    def describe(self) -> str:
+        return (
+            f"GitHub {self.github.owner}/{self.github.repository}"
+            f" close pull request {shown(self.pull_request, _numbered)}"
+        )
+
+    @override
+    def document(self) -> tuple[str, str, Mapping[str, object]]:
+        return "closePullRequest", "ClosePullRequestInput", {"pullRequestId": self._given().id}
 
 
 class UpdatePullRequest(_Mutation):
@@ -769,7 +916,11 @@ def _mutate(nodes: Sequence[_Mutation]) -> list[tuple[PullRequest | None, Except
     results: list[tuple[PullRequest | None, Exception | None]] = []
     for alias in aliases:
         pull_request = None
-        if alias in data:
+        # GraphQL nulls a field whose resolver failed, so an alias answered null is one GitHub
+        # didn't answer: what explains it is the error it reported, for the alias or for the
+        # request, not this failing to read an object out of the null.
+        answered = data.get(alias) is not None
+        if answered:
             try:
                 pull_request = _pull_request(_object(data[alias]).get("pullRequest"))
             except GitHubQueryError as malformed:
@@ -785,7 +936,7 @@ def _mutate(nodes: Sequence[_Mutation]) -> list[tuple[PullRequest | None, Except
         # alone went unanswered.
         missing = (
             f"GitHub omitted {names[alias]} {alias}"
-            if alias not in data
+            if not answered
             else f"GitHub returned no pull request for {alias}"
         )
         results.append((None, errors.get(alias) or whole or GitHubQueryError(missing)))

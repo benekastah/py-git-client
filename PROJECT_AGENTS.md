@@ -60,6 +60,10 @@ the shape of the code or a rule here changes.
   repository identity, while batch compatibility uses the configured client instance. The
   write nodes are the library's own because a write subclasses `Effect`, which
   `git_client.plan` doesn't export; `docs/plugin-plan-nodes.md` has the contract.
+  `CreatePullRequest`, `UpdatePullRequest` and `ClosePullRequest` are the pull-request
+  writes, and `GitHubQueries.select` reads a caller's own GraphQL selection in the round's
+  request (one field, no variables of the caller's, and a selection GitHub refuses fails the
+  request's other reads too).
   GitHub's stacks of pull requests take a second transport (`GitHubQueries.rest`, answering an
   HTTP status and the decoded JSON, since a 404 is an answer there): `pull_request_stack`
   reads one, and `CreateStack`, `AddToStack` and `Unstack` write them, none batched.

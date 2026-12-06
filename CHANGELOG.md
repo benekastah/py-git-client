@@ -8,6 +8,10 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+`git_client.plan.github.PullRequest` gained a required `url` field, last, which a tool
+reports for a pull request it made. A tool constructing one positionally passes it after the
+id; one that only reads them is unaffected, since the read selects the field itself.
+
 `git_client.plan.github.PullRequest` gained a required `id` field, GitHub's node id for the
 pull request, which its writes take (GitHub's mutations name a pull request by id, never by
 number). A tool constructing one positionally — in its own tests, say — passes the id last;
@@ -110,6 +114,25 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
   `LIBGIT2`, libgit2 reads HEAD in-process.
 
 ### Added
+
+- What git-stack's push needs of the GitHub nodes to run as one plan:
+  `CreatePullRequest(maintainer_can_modify=...)`, the created pull request's `url` in its
+  result, and `ClosePullRequest`, GitHub's `closePullRequest` as a write node (it takes the
+  pull request as a node, as `UpdatePullRequest` does, and closes batch together).
+
+- `GitHubQueries.select(fields, decode, *, number=..., root=...)`, a read of the caller's own
+  GraphQL selection, batched with that client's other reads in its round: a field of the
+  repository by default, the fields of one pull request with `number`, or a field of the query
+  itself with `root` (a search of the viewer's pull requests, say). The selection is the
+  caller's text spliced into a document shared with the round's other reads, so it must be one
+  field (an alias names one), a selection GitHub refuses fails every read in that request, and
+  the document takes no variables of the caller's — write what's needed into `fields`. The
+  library doesn't read the text, so the node declares every field of the repository (narrowed
+  to the pull request by `number`) and never hoists past a write of this plan's that it might
+  be asking about.
+
+- `RepositoryResource.field` takes None, for every field of the repository, as `number` already
+  took None for every pull request. A tool that builds its own plugin resources may declare one.
 
 - GitHub's stacks of pull requests as plan nodes, through a second transport,
   `GitHubQueries(rest=...)`: a call of a method, a path and a JSON body, answering the HTTP
