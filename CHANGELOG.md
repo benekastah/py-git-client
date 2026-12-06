@@ -106,16 +106,24 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
-- `Retry(body, on=ConfigLockedError)`, a plan node that runs its body again where every
-  failure is an error the caller named, up to `attempts` runs in all (2 by default). The body
-  resumes, so an attempt runs the nodes that failed and those that didn't run, never what
-  succeeded. `on` is required, and a plan still retries nothing of its own: which errors are
-  safe to run again is the caller's to say, since only the caller knows what its nodes leave
-  behind when they fail. An interrupt ends the body's run as the `KeyboardInterrupt` or
-  `SystemExit` itself, which `Retry` doesn't catch, so nothing is retried then; nor is a
-  `PlanError`. `Retry` doesn't contain the failure it gives up on —
-  `ErrorBoundary([Retry(body, on=...)])` does both. Exported from `git_client` and
-  `git_client.plan`, beside `ErrorBoundary`.
+- `Retry(body, on=ConfigLockedError, wait=exponential_backoff(0.5))`, a plan node that runs
+  its body again where every failure is an error the caller named, up to `attempts` runs in all
+  (2 by default), waiting what `wait` says between them (`linear_backoff`,
+  `exponential_backoff`, or a callable of the caller's, taking the attempts made so far and
+  giving seconds; `Wait` is the type of one, for a tool annotating its own). A wait longer than
+  `LONGEST_WAIT`, or that isn't a number, is refused rather than left to `time.sleep`.
+  `RetryPolicy(on, attempts, wait)` is the three as one object, passed as `policy=`, for a tool
+  that settles its retries once and shares them; naming both `on` and a `policy` is an error.
+  The library ships no policy and no node declares one: lock contention, the case that would
+  justify one, is retried below a plan already. The body resumes, so an attempt runs the nodes
+  that failed and those that didn't run, never what succeeded. Errors to retry are required, by
+  `on` or by a `policy`, and a plan still retries nothing of its own: which errors are safe to
+  run again is the caller's to say, since only the caller knows what its nodes leave behind when
+  they fail. An interrupt ends the body's run as the `KeyboardInterrupt` or `SystemExit` itself,
+  which `Retry` doesn't catch, so nothing is retried then; nor is a `PlanError`. `Retry` doesn't
+  contain the failure it gives up on — `ErrorBoundary([Retry(body, on=...)])` does both.
+  `Retry` is exported from `git_client` and `git_client.plan`, beside
+  `ErrorBoundary`; the policy, the backoffs, `Wait` and `LONGEST_WAIT` from `git_client.plan`.
 
 - A Plan dry run predicts direct `UpdateRef` writes and resolves their leases against earlier
   predicted writes, without moving any refs.

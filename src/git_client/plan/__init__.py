@@ -103,6 +103,13 @@ from git_client.plan.refs import (
 )
 from git_client.plan.remotes import Fetch, LsRemote, Remote
 from git_client.plan.resources import Resource
+from git_client.plan.retrying import (
+    LONGEST_WAIT,
+    RetryPolicy,
+    Wait,
+    exponential_backoff,
+    linear_backoff,
+)
 from git_client.plan.running import (
     CostReport,
     ErrorBoundary,
@@ -114,6 +121,7 @@ from git_client.plan.running import (
 from git_client.plan.trees import DiffTree, LsTree, MergeTree, ReadObject
 
 __all__ = [
+    "LONGEST_WAIT",
     "AmInProgress",
     "AppliedPatches",
     "ApplyPatches",
@@ -169,6 +177,7 @@ __all__ = [
     "Reset",
     "Resource",
     "Retry",
+    "RetryPolicy",
     "RevCount",
     "RevList",
     "RevParse",
@@ -184,10 +193,13 @@ __all__ = [
     "Value",
     "Var",
     "VerifyRefs",
+    "Wait",
     "WithGit",
     "WorktreeAdd",
     "WorktreeList",
     "WorktreeRemove",
     "WriteConfig",
+    "exponential_backoff",
     "lift",
+    "linear_backoff",
 ]

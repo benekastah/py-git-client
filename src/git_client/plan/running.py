@@ -5,6 +5,7 @@ import itertools
 import logging
 import sys
 import threading
+import time
 import warnings
 from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -32,6 +33,7 @@ from git_client.plan.nodes import (
 from git_client.plan.porcelain import Switch
 from git_client.plan.refs import ForEachRef, RevParse, SymbolicRef
 from git_client.plan.resources import CONFIG, Access
+from git_client.plan.retrying import RetryPolicy, Wait
 from git_client.plan.would_be import Branch, Detached, HeadState, State, WouldBe
 
 _log = logging.getLogger(__name__)
@@ -441,17 +443,32 @@ class Plan:
     def _execute_retry(self, retry: Retry) -> PlanState:
         """Run the retry's body, again while its failures are all errors it names, up to its
         attempts (see Retry). The body plan resumes, so an attempt runs what failed and what
-        didn't run, never what succeeded. The last failure is raised, not contained."""
+        didn't run, never what succeeded. The last failure is raised, not contained; and where
+        the policy's wait refuses to give a time, both it and the failure it was waiting to
+        retry are raised together, as a boundary reports a callback's error beside its
+        body's."""
         body = self._body_plan(retry)
-        left = retry.attempts
+        made = 0
         while True:
-            left -= 1
+            made += 1
             try:
                 body.execute()
             except ExecutionException as failure:
                 retrying = retry._may_retry(failure.state)  # pyright: ignore[reportPrivateUsage]
-                if left <= 0 or _plan_misuse(failure) or not retrying:
+                if made >= retry.attempts or _plan_misuse(failure) or not retrying:
                     raise
+                # In this thread: a round's groups have finished, and a Ctrl-C here raises as
+                # it would anywhere else in the run. A wait that refuses to give a time is
+                # the caller's error, reported beside the failure it was waiting to retry
+                # rather than in its place, as an error boundary's callback is.
+                try:
+                    seconds = retry.policy.seconds_before(made)
+                except Exception as wait_error:  # noqa: BLE001 - the caller's wait, reported
+                    raise ExceptionGroup(
+                        "Retry body failed and its wait refused", [failure, wait_error]
+                    ) from None
+                if seconds > 0:
+                    time.sleep(seconds)
             else:
                 return body.state()
 
@@ -2150,10 +2167,18 @@ class Retry(_Wrapping):
 
     `Retry(body, on=ConfigLockedError)` runs `body` as a plan of its own; if it fails and
     every failure is one of `on`, it runs it again, up to `attempts` runs in all (2 by
-    default, so one retry). The body plan resumes, so a retry runs the nodes that failed and
-    those that didn't run, never what succeeded.
+    default, so one retry), waiting `wait(attempts so far)` seconds in between if `wait` is
+    given (`linear_backoff`, `exponential_backoff`, or a callable of the caller's). The body
+    plan resumes, so a retry runs the nodes that failed and those that didn't run, never what
+    succeeded.
 
-    `on` is required, and there are no retries without a `Retry`: the library judges nothing
+    `Retry(body, policy=...)` takes the three as one `RetryPolicy` instead, which a tool
+    settles once and shares across its plans. The library ships no policy and no node declares
+    one: see `git_client.plan.retrying` for why lock contention, the obvious candidate, is
+    answered below a plan rather than by retrying a node.
+
+    Either `on` or a `policy` is required, and there are no retries without a
+    `Retry`: the library judges nothing
     about which errors are safe to run again, since only the caller knows what its nodes
     leave behind when they fail (the maintainer, 2026-12-05). Naming an error says that a
     node of this body failing with it changed nothing a second run would repeat. A
@@ -2171,17 +2196,37 @@ class Retry(_Wrapping):
         self,
         body: Iterable[Node[object] | WithGit],
         *,
-        on: type[Exception] | tuple[type[Exception], ...],
-        attempts: int = 2,
+        on: type[Exception] | tuple[type[Exception], ...] | None = None,
+        attempts: int | None = None,
+        wait: Wait | None = None,
+        policy: RetryPolicy | None = None,
         after: Iterable[Node[object]] = (),
     ) -> None:
         super().__init__(body, after=after)
-        if attempts < 1:
-            raise ValueError("Retry's attempts must be 1 or more")
-        self.on = on if isinstance(on, tuple) else (on,)
-        if not self.on:  # as pointless as attempts=0, and as quiet about it
-            raise ValueError("Retry's on must name an error to retry")
-        self.attempts = attempts
+        if policy is not None:
+            if on is not None:
+                raise ValueError("Retry takes the errors to retry `on`, or a `policy`, not both")
+            if attempts is not None or wait is not None:
+                raise ValueError("a policy carries its own attempts and wait")
+            self.policy = policy
+        elif on is not None:
+            # A RetryPolicy takes one error class or a tuple, and refuses none, attempts under
+            # 1 and a wait that isn't callable, so both forms are checked in the one place.
+            self.policy = (
+                RetryPolicy(on, wait=wait) if attempts is None else RetryPolicy(on, attempts, wait)
+            )
+        else:
+            raise ValueError("Retry takes the errors to retry `on`, or a `policy`")
+
+    @property
+    def on(self) -> tuple[type[Exception], ...]:
+        """The errors this may retry (its policy's, always a tuple)."""
+        return self.policy.errors
+
+    @property
+    def attempts(self) -> int:
+        """How many runs of the body in all (its policy's)."""
+        return self.policy.attempts
 
     @override
     def describe(self) -> str:
@@ -2194,7 +2239,7 @@ class Retry(_Wrapping):
         rather than a chosen failure, so one error the caller didn't name would be run again
         with the rest. An interrupt doesn't reach here at all: it leaves the body's run as the
         KeyboardInterrupt or SystemExit itself, which _execute_retry doesn't catch."""
-        return all(isinstance(error, self.on) for error in state.failed.values())
+        return all(isinstance(error, self.policy.errors) for error in state.failed.values())
 
     @override
     def _run_body(self, plan: Plan) -> PlanState:

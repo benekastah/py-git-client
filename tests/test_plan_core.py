@@ -1,6 +1,9 @@
 # So the checks fail if a type error a test expects (an ignore below) goes away:
 # pyright: reportUnnecessaryTypeIgnoreComment=true
+import annotationlib
+import dataclasses
 import graphlib
+import math
 import subprocess
 import sys
 from collections.abc import Callable, Hashable, Iterable, Sequence
@@ -13,10 +16,12 @@ from conftest import rev
 import git_client
 import git_client.plan
 import git_client.plan.cost
+import git_client.plan.running
 from git_client import Backend, Git, Head, RefUpdate, commit, worktree_add
 from git_client import update_ref as _update_ref
 from git_client.current import head_branch
 from git_client.plan import (
+    LONGEST_WAIT,
     Commit,
     ConfigList,
     ConfigValue,
@@ -30,12 +35,16 @@ from git_client.plan import (
     PlanState,
     RefTransaction,
     Retry,
+    RetryPolicy,
     RevParse,
     Switch,
     UpdateRef,
     Value,
+    Wait,
     WithGit,
+    exponential_backoff,
     lift,
+    linear_backoff,
 )
 from git_client.plan.resources import Resource
 from git_client.testing import GitCall
@@ -1664,13 +1673,14 @@ def test_retry_describes_its_body_and_errors(repo: Git) -> None:
 
 
 def test_retry_refuses_nothing_to_retry_on(repo: Git) -> None:
-    """`on` is required: there's no sound default, since retrying nothing makes the node
-    pointless and retrying everything would run a write again that may have landed."""
-    with pytest.raises(TypeError, match="on"):
-        Retry([Barrier()])  # pyright: ignore[reportCallIssue]
+    """Errors to retry are required, by `on` or by a policy: there's no sound default, since
+    retrying nothing makes the node pointless and retrying everything would run a write again
+    that may have landed."""
+    with pytest.raises(ValueError, match=r"`on`, or a `policy`$"):
+        Retry([Barrier()])
     with pytest.raises(ValueError, match="attempts"):
         Retry([Barrier()], on=ValueError, attempts=0)
-    with pytest.raises(ValueError, match="on"):
+    with pytest.raises(ValueError, match="name an error"):
         Retry([Barrier()], on=())  # as pointless as no attempts, and as quiet
 
 
@@ -1685,3 +1695,199 @@ def test_a_dry_run_doesnt_run_a_retrys_body(repo: Git) -> None:
 
     assert cells == {}
     assert retry in plan.state().would_run
+
+
+def test_backoff_policies_give_the_seconds_they_say() -> None:
+    """Linear adds its seconds each time, exponential multiplies, and both stop at a maximum
+    given one. The argument is the attempts made so far, so the first wait is attempt 1."""
+    linear = linear_backoff(0.5)
+    doubling = exponential_backoff(0.5)
+    capped = exponential_backoff(0.5, maximum=1.5)
+
+    assert [linear(n) for n in (1, 2, 3)] == [0.5, 1.0, 1.5]
+    assert [doubling(n) for n in (1, 2, 3)] == [0.5, 1.0, 2.0]
+    assert [capped(n) for n in (1, 2, 3)] == [0.5, 1.0, 1.5]
+    with pytest.raises(ValueError, match="seconds"):
+        linear_backoff(-1)
+    with pytest.raises(ValueError, match="maximum"):
+        exponential_backoff(2.0, maximum=1.0)
+    with pytest.raises(ValueError, match="factor"):
+        exponential_backoff(1.0, factor=0.5)
+
+
+def test_a_retry_waits_between_attempts(repo: Git, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The plan sleeps what the policy asks, in the thread running the retry, and only
+    between attempts: never after the last one, which it isn't going to follow."""
+    slept: list[float] = []
+    monkeypatch.setattr(git_client.plan.running.time, "sleep", slept.append)
+    plan = Plan(repo)
+    plan.add(Retry([Broken("settle")], on=ZeroDivisionError, attempts=3, wait=linear_backoff(2)))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert slept == [2, 4]  # two waits for three attempts
+
+
+def test_a_retry_without_a_wait_doesnt_sleep(repo: Git, monkeypatch: pytest.MonkeyPatch) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(git_client.plan.running.time, "sleep", slept.append)
+    plan = Plan(repo)
+    plan.add(Retry([Broken("settle")], on=ZeroDivisionError, attempts=2))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    assert slept == []
+
+
+def test_a_policy_carries_the_three_and_is_shared(
+    repo: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One RetryPolicy settles the errors, the attempts and the wait, and two Retrys share it:
+    what `on=` builds for a one-off, named and reused."""
+    slept: list[float] = []
+    monkeypatch.setattr(git_client.plan.running.time, "sleep", slept.append)
+    policy = RetryPolicy(on=(ZeroDivisionError,), attempts=2, wait=linear_backoff(1))
+    plan = Plan(repo)
+    first, second = Broken("settle", once=True), Broken("settle", once=True)
+    retries = [plan.add(Retry([node], policy=policy)) for node in (first, second)]
+
+    plan.execute()
+
+    assert [retry.get().failed for retry in retries] == [{}, {}]
+    assert slept == [1, 1]  # each retried once
+    assert (first.asks, second.asks) == (2, 2)
+
+
+_PLANTED = RetryPolicy(on=ValueError)
+"""A policy for the guard below to find, so that what it looks for is known to be findable."""
+
+
+def _shipped_policies(found: object) -> list[str]:
+    """What of `found` would be a retry policy the library ships: the object itself, a class
+    of them, what a factory gives back, or one standing as a node's default — as a class
+    attribute, an `__init__` default, or a dataclass field's, since each is a way to write it.
+
+    It reads defaults and annotations without evaluating any, since the library imports many
+    of the names its annotations use only under TYPE_CHECKING, which makes
+    `inspect.signature` raise NameError (see docs/issues.md)."""
+    if isinstance(found, RetryPolicy):
+        return ["a policy"]
+    if isinstance(found, type):
+        if issubclass(found, RetryPolicy) and found is not RetryPolicy:
+            return ["a policy class"]
+        standing: list[object] = []
+        annotated: list[str] = []
+        # Cast only to give the checker a type for a class it knows nothing else about.
+        of = cast("type[object]", found)
+        for cls in cast("tuple[type[object], ...]", of.__mro__):
+            standing += vars(cls).values()  # a class attribute
+            start_up = vars(cls).get("__init__")
+            standing += getattr(start_up, "__defaults__", None) or ()
+            standing += (getattr(start_up, "__kwdefaults__", None) or {}).values()
+        if dataclasses.is_dataclass(of):
+            for field_ in dataclasses.fields(of):
+                standing.append(field_.default)
+                # A field built by a factory is read as what its annotation says, not by
+                # calling the factory: running a library node's factory is no business of
+                # this test's. The annotation is the class, a ForwardRef or a string, each of
+                # which says the name. It is the only signal for such a field — a dataclass
+                # deletes the class attribute and leaves its own sentinel as the default — so
+                # an alias for the name (`Policy = RetryPolicy`) would hide one, which is the
+                # price of not calling it.
+                if field_.default_factory is not dataclasses.MISSING:
+                    annotated.append(str(field_.type))
+        if any(isinstance(default, RetryPolicy) for default in standing) or any(
+            "RetryPolicy" in annotation for annotation in annotated
+        ):
+            return ["a node's default"]
+        return []
+    if callable(found):
+        written = annotationlib.get_annotations(found, format=annotationlib.Format.STRING)
+        return ["a factory"] if "RetryPolicy" in str(written.get("return", "")) else []
+    return []
+
+
+def test_the_library_ships_no_retry_policy_of_its_own() -> None:
+    """Which errors are worth retrying is the caller's. The one case that would justify a
+    library policy, lock contention, is answered below a plan: `Git.write_configs` retries a
+    locked config write itself with its own backoff, and git waits `core.configLockTimeout`
+    before that, so a plan retrying such a write would re-run a command that already retried.
+    This fails if a policy is shipped, however it's spelled, without that reasoning changing."""
+
+    def factory() -> RetryPolicy:
+        return _PLANTED
+
+    class Keyword(Barrier):
+        def __init__(self, *, policy: RetryPolicy = _PLANTED) -> None:
+            super().__init__()
+            self.policy = policy
+
+    class Attribute(Barrier):
+        policy = _PLANTED
+
+    @dataclasses.dataclass
+    class Built:
+        policy: RetryPolicy = dataclasses.field(default_factory=lambda: _PLANTED)
+
+    class Narrower(RetryPolicy):
+        pass
+
+    # Each way of shipping one is found, so what the scan below reports is worth reporting.
+    planted = [factory, Keyword, Attribute, Built, Narrower, _PLANTED]
+    assert [_shipped_policies(found) for found in planted] == [
+        ["a factory"],
+        ["a node's default"],
+        ["a node's default"],
+        ["a node's default"],
+        ["a policy class"],
+        ["a policy"],
+    ]
+
+    shipped = {
+        name: found
+        for name in git_client.plan.__all__
+        if (found := _shipped_policies(getattr(git_client.plan, name)))
+    }
+
+    assert shipped == {}
+
+
+def test_a_retry_takes_the_errors_or_a_policy_but_not_both(repo: Git) -> None:
+    policy = RetryPolicy(on=(ValueError,))
+    with pytest.raises(ValueError, match="not both"):
+        Retry([Barrier()], on=ValueError, policy=policy)
+    with pytest.raises(ValueError, match=r"`on`, or a `policy`$"):
+        Retry([Barrier()])
+    with pytest.raises(ValueError, match="its own attempts"):
+        Retry([Barrier()], policy=policy, attempts=3)
+    with pytest.raises(ValueError, match="its own attempts"):
+        Retry([Barrier()], policy=policy, wait=linear_backoff(1))
+    with pytest.raises(ValueError, match="name an error"):
+        RetryPolicy(on=())
+    with pytest.raises(ValueError, match="attempts"):
+        RetryPolicy(on=(ValueError,), attempts=0)
+    # A bare class, the natural mistake beside `Retry(on=ValueError)`, is taken and kept as a
+    # tuple: else `describe` would join a class and raise where the plan is printed.
+    assert RetryPolicy(on=ValueError).errors == (ValueError,)
+    with pytest.raises(TypeError, match="callable"):
+        RetryPolicy(on=ValueError, wait=0.5)  # pyright: ignore[reportArgumentType]
+
+    def always(seconds: float) -> Wait:
+        return lambda _attempt: seconds
+
+    for refused in (math.inf, math.nan):
+        with pytest.raises(ValueError, match="no time to wait"):
+            RetryPolicy(on=ValueError, wait=always(refused)).seconds_before(1)
+    # The ceiling itself, so that changing it can't go unnoticed.
+    assert RetryPolicy(on=ValueError, wait=always(LONGEST_WAIT)).seconds_before(1) == LONGEST_WAIT
+    with pytest.raises(ValueError, match="longer than LONGEST_WAIT"):
+        beyond = always(math.nextafter(LONGEST_WAIT, math.inf))
+        RetryPolicy(on=ValueError, wait=beyond).seconds_before(1)
+    with pytest.raises(TypeError, match="exception classes"):
+        RetryPolicy(on=["ConfigLockedError"])  # pyright: ignore[reportArgumentType]
+    # A plan reports Exceptions, so a policy naming anything else could never match.
+    with pytest.raises(TypeError, match="takes Exceptions"):
+        RetryPolicy(on=KeyboardInterrupt)  # pyright: ignore[reportArgumentType]
+    assert RetryPolicy(on=ExceptionGroup).errors == (ExceptionGroup,)  # an Exception, so taken

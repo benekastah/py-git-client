@@ -45,6 +45,10 @@ the shape of the code or a rule here changes.
   (`repository_state`'s); and the one libgit2 write, `write_config` (`Git.write_configs`'
   sets and unsets of the repository's own config, the differences from git's documented
   there).
+- `src/git_client/plan/retrying.py`: what a `Retry` does — `RetryPolicy` (the errors, the
+  attempts and the wait as one object), and `linear_backoff` and `exponential_backoff`, which
+  build a wait. The library ships no policy and no node declares one, for the reason in that
+  module's docstring.
 - `src/git_client/plan/github.py`: the read-node plugin pilot. One internal node class
   batches pull-request and default-branch selections through a caller-supplied
   GraphQL transport. Resource overlap uses host and repository identity, while batch

@@ -717,10 +717,23 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   on=ConfigLockedError))` runs the body as a plan of its own and runs it again while every
   failure is one of `on`, up to `attempts` runs in all (2 by default). The body plan resumes,
   so an attempt runs the nodes that failed and those that didn't run, never what succeeded.
-  `on` is required and there are no retries without a `Retry`: the library judges nothing
-  about which errors are safe to run again, since only the caller knows what its nodes leave
-  behind when they fail (the maintainer, 2026-12-05, reversing a planned `retry_safe(error)`
-  predicate on the nodes themselves). Naming an error says a node of this body failing with
+  Errors to retry are required, by `on` or by a `policy`, and there are no retries without a
+  `Retry`: the library judges nothing about which errors are safe to run again, since only the
+  caller knows what its nodes leave behind when they fail (the maintainer, 2026-12-05,
+  reversing a planned `retry_safe(error)` predicate on the nodes themselves). `wait` says how
+  long to leave between attempts, given the attempts made so far: `linear_backoff(seconds)`,
+  `exponential_backoff(seconds, factor=..., maximum=...)`, or a callable of the caller's (whose
+  type is `Wait`), and the plan sleeps that long in the thread running the retry; a wait that
+  isn't a number, or is longer than `LONGEST_WAIT`, is refused, and one that raises is reported
+  beside the failure it was waiting to retry rather than in its place. A `RetryPolicy(on, attempts,
+  wait)` is the three as one object, which a tool settles once and shares, as git's option
+  groups are (`CreateBranch`, `Message`).
+
+  The library ships no policy, and no node declares one. The case that would justify it, lock
+  contention, is answered below a plan: git waits `core.configLockTimeout` for the config lock
+  itself, and `Git.write_configs` retries each change with its own backoff before raising
+  `ConfigLockedError` at all, so a plan retrying such a write would re-run a command that had
+  already retried (see `git_client.plan.retrying`). Naming an error says a node of this body failing with
   it changed nothing a second run would repeat. An interrupt (Ctrl-C) ends the body's run as
   the `KeyboardInterrupt` or `SystemExit` itself, which `Retry` doesn't catch, so nothing is
   retried then; nor is a `PlanError`, which says the plan is wrong rather than that git

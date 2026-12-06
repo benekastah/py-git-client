@@ -2127,17 +2127,24 @@ node runs.
 nodes. Put operations that should still run, such as restoring a checkout, after
 the boundary. A dry run displays the body and skips running it.
 
-**Retrying.** `Retry(nodes, on=ConfigLockedError)` runs its body again where every failure is
-an error you named, up to `attempts` runs in all (2 by default, so one retry). The body
-resumes, so a retry runs the nodes that failed and those that didn't run, never what
-succeeded. `on` is required, and a Plan retries nothing of its own: which errors are safe to
-run again is yours to say, since only you know what your nodes leave behind when they fail.
-Naming an error says that a node of this body failing with it changed nothing a second run
-would repeat — a `GitTimeoutError` from a `Commit` is not such an error, as the commit may
-have landed. An interrupt (Ctrl-C) ends the body's run as the `KeyboardInterrupt` itself,
-which `Retry` doesn't catch, so nothing is retried then; nor is a `PlanError`. A dry run skips
-a `Retry` and reports that it would run, leaving its body untouched. `Retry` doesn't contain the failure it gives up on, which then fails
-the node and halts the Plan around it; `ErrorBoundary([Retry(nodes, on=...)])` does both.
+**Retrying.** `Retry(nodes, on=ConfigLockedError)` runs its body again where every failure is an
+error you named, up to `attempts` runs in all (2 by default, so one retry). The body resumes, so
+a retry runs the nodes that failed and those that didn't run, never what succeeded. Errors to
+retry are required, by `on` or by a `policy`, and a Plan retries nothing of its own: which errors
+are safe to run again is yours to say, since only you know what your nodes leave behind when they
+fail. `wait` leaves time between attempts — `linear_backoff(0.5)`, `exponential_backoff(0.5,
+maximum=5)`, or your own callable of the attempts made so far, typed `Wait`, which must give a
+number of seconds no longer than `LONGEST_WAIT` (a day) — and `RetryPolicy(on, attempts, wait)`
+is the three as one object to settle once and reuse. The library ships no policy of its own: lock
+contention, the case that would want one, is already retried below a Plan (git waits
+`core.configLockTimeout`, and `write_configs` retries with its own backoff before raising at
+all). Naming an error says that a node of this body failing with it changed nothing a second run
+would repeat — a `GitTimeoutError` from a `Commit` is not such an error, as the commit may have
+landed. An interrupt (Ctrl-C) ends the body's run as the `KeyboardInterrupt` itself, which
+`Retry` doesn't catch, so nothing is retried then; nor is a `PlanError`. A dry run skips a
+`Retry` and reports that it would run, leaving its body untouched. `Retry` doesn't contain the
+failure it gives up on, which then fails the node and halts the Plan around it;
+`ErrorBoundary([Retry(nodes, on=...)])` does both.
 
 ```python
 from git_client import ConfigLockedError, ConfigSet, Git
