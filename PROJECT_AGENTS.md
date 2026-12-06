@@ -365,6 +365,15 @@ the shape of the code or a rule here changes.
   spread.
 - **The plan reorders and batches aggressively** to do the fewest operations it can,
   especially the fewest git subprocesses.
+- **A node belongs to one plan** (the maintainer, 2026-12-05: "only fresh nodes"). `plan.add`
+  claims the node, everything it reads, and an error boundary's body (`Node._plan`,
+  `Plan._claim`), and refuses one another plan holds. A plan resumes its own nodes, taking what
+  they answered for the state of the repository, so a node another plan answered would be a
+  barrier it never asks again, giving that plan's answer as its own, and one another plan
+  failed would simply be run a second time. A `Value` runs in no plan and passes freely
+  between them: `Value(node.get())` carries an answer from one plan to the next. A class that
+  holds nodes anywhere but its inputs, added nodes and probes declares them in
+  `Node.enclosed`, or they escape the claim.
 - **No implicit arguments in a plan** (the maintainer, 2026-12-02). Every value git would otherwise
   fill in from the repository's state (the current branch, HEAD's commit, a branch's configured
   upstream or remote, ...) is an argument of the node, a node in the plan's graph, never left for

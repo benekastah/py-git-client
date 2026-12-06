@@ -657,6 +657,44 @@ ref for HEAD, a remote's refs for `refs/remotes/<remote>/HEAD`), as git writes t
   group that failed before git reported anything) run again whole. A retry runs after
   everything the earlier run did, so it isn't program order. A node done in an earlier run is
   a barrier: nothing is judged across it (`Plan.ran_before`).
+- **A node belongs to one plan.** `plan.add(node)` claims it, and what it reads, and so on
+  down (`Node._plan`, `Plan._claim`), and raises a `PlanError` for one another plan has
+  claimed. Because a plan resumes its own nodes (above), it would otherwise take a node
+  another plan answered for a barrier of its own and never ask it again, giving that plan's
+  answer for this one's; and it can't tell a node another plan failed from one of its own, so
+  it would simply run it a second time, which is what git-stack met. Claiming as the node
+  enters, rather than refusing a foreign outcome as a run starts, also catches the node given
+  to two plans before either has run, which has no outcome yet to refuse. A `Value` runs in
+  no plan, so it passes freely between them: `Value(node.get())` is how a caller gives one
+  plan's answer to the next.
+
+  What a node brings with it is what program order places before it (its inputs, the nodes it
+  added, its probes) and what it holds that takes no place there, which the node itself says
+  (`Node.enclosed`: an `ErrorBoundary`'s body, which never joins the order around it but
+  enters with the boundary all the same). The walk (`_reached`) asks each node rather than
+  knowing one class from another, so a class that keeps nodes somewhere new declares them
+  there instead of quietly escaping the claim. `Plan.sequence` claims before it touches
+  any `after`, so a node it refuses isn't left ordered after this plan's, which the plan it
+  belongs to would then refuse for good.
+
+  `add` isn't the only way in, so the claim is made wherever nodes enter. A run claims its
+  whole order again, since an `after` may be added to a node that is in the plan already.
+  `expand` claims what a node adds as it runs, so a `Map` returning another plan's node fails
+  that Map, halting the plan as any `PlanError` of a node's does. And each round, once it has
+  run, claims what joined the order while it did, which catches the node a `Map` neither
+  returns nor reads but puts in another node's `after`; at the end of the round rather than
+  the start, so the last round's are caught too. Nothing else can reach a plan while it runs.
+  That last refusal belongs to no node, so it leaves the run as a `PlanError` rather than an
+  `ExecutionException` (`plan.state()` still says what ran), as the checks made between rounds
+  do; and a `Map` that makes a cycle that way raises `graphlib.CycleError` there, after what
+  had run, rather than before the next run as it used to.
+
+  Two plans the library builds of a caller's nodes claim as the plan they stand in for
+  (`Plan._owner`): an `ErrorBoundary`'s body plan, made afresh for each of the boundary's
+  runs, so a boundary left unfinished runs its body again rather than refusing what the last
+  body plan answered; and the plan that drives `restore_checkout`, which runs the caller's
+  plan as a `_CheckoutBody`. The plan `_check_boundary_scopes` makes only to order a body for
+  checking claims nothing at all (`_place`, not `add`), as it isn't the plan the body is for.
 - **Per-node failure callbacks.** `node.on_failure(callback)` calls the callback in
   the calling thread after an ordinary failure and before later work can start. A callback
   returning `True` accepts the error, records it in `PlanState.handled` and prevents a retry
@@ -1163,7 +1201,13 @@ For a plan of n nodes, each declaring r resources (few):
   writes z...): a round per node, each node checking every one before it, about n³/6
   checks against n processes, O(n³ · r).
 - `order()` is O(n + e) (e the inputs and `after=` edges); `state()` and `report()` are
-  O(n); running a round adds O(n) Python work.
+  O(n); running a round adds O(n) Python work, and claims what has joined the order since the
+  last round (`Plan._claim`, O(n + e) to derive the order).
+- **`add` is O(n + e) in what the node reaches**, since it claims the node and everything
+  under it (`Plan._claim`), so building a plan whose nodes form a chain is O(n²): about 0.2
+  seconds for 800 such nodes, measured, against nothing before claiming. Building a plan of
+  independent nodes stays linear. Narrowing it means stopping the walk at a node the plan
+  holds already, which is sound but leaves less of the refusal at `add`; nothing needs it yet.
 
 At about 1 µs per check (an estimate, not measured), the checks of that worst-case chain
 cost more than its process starts on Linux (about 1 ms each) from n ≈ 80, and more than the

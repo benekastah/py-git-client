@@ -15,6 +15,14 @@ fixes one, remove it in the same change; when a change leaves something wrong, a
   ssh remote), a credential helper or a `remote-<scheme>` helper, from any config the
   repository's included. Fix, if a tool reads untrusted repositories: take URLs, not remote
   names, and override those keys, or refuse a repository whose config sets them.
+- **A node holds its plan alive, and the plan holds everything in it.** `Node._plan` is a
+  strong reference and `Plan._owner` points at the plan itself, so a node a tool keeps retains
+  its plan, its ops, every other node's result and the rounds it recorded: a cycle `gc`
+  collects, not reference counting. A tool that makes a plan per step and keeps one answered
+  node from each (git-stack does) keeps them all until a collection. No answer is wrong, and a
+  weak reference would let a live plan's node pass to another plan, which is the bug the rule
+  exists to stop. Fix, if the memory matters: the plan could drop what it holds once a run has
+  finished and nothing is left to resume, keeping only each node's outcome.
 - **A plan assumes nobody else writes the repository while it runs**, nor between a failure
   and its retry. A read the plan ran early then gives what was there before another process's
   write, where running in order would have seen it, and a retry skips what the first run did

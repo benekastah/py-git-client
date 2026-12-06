@@ -1893,6 +1893,16 @@ error), and `done` and `error` say which. A node's arguments may be other nodes,
 aren't known yet, and `Map(fn, *nodes)` computes a value in Python from theirs: the plan runs
 a node after the nodes it reads.
 
+**A node belongs to one plan.** `plan.add(node)` claims the node, and everything it reads, and
+an `ErrorBoundary`'s body: giving any of them to a second plan raises a `PlanError`. A plan
+resumes its own nodes, so a node another plan had answered would be a barrier the second plan
+never asked again, handing back the first plan's answer as its own, and one another plan had
+failed would simply be run a second time. Build a fresh node for each plan's reads — two equal
+nodes of one class are one group, so there's nothing to gain by sharing one — and pass
+`Value(node.get())` to carry an answer from one plan to the next. A `Value` runs in no plan and
+passes freely between them. Note that `add` claims whether or not the plan ever runs, and
+there's no way to release a node: a plan built and abandoned leaves its nodes unusable.
+
 **Conditions and loops.** A `Map`'s function may return a node, or a list (or tuple) of nodes,
 `[]` for none: the plan adds them in the Map's place, runs them with the rest (batched with
 their round's nodes of their kind), and the Map's result is that node's, or a list of theirs;

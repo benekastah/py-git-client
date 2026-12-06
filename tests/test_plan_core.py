@@ -1280,3 +1280,241 @@ def test_two_equal_maps_compute_separately(repo: Git) -> None:
     first, second = Map(fn, Value("x")), Map(fn, Value("x"))
 
     assert first.batch_key(plan) != second.batch_key(plan)
+
+
+def test_a_node_another_plan_answered_is_refused(repo: Git) -> None:
+    """Only fresh nodes: a plan resumes its own, taking what they answered for the state of
+    the repository, so a node another plan answered would be a barrier it never asks again
+    (see Plan.execute and ran_before), silently giving the other plan's answer."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+    second = Plan(repo)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.add(answered)
+
+    assert second.ops == ()
+
+
+def test_a_node_another_plan_failed_is_refused(repo: Git) -> None:
+    """A failure is an outcome too: such a node used to be run a second time by a plan that
+    knew nothing of the first, which git-stack met."""
+    failed = Broken("settle")
+    first = Plan(repo)
+    first.add(failed)
+    with pytest.raises(ExecutionException):
+        first.execute()
+    second = Plan(repo)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.add(failed)
+
+
+def test_a_node_in_two_plans_is_refused_before_either_has_run(repo: Git) -> None:
+    """A node is claimed as it enters a plan, not when an outcome of another's is found on
+    it, so the node given to two plans is refused while it still has no outcome at all: by
+    the time one of them had run it, the other would be holding its answer."""
+    fresh = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(fresh)
+    second = Plan(repo)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.add(fresh)
+
+    first.execute()  # the plan that claimed it still has it
+
+    assert fresh.get() is None
+
+
+def test_a_node_another_plan_answered_is_refused_as_an_input(repo: Git) -> None:
+    """A node's inputs enter the plan with it, though they're never added, so claiming is
+    recursive and the refusal still comes where the caller wrote it."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+    second = Plan(repo)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.add(Map(str, answered))
+
+    assert second.ops == ()
+
+
+def test_a_node_another_plan_answered_is_refused_when_a_map_adds_it(repo: Git) -> None:
+    """Nor need it be there when the run starts: a Map adds nodes as it runs (see expand),
+    which the plan claims as it places them."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+
+    def add(_number: int) -> Node[str | None]:
+        return answered
+
+    second = Plan(repo)
+    second.add(Map(add, Value(0)))
+
+    with pytest.raises(ExecutionException) as raised:
+        second.execute()
+
+    assert isinstance(raised.value.__cause__, PlanError)
+    assert "belongs to another plan" in str(raised.value.__cause__)
+
+
+def test_a_node_given_another_plans_node_to_wait_for_is_refused_as_the_run_starts(
+    repo: Git,
+) -> None:
+    """An Effect's `after` is a list a caller may add to once the node is in the plan, so
+    what `add` claimed isn't all the run will have: the run claims the order again."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+
+    second = Plan(repo)
+    waiting = second.add(Barrier())
+    waiting.after.append(answered)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.execute()
+
+
+def test_a_node_another_plan_answered_is_refused_in_an_error_boundarys_body(repo: Git) -> None:
+    """A boundary's body never joins the order around it, so nothing reads it there, but it
+    enters the plan with the boundary (see _reached): the refusal comes before the plan runs,
+    not when the boundary's turn comes with the writes before it already made."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+    second = Plan(repo)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.add(ErrorBoundary([answered]))
+
+    assert second.ops == ()
+
+
+def test_whose_a_node_is_doesnt_change_its_group(repo: Git) -> None:
+    """Whose a node is, is state like its outcome, not one of its arguments
+    (_NOT_AN_ARGUMENT), so claiming it leaves its batch key alone. Every node `add` reached
+    holds the same plan, so the mixed state takes the one entry `add` doesn't see: a node
+    reached only by `node.after.append(...)`, unclaimed until the run claims the order. Were
+    `_plan` an argument, `str(plan)` would key that one apart from its siblings and predict a
+    split the run, which claims first, doesn't make."""
+    claimed, fresh = ConfigList(), ConfigList()  # a class whose key is the default
+    plan = Plan(repo)
+    plan.add(claimed)
+
+    assert claimed.batch_key(plan) == fresh.batch_key(plan)
+
+
+def test_an_error_boundary_says_its_body_is_enclosed(repo: Git) -> None:
+    """The claim's walk asks each node what it holds (Node.enclosed) rather than knowing one
+    class from another, so a class keeping nodes outside its inputs, added nodes and probes
+    says so there: a boundary's body, a scoped part of it unwrapped to its nodes."""
+    first, second = ConfigValue("example.a"), ConfigValue("example.b")
+    boundary = ErrorBoundary([first, WithGit(repo, [second])])
+
+    assert list(boundary.enclosed()) == [first, second]
+    assert list(Barrier().enclosed()) == []  # none by default
+
+
+def test_sequence_refusing_a_node_leaves_the_plan_it_belongs_to_alone(repo: Git) -> None:
+    """`sequence` adds each node to the next one's `after`, which is the node's own: were it
+    to order a node another plan holds, that plan would be left reading this plan's node, and
+    would refuse its own nodes from then on."""
+    theirs, mine = Barrier(), Barrier()
+    first = Plan(repo)
+    first.add(theirs)
+    second = Plan(repo)
+
+    with pytest.raises(PlanError, match="belongs to another plan"):
+        second.sequence(mine, theirs)
+
+    first.execute()  # still runnable: nothing of the second plan's reached it
+
+    assert theirs.after == []
+
+
+@pytest.mark.parametrize("last_round", [False, True])
+@pytest.mark.parametrize("adds", [True, False])
+def test_a_map_that_orders_a_sibling_after_another_plans_node_is_refused(
+    repo: Git, adds: bool, last_round: bool
+) -> None:
+    """The last way in: a node a Map neither returns nor reads, reaching the plan because the
+    Map put one of the plan's nodes after it. Each round claims what joined the order as it
+    ran, so it's refused whether or not the Map adds a node. A Map that adds is caught by
+    `_grow`'s claim either way; `adds=False, last_round=True` is the case that needs the
+    round's claim to come after the round rather than before the next one."""
+    answered = ConfigValue("example.name")
+    first = Plan(repo)
+    first.add(answered)
+    first.execute()
+
+    waiting = Barrier()
+
+    def order_it(_number: int) -> Node[int] | int:
+        waiting.after.append(answered)  # not what it adds, nor what it reads
+        return Value(1) if adds else 1
+
+    second = Plan(repo)
+    # The Map runs in the last round where `waiting` goes first, so the claim is made at the
+    # end of a round rather than the start of the next, which there isn't one of.
+    if last_round:
+        second.add(waiting)
+    second.add(Map(order_it, Value(0)))
+    if not last_round:
+        second.add(waiting)
+
+    with pytest.raises(PlanError, match="belongs to another plan") as raised:
+        second.execute()
+
+    # Not an ExecutionException: no node failed, the run stopped where it met the node.
+    assert not isinstance(raised.value, ExecutionException)
+    assert waiting.done is last_round  # it ran first there, so only its ordering was late
+
+
+def test_a_value_carries_an_answer_between_plans(repo: Git) -> None:
+    """A Value is done from the start and runs in no plan: how a caller passes one plan's
+    answer to the next."""
+
+    def double(number: int) -> int:
+        return number * 2
+
+    shared = Value(2)
+
+    for _ in range(2):
+        plan = Plan(repo)
+        doubled = plan.add(Map(double, shared))
+        plan.execute()
+
+        assert doubled.get() == 4
+
+
+def test_an_error_boundary_retried_runs_its_body_again(repo: Git) -> None:
+    """A boundary's body is a plan of its own, made afresh each time the boundary runs, so
+    what one made of it answered stays the enclosing plan's to answer again: here the
+    boundary's own handler raises, leaving the boundary unfinished, and the retry runs its
+    body a second time rather than taking it for another plan's."""
+    raising = [ZeroDivisionError]
+
+    def notify(_error: Exception) -> None:
+        if raising:
+            raise raising.pop()
+
+    body = Broken("settle", once=True)
+    plan = Plan(repo)
+    boundary = plan.add(ErrorBoundary([body]).on_failure(notify))
+
+    with pytest.raises(ExecutionException):
+        plan.execute()
+
+    plan.execute()
+
+    assert isinstance(boundary.get(), PlanState)
+    assert body.get() == 0

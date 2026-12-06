@@ -416,7 +416,7 @@ def test_a_description_follows_an_order_added_to_a_node(remotes: Git) -> None:
     x, y = plan.add(Push("origin", "x")), plan.add(Push("origin", "y"))
     batched = str(plan)
 
-    Plan(remotes).sequence(x, y)  # another plan's: y now waits for x in this one too
+    y.after.append(x)  # the order is the node's own, so the description follows it
 
     assert "Batch" in batched
     assert str(plan) == "Plan (predicted)\n  Push x to origin\n  Push y to origin"

@@ -94,7 +94,16 @@ class ExecutionException(PlanError):
 # it isn't here: only an Effect takes one, and Effect keys itself, but were a read ever to take
 # one, a list won't hash and the node would group with nothing rather than with a node ordered
 # after something else.
-_NOT_AN_ARGUMENT = frozenset({"_done", "_error", "_result", "_failure_handler", "_read"})
+_NOT_AN_ARGUMENT = frozenset(
+    {
+        "_done",
+        "_error",
+        "_result",
+        "_failure_handler",
+        "_read",
+        "_plan",  # whose plan it is, not what it asks for (Plan._claim)
+    }
+)
 
 
 def fields_key(node: Node[object]) -> Hashable:
@@ -131,7 +140,7 @@ class Node[T]:
 
     Not for subclassing outside the library yet: a caller makes the library's nodes, and
     reads `get()`, `done`, `error` and `irreversible`. The rest (the hooks above, `check`,
-    `settle`, `probes`, `describe`, `describe_group`, the cost and hook class attributes,
+    `settle`, `probes`, `enclosed`, `describe`, `describe_group`, the cost and hook class attributes,
     `adds`, `added`, `logged_if_unused`) is the library's own, and may change in any release.
     """
 
@@ -212,6 +221,10 @@ class Node[T]:
     _error: Exception | None = None
     _result: object = None
     _read: bool = False  # whether get() has given the result (see Plan.__exit__)
+    # The plan the node belongs to, None until it enters one: a node is one plan's, so it
+    # can't carry what one plan did into another (Plan._claim, which sets it). Not frozen
+    # as a field is: only Value is a frozen dataclass, and it belongs to no plan.
+    _plan: Plan | None = None
     # What the node added as it ran (Plan.expand), its result theirs (a node's, or a sequence
     # of theirs: `_added_one` says which), or None if it added none.
     _added: tuple[Node[object], ...] | None = None
@@ -254,6 +267,14 @@ class Node[T]:
         refine lazily (e.g. a resource that reads a probe's result once it's done in this run:
         see `Plan.ran_before`), as what it declares is asked once. Not `reported`, so their
         costs are `probes`. None by default."""
+        return ()
+
+    def enclosed(self) -> Iterable[Node[object]]:
+        """The nodes the node holds that enter a plan with it but take no place in its program
+        order (an error boundary's body, which a plan of the boundary's own runs): none by
+        default. A class that holds nodes anywhere but `inputs`, `added` and `probes` says so
+        here, so that a plan claims them with it (Plan._claim) rather than letting them pass
+        for nobody's; nothing else reads it, so this doesn't order them or make them run."""
         return ()
 
     def batch_key(self, plan: Plan) -> Hashable:

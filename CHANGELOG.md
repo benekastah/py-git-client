@@ -8,6 +8,18 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ### What a tool may need to change
 
+A node belongs to one plan: `plan.add(node)` now raises a `PlanError` for a node, anything it
+reads, or an `ErrorBoundary` body's node, that another plan has already taken, where both plans
+accepted it. A tool that gave a
+second plan a node the first had answered was silently given the first plan's answer (the node
+was a barrier the second never asked again), and one it had failed was simply run a second
+time. Pass `Value(node.get())` to carry an answer from one plan to the next, and build a fresh
+node for each plan's reads — two equal nodes are one group now (below), so there's nothing to
+gain by sharing one. A `Value` still passes freely between plans, as do nodes the same plan
+resumes. `Plan.sequence` no longer orders a node that is in another plan: its `after` is still
+the node's own, so an order given after the plan was described changes what it predicts, but
+both nodes must be that plan's.
+
 `ConfigValue`, `TypedConfig` and `ConfigColorbool` take no `pure=`: purity is the class's
 (`Node.pure`), since one node can't be pure and impure. A caller passing `pure=False` drops it;
 nothing else changes, as every config read is pure. A read that had to be made for its own sake

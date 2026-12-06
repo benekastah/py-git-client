@@ -197,6 +197,9 @@ class Plan:
         self.restore_checkout = restore_checkout
         self._cost = 0.0
         self._done_before: set[Node[object]] = set()
+        # Whose the plan's nodes are: itself, or the plan it stands in for (an error
+        # boundary's body plan, made afresh for each of the boundary's runs: see _claim).
+        self._owner: Plan = self
         self._interrupted: set[Node[object]] = set()  # by the last run's Ctrl-C
         # The nodes each thread is running, or settling, now (see _giving).
         self._threads = threading.local()
@@ -348,25 +351,51 @@ class Plan:
             self._threads.git = previous
 
     def add[N: Node[object] | WithGit](self, op: N) -> N:
-        """Add a node or scoped group and return it, keeping its body in program order."""
-        if isinstance(op, WithGit):
-            self._add_scope(op)
-        else:
-            if self._root_clients.get(op, self._default_git) is not self._default_git:
-                raise PlanError("A node belongs to more than one Git client")
-            self._ops.append(op)
-        self._version += 1
+        """Add a node or scoped group and return it, keeping its body in program order. Raises
+        PlanError, having added and claimed nothing, if it takes a Git client a node of the
+        plan already takes, or if it (or anything it reads, or an error boundary's body)
+        belongs to another plan: see _claim."""
+        roots = self._client_roots(op)
+        self._refuse_other_clients(roots)
+        self._claim(node for node, _ in roots)
+        self._place(op, roots)
         return op
 
-    def _add_scope(self, scope: WithGit) -> None:
-        # Validate every root before appending any, including roots in nested scopes.
+    def _place(
+        self, op: Node[object] | WithGit, roots: list[tuple[Node[object], Git]] | None = None
+    ) -> None:
+        """Put the op in program order, claiming nothing: claiming is `add`'s, so that a plan
+        made only to order nodes it doesn't own (see _check_boundary_scopes) can leave them
+        whosever they are. `roots` is `_client_roots(op)` where the caller has it already."""
+        pending = roots if roots is not None else self._client_roots(op)
+        if roots is None:  # else `add` checked them before it claimed anything
+            self._refuse_other_clients(pending)
+        if isinstance(op, WithGit):
+            self._root_clients.update(pending)
+            self._ops.extend(node for node, _ in pending)
+        else:
+            self._ops.append(op)
+        self._version += 1
+
+    def _client_roots(self, op: Node[object] | WithGit) -> list[tuple[Node[object], Git]]:
+        """Each node the op puts in the plan and the client it would take: the plan's own for
+        a node, a scope's for its roots (those of the scopes nested in it too)."""
+        if isinstance(op, WithGit):
+            return list(_scoped_roots(op))
+        return [(op, self._default_git)]
+
+    def _refuse_other_clients(self, roots: Sequence[tuple[Node[object], Git]]) -> None:
+        """Raise unless each root takes the client it's given, every root checked (nested
+        scopes' too) before the caller changes anything."""
+        if len(roots) == 1 and roots[0][1] is self._default_git:  # a node's own add
+            node = roots[0][0]
+            if self._root_clients.get(node, self._default_git) is not self._default_git:
+                raise PlanError("A node belongs to more than one Git client")
+            return
         existing = dict.fromkeys(self._ops, self._default_git) | self._root_clients
-        pending = list(_scoped_roots(scope))
-        for node, git in pending:
+        for node, git in roots:
             if existing.setdefault(node, git) is not git:
                 raise PlanError("A node belongs to more than one Git client")
-        self._root_clients.update(pending)
-        self._ops.extend(node for node, _ in pending)
 
     @record_plan_phase("Plan.bind_clients")
     def _bind_clients(self) -> None:
@@ -395,6 +424,10 @@ class Plan:
     def _execute_boundary(self, boundary: ErrorBoundary) -> PlanState:
         body = Plan(self.git, optimize=self.optimize, safe_hooks=self.safe_hooks)
         body._fail_fast = True
+        # A body plan is made afresh for each of the boundary's runs, so the body's nodes are
+        # the enclosing plan's, not this throwaway's (see _claim): a boundary left unfinished
+        # runs them again rather than refusing what the last body plan answered.
+        body._owner = self._owner
         for op in boundary.body:
             body.add(op)
         body._boundary_owner = boundary
@@ -419,9 +452,13 @@ class Plan:
         return body.state()
 
     def sequence[N: Effect[object]](self, *ops: N) -> tuple[N, ...]:
-        """Add `ops`, each to run after the one before it (added to its `after`, so to the
-        node's own: in any other plan it's in too): never in the same group."""
+        """Add `ops`, each to run after the one before it (added to its `after`, the node's
+        own, so an order given after the plan was described changes what it predicts): never
+        in the same group."""
         check_spread(ops, "Plan.sequence's ops")
+        # Claimed before any `after` is: a node refused here would otherwise be left ordered
+        # after this plan's node, which the plan it belongs to would then refuse for good.
+        self._claim(ops)
         for before, op in itertools.pairwise(ops):
             op.after.append(before)
         for op in ops:
@@ -463,7 +500,9 @@ class Plan:
     @record_plan_phase("Plan.execute")
     def execute(self, *, dry_run: bool = False) -> None:
         """Run every node not done yet, in program order among themselves (see Plan). Raises
-        graphlib.CycleError, running nothing, if nodes read each other.
+        graphlib.CycleError, running nothing, if nodes read each other; a cycle made while the
+        plan runs (a Map's function ordering a node after one that reads it) raises it then,
+        after what had run.
 
         With `dry_run`, it runs, in the same rounds and groups, only what changes nothing
         (Node.pure: the reads, Maps and the pushes' probes), and none of the user's hooks;
@@ -502,7 +541,11 @@ class Plan:
         didn't report done. That isn't program order: what's left runs after everything the
         earlier run did. It assumes nobody else writes meanwhile (the caller holds a lock).
         A node done in an earlier run is a barrier: nothing is judged across it (see
-        `ran_before`).
+        `ran_before`). Its nodes are its own: it raises a PlanError, before anything runs, for
+        one another plan has claimed, as it can't tell that plan's outcomes from its own (see
+        _claim; `Value(node.get())` carries an answer from one plan to the next). A node that
+        only reaches the plan as the run goes on (what a Map adds) is refused then: that Map
+        fails, which halts the plan as a node's PlanError does.
 
         With `restore_checkout=True`, save this client's checkout at the start of each
         real execution and switch back once it ends, including on failure. A saved branch
@@ -518,6 +561,9 @@ class Plan:
 
     def _execute_with_checkout_restoration(self) -> None:
         driver = Plan(self.git, safe_hooks=self.safe_hooks)
+        # It runs this plan's work (as _CheckoutBody, whose body is this plan's ops), so its
+        # nodes are this plan's: else claiming the body for the driver would refuse it.
+        driver._owner = self._owner
         saved_branch = driver.add(SymbolicRef("HEAD"))
         saved_commit = driver.add(RevParse("HEAD"))
         driver.execute()
@@ -565,6 +611,7 @@ class Plan:
         order = self.order()
         if not dry_run and self._redo_dry_made(order):
             order = self.order()
+        self._claim(order)
         self._bind_clients()
         self._position = {node: index for index, node in enumerate(order)}
         self._order = order
@@ -638,6 +685,11 @@ class Plan:
                 expanded, self._expanded = self._expanded, []
                 if expanded:
                     left = self._grow(left)
+                # What joined the order as the round ran: a Map's function may put a node in
+                # another's `after`, which no `add` sees (see _claim). At the end of the
+                # round, so the last one's are caught too, and only the nodes that joined, so
+                # a round pays for what arrived rather than for the whole plan.
+                self._claim(node for node in self.order() if node not in self._position)
                 self._complete(left)
                 if any(self._halts(node) for node in left):
                     break  # a write's failure halts the plan; a read's fails it alone
@@ -709,10 +761,13 @@ class Plan:
         self._bind_clients()
         self._position = {node: index for index, node in enumerate(self._order)}
         new = [node for node in self._order if node not in old]
+        self._claim(new)
         self._check_boundary_inputs(new)
         for node in new:
             if node.done and not isinstance(node, Value):
-                self._done_before.add(node)  # done in another plan: it isn't run again
+                # Done in an earlier run of this plan (_claim refuses another plan's): it
+                # isn't run again.
+                self._done_before.add(node)
             elif not node.done:
                 set_outcome(node, done=False)
         waiting = set(left).union(node for node in new if not node.done)
@@ -1233,7 +1288,7 @@ class Plan:
         does), which it shows as running.
 
         Kept while the plan stays as it was (its client, settings and ops, a run, and its
-        nodes' inputs and outcomes, which another plan may change too), as optimized_cost,
+        nodes' inputs and outcomes, which the caller may change too: an `after`), as optimized_cost,
         report() and __str__ each ask for it, and order(), which it asks for again (a probe's
         cost), stays the same while it runs: so a plan of n nodes, each waiting for the one before it (n rounds), is
         predicted in O(n²) cheap steps, not O(n²) orders of the plan."""
@@ -1243,8 +1298,8 @@ class Plan:
             self._version,
             (self.git, self.optimize, self.safe_hooks),
             tuple(order),
-            # A node's inputs change as it's ordered after another (Plan.sequence, `after`),
-            # in any plan it's in; its outcome, as any plan runs it.
+            # A node's inputs change as the caller orders it after another (Plan.sequence,
+            # or its `after` directly); its outcome, as a run of this plan gives it one.
             tuple((tuple(n.inputs()), n.done, n.error, self._failure_handler(n)) for n in order),
         )
         if self._prediction is not None and self._prediction[0] == version:
@@ -1551,7 +1606,9 @@ class Plan:
                     raise PlanError("Error boundaries cannot contain themselves")
                 child = Plan(self.git)
                 for op in node.body:
-                    child.add(op)
+                    # Placed, not added: it only orders the body to check it, and the nodes
+                    # stay whosever they are (_CheckoutBody's body is another plan's ops).
+                    child._place(op)
                 body_order = child.order()
                 if any(
                     member in before and not isinstance(member, Value) for member in child.ops
@@ -1636,7 +1693,8 @@ class Plan:
         (that node's, or a list or tuple of theirs, in order), and once one fails, it fails
         with its error (see execute). A node in the plan already is used, not added again: one
         after the node moves before it. Raises PlanError, or does nothing, as set_result does;
-        and, adding nothing, if the nodes read the node, or if it may add only reads (Node.adds)
+        and, adding nothing, if one of them belongs to another plan (see _claim), if the nodes
+        read the node, or if it may add only reads (Node.adds)
         and one it places that the plan has asked already may write (one it hasn't is asked
         as it's placed: see _declared)."""
         if node.adds is None:
@@ -1647,6 +1705,7 @@ class Plan:
             if self._abandoned():
                 return
             self._check_giving(node)
+            self._claim(nodes)  # the node fails with the PlanError, as for any it adds wrongly
             object.__setattr__(node, "_added", nodes)
             object.__setattr__(node, "_added_one", one)
             object.__setattr__(node, "_added_tuple", isinstance(added, tuple))
@@ -1747,9 +1806,42 @@ class Plan:
         return self._failure_handler(node) is not None
 
     def ran_before(self, node: Node[object]) -> bool:
-        """Whether the node (a probe too, not a Value) was done before this run: what the
-        caller did since, the plan can't see."""
+        """Whether the node (a probe too, not a Value) was done before this run, in a run of
+        this plan (see _claim): what the caller did since, the plan can't see."""
         return node in self._done_before
+
+    def _claim(self, nodes: Iterable[Node[object]]) -> None:
+        """Make each node this plan's (`Node._plan`), and what it reads, and so on down, and
+        refuse one that is another plan's: a node belongs to one plan.
+
+        A plan resumes its own nodes, taking what they answered for the state of the
+        repository, and nothing on a node says which plan answered it: so a node another plan
+        answered would be a barrier this one never asks again (ran_before), giving that plan's
+        answer as its own, and one another plan failed would simply be run a second time.
+        Claiming a node as it enters, rather than refusing an outcome as a run starts, also
+        catches the node given to two plans before either has run, which has no outcome yet
+        to refuse. A Value runs in no plan, so it passes freely between them: it's how a
+        caller gives one plan's answer to the next.
+
+        What a node reads enters the plan with it, so `add` claims that too, and so on down
+        (`_reached`). A run claims its whole order again, since an `after` may be added to a
+        node that is in the plan already; each round claims what has since joined the order,
+        as a Map's function may put a node in another's `after` while the plan runs, which no
+        `add` sees; and `expand` claims what a node adds. It refuses before it claims
+        anything, so a refusal leaves every node as it was."""
+        taking: list[Node[object]] = []
+        for node in _reached(nodes):
+            if isinstance(node, Value):
+                continue
+            whose = node._plan  # pyright: ignore[reportPrivateUsage]
+            if whose is not None and whose is not self._owner:
+                raise PlanError(
+                    f"{node!r} belongs to another plan: a plan takes fresh nodes"
+                    " (Value(node.get()) carries an answer from one plan to the next)"
+                )
+            taking.append(node)
+        for node in taking:
+            node._plan = self._owner  # pyright: ignore[reportPrivateUsage]
 
     def _run(self, scheduled: _Round) -> None:
         """Run the round's groups, each by its class's execute_group: in the calling thread,
@@ -1991,6 +2083,12 @@ class ErrorBoundary(Effect[PlanState]):
         self.body = tuple(body)
 
     @override
+    def enclosed(self) -> Iterable[Node[object]]:
+        """The body: it enters the plan with the boundary, though only a plan of the
+        boundary's own ever runs it, so the plan claims it (see Plan._claim)."""
+        return _root_nodes(self.body)
+
+    @override
     def describe(self) -> str:
         body = ", ".join(
             node.describe() if isinstance(node, Node) else "WithGit" for node in self.body
@@ -2147,6 +2245,34 @@ def _placed_before(node: Node[object]) -> Iterator[Node[object]]:
     """The nodes program order places before `node`: its inputs, the nodes it added, then its
     probes."""
     return itertools.chain(_read_by(node), node.probes())
+
+
+def _reached(nodes: Iterable[Node[object]]) -> Iterator[Node[object]]:
+    """`nodes`, and every node they reach, once each, in no particular order: what enters a
+    plan with them (Plan._claim). Each node says what that is, rather than this knowing one
+    class from another: what program order places before it (`_placed_before`), and what it
+    holds that takes no place there (`Node.enclosed`: an error boundary's body). It takes a
+    graph that reads itself, which `Plan.order` is the one to refuse (graphlib.CycleError)."""
+    seen: set[Node[object]] = set()
+    pending = list(nodes)
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        pending.extend(_placed_before(node))
+        pending.extend(node.enclosed())
+        yield node
+
+
+def _root_nodes(ops: Iterable[Node[object] | WithGit]) -> Iterator[Node[object]]:
+    """The nodes the ops put in a plan: each node itself, and each scope's roots (those of
+    the scopes nested in it too)."""
+    for op in ops:
+        if isinstance(op, WithGit):
+            yield from (node for node, _ in _scoped_roots(op))
+        else:
+            yield op
 
 
 def _asked_after(node: Node[object]) -> Iterable[Node[object]]:
