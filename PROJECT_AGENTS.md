@@ -293,6 +293,15 @@ the shape of the code or a rule here changes.
   plumbing a caller needs becomes public API, typed like the rest (the tests use the
   private runners only to test the runners themselves, and error mapping of commands that
   fail on purpose, and setup with no typed form yet).
+- **New API follows what the tools that build on this need** (the maintainer, 2026-12-06).
+  Being a complete git client is nice to have, not a goal: a function nobody calls still costs
+  the time to build it, the tests to hold it and the reviews to keep it true. So a command gets
+  a function when git-stack, git-recommit or move-forward wants one, not to fill in the set.
+  This doesn't mean taking anything away: what's there stays until the maintainer says
+  otherwise, since the API is a contract those tools build on (a scan of their sources on
+  2026-12-06 matched no use of about half the public names, but return types are used without
+  being named and errors are caught by base class, so that count is no list of candidates).
+  The rule below says what shape a function takes, once it's wanted.
 - **The public API is as small as it can be: one function per git command or subcommand,
   named after it** (`tag`, `mv`, `remote_add`, `stash_push`, `worktree_lock`), git's options
   as its arguments and keyword switches rather than more functions. A mode of one command
