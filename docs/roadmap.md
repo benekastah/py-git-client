@@ -218,6 +218,34 @@ is done, remove it in the same change. What's wrong with what's built is in
   node done from the start as a `Value` is but standing for its read (so `str(plan)` and a
   dry run show it), and a plan that uses a client's `GitCache` for its reads where the
   typed functions do.
+- **Equal nodes group whatever their identity** (the maintainer, 2026-12-05; git-stack asked for
+  it). Two nodes of one class with equal arguments become one group, so a plan answers them
+  together, and a caller never has to share a node object to get one read. `Node` owns it and
+  `Effect` overrides it back, so it's reads by default and writes keep one git each (but for
+  what "Two nodes asking for the same thing may be done once" allows, PROJECT_AGENTS.md).
+  - `Node.batch_key` from the node's own fields (`vars(self)`, less the result and `after`),
+    with a lifted argument unwrapped to its value: `lift` wraps a plain argument in a `Value`,
+    which is frozen but compares by identity (`eq=False`, as every node does), so without
+    unwrapping no two nodes ever match. Checked: unwrapped, two `ConfigValue("user.name")`
+    match, and one built on a real upstream node (a `Map`, another read) still doesn't — right,
+    since its result isn't known yet and needn't be the same.
+  - **`id(self)` wherever a field won't hash** (an `after` list, a `RefTransaction`'s dict), so
+    anything the key can't account for simply doesn't group, which is today's behaviour. Fail
+    closed: a wrong group gives one node another's answer.
+  - Then the default `execute_group` is unambiguous — every member is equal by construction, so
+    it reads once and shares the answer out. Combining *different* arguments into one call
+    (`rev_parse`'s names, `for_each_ref`'s patterns) stays opt-in, a class overriding
+    `batch_key` to something coarser, as `ConfigValue` does.
+  - `ConfigList` falls out for free (no fields, so every instance keys alike): see issues.md.
+  - **Ordering needs nothing new.** Equal reads merge only where nothing between them
+    conflicts, because `_round` admits a node only if it conflicts with no earlier un-run node
+    and a group never spans rounds. Checked: `RevParse("topic")`, `UpdateRef` of topic,
+    `RevParse("topic")` in one plan answer the old id then the new.
+  - For git-stack: this removes the reason to carry a node from one plan into another (its
+    `Evidence` shared node objects only so two checks caused one read), so each check can build
+    fresh nodes and keep a memo of answers, which is plain data. A node arriving from another
+    plan should then be **refused with a clear error** rather than settled from its outcome:
+    settling it would sanction the sharing this removes.
 - **`Push`'s result as the state it reached** (the maintainer, 2026-12-05). `push` is the one
   write that breaks the rule the others keep — "Writes return what they did, read from the
   repository afterwards, never git's printed text" (PROJECT_AGENTS.md) — because a
