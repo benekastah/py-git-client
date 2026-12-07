@@ -83,6 +83,15 @@ in this order, each landing on `main` on its own:
    on. `pull_request_stack` reads the stack a pull request is in. None of them batches, there
    being at most one call per stack.
 
+   The five things git-stack's push needed of them are done as well (2026-12-06):
+   `PullRequest` carries `url`, a creation takes `maintainer_can_modify`, `ClosePullRequest`
+   closes the drafts its `--force` orphans, and `GitHubQueries.select(fields, decode,
+   number=..., root=...)` reads a selection of the caller's own in the round's request. A
+   selection is text the library doesn't read, so the node declares every field of the
+   repository (`RepositoryResource` with no field, narrowed by `number`) rather than hoist
+   past a write of what it asks for. The fifth was a bug: a mutation alias GitHub answered
+   null was read as answered, hiding the error that explained it.
+
    What git-stack still wants, and nothing else does: a node able to declare blocking I/O
    apart from starting a process (roadmap), without which these run serially with git. It has
    said it doesn't need cross-class batching or a round-trip weight.
