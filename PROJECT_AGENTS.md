@@ -430,12 +430,15 @@ the shape of the code or a rule here changes.
 - **Two nodes asking for the same thing may be done once** (the maintainer, 2026-12-05), where
   doing it once leaves the state both asked for, and both then get the answer of the one that
   was made. `Push` already works this way: two `Push("origin", "main")` nodes in a plan run one
-  `git push` with one refspec, one pre-push hook, and give both nodes `CREATED`, where a second
-  push run on its own would say `UP_TO_DATE`. That is the intended answer, not a rounding
-  error: `CREATED` is what the plan did, and `UP_TO_DATE` is an artifact of the redundant push
-  being removed. So a merged answer must describe the state reached, which is why a write's
-  result should be the state and not git's account of the delta (see roadmap.md, "`Push`'s
-  result as the state it reached"). It applies to a write whose duplicate leaves the same
+  `git push` with one refspec and one pre-push hook, and both nodes answer with the ref it
+  left at the remote (`PushReport.pushed`), which is the same for either. A merged answer
+  must describe the state reached, never git's account of the delta: there the two nodes would
+  read `CREATED` and `UP_TO_DATE`, the second an artifact of the redundant push being removed.
+  So `push` says where it left each ref (`PushResult.pushed` and `deleted`, from git's report:
+  the maintainer's decision, 2026-12-07, that it must cost no git command, which rules out
+  reading the ids, since git reports none for a ref it creates), and the per-ref report stays
+  beside it for what the state can't say (`push.followTags`' refs, a destination that wasn't
+  reached, and a rejection's reason). It applies to a write whose duplicate leaves the same
   state, never to one that compounds: two `Commit`s are two commits, and a node that changes
   state makes the next one's situation different, so it isn't a duplicate at all.
 - **The API is a contract.** git-stack, git-recommit and move-forward build on it, and the

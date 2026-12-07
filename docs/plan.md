@@ -259,8 +259,11 @@ its patches; it still runs only once every input has).
   (which a PushUpdate refuses). `set_upstream` and `no_verify` are `push`'s. The pushes to one
   remote with one `atomic`, `set_upstream` and `no_verify` (git applies them to every ref of a
   push) that run in a round are one typed `push`, an update each, whose pre-push hook runs once
-  for them all. Each node's result is a `PushReport`: what git reported of its ref at each
-  destination (each push URL, so a tool sees which took it), and the whole push's `PushResult`,
+  for them all. Each node's result is a `PushReport`: the remote's ref it left holding
+  what it sent (`pushed`, None where it deleted it), rather than git's account of the delta,
+  which is the plan's to merge and no answer for a tool to read; what git reported of its ref
+  at each destination (each push URL, so a tool sees which took it); and the whole push's
+  `PushResult`,
   every node of its group at every URL (also on a node that succeeded where git rejected
   another). Where git rejects some (`PushRejectedError`), each node is done or not from its
   `result`: done where every destination finished its report and pushed the ref, else failed

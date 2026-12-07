@@ -112,6 +112,8 @@ def test_pushes_to_a_remote_are_one_push_each_branch_alone_and_forced_as_asked(
     assert set(raised.value.group) == {forced, rejected, created}
     assert isinstance(raised.value.__cause__, PushRejectedError)
     assert statuses(forced, created) == [PushStatus.FORCED, PushStatus.CREATED]
+    # The nodes whose refs git made answer with them, though the push as a whole failed.
+    assert [forced.get().pushed, created.get().pushed] == ["refs/heads/a", "refs/heads/c"]
     with pytest.raises(NotExecuted, match="hasn't run"):
         dependent.get()
     assert remote_tip(remotes, "origin", "a") == rev(remotes, "HEAD~1")
@@ -214,6 +216,9 @@ def test_identical_pushes_are_one(remotes: Git, git_calls: list[GitCall], optimi
     assert len(pushes(git_calls)) == 1
     assert first.get() == again.get()
     assert statuses(again) == [PushStatus.CREATED]
+    # Both answer with the state the plan reached, which is the same for either: a second
+    # push run on its own would have said UP_TO_DATE, an artifact of the push it repeats.
+    assert first.get().pushed == again.get().pushed == "refs/heads/c"
 
 
 def test_a_ref_pushed_twice_otherwise_is_a_plan_error(
@@ -1295,3 +1300,30 @@ def test_a_retried_push_takes_the_tracking_ref_it_writes_as_unknown(remotes: Git
 
     assert declared[0].source is push.refspecs  # the probe's, in the first attempt
     assert declared[-1].source is None  # unknown, in the retried one
+
+
+def test_a_pushs_answer_is_the_ref_it_left_whatever_git_called_the_change(remotes: Git) -> None:
+    """A Push answers with the ref now at the remote, not with git's account of the delta: a
+    push that found the branch there says what one that created it says, and a deletion says
+    the ref is gone (`PushReport.pushed`)."""
+    git_branch(remotes, "c")
+    plan = Plan(remotes)
+    created = plan.add(Push("origin", "c"))
+    already = plan.add(Push("origin", "b"))  # origin has b at this commit
+    gone = plan.add(Push("origin", PushUpdate("refs/heads/a", None)))
+
+    plan.execute()
+
+    assert [created.get().pushed, already.get().pushed, gone.get().pushed] == [
+        "refs/heads/c",
+        "refs/heads/b",
+        None,
+    ]
+    # git's words for the three differ, which is what the state doesn't depend on.
+    assert statuses(created, already, gone) == [
+        PushStatus.CREATED,
+        PushStatus.UP_TO_DATE,
+        PushStatus.DELETED,
+    ]
+    origin, _ = remote_refs(remotes)
+    assert sorted(name for name, _ in origin) == ["refs/heads/b", "refs/heads/c"]

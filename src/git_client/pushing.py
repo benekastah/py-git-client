@@ -59,6 +59,12 @@ class PushStatus(enum.StrEnum):
     UNKNOWN = "unknown"
 
 
+# The statuses of a ref a push left at the remote holding what it sent (see PushResult.pushed).
+_AT_REMOTE = frozenset(
+    {PushStatus.FAST_FORWARD, PushStatus.FORCED, PushStatus.CREATED, PushStatus.UP_TO_DATE}
+)
+
+
 @dataclass(frozen=True)
 class PushRef:
     """One ref Git reported for a destination.
@@ -93,7 +99,8 @@ class PushDestination:
 
 @dataclass(frozen=True)
 class PushResult:
-    """What one push did: its exit status, captured output and each destination's report.
+    """What one push did: the state it reached (`pushed` and `deleted`), its exit status,
+    captured output and each destination's report.
 
     `destinations` holds each destination Git began a report for, in order, finished or not
     (see `PushDestination.done`). `stderr` is None with `inherit_output`: git printed it for
@@ -104,6 +111,52 @@ class PushResult:
     stdout: str
     stderr: str | None
     destinations: tuple[PushDestination, ...]
+
+    @property
+    def pushed(self) -> tuple[str, ...]:
+        """The remote's refs this push left holding what it sent, as git named them, in the
+        order of the first destination's report.
+
+        This is the state the push reached rather than its account of the delta: a ref the
+        remote already had is here (`UP_TO_DATE`) as much as one the push created or forced,
+        since both leave the ref at what was sent, so two pushes of one ref say the same
+        thing where the second's status alone would say the first had done the work. It names
+        the refs git pushed besides the updates' (`push.followTags`) too, those being as much
+        the state reached, and names them as git does, which is the only way they are named
+        in full: a target is a refspec's, and git reads `topic` as `refs/heads/topic` by
+        rules of its own.
+
+        A ref is here only where every destination git began a report for finished it
+        (`PushDestination.done`) and reported the ref so, since a destination that didn't say
+        leaves the ref's state there unknown: a push rejected at one of a remote's URLs and
+        made at another is the report's to read (`destinations`), destination by destination,
+        not the state's. A push that returned reached every destination (see `push`), so the
+        two agree there.
+        """
+        return self._agreed(_AT_REMOTE)
+
+    @property
+    def deleted(self) -> tuple[str, ...]:
+        """The remote's refs this push removed, as git named them, by the rule `pushed`
+        goes by."""
+        return self._agreed(frozenset({PushStatus.DELETED}))
+
+    def _agreed(self, statuses: frozenset[PushStatus], /) -> tuple[str, ...]:
+        """The refs every destination reported with one of `statuses`, in the first's order,
+        or none where a destination didn't finish its report (see `pushed`)."""
+        if not self.destinations or not all(d.done for d in self.destinations):
+            return ()
+        elsewhere = [
+            {ref.target for ref in destination.refs if ref.status in statuses}
+            for destination in self.destinations[1:]
+        ]
+        return tuple(
+            dict.fromkeys(
+                ref.target
+                for ref in self.destinations[0].refs
+                if ref.status in statuses and all(ref.target in targets for targets in elsewhere)
+            )
+        )
 
 
 _OID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"

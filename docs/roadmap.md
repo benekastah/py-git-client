@@ -190,26 +190,15 @@ is done, remove it in the same change. What's wrong with what's built is in
   node done from the start as a `Value` is but standing for its read (so `str(plan)` and a
   dry run show it), and a plan that uses a client's `GitCache` for its reads where the
   typed functions do.
-- **`Push`'s result as the state it reached** (the maintainer, 2026-12-05). `push` is the one
-  write that breaks the rule the others keep — "Writes return what they did, read from the
-  repository afterwards, never git's printed text" (PROJECT_AGENTS.md) — because a
-  `PushResult` *is* git's printed text, parsed from `--porcelain`. That is where `UP_TO_DATE`
-  comes from: git's account of the delta, not the state. A successful push should instead say
-  what each target ref now is, as `commit` gives the new commit's id and `merge` a
-  `MergeResult(head, kind)`.
-  **It needs no read.** A successful update leaves the target at whatever the source resolved
-  to locally, and a delete leaves it absent, both known without asking the remote. Inference
-  is in fact better than the report here: measured, a `[new branch]` push comes back
-  `status=CREATED, old_oid=None, new_oid=None`, so git doesn't give the resulting id at all,
-  where the local source's is exact.
-  Keep the per-ref report beside the state, for the three things inference can't give: refs
-  git pushed that the updates didn't name (`push.followTags`), per-destination partial success
-  (a remote with several push URLs, where one fails after another succeeded, and a destination
-  never reached has no state rather than an inferred one), and a rejection's reason (`[rejected]
-  (stale info)`, not a fast-forward), which only git says and which `PushRejectedError.result`
-  carries. The entry below, rendering a `PushResult` as git prints it, needs that report too.
-  It also settles duplicate pushes: with the state as the answer, two identical `Push` nodes
-  give the same answer by construction, so the merging they already get needs no special case.
+- **What each ref a push left points at.** `PushResult.pushed` and `deleted` say which of the
+  remote's refs a push left and which it removed, which is the state it reached, and cost no
+  git command: git's report names them. What they don't say is what each one now points at.
+  Reading that is what the maintainer ruled out (2026-12-07, "I don't want it to cost an extra
+  git command"): git reports an id only for a fast-forward or a forced update (measured, a
+  `[new branch]` comes back `old_oid=None, new_oid=None`), so an id would mean resolving each
+  source here — in-process under `Backend.SMART`, but one `git rev-parse` under `Backend.GIT`,
+  and a `FakeGit` test of `push` would have to answer it. If a tool comes to need the ids, the
+  shape is `push(..., ids=True)`, paid for only where it's asked for.
 - **A `PushResult` written as git prints it** (git-stack shows its user git's push report,
   which `push(inherit_output=True)` gives but a plan's `Push`, its output captured, doesn't):
   a function that renders a `PushResult` (each destination's `To <url>` and each ref's line,

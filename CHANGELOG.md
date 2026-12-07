@@ -129,6 +129,17 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- `PushResult.pushed` and `PushResult.deleted`: where a push left the remote's refs, as git
+  named them — the state it reached rather than its account of the delta, so a ref the remote
+  already had (`UP_TO_DATE`) is there with the ones the push wrote. A ref counts only where
+  every destination git reported finished its report and said so, and a push that returned
+  reached every destination. A plan's `Push` answers with its own ref the same way
+  (`PushReport.pushed`, None where it deletes it), so two nodes pushing one ref say the same
+  thing, where their statuses said `CREATED` and `UP_TO_DATE`. Nothing about either result's
+  construction changed, and neither costs a git command: git's report names the refs in full.
+  What they don't say is what each ref now points at — reading that would mean resolving each
+  source here (see docs/roadmap.md).
+
 - What git-stack's push needs of the GitHub nodes to run as one plan:
   `CreatePullRequest(maintainer_can_modify=...)`, the created pull request's `url` in its
   result, and `ClosePullRequest`, GitHub's `closePullRequest` as a write node (it takes the

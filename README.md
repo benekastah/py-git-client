@@ -975,10 +975,10 @@ reference-transaction hook, for ref changes.
 
 ### Push results
 
-`push` makes many changes to a remote's refs with one `git push`, and reads what git says
-it did at each destination (each push URL). Where git rejected an update, it raises
-`PushRejectedError`, with that report as its `result`, and where the push failed otherwise,
-the `GitError` git's message names (see below):
+`push` makes many changes to a remote's refs with one `git push`, and says where it left
+each ref, with what git reported at each destination (each push URL) beside it. Where git
+rejected an update, it raises `PushRejectedError`, with that report as its `result`, and
+where the push failed otherwise, the `GitError` git's message names (see below):
 
 ```python
 git = Git("path/to/repo")
@@ -994,6 +994,11 @@ result = push(
     ],
     atomic=True,  # all or none, at each destination; also set_upstream, no_verify, dry_run
 )
+# Where the push left the remote's refs, as git named them: the state it reached, not its
+# account of the delta, so a ref the remote already had is here with the ones it wrote.
+result.pushed  # ("refs/heads/a", "refs/heads/b", "refs/heads/main")
+result.deleted  # the refs it removed, e.g. ("refs/heads/old",)
+
 result.stdout, result.stderr  # what git printed (its exit status, 0, is result.returncode)
 for destination in result.destinations:  # in order, as git printed them
     destination.url  # as git printed it
@@ -1005,6 +1010,14 @@ for destination in result.destinations:  # in order, as git printed them
 
 A `PushUpdate` whose source starts with `+` or is `""`, or whose target is `""` or holds a
 `:`, raises ValueError: only `force` forces, and only None deletes.
+
+`pushed` and `deleted` name the refs as git named them, which is the only way they are named
+in full: a target is a refspec's, and git reads `topic` as `refs/heads/topic` by rules of its
+own. They hold a ref only where every destination git reported finished its report and said
+so, since one that didn't say leaves that ref's state there unknown; a push that returned
+reached every destination, so the two agree. Both include the refs git pushed besides the
+updates' (`push.followTags`), those being as much the state it reached, and `destinations`
+says which URL did what.
 
 If git rejected one or more updates (a ref whose status is REJECTED: not a fast-forward, a
 lease that didn't hold, one the remote refused, or with `dry_run`, one git would reject),
@@ -1974,13 +1987,14 @@ with Plan(Git("path/to/repo")) as plan:
     # As git symbolic-ref reads it: None if not symbolic.
     default = plan.add(SymbolicRef("refs/remotes/origin/HEAD", short=True))
     # A round's pushes to one remote are one git push, each branch done or failed alone
-    # (atomic=True: all or nothing). Its result: what git reported of its branch at each URL
-    # (destinations), and the whole push's report (result).
+    # (atomic=True: all or nothing). Its result: the ref it left at the remote (pushed), what
+    # git reported of that ref at each URL (destinations), and the whole push's report (result).
     pushes = [plan.add(Push("origin", name)) for name in ("a", "b")]
     plan.execute()
     print(current.get(), list(branches.get()))  # refs/heads/main ['refs/heads/a', ...]
-    statuses = [ref.status for p in pushes for d in p.get().destinations for ref in d.refs]
-    print(statuses)  # [CREATED, CREATED]
+    print([p.get().pushed for p in pushes])
+    # Prints:
+    # ['refs/heads/a', 'refs/heads/b']
 ```
 
 **Failures.** A read that fails (a read node, or a `Map`) fails alone: the nodes that need its

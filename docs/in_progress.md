@@ -96,8 +96,20 @@ in this order, each landing on `main` on its own:
    apart from starting a process (roadmap), without which these run serially with git. It has
    said it doesn't need cross-class batching or a round-trip weight.
 
-The other three weren't approved, and their text is only in that git-stack session: ask for it
-again before planning them.
+Then, out of order, the fifth, which the maintainer took up on 2026-12-07:
+
+5. **`Push`'s result as the state it reached** — done, on `main`: `PushResult.pushed` and
+   `deleted` are the remote's refs a push left and removed, and a plan node's `PushReport`
+   answers with its own (`pushed`), so two nodes of one ref say the same thing instead of
+   `CREATED` and `UP_TO_DATE`. The state is read from git's report, which names the refs in
+   full, and so costs no git command: the maintainer's constraint ("I don't want it to cost an
+   extra git command") ruled out saying what each ref now points at, since git reports no id
+   for a ref it creates and resolving the sources here would be a read. The roadmap has what's
+   left of it.
+
+Of the other two, 6 (**a read of the branches a stopped rebase's `--update-refs` will move**) is
+in `issues.md` as something no git command answers, and 7 (**older `plan-port.md` gaps**) is
+git-stack's own to check per command.
 
 git-stack's port of its writes (untrack, restack, pull, push) into plans will find more; the
 roadmap has candidates (`Rebase` declaring narrower writes, a `CommitTree` node, seeding a plan

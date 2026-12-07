@@ -33,20 +33,11 @@ from git_client.plan.resources import (
     Resource,
     TrackingRef,
 )
-from git_client.pushing import PushDestination, PushResult, PushStatus, PushUpdate, push
+from git_client.pushing import PushDestination, PushResult, PushUpdate, push
 from git_client.revisions import CurrentBranch, Rev, revision_arg
 
 if TYPE_CHECKING:
     from git_client.plan.running import Plan
-
-# The statuses of a ref a push did, or found done.
-_PUSHED = {
-    PushStatus.FAST_FORWARD,
-    PushStatus.FORCED,
-    PushStatus.CREATED,
-    PushStatus.DELETED,
-    PushStatus.UP_TO_DATE,
-}
 
 
 class ConflictingPushes(PlanError):
@@ -63,7 +54,8 @@ class ConflictingPushes(PlanError):
 
 @dataclass(frozen=True)
 class PushReport:
-    """What git reported of a Push: `destinations`, each push URL git began a report for, as
+    """Where a Push left its ref (`pushed`), and what git reported of it: `destinations`,
+    each push URL git began a report for, as
     `PushResult.destinations` has it but with this push's ref alone (none where git didn't
     report it), so which URLs took it, and which didn't; and `result`, the whole report of
     the git push it ran in, every push of its group at every URL (a repeat's, the push it
@@ -71,6 +63,19 @@ class PushReport:
 
     destinations: tuple[PushDestination, ...]
     result: PushResult
+
+    @property
+    def pushed(self) -> str | None:
+        """The remote's ref this push left holding what it sent, as git named it, or None
+        where the push deleted it: the state it reached, as `PushResult.pushed` and `deleted`
+        give it (and None too where no destination said, which a Push that answers at all has
+        been reported by: see Push). Two pushes of one ref say the same thing, so the node
+        that runs and the one whose push it was give one answer (see docs/plan.md)."""
+        ours = {ref.target for destination in self.destinations for ref in destination.refs}
+        for target in self.result.pushed:
+            if target in ours:
+                return target
+        return None
 
 
 class Push(Effect[PushReport]):
@@ -409,13 +414,10 @@ def _report(result: PushResult, target: str) -> PushReport:
 
 
 def pushed(result: PushResult, target: str) -> bool:
-    """Whether every destination git reported finished its report (PushDestination.done)
-    and pushed `target`, or found it done."""
-    return bool(result.destinations) and all(
-        destination.done
-        and any(ref.target == target and ref.status in _PUSHED for ref in destination.refs)
-        for destination in result.destinations
-    )
+    """Whether the push left `target` as a node of it asked: at the remote holding what it
+    sent, or gone where the node deletes it. That is the state the push reached, which every
+    destination it reported has to agree on (`PushResult.pushed` and `deleted`)."""
+    return target in result.pushed or target in result.deleted
 
 
 def _as_unknown_tracking(access: Access, *, drop: bool) -> Access:

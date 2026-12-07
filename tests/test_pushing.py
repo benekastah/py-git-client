@@ -29,9 +29,13 @@ from git_client import (
     init,
     push,
     remote_add,
+    tag,
     update_ref,
 )
-from git_client.pushing import _destinations  # pyright: ignore[reportPrivateUsage]
+from git_client.pushing import (
+    PushResult,
+    _destinations,  # pyright: ignore[reportPrivateUsage]
+)
 from git_client.testing import FakeGit, GitCall
 
 
@@ -98,6 +102,10 @@ def test_push_reports_partial_publication(repo: Git, tmp_path: Path, atomic: boo
     assert result.destinations[0].refs[0].old_oid == old
     assert result.destinations[0].refs[0].new_oid == published
     assert "stale info" in result.stdout
+    # Only where every destination said so: main went to the first mirror and was rejected by
+    # the second, so where it stands is the report's to say, not the state's.
+    assert result.pushed == (() if atomic else ("refs/heads/new",))
+    assert result.deleted == ()
 
 
 def test_push_reports_noop_and_deletion(repo: Git, tmp_path: Path) -> None:
@@ -117,6 +125,10 @@ def test_push_reports_noop_and_deletion(repo: Git, tmp_path: Path) -> None:
         "refs/heads/main": PushStatus.UP_TO_DATE,
         "refs/heads/obsolete": PushStatus.DELETED,
     }
+    # The state it reached, not its account of the delta: a ref the remote already had is
+    # there as much as one this push wrote (see PushResult.pushed).
+    assert result.pushed == ("refs/heads/main",)
+    assert result.deleted == ("refs/heads/obsolete",)
 
 
 def test_push_reports_a_destination_that_failed_outright(repo: Git, tmp_path: Path) -> None:
@@ -244,9 +256,52 @@ def test_missing_remote_acknowledgement_is_not_a_rejection() -> None:
     )
     (ref,) = reported.refs
     assert ref.status is PushStatus.UNKNOWN
+    # Where the ref stands is then unknown, so the state says nothing of it either way.
+    state = PushResult(0, "", "", (reported,))
+    assert state.pushed == () and state.deleted == ()
+
+
+def test_the_state_names_the_tags_the_push_config_sent_too(repo: Git, tmp_path: Path) -> None:
+    """With push.followTags git sends the annotated tags reachable from what it was asked to
+    push, and those are as much the state it reached as the updates' own refs."""
+    destination = tmp_path / "remote"
+    clone(repo, ".", str(destination), bare=True)
+    repo.write_configs(ConfigSet("push.followTags", "true"))
+    tag(repo, "v1", annotate="a release")  # annotated: --follow-tags sends these
+    commit(repo, "after the tag", allow_empty=True, quiet=True)
+
+    result = push(repo, str(destination), [PushUpdate("refs/heads/main", "main")])
+
+    assert sorted(result.pushed) == ["refs/heads/main", "refs/tags/v1"]
+    assert sorted(for_each_ref(Git(destination))) == ["refs/heads/main", "refs/tags/v1"]
+
+
+def test_the_state_names_the_ref_git_made_not_the_name_it_was_asked_for(
+    repo: Git, tmp_path: Path
+) -> None:
+    """A target is a refspec's, which git reads its own way (`topic` is `refs/heads/topic`
+    here): the state names the ref git reported, since only git expands one."""
+    destination = tmp_path / "remote"
+    clone(repo, ".", str(destination), bare=True)
+
+    result = push(repo, str(destination), [PushUpdate("topic", "refs/heads/main")])
+
+    assert [ref.status for ref in result.destinations[0].refs] == [PushStatus.CREATED]
+    assert result.pushed == ("refs/heads/topic",)
+    assert for_each_ref(Git(destination), "refs/heads/topic")
 
 
 OK_ROW = "=\trefs/heads/main:refs/heads/main\t[up to date]"
+
+
+def test_an_unfinished_destination_leaves_the_state_unknown() -> None:
+    """A destination git didn't finish may not have reported every ref, so the push's state
+    is the report's to read, destination by destination (PushResult.pushed)."""
+    unfinished = PushResult(1, "", "", _destinations(f"To A\n{OK_ROW}\n"))
+    finished = PushResult(0, "", "", _destinations(f"To A\n{OK_ROW}\nDone\n"))
+
+    assert unfinished.pushed == () and unfinished.deleted == ()
+    assert finished.pushed == ("refs/heads/main",)
 
 
 def test_destination_without_done_is_reported_unfinished() -> None:
