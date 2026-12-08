@@ -1380,6 +1380,8 @@ revert(git, "topic")  # with git's message; edit=True (with inherit_output) open
 merge(git, "topic", inherit_output=True, stdout=sys.stderr)
 # topic's commits that main lacks onto main~1, as `git rebase --onto main~1 main topic`.
 # update_refs=True moves the branches in between too (git 2.38), False never, None: the config.
+# rebase_merges=True recreates merges while retaining their branch points.
+# False flattens them; None follows Git's configuration.
 # A RebaseResult: HEAD, and the other branches it moved ({"refs/heads/b": "<id>", ...}).
 assert rebase(git, "main", "topic", onto=Ancestor("main", 1), update_refs=False).moved_refs == {}
 # Stop at a commit (a full id) for the user to change: an interactive rebase, the library's

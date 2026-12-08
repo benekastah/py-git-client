@@ -6,6 +6,9 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.1.1 (unreleased)
 
+`rebase` and Plan `Rebase` accept `rebase_merges` to select whether Git recreates
+merge commits during replay.
+
 ### What a tool may need to change
 
 `git_client.plan.github.PullRequest` gained a required `url` field, last, which a tool
