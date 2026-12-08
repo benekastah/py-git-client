@@ -651,7 +651,8 @@ class Rebase(_Moving[RebaseResult]):
     stops it fails it with OperationStopped, the rebase left in progress (a StoppedRebase).
     With `stop_at` (a sequence, or a node of one: an iterator raises TypeError), it succeeds
     where git stops at the first, as `rebase` does, leaving the rebase in progress for the
-    nodes after it. With `inherit_output`, `stdout` sets where git's stdout goes."""
+    nodes after it. `rebase_merges` chooses whether to recreate merges, as `rebase` does.
+    With `inherit_output`, `stdout` sets where git's stdout goes."""
 
     reads_around = 2
     reads_worktrees = True
@@ -664,6 +665,7 @@ class Rebase(_Moving[RebaseResult]):
         root: bool = False,
         onto: Rev | None | Node[Rev | None] = None,
         update_refs: bool | None = None,
+        rebase_merges: bool | None = None,
         stop_at: abc.Sequence[str] | Node[abc.Sequence[str]] = (),
         apply: bool = False,
         committer: Signature | None = None,
@@ -688,6 +690,7 @@ class Rebase(_Moving[RebaseResult]):
         self.stop_at = lift(stop_at)
         self.root = root
         self.update_refs = update_refs
+        self.rebase_merges = rebase_merges
         self.apply = apply
         self.committer = committer
 
@@ -707,6 +710,7 @@ class Rebase(_Moving[RebaseResult]):
             root=self.root,
             onto=self.onto.get(),
             update_refs=self.update_refs,
+            rebase_merges=self.rebase_merges,
             stop_at=self.stop_at.get(),
             apply=self.apply,
             committer=self.committer,
@@ -723,6 +727,10 @@ class Rebase(_Moving[RebaseResult]):
         found = ["Rebase", *([shown(self.branch)] if says_something(self.branch) else [])]
         if self.root:
             found.append("--root")
+        if self.rebase_merges is not None:
+            found.append(
+                "--rebase-merges=no-rebase-cousins" if self.rebase_merges else "--no-rebase-merges"
+            )
         if says_something(self.onto):
             found += ["onto", shown(self.onto)]
             if says_something(self.upstream):

@@ -757,6 +757,7 @@ def rebase(
     root: bool = False,
     onto: Rev | None = None,
     update_refs: bool | None = None,
+    rebase_merges: bool | None = None,
     stop_at: Sequence[str] = (),
     apply: bool = False,
     inherit_output: bool = False,
@@ -773,6 +774,7 @@ def rebase(
     root: bool = False,
     onto: Rev | None = None,
     update_refs: bool | None = None,
+    rebase_merges: bool | None = None,
     stop_at: Sequence[str] = (),
     apply: bool = False,
     inherit_output: bool = False,
@@ -794,6 +796,9 @@ def rebase(
     point into what's replayed (`--update-refs`, git 2.38: older git refuses it, raising
     GitError), False never does (`-c rebase.updateRefs=false`, which older git, which never
     does, ignores), and None does as `rebase.updateRefs` says.
+    `rebase_merges` True recreates merges with `--rebase-merges=no-rebase-cousins`.
+    False explicitly flattens history, and None follows Git's configuration.
+    Recreating merges can require resolving conflicts or reapplying edits made in the original merges.
 
     `stop_at`, full commit ids, makes it an interactive rebase (`--interactive
     --no-autosquash`) whose sequence editor (the library's, as `GIT_SEQUENCE_EDITOR`) marks
@@ -831,7 +836,8 @@ def rebase(
     check_sequence(stop_at, "rebase's stop_at")
     _refuse_with_action(
         action, upstream=upstream, branch=branch, root=root, onto=onto,
-        update_refs=update_refs is not None, stop_at=stop_at, apply=apply,
+        update_refs=update_refs is not None, rebase_merges=rebase_merges is not None,
+        stop_at=stop_at, apply=apply,
     )  # fmt: skip
     env = _identities(None, committer)
     if action is not None:
@@ -859,6 +865,8 @@ def rebase(
             "--interactive": bool(stop_at),
             "--no-autosquash": bool(stop_at),
             "--update-refs": update_refs is True,
+            "--rebase-merges=no-rebase-cousins": rebase_merges is True,
+            "--no-rebase-merges": rebase_merges is False,
             "--root": root,
         }
         args = (

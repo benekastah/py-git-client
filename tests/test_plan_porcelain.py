@@ -34,6 +34,7 @@ from git_client import (
     merge,
     rebase,
     reset,
+    rev_list,
     revert,
     status,
     switch,
@@ -116,6 +117,26 @@ def branches(git: Git) -> None:
 @pytest.fixture
 def repo(repo_from: RepoFrom) -> Git:
     return repo_from("porcelain", branches)
+
+
+@pytest.mark.parametrize("preserve", [True, False])
+def test_rebase_plan_can_choose_to_preserve_merges(repo: Git, preserve: bool) -> None:
+    base = rev(repo, "c^")
+    switch(repo, create=CreateBranch("new-base", base))
+    (Path(repo.directory) / "new").write_text("new base\n", encoding="utf-8")
+    add(repo, ["new"])
+    commit(repo, "new base")
+    switch(repo, "c")
+    merge(repo, "ahead", ff="no", message="merged")
+
+    plan = Plan(repo)
+    result = plan.add(Rebase(base, "c", onto="new-base", update_refs=False, rebase_merges=preserve))
+    plan.execute()
+
+    assert result.get().head == rev(repo, "c")
+    [tip] = rev_list(repo, Revisions("c", no_walk=True))
+    assert len(tip.parents) == (2 if preserve else 1)
+    assert any(item.id == rev(repo, "new-base") for item in rev_list(repo, Revisions("c")))
 
 
 def copy_of(git: Git, to: Path, backend: Backend = Backend.SMART) -> Git:
