@@ -129,6 +129,10 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- `rebase` and Plan `Rebase` take `rebase_merges`: True recreates merge commits as it
+  replays (`--rebase-merges=no-rebase-cousins`), False flattens them, and None (the default)
+  follows Git's configuration. With `apply=True` it raises ValueError, as git's apply backend
+  can't recreate merges.
 - `PushResult.pushed` and `PushResult.deleted`: where a push left the remote's refs, as git
   named them — the state it reached rather than its account of the delta, so a ref the remote
   already had (`UP_TO_DATE`) is there with the ones the push wrote. A ref counts only where

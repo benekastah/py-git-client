@@ -684,6 +684,7 @@ def test_abort_and_skip_end_an_am_leaving_head(
         (cherry_pick, ("b",), {}),
         (revert, ("b",), {}),
         (rebase, ("main",), {}),
+        (rebase, (), {"rebase_merges": False}),
         (am, (b"x",), {}),
     ],
 )  # fmt: skip
@@ -1273,6 +1274,12 @@ def test_rebase_refused_by_its_hook_is_an_error(repo: Git) -> None:
 
     with pytest.raises(GitError, match="pre-rebase hook refused"):
         rebase(repo, "main", "c")
+
+
+def test_rebase_refuses_to_recreate_merges_with_the_apply_backend(repo: Git) -> None:
+    with pytest.raises(ValueError, match="merge backend"):
+        rebase(repo, "main", CurrentBranch(), apply=True, rebase_merges=True)
+    assert not rebasing(repo)
 
 
 def test_rebase_refuses_names_like_options(repo: Git) -> None:
