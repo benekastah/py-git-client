@@ -676,6 +676,8 @@ class Rebase(_Moving[RebaseResult]):
         super().__init__(after)
         if stdout is not None and not inherit_output:
             raise ValueError("stdout is where an inherited output goes: give inherit_output")
+        if apply and rebase_merges:
+            raise ValueError("rebase_merges needs git's merge backend, which apply turns off")
         self.inherit_output = inherit_output
         self.stdout = stdout
         if not isinstance(stop_at, Node):

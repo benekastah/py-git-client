@@ -139,6 +139,11 @@ def test_rebase_plan_can_choose_to_preserve_merges(repo: Git, preserve: bool) ->
     assert any(item.id == rev(repo, "new-base") for item in rev_list(repo, Revisions("c")))
 
 
+def test_rebase_plan_refuses_to_recreate_merges_with_the_apply_backend_when_built() -> None:
+    with pytest.raises(ValueError, match="merge backend"):
+        Rebase("main", "c", apply=True, rebase_merges=True)
+
+
 def copy_of(git: Git, to: Path, backend: Backend = Backend.SMART) -> Git:
     shutil.copytree(git.directory, to)
     return Git(to, backend=backend)
