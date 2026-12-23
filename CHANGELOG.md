@@ -6,9 +6,6 @@ as git tags (`vX.Y.Z`), each with a GitHub release of its section; see the READM
 
 ## 0.1.1 (unreleased)
 
-`rebase` and Plan `Rebase` accept `rebase_merges` to select whether Git recreates
-merge commits during replay.
-
 ### What a tool may need to change
 
 A `Plan` runs for real once. A second `execute()` raises a `PlanError`, and so does a dry run
@@ -132,6 +129,10 @@ let git choose; HEAD's commit is `Head()`, the default where git takes it (`rese
 
 ### Added
 
+- `rebase` and Plan `Rebase` take `rebase_merges`: True recreates merge commits as it
+  replays (`--rebase-merges=no-rebase-cousins`), False flattens them, and None (the default)
+  follows Git's configuration. With `apply=True` it raises ValueError, as git's apply backend
+  can't recreate merges.
 - `PushResult.pushed` and `PushResult.deleted`: where a push left the remote's refs, as git
   named them — the state it reached rather than its account of the delta, so a ref the remote
   already had (`UP_TO_DATE`) is there with the ones the push wrote. A ref counts only where

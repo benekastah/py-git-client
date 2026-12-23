@@ -251,6 +251,11 @@ HEAD = RevParse("HEAD")
             "Rebase <ReadHead CurrentBranch()> onto main --update-refs",
         ),
         (Rebase("main", "topic", onto=Ancestor("main", 2)), "Rebase topic onto main~2 from main"),
+        (
+            Rebase("main", "topic", rebase_merges=True),
+            "Rebase topic --rebase-merges=no-rebase-cousins onto main",
+        ),
+        (Rebase("main", "topic", rebase_merges=False), "Rebase topic --no-rebase-merges onto main"),
         (Fetch("origin", prune=True, tags=False), "Fetch origin --prune --no-tags"),
         (
             RevParse(Upstream("main"), symbolic_full_name=True),

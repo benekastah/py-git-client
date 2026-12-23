@@ -799,6 +799,7 @@ def rebase(
     `rebase_merges` True recreates merges with `--rebase-merges=no-rebase-cousins`.
     False explicitly flattens history, and None follows Git's configuration.
     Recreating merges can require resolving conflicts or reapplying edits made in the original merges.
+    Only git's merge backend recreates them, so True with `apply` raises ValueError.
 
     `stop_at`, full commit ids, makes it an interactive rebase (`--interactive
     --no-autosquash`) whose sequence editor (the library's, as `GIT_SEQUENCE_EDITOR`) marks
@@ -839,6 +840,8 @@ def rebase(
         update_refs=update_refs is not None, rebase_merges=rebase_merges is not None,
         stop_at=stop_at, apply=apply,
     )  # fmt: skip
+    if apply and rebase_merges:
+        raise ValueError("rebase_merges needs git's merge backend, which apply turns off")
     env = _identities(None, committer)
     if action is not None:
         args, env = _action("rebase", action, edit=False, inherit_output=inherit_output,
